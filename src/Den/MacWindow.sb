@@ -1,0 +1,161 @@
+module Den
+
+import Anbu
+import Anbu.Input
+import Sable.Interop
+
+// A Mac's window with no title bar of its own to see: Den's toolbar is drawn
+// up to the window's top edge, as Xcode's is, with the three buttons over
+// its left end. What the title bar did, the toolbar does: dragged by where
+// it has no button, it moves the window, and double-clicked there it zooms.
+//
+// ⚠ For SableLang/Platform#122; SableLang/Den#7 says what to undo once it
+// is there.
+final class MacWindow {
+    let kit: AppKit
+    let window: ObjCObject
+
+    // Whether the window is full screen, where there are no buttons to leave
+    // room for; and who is told when that changes.
+    var isFullScreen: Bool = false
+    var changed: ((Bool) -> Void)? = none
+
+    // NSWindowStyleMaskFullScreen and NSWindowStyleMaskFullSizeContentView.
+    static let fullScreen: Int = 1 << 14
+    static let fullSizeContent: Int = 1 << 15
+
+    // NSEventTypeLeftMouseDown and NSEventTypeLeftMouseUp.
+    static let mouseDown: Int = 1
+    static let mouseUp: Int = 2
+
+    // The application's first window, changed so; none where it has none.
+    static fn install() -> MacWindow? {
+        guard let kit = AppKit.load() else {
+            return none
+        }
+
+        let window = kit.get(kit.get(kit.application, "windows"), "firstObject")
+        if window.isNull {
+            return none
+        }
+
+        let made = MacWindow(kit: kit, window: window)
+        kit.objc.withAutoreleasePool { () in
+            // With a toolbar in it, though an empty one, the title bar is as
+            // high as Xcode's, 52 points, and its buttons are in the middle.
+            let bar = kit.get(kit.get(kit.classNamed("NSToolbar"), "alloc"), "init")
+            kit.set(window, "setToolbar:", bar)
+            kit.objc.release(bar)
+            // NSWindowToolbarStyleUnified, NSWindowTitleHidden.
+            kit.set(window, "setToolbarStyle:", number: 3)
+            kit.set(window, "setTitleVisibility:", number: 1)
+            kit.set(window, "setTitlebarAppearsTransparent:", flag: true)
+            // AppKit would take a press under the title bar for a drag of
+            // the window, and the toolbar's buttons would never hear it.
+            kit.set(window, "setMovable:", flag: false)
+            made.fill()
+        }
+
+        return made
+    }
+
+    init(kit: AppKit, window: ObjCObject) {
+        self.kit = kit
+        self.window = window
+    }
+
+    // The look of its buttons: for a dark toolbar or a light one, whichever
+    // the system's own is.
+    fn appear(dark: Bool) {
+        kit.objc.withAutoreleasePool { () in
+            let name = kit.string(dark ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua")
+            kit.set(window, "setAppearance:", kit.get(kit.classNamed("NSAppearance"), "appearanceNamed:", name))
+        }
+    }
+
+    // The content up to the window's top. SDL's view passes its events to
+    // what is next after it, which AppKit changes with the style.
+    fn fill() {
+        let style = kit.number(window, "styleMask")
+        let content = kit.get(window, "contentView")
+        let next = kit.get(content, "nextResponder")
+        kit.set(window, "setStyleMask:", number: style | MacWindow.fullSizeContent)
+        kit.set(content, "setNextResponder:", next)
+    }
+
+    // Each frame: SDL sets the style again as it leaves full screen, and
+    // there the empty toolbar would cover Den's.
+    fn poll() {
+        let style = kit.number(window, "styleMask")
+        let full = (style & MacWindow.fullScreen) != 0
+        if full != isFullScreen {
+            isFullScreen = full
+            kit.set(kit.get(window, "toolbar"), "setVisible:", flag: !full)
+            if let tell = changed {
+                tell(full)
+            }
+        }
+
+        if !full && (style & MacWindow.fullSizeContent) == 0 {
+            fill()
+        }
+    }
+
+    // Has an element stand for the title bar: pressed anywhere but on one of
+    // the tags named.
+    fn attach(to bar: Element, except tags: String[>..]) {
+        let window = self
+        let free = (event: Element) => {
+            var at: Element? = event
+            while let element = at {
+                if element === bar {
+                    return true
+                }
+
+                if tags.contains(element.tag) {
+                    return false
+                }
+
+                at = element.parent
+            }
+
+            return false
+        }
+
+        EventRouter.addHandler(PointerEvent.self, on: bar) { _, event in
+            if event.args.phase == .Down && event.args.button == .Primary && free(event.source) {
+                window.drag()
+            }
+        }
+
+        EventRouter.addHandler(TapEvent.self, on: bar) { _, event in
+            if event.args.count == 2 && free(event.source) {
+                window.kit.set(window.window, "performZoom:", .null)
+            }
+        }
+    }
+
+    // The system drags the window from the press being handled. It keeps the
+    // release to itself, and SDL would hold the button down and miss the
+    // next press, so the release is posted here.
+    fn drag() {
+        let event = kit.get(kit.application, "currentEvent")
+        if isFullScreen || kit.number(event, "type") != MacWindow.mouseDown {
+            return
+        }
+
+        kit.set(window, "performWindowDragWithEvent:", event)
+        unsafe {
+            let objc = kit.objc
+            let place: (ObjCObject, ObjCSelector) -> AppKit.Point = objc.messageSender()
+            let time: (ObjCObject, ObjCSelector) -> F64 = objc.messageSender()
+            let make: (ObjCObject, ObjCSelector, Int, AppKit.Point, Int, F64, Int, ObjCObject, Int, Int, F32) -> ObjCObject = objc.messageSender()
+            let post: (ObjCObject, ObjCSelector, ObjCObject, Bool) -> () = objc.messageSender()
+            let release = make(
+                kit.classNamed("NSEvent"), objc.selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+                MacWindow.mouseUp, place(event, objc.selector("locationInWindow")), 0, time(event, objc.selector("timestamp")),
+                kit.number(window, "windowNumber"), .null, 0, 1, 0)
+            post(kit.application, objc.selector("postEvent:atStart:"), release, false)
+        }
+    }
+}

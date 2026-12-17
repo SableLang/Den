@@ -44,12 +44,14 @@ public final class DenApp {
     let branch: Signal<String> = Signal("")
     let cursor: Signal<String> = Signal("Line: 1  Col: 1")
 
-    // Made once the window is open (`start`).
+    // Made once the window is open (`start`); the last two only on a Mac.
     var application: UiApplication? = none
     var files: UiFiles? = none
     var dialogs: DialogRunner? = none
     var documents: Documents? = none
     var editor: CodeEditor? = none
+    var systemMenu: MacMenu? = none
+    var systemWindow: MacWindow? = none
 
     // The file in the editor, and the chords of the editor's own commands.
     var showing: OpenDocument? = none
@@ -136,7 +138,6 @@ public final class DenApp {
         let documents = Documents(dialogs: dialogs, console: console, project: project)
         self.documents = documents
         layout.systemScheme.value = platform.colorScheme == .Light ? "light" : "dark"
-        MacApplication.freeCloseKey()
         registerCommands()
 
         let document = application.document
@@ -204,6 +205,27 @@ public final class DenApp {
 
         // The effects the build made run once before the first frame.
         EffectScheduler.shared.flush()
+        joinSystem(scope)
+    }
+
+    // On a Mac, the menu bar at the top of the screen and the toolbar in the
+    // title bar; where there is neither, both as they are in the window.
+    fn joinSystem(_ scope: MarkupScope) {
+        if let bar = scope.element(named: "menuBar") as? MenuBar {
+            systemMenu = MacMenu.install(bar)
+            layout.systemMenu.value = systemMenu != none
+        }
+
+        // With the menus still in the window there is no title bar to spare.
+        if let bar = scope.element(named: "toolBar"), systemMenu != none {
+            let layout = self.layout
+            systemWindow = MacWindow.install()
+            systemWindow?.attach(to: bar, except: ["tool-button", "issue-count"])
+            systemWindow?.changed = { full in layout.titleBar.value = !full }
+            layout.titleBar.value = systemWindow != none
+            let window = systemWindow
+            _ = Effect { window?.appear(dark: layout.scheme.value != "light") }
+        }
     }
 
     // The controls, with Den's icons, the advanced controls, the documents'
@@ -427,6 +449,8 @@ public final class DenApp {
     }
 
     fn frame() {
+        systemMenu?.poll()
+        systemWindow?.poll()
         dialogs?.poll()
         files?.poll()
         navigator.poll()

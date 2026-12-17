@@ -33,6 +33,11 @@ final class WindowLayout {
     let wordWrap: Signal<Bool> = Signal(false)
     let stickyScroll: Signal<Bool> = Signal(false)
 
+    // Whether the menus are in the system's bar and not the window's, and
+    // whether the toolbar is the window's title bar, with its buttons in it.
+    let systemMenu: Signal<Bool> = Signal(false)
+    let titleBar: Signal<Bool> = Signal(false)
+
     let shellClasses: Computed<String>
 
     init() {
@@ -44,6 +49,8 @@ final class WindowLayout {
         let inspector = self.inspector
         let inspectorsShown = self.inspectorsShown
         let debugAreaShown = self.debugAreaShown
+        let systemMenu = self.systemMenu
+        let titleBar = self.titleBar
         shellClasses = Computed {
             var classes = "nav-\(navigator.value) inspect-\(inspector.value)"
             if navigatorShown.value {
@@ -56,6 +63,14 @@ final class WindowLayout {
 
             if debugAreaShown.value {
                 classes += " debug-area"
+            }
+
+            if systemMenu.value {
+                classes += " system-menu"
+            }
+
+            if titleBar.value {
+                classes += " title-bar"
             }
 
             return classes

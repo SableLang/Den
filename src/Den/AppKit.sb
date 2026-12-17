@@ -1,0 +1,96 @@
+module Den
+
+import Sable.Interop
+
+// AppKit as Den sends to it, for what Platform has no call for: the system's
+// menu bar (`MacMenu`), the window's title bar (`MacWindow`) and hiding the
+// application (`MacApplication`). Every message is to the main thread's
+// objects, from the window's loop, which is on it. A message to nil answers
+// nil and 0, so what is not there is asked without asking first.
+struct AppKit {
+    // NSPoint, by value as C passes it: read off one event for another.
+    struct Point {
+        @allow(unused_internal)
+        let x: F64
+
+        @allow(unused_internal)
+        let y: F64
+    }
+
+    let objc: ObjCRuntime
+
+    // NSApp.
+    let application: ObjCObject
+
+    // It, where SDL has loaded AppKit: on a Mac with a window system.
+    static fn load() -> AppKit? {
+        unsafe {
+            guard let objc = try? ObjCRuntime.load(), let kind = objc.classNamed("NSApplication") else {
+                return none
+            }
+
+            let get: (ObjCObject, ObjCSelector) -> ObjCObject = objc.messageSender()
+            let application = get(kind.object, objc.selector("sharedApplication"))
+            return application.isNull ? none : AppKit(objc: objc, application: application)
+        }
+    }
+
+    fn classNamed(_ name: String) -> ObjCObject => objc.classNamed(name)?.object ?? ObjCObject.null
+
+    // [object name], answering an object.
+    @discardable
+    fn get(_ object: ObjCObject, _ name: String) -> ObjCObject {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector) -> ObjCObject = objc.messageSender()
+            return send(object, objc.selector(name))
+        }
+    }
+
+    // [object name: value], answering an object.
+    fn get(_ object: ObjCObject, _ name: String, _ value: ObjCObject) -> ObjCObject {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector, ObjCObject) -> ObjCObject = objc.messageSender()
+            return send(object, objc.selector(name), value)
+        }
+    }
+
+    // [object name], answering a whole number.
+    fn number(_ object: ObjCObject, _ name: String) -> Int {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector) -> Int = objc.messageSender()
+            return send(object, objc.selector(name))
+        }
+    }
+
+    // [object name: value], of an object.
+    fn set(_ object: ObjCObject, _ name: String, _ value: ObjCObject) {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector, ObjCObject) -> () = objc.messageSender()
+            send(object, objc.selector(name), value)
+        }
+    }
+
+    // [object name: value], of a whole number.
+    fn set(_ object: ObjCObject, _ name: String, number value: Int) {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector, Int) -> () = objc.messageSender()
+            send(object, objc.selector(name), value)
+        }
+    }
+
+    // [object name: value], of a BOOL.
+    fn set(_ object: ObjCObject, _ name: String, flag value: Bool) {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector, Bool) -> () = objc.messageSender()
+            send(object, objc.selector(name), value)
+        }
+    }
+
+    // An NSString, autoreleased.
+    fn string(_ text: String) -> ObjCObject {
+        unsafe {
+            let send: (ObjCObject, ObjCSelector, RawPtr<CChar>) -> ObjCObject = objc.messageSender()
+            return text.withCString { characters in send(classNamed("NSString"), objc.selector("stringWithUTF8String:"), characters.pointer) }
+        }
+    }
+}

@@ -30,7 +30,8 @@ and the parts that need a language server or a debugger are not.
 A program run from Den has its output in the console and nothing to read: a
 terminal needs a pseudo-terminal
 ([SableLang/Platform#115](https://github.com/SableLang/Platform/issues/115)).
-The menu bar is in the window on macOS too.
+On macOS the menus are in the system's menu bar and the toolbar is the window's
+title bar; elsewhere the menus are in the window.
 
 ## Options
 

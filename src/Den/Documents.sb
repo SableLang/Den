@@ -1,5 +1,7 @@
 module Den
 
+import Anbu
+import Anbu.Input
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Workspace
@@ -27,6 +29,9 @@ final class Documents {
     var trail: String[>..] = []
     var place: Int = -1
     let dirtyCount: Signal<Int> = Signal(0)
+
+    // The one whose tab the wheel's button is held down on.
+    var middlePressed: OpenDocument? = none
 
     // Told when the shown document changes, with it or none.
     var shown: ((OpenDocument?) -> Void)? = none
@@ -80,6 +85,23 @@ final class Documents {
         let documents = self
         document.row.on("select") { documents.select(documents.index(of: document)) }
         document.row.on("close") { documents.close(documents.index(of: document)) }
+        document.row.on("pressed", taking: RoutedEvent<PointerEvent>.self) { event in
+            if event.args.button == .Middle {
+                documents.middlePressed = document
+            }
+        }
+
+        // The wheel's button closes the tab it was pressed on.
+        document.row.on("released", taking: RoutedEvent<PointerEvent>.self) { event in
+            if event.args.button == .Middle {
+                let pressed = documents.middlePressed
+                documents.middlePressed = none
+                if pressed === document {
+                    documents.close(documents.index(of: document))
+                }
+            }
+        }
+
         // After the document's own observer, which marks it dirty.
         document.buffer.observe { _ in
             if documents.dirtyCount.peek() != documents.countDirty() {
