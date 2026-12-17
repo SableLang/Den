@@ -1,0 +1,42 @@
+module Den
+
+import Anbu.Controls
+import Anbu.Input
+
+// A command's shortcut as the menus and Quick Actions write it: in the
+// symbols a Mac's menus use (⇧⌘O), and in words elsewhere (Ctrl+Shift+O).
+enum ShortcutText {
+    // The text of a chord as it is pressed (`KeyChord.forPlatform` has been
+    // applied); empty for none.
+    static fn of(_ chord: KeyChord, symbols: Bool) -> String {
+        if !chord.isBound {
+            return ""
+        }
+
+        if !symbols {
+            return ShortcutFormat.describe(chord.key, chord.modifiers)
+        }
+
+        var text = ""
+        for (modifier, symbol) in [(KeyModifiers.Control, "⌃"), (KeyModifiers.Alt, "⌥"), (KeyModifiers.Shift, "⇧"), (KeyModifiers.Meta, "⌘")] {
+            if chord.modifiers.contains(modifier) {
+                text += symbol
+            }
+        }
+
+        return text + name(chord.key)
+    }
+
+    static fn name(_ key: KeyCode) -> String {
+        return match key {
+            case .Left   => "←"
+            case .Right  => "→"
+            case .Up     => "↑"
+            case .Down   => "↓"
+            case .Enter  => "↩"
+            case .Escape => "⎋"
+            case .Tab    => "⇥"
+            case _       => ShortcutFormat.name(key)
+        }
+    }
+}

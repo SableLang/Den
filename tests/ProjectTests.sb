@@ -1,0 +1,58 @@
+module ProjectTests
+
+// Project (Den.Workspace): a folder, its manifest, its files and its branch.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn made() -> TempDirectory {
+    let folder = try! Temp.directory(startingWith: "den-")
+    for name in ["src", "target", ".git"] {
+        try! Directory.create(folder.path.appending(name))
+    }
+
+    for (name, text) in [
+        ("package.sb", "let manifest = Package {\n    name: \"sample\",\n    targets: [.executable(\"one\", path: \"a.sb\"), .executable(\"two\", path: \"b.sb\")],\n}\n"),
+        ("README.md", "# Sample\n"),
+        ("src/main.sb", "module Sample\n\nfn main() { }\n"),
+        ("target/built.sb", "fn main() { }\n"),
+        (".git/HEAD", "ref: refs/heads/feature/one\n"),
+    ] {
+        try! File.write(folder.path.appending(name), text)
+    }
+
+    return folder
+}
+
+@test
+fn itIsNamedByItsManifest() {
+    let folder = made()
+    let project = Project("\(folder.path)")
+    expect(project.name == "sample" && project.isPackage)
+    expect(project.manifest.programs == ["one", "two"])
+    expect(project.branch == "feature/one")
+}
+
+@test
+fn foldersComeFirstAndWhatABuildMakesIsLeftOut() {
+    let folder = made()
+    expect(Project.entries(of: folder.path).map { $0.name } == ["src", "README.md", "package.sb"])
+    let project = Project("\(folder.path)")
+    expect(project.files().map { project.shortened($0.path) } == ["src/main.sb", "README.md", "package.sb"])
+}
+
+@test
+fn aFolderThatIsNotThereIsEmpty() {
+    let folder = made()
+    let project = Project("\(folder.path.appending("nothing"))")
+    expect(project.name == "nothing" && !project.isPackage && project.files().isEmpty && project.branch == none)
+}
+
+@test
+fn aSearchReadsTheProjectsFiles() {
+    let folder = made()
+    let found = TextSearch.matches(of: "FN MAIN", in: Project("\(folder.path)"))
+    expect(found.count == 1)
+    expect(found[0].line == 3 && found[0].column == 1 && found[0].text == "fn main() { }")
+}

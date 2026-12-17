@@ -1,0 +1,46 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+
+// What the file inspector says of the file in the editor.
+final class FileInspector {
+    let hasFile: Signal<Bool> = Signal(false)
+    let name: Signal<String> = Signal("")
+    let kind: Signal<String> = Signal("")
+    let location: Signal<String> = Signal("")
+    let path: Signal<String> = Signal("")
+    let lines: Signal<String> = Signal("")
+    let language: Signal<String> = Signal("")
+    let target: Signal<String> = Signal("")
+
+    fn inspect(_ shown: OpenDocument?, in project: Project) {
+        guard let document = shown else {
+            hasFile.value = false
+            return
+        }
+
+        hasFile.value = true
+        name.value = document.name
+        kind.value = document.isUntitled ? "Not saved" : FileKind.of(document.path).name
+        location.value = document.isUntitled ? "—" : project.shortened(document.path)
+        path.value = document.isUntitled ? "—" : document.path
+        lines.value = "\(document.buffer.lineCount)"
+        language.value = document.language.name
+        target.value = project.name
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("hasFile", signal: hasFile)
+        scope.set("name", signal: name)
+        scope.set("kind", signal: kind)
+        scope.set("location", signal: location)
+        scope.set("path", signal: path)
+        scope.set("lines", signal: lines)
+        scope.set("language", signal: language)
+        scope.set("target", signal: target)
+        return scope
+    }
+}

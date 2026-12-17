@@ -1,0 +1,35 @@
+module Den.Toolchain
+
+/// A diagnostic of the toolchain's, at a place in a file.
+///
+/// ```sable
+/// let issue = Issue(.Error, code: "S3004", message: "expected 'Int'", file: "src/main.sb", line: 5, column: 12)
+/// assert(issue.place == "src/main.sb:5:12")
+/// ```
+@derive(Equatable, Debug)
+public struct Issue: Sendable {
+    public let severity: IssueSeverity
+
+    /// The diagnostic's code (`S3004`), or empty for one with none.
+    public let code: String
+    public let message: String
+
+    /// The file, as the toolchain names it: from the package's folder.
+    public let file: String
+
+    /// The line and the column, from 1.
+    public let line: Int
+    public let column: Int
+
+    public init(_ severity: IssueSeverity, code: String, message: String, file: String, line: Int, column: Int) {
+        self.severity = severity
+        self.code = code
+        self.message = message
+        self.file = file
+        self.line = line
+        self.column = column
+    }
+
+    /// Where it is, as a terminal shows it.
+    public var place: String => "\(file):\(line):\(column)"
+}

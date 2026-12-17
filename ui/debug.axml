@@ -1,0 +1,29 @@
+<!-- The debug area: the debug bar, the variables and the console. Nothing
+     debugs yet, so the bar's steps are disabled and there are no variables;
+     the console is what Product's commands write. -->
+<debug-view class="flex flex-col grow min-h-0 bg-editor">
+    <debug-bar class="flex items-center shrink-0 h-[28px] px-2 gap-1 bg-tab border-b border-line">
+        <tool-button class="small" on:click="@cmd.toggleDebugArea" use:help="Hide the debug area"><Icon name="chevron-down"/></tool-button>
+        <tool-button class="small off"><Icon name="breakpoint"/></tool-button>
+        <tool-button class="small off"><Icon name="pause"/></tool-button>
+        <tool-button class="small off"><Icon name="step-over"/></tool-button>
+        <tool-button class="small off"><Icon name="step-into"/></tool-button>
+        <tool-button class="small off"><Icon name="step-out"/></tool-button>
+        <debug-target class="flex items-center gap-1.5 pl-2 text-[12px] text-muted"><Icon name="terminal"/>@window.title</debug-target>
+    </debug-bar>
+    <SplitView class="debug-panes grow min-h-0" ratio="0.32" minimumRatio="0.1">
+        <variables-view class="flex flex-col grow min-h-0"><Empty title="No Variables">There is no debugger yet.</Empty></variables-view>
+        <console-view slot="second" class="flex flex-col grow min-h-0">
+            <ScrollView class="console grow min-h-0" ref="@consoleView">
+                @for (var line in console.rows) {
+                    <console-line class="@line.kind">@line.text</console-line>
+                }
+            </ScrollView>
+            <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
+                <console-space class="grow"/>
+                <SearchBox class="filter w-56" placeholder="Filter" bind:value="@console.filter"/>
+                <tool-button class="small" on:click="@console.clear" use:help="Clear the console"><Icon name="trash"/></tool-button>
+            </console-bar>
+        </console-view>
+    </SplitView>
+</debug-view>

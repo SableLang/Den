@@ -1,0 +1,41 @@
+import Sable.Build
+
+// Den: an IDE for Sable, shaped like Xcode, written in Sable on Anbu (the UI
+// toolkit) and Platform (the window under it).
+//
+// The library is every module under src/, a directory each; the program is
+// src/bin/den.sb, which the library leaves out. The core modules know
+// nothing of a window, so they are tested without one: the compiler reports
+// one that imports the extension, `Den`, which is the application (S3239).
+
+// Anbu's revision is the one Platform's platform-ui names: the two are the
+// same package in one program, so they move together.
+let platformUrl = "https://github.com/SableLang/Platform"
+let platformRev = "1699fe78f0f5d88700159797466c79dbc404b287"
+
+let manifest = Package {
+    name: "den",
+    version: "0.1.0",
+    edition: 2027,
+    description: "An IDE for Sable, written in Sable on Anbu.",
+    license: "Apache-2.0",
+    repository: "https://github.com/SableLang/Den",
+    readme: "README.md",
+    publish: false,
+    targets: [
+        .library(path: "src/lib.sb"),
+        .executable("den", path: "src/bin/den.sb"),
+    ],
+    modules: [
+        .core("Den.Toolchain"),
+        .core("Den.Workspace"),
+        .extension("Den"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .git("platform", platformUrl, rev: platformRev),
+        .git("platform-ui", platformUrl, rev: platformRev),
+        .git("platform-ui-desktop", platformUrl, rev: platformRev),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "4092219b7ee14464cb86a260cd1b9c1136d406bd"),
+    ],
+}

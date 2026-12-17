@@ -1,0 +1,32 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Workspace
+import Sable.IO
+
+// A file or a folder in the project navigator's tree. A folder lists what is
+// in it the first time it is opened.
+final class FileNode: TreeNode {
+    let entry: ProjectEntry
+
+    // Whether it is the project itself, at the top of the tree.
+    var isProject: Bool = false
+
+    init(_ entry: ProjectEntry) {
+        self.entry = entry
+        super.init(entry.name)
+        if entry.isFolder {
+            // Shown to open before anything in it is read.
+            hasChildren = true
+            populate = { node in
+                (node as! FileNode).list()
+            }
+        }
+    }
+
+    fn list() {
+        for child in Project.entries(of: FilePath(entry.path)) {
+            append(FileNode(child))
+        }
+    }
+}

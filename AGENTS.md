@@ -1,0 +1,57 @@
+# Working on Den: notes for coding agents
+
+Den is an IDE for Sable, shaped like Xcode, written in Sable on Anbu and
+Platform. [README.md](README.md) has what works and what does not;
+[CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the commands; this file
+is what to hold to while changing things.
+
+## Ground rules
+
+- **Sable only.** No C, no bindings, no packages but Anbu and Platform. What
+  is missing belongs in Sable's standard library, Anbu or Platform.
+- **A gap in Sable, Anbu or Platform is fixed there.** Each one found gets an
+  issue in its repository, unless it has one. Where Den works round it
+  meanwhile, Den gets an issue too, labelled `workaround`, that names the
+  upstream issue and lists what to undo once it is fixed; the workaround's
+  comment links both.
+- **The core modules know nothing of a window.** `Den.Toolchain` and
+  `Den.Workspace` import neither Anbu nor Platform; what can be decided
+  without a window is decided there, and tested.
+- **The view is markup and stylesheets.** Elements are made in code only where
+  markup cannot (a `TreeView`'s nodes and their icons). Colours are tokens
+  from `ui/theme.acss`, in both themes.
+- **Say what is not there.** A part that is not built says so where it would
+  be, and in README.md's table; no made-up data.
+- **The frame loop never waits.** What blocks runs in a task and is polled.
+- **Breaking changes are fine:** there are no users. No deprecation shims.
+- **One type per file, named after it.** `python3 -I
+  tools/check-type-files.py`, run by CI, fails when a type in another's file
+  is named from elsewhere.
+
+## Building and testing
+
+```bash
+sable check --deny-warnings
+sable test --doc
+sable fmt --check
+```
+
+- `sable check` takes about a minute and a build from nothing many: check
+  while writing, build to look. A change under `ui/` needs no build.
+- Look at what you changed: `target/release/den --ui-capture captures
+  --ui-frames 4` writes `captures/frame.png`, and `--do`, `--navigator`,
+  `--open` and `--theme` choose what it shows.
+- No test may depend on the clock or the network, or need a window.
+
+## Language habits
+
+- `_ = expr` discards a value; `let _ = expr` is a lint warning.
+- `match` is a keyword: it is no variable's name.
+- A computed property is `var x: T => expr`, or `var x: T { get { ... } }`.
+
+## Commits and issues
+
+- No `Co-Authored-By` lines in commit messages.
+- `Fixes #N` only when every "Done when" item of the issue is truly met;
+  otherwise `Part of #N`.
+- A report or issue says what was not run or not verified, plainly.

@@ -1,0 +1,67 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A line of what `sable --message-format json` writes, read.
+///
+/// The toolchain writes an object a line, and the program `sable run` starts
+/// writes whatever it likes between them: a line that is not one of the
+/// toolchain's objects is the program's (`Output`).
+///
+/// ```sable
+/// let note = BuildMessage.read("{\"type\":\"message\",\"text\":\"   Compiling den\"}")
+/// if case .Text(let text) = note { assert(text == "Compiling den") } else { assert(false) }
+/// let said = BuildMessage.read("hello")
+/// if case .Output(let text) = said { assert(text == "hello") } else { assert(false) }
+/// ```
+@frozen
+public union BuildMessage: Sendable {
+    /// What the toolchain says of its progress.
+    Text(text: String)
+
+    /// A diagnostic at a place in a file.
+    Found(issue: Issue)
+
+    /// A line the program being run wrote.
+    Output(text: String)
+
+    /// The message a line is.
+    public static fn read(_ line: String) -> BuildMessage {
+        if !line.hasPrefix("{") {
+            return .Output(text: line)
+        }
+
+        guard let value = try? parse(line) else {
+            return .Output(text: line)
+        }
+
+        let kind = text(of: value, "type")
+        if kind == "message" {
+            return .Text(text: text(of: value, "text").trimmed())
+        }
+
+        if kind != "diagnostic" {
+            return .Output(text: line)
+        }
+
+        let file = text(of: value, "file")
+        let message = text(of: value, "message")
+        if file.isEmpty {
+            // "could not compile den": about no place in a file.
+            return .Text(text: "\(text(of: value, "severity")): \(message)")
+        }
+
+        return .Found(issue: Issue(
+            .of(text(of: value, "severity")),
+            code: text(of: value, "code"),
+            message: message,
+            file: file,
+            line: number(of: value, "line"),
+            column: number(of: value, "column")
+        ))
+    }
+
+    static fn text(of value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    static fn number(of value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 1
+}

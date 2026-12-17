@@ -1,0 +1,139 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Time
+
+// Product's commands: runs the toolchain on the project, one command at a
+// time, and puts what it says where it belongs — its progress in the
+// activity view, its diagnostics in the issues, its lines in the console —
+// and the result in the report navigator.
+final class Builder {
+    let console: Console
+    let issues: IssueList
+    var project: Project
+
+    // What the activity view says, its time, and its class: "idle",
+    // "working", "succeeded" or "failed".
+    let activity: Signal<String> = Signal("Ready")
+    let detail: Signal<String> = Signal("")
+    let state: Signal<String> = Signal("idle")
+    let reports: Signal<MarkupScope[>..]> = Rows.list()
+
+    var running: ToolchainRun? = none
+    var started: Instant = .now()
+    var stopped: Bool = false
+
+    // Told when a command begins and when it has ended, and whether well.
+    var began: ((ToolchainAction) -> Void)? = none
+    var ended: ((ToolchainAction, Bool) -> Void)? = none
+
+    init(project: Project, console: Console, issues: IssueList) {
+        self.project = project
+        self.console = console
+        self.issues = issues
+    }
+
+    var isRunning: Bool => running != none
+
+    fn start(_ action: ToolchainAction) {
+        if isRunning {
+            console.write("\(running!.action.name) is still going: stop it first", kind: "warning")
+            return
+        }
+
+        if !project.isPackage {
+            console.write("\(project.root) has no package.sb, so there is nothing to \(action.name.lowercased())", kind: "error")
+            return
+        }
+
+        console.clear()
+        issues.begin(in: project.root)
+        console.write("$ sable \(action.arguments[0])", kind: "tool")
+        activity.value = "\(action.progress) \(project.name)"
+        detail.value = ""
+        state.value = "working"
+        started = .now()
+        stopped = false
+        running = ToolchainRun(action, in: "\(project.root)")
+        if let tell = began {
+            tell(action)
+        }
+    }
+
+    fn stop() {
+        if let run = running {
+            stopped = true
+            run.stop()
+        }
+    }
+
+    // Takes what has come from the run; once a frame.
+    fn poll() {
+        guard let run = running else {
+            return
+        }
+
+        while let event = run.next() {
+            match event {
+                case .Said(let message) => hear(message)
+                case .Ended(let succeeded) => {
+                    finish(run.action, succeeded)
+                    return
+                }
+                case .Refused(let reason) => {
+                    console.write("Could not run sable: \(reason)", kind: "error")
+                    finish(run.action, false)
+                    return
+                }
+            }
+        }
+    }
+
+    fn hear(_ message: BuildMessage) {
+        match message {
+            case .Text(let text) => {
+                console.write(text, kind: "tool")
+                detail.value = text
+            }
+            case .Output(let text) => console.write(text, kind: "output")
+            case .Found(let issue) => {
+                issues.add(issue)
+                console.write("\(issue.place): \(issue.severity.className): \(issue.message)", kind: issue.severity.className)
+            }
+        }
+    }
+
+    fn finish(_ action: ToolchainAction, _ succeeded: Bool) {
+        running = none
+        let outcome = stopped ? "Stopped" : (succeeded ? "Succeeded" : "Failed")
+        let seconds = (Instant.now() - started).totalNanoseconds / 1_000_000_000
+        let time = LocalDateTime.now().format(pattern: "HH:mm")
+        activity.value = "\(action.name) \(outcome)"
+        detail.value = "Today at \(time)"
+        state.value = stopped ? "idle" : (succeeded ? "succeeded" : "failed")
+        console.write("\(action.name) \(outcome.lowercased()) after \(seconds) s", kind: stopped ? "warning" : (succeeded ? "tool" : "error"))
+        var all = reports.peek()
+        all.insert(Rows.row([
+            ("classes", "report \(state.peek())"),
+            ("icon", stopped ? "stop" : (succeeded ? "check" : "error")),
+            ("title", action.name),
+            ("detail", "\(outcome) · \(time) · \(seconds) s"),
+        ]), at: 0)
+        reports.value = all
+        if let tell = ended {
+            tell(action, succeeded)
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("activity", signal: activity)
+        scope.set("detail", signal: detail)
+        scope.set("state", signal: state)
+        scope.set("reports", signal: reports)
+        return scope
+    }
+}

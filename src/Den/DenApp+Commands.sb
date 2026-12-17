@@ -1,0 +1,237 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Den.Toolchain
+import Den.Workspace
+import Platform
+
+// The commands: what the menus, the toolbar, the keys and Quick Actions run,
+// each once, under an id. The keys are Xcode's where it has one; `Ctrl` is
+// Command on a Mac (`KeyChord.forPlatform`).
+extension DenApp {
+    fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", _ run: @escaping () -> Void) {
+        let made = EditorCommand(id, title: title, run: run)
+        made.category = category
+        commands.add(made)
+        if let parsed = KeyChord.parse(chord) {
+            keys.setDefault(id, parsed)
+        } else if !chord.isEmpty {
+            console.write("\(chord) is no key chord, so \(title) has no shortcut", kind: "error")
+        }
+    }
+
+    // One of the code editor's own commands, for the menus and Quick
+    // Actions. The editor answers its chord itself while it has the focus
+    // (`CodeEditorCommands.keys`); here it is only shown.
+    fn editing(_ id: String, _ title: String, _ category: String, _ named: String) {
+        let app = self
+        command(id, title, category) {
+            if let view = app.editor {
+                view.document?.focus(view)
+                view.execute(named)
+            }
+        }
+
+        commands.command(id)!.enablement = { app.editor?.canExecute(named) ?? false }
+        shownChords[id] = CodeEditorCommands.keys.chord(for: named)
+    }
+
+    // A command of Product's that runs the toolchain, every file saved first.
+    fn product(_ id: String, _ title: String, _ action: ToolchainAction, _ chord: String) {
+        let app = self
+        command(id, title, "Product", chord) {
+            if app.documents?.saveAll() ?? true {
+                app.builder.start(action)
+            }
+        }
+
+        commands.command(id)!.enablement = { !app.builder.isRunning }
+    }
+
+    // The chord a command is run by, as its own or the editor's key map says.
+    fn chord(for id: String) -> KeyChord => (shownChords[id] ?? keys.chord(for: id)).forPlatform(.current)
+
+    // It as this platform writes it, or empty for a command with none.
+    fn shortcut(of id: String) -> String => ShortcutText.of(chord(for: id), symbols: EditingKeymap.current == .MacOs)
+
+    fn registerCommands() {
+        let documents = self.documents!
+        let dialogs = self.dialogs!
+        let layout = self.layout
+        let app = self
+
+        command("newFile", "New File", "File", "Ctrl+N") { documents.newFile() }
+        command("openFile", "Open File…", "File", "Ctrl+Alt+O") {
+            dialogs.openFile(FileDialogOptions()) { path in
+                if let chosen = path {
+                    documents.open(chosen)
+                }
+            }
+        }
+
+        command("openProject", "Open…", "File", "Ctrl+O") {
+            var options = FileDialogOptions()
+            options.title = "Open a project's folder"
+            dialogs.openFolder(options) { path in
+                if let chosen = path {
+                    app.show(Project(chosen))
+                }
+            }
+        }
+
+        command("openQuickly", "Open Quickly…", "File", "Ctrl+Shift+O") { app.openQuickly() }
+        command("save", "Save", "File", "Ctrl+S") {
+            if let shown = documents.active {
+                documents.save(shown)
+            }
+        }
+
+        command("saveAs", "Save As…", "File", "Ctrl+Shift+S") {
+            if let shown = documents.active {
+                documents.save(shown, as: true)
+            }
+        }
+
+        command("closeEditor", "Close Editor", "File", "Ctrl+W") {
+            // With no tab left to close, a Mac's window goes out of the way
+            // and the application stays, for its Dock icon to bring back.
+            if documents.active == none {
+                MacApplication.hide()
+            } else {
+                documents.close(documents.activeIndex.peek())
+            }
+        }
+
+        command("quit", "Quit Den", "File", "Ctrl+Q") { app.requestClose() }
+
+        command("undo", "Undo", "Edit") { _ = app.editor?.undo() }
+        command("redo", "Redo", "Edit") { _ = app.editor?.redo() }
+        command("cut", "Cut", "Edit") { _ = app.editor?.cut() }
+        command("copy", "Copy", "Edit") { _ = app.editor?.copy() }
+        command("paste", "Paste", "Edit") { _ = app.editor?.paste() }
+        command("selectAll", "Select All", "Edit") { app.editor?.selectAll() }
+
+        // The document answers these itself (`EditingKeymap`): here they are
+        // only shown.
+        for (id, chord) in [("undo", "Ctrl+Z"), ("redo", "Ctrl+Shift+Z"), ("cut", "Ctrl+X"), ("copy", "Ctrl+C"), ("paste", "Ctrl+V"), ("selectAll", "Ctrl+A")] {
+            shownChords[id] = KeyChord.parse(chord)!
+        }
+
+        editing("find", "Find…", "Find", CodeEditorCommands.find)
+        editing("replace", "Find and Replace…", "Find", CodeEditorCommands.replace)
+        command("findInProject", "Find in Project…", "Find", "Ctrl+Shift+F") { layout.show(navigator: "find") }
+
+        command("toggleNavigator", "Show or Hide Navigator", "View", "Ctrl+Number0") { layout.navigatorShown.value = !layout.navigatorShown.peek() }
+        command("toggleInspectors", "Show or Hide Inspectors", "View", "Ctrl+Alt+Number0") { layout.inspectorsShown.value = !layout.inspectorsShown.peek() }
+        command("toggleDebugArea", "Show or Hide Debug Area", "View", "Ctrl+Shift+Y") { layout.debugAreaShown.value = !layout.debugAreaShown.peek() }
+        command("minimap", "Minimap", "View") { layout.minimap.value = !layout.minimap.peek() }
+        command("wordWrap", "Wrap Lines", "View") { layout.wordWrap.value = !layout.wordWrap.peek() }
+        command("stickyScroll", "Sticky Scroll", "View") { layout.stickyScroll.value = !layout.stickyScroll.peek() }
+        command("themeDark", "Appearance: Dark", "View") { layout.theme.value = "dark" }
+        command("themeLight", "Appearance: Light", "View") { layout.theme.value = "light" }
+        command("themeSystem", "Appearance: Follow the System", "View") { layout.theme.value = "system" }
+
+        var number = 1
+        for (name, title) in [("project", "Project"), ("source", "Source Control"), ("bookmarks", "Bookmarks"), ("find", "Find"), ("issues", "Issues"), ("tests", "Tests"), ("debug", "Debug"), ("breakpoints", "Breakpoints"), ("reports", "Reports")] {
+            command("\(name)Navigator", "\(title) Navigator", "Navigate", "Ctrl+Number\(number)") { layout.show(navigator: name) }
+            number += 1
+        }
+
+        command("reveal", "Reveal in Project Navigator", "Navigate", "Ctrl+Shift+J") {
+            if let shown = documents.active {
+                layout.show(navigator: "project")
+                app.navigator.reveal(shown.path)
+            }
+        }
+
+        command("back", "Go Back", "Navigate", "Ctrl+Alt+Left") { documents.step(-1) }
+        command("forward", "Go Forward", "Navigate", "Ctrl+Alt+Right") { documents.step(1) }
+        command("nextIssue", "Jump to Next Issue", "Navigate", "Ctrl+Apostrophe") { _ = app.editor?.nextProblem() }
+        command("nextEditor", "Next Tab", "Navigate", "Ctrl+Shift+RightBracket") { documents.selectNext(1) }
+        command("previousEditor", "Previous Tab", "Navigate", "Ctrl+Shift+LeftBracket") { documents.selectNext(-1) }
+
+        editing("lineComment", "Comment Selection", "Editor", CodeEditorCommands.toggleLineComment)
+        editing("moveLineUp", "Move Line Up", "Editor", CodeEditorCommands.moveLinesUp)
+        editing("moveLineDown", "Move Line Down", "Editor", CodeEditorCommands.moveLinesDown)
+        editing("deleteLine", "Delete Line", "Editor", CodeEditorCommands.deleteLines)
+        editing("nextOccurrence", "Select Next Occurrence", "Editor", CodeEditorCommands.addNextOccurrence)
+        editing("goToBracket", "Go to Bracket", "Editor", CodeEditorCommands.jumpToBracket)
+
+        product("run", "Run", .Run, "Ctrl+R")
+        product("test", "Test", .Test, "Ctrl+U")
+        product("analyze", "Analyze", .Analyze, "Ctrl+Shift+B")
+        product("build", "Build", .Build, "Ctrl+B")
+        product("clean", "Clean Build Folder", .Clean, "Ctrl+Shift+K")
+        command("stop", "Stop", "Product", "Ctrl+Period") { app.builder.stop() }
+        commands.command("stop")!.enablement = { app.builder.isRunning }
+
+        command("clearConsole", "Clear Console", "Debug", "Ctrl+K") { app.console.clear() }
+        command("minimise", "Minimise", "Window", "Ctrl+M") { app.application?.window.minimise() }
+        command("zoom", "Zoom", "Window") {
+            if let window = app.application?.window {
+                window.mode = window.mode == .Maximised ? .Windowed : .Maximised
+            }
+        }
+
+        command("quickActions", "Quick Actions…", "Help", "Ctrl+Shift+A") { app.quickActions() }
+        command("about", "About Den", "Help") {
+            var options = MessageBoxOptions()
+            options.title = "Den"
+            options.message = "An IDE for Sable, written in Sable on Anbu and Platform."
+            dialogs.message(options) { _ in }
+        }
+    }
+
+    // Open Quickly: the project's files, by name and folder.
+    fn openQuickly() {
+        let app = self
+        var items: PaletteItem[>..] = []
+        for file in project.files() {
+            if file.kind.isText {
+                items.append(PaletteItem { title: file.name, detail: project.shortened(file.path), icon: file.kind.icon, run: { app.documents?.open(file.path) } })
+            }
+        }
+
+        palette.toggle(items, placeholder: "Open Quickly")
+    }
+
+    // Quick Actions: the commands, with their keys.
+    fn quickActions() {
+        let registry = commands
+        var items: PaletteItem[>..] = []
+        for command in registry.commands {
+            let id = command.id
+            if id != "quickActions" {
+                items.append(PaletteItem { title: command.title, detail: command.category, icon: "symbol-event", shortcut: shortcut(of: id), isEnabled: command.canExecute, run: { _ = registry.execute(id) } })
+            }
+        }
+
+        palette.toggle(items, placeholder: "Quick Actions")
+    }
+
+    // A handler per command, under its id: what a menu item's `on:click`
+    // names (`@cmd.save`).
+    fn commandScope() -> MarkupScope {
+        let scope = MarkupScope()
+        let registry = commands
+        for command in commands.commands {
+            let id = command.id
+            scope.on(id) { _ = registry.execute(id) }
+        }
+
+        return scope
+    }
+
+    // Each command's shortcut as this platform writes it (`@keys.save`).
+    fn keyScope() -> MarkupScope {
+        let scope = MarkupScope()
+        for command in commands.commands {
+            scope.set(command.id, shortcut(of: command.id))
+        }
+
+        return scope
+    }
+}

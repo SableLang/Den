@@ -1,0 +1,57 @@
+module Den.Toolchain
+
+import Sable.Concurrency
+import Sable.Process
+
+/// A `sable` command running in a project's folder, its output read by tasks
+/// of its own and taken, an event at a time and without waiting, by whoever
+/// polls it (`next`): the window's frame loop.
+///
+/// The last event is `Ended` or `Refused`; after it there are none.
+public final class ToolchainRun {
+    public let action: ToolchainAction
+    let events: ConcurrentQueue<ToolchainEvent> = ConcurrentQueue()
+    var child: Child? = none
+
+    /// Starts the action in a folder, with `program` as the `sable` command.
+    public init(_ action: ToolchainAction, in folder: String, program: String = "sable", arguments: String[>..]? = none) {
+        self.action = action
+        let events = self.events
+        let command = Command(program).arguments(arguments ?? action.arguments).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped)
+        do {
+            let started = try command.spawn()
+            child = started
+            _ = Task.spawn {
+                let errors = Task.spawn { await ToolchainRun.forward(started.stderr, to: events) }
+                await ToolchainRun.forward(started.stdout, to: events)
+                _ = await errors.value
+                let status = try? await started.wait()
+                events.enqueue(.Ended(succeeded: status?.success ?? false))
+            }
+        } catch {
+            events.enqueue(.Refused(reason: "\(error)"))
+        }
+    }
+
+    /// The next thing it told, or none where nothing more has come yet.
+    public fn next() -> ToolchainEvent? => events.dequeue()
+
+    /// Ends it, and what it started.
+    public fn stop() {
+        child?.kill(tree: true)
+    }
+
+    static async fn forward(_ output: ChildOutput?, to events: ConcurrentQueue<ToolchainEvent>) {
+        guard let source = output else {
+            return
+        }
+
+        do {
+            for try await line in source.lines() {
+                events.enqueue(.Said(message: .read(line)))
+            }
+        } catch {
+            events.enqueue(.Said(message: .Text(text: "Could not read the output: \(error)")))
+        }
+    }
+}

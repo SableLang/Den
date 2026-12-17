@@ -1,0 +1,57 @@
+# Contributing to Den
+
+## The layout
+
+| Where | What |
+|---|---|
+| `package.sb` | the manifest: the modules, their tiers, and the revisions of Platform and Anbu |
+| `sable-toolchain` | the toolchain version this repository is built with |
+| `src/bin/den.sb` | the program: its `main`, and nothing else |
+| `src/lib.sb` | the `Den` module's index: its comment, and no declarations |
+| `src/Den/<Type>.sb` | one file per type of the application |
+| `src/<Module>/<Type>.sb` | one file per type of a core module, whose index is named after the module's last part |
+| `tests/<Type>Tests.sb` | one per type, its module `<Type>Tests` |
+| `ui/app.axml` | the shell: the menu bar, and the hosts the other documents are mounted in |
+| `ui/toolbar.axml`, `navigator.axml`, `editor.axml`, `debug.axml`, `inspectors.axml`, `palette.axml` | each part of the window |
+| `ui/components/` | components (`@component`): `Empty`, `Inspect`, `Field` |
+| `ui/theme.acss` | the palette as tokens, light and dark, and the utilities' (`@theme`) |
+| `ui/shell.acss` and the rest | what depends on a state; layout is utility classes in the markup |
+
+## How the application fits together
+
+`DenApp` makes the stores, mounts the documents and runs the loop. A store
+(`WindowLayout`, `Documents`, `Builder`, `IssueList`, `Console`, …) holds
+signals and gives the markup a scope (`scope()`), which the documents name
+it by: `@build.activity`, `@layout.minimap`. Every command is registered
+once in `DenApp+Commands.sb`, with its key; menus, buttons and Quick Actions
+run it by its id (`@cmd.build`).
+
+What runs beside the window — a dialog, the toolchain — is awaited by a task
+and its answer put in a queue, which the frame loop polls: a store is only
+touched on the main thread.
+
+## The commands
+
+```bash
+sable check --deny-warnings
+```
+
+```bash
+sable test --doc
+```
+
+```bash
+sable fmt
+```
+
+To see a change with no window:
+
+```bash
+target/release/den --open src/bin/den.sb --ui-capture captures --ui-frames 4
+```
+
+## Raising Platform or Anbu
+
+Platform's `platform-ui` names the revision of Anbu it is built on, and one
+program has one Anbu: raise both in `package.sb` together, to what Platform
+names, and `sable-toolchain` to what they compile on.

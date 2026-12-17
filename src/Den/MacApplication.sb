@@ -1,0 +1,70 @@
+module Den
+
+import Sable.Interop
+
+// What Den asks of a Mac's application object, and Platform has no call for
+// yet: to be hidden, as ⌘H hides it, and for ⌘W to be Den's. Nothing on
+// other systems, nor where no window system runs.
+//
+// ⚠ For SableLang/Platform#118 (the menu SDL makes) and
+// SableLang/Platform#119 (hiding the application); SableLang/Den#4 says what
+// to undo once they are fixed.
+enum MacApplication {
+    // Hides the application and its windows; its icon in the Dock shows them
+    // again. Says whether there was one to hide.
+    @discardable
+    static fn hide() -> Bool {
+        unsafe {
+            guard let objc = try? ObjCRuntime.load(), let application = shared(objc) else {
+                return false
+            }
+
+            let send: (ObjCObject, ObjCSelector, ObjCObject) -> () = objc.messageSender()
+            send(application, objc.selector("hide:"), .null)
+            return true
+        }
+    }
+
+    // Takes ⌘W from the Close of the menu SDL makes: a press of it would
+    // close the window besides running Den's own command. The item stays.
+    static fn freeCloseKey() {
+        unsafe {
+            guard let objc = try? ObjCRuntime.load(), let application = shared(objc), let strings = objc.classNamed("NSString") else {
+                return
+            }
+
+            let get: (ObjCObject, ObjCSelector) -> ObjCObject = objc.messageSender()
+            let count: (ObjCObject, ObjCSelector) -> Int = objc.messageSender()
+            let at: (ObjCObject, ObjCSelector, Int) -> ObjCObject = objc.messageSender()
+            let action: (ObjCObject, ObjCSelector) -> ObjCSelector = objc.messageSender()
+            let set: (ObjCObject, ObjCSelector, ObjCObject) -> () = objc.messageSender()
+            let close = objc.selector("performClose:")
+            // A message to nil answers nil and 0, so a menu that is not
+            // there has no items.
+            objc.withAutoreleasePool { () in
+                let empty = get(strings.object, objc.selector("string"))
+                let bar = get(application, objc.selector("mainMenu"))
+                for index in 0..<count(bar, objc.selector("numberOfItems")) {
+                    let menu = get(at(bar, objc.selector("itemAtIndex:"), index), objc.selector("submenu"))
+                    for place in 0..<count(menu, objc.selector("numberOfItems")) {
+                        let item = at(menu, objc.selector("itemAtIndex:"), place)
+                        if action(item, objc.selector("action")) == close {
+                            set(item, objc.selector("setKeyEquivalent:"), empty)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The application object, where AppKit is loaded, as SDL has it.
+    unsafe static fn shared(_ objc: ObjCRuntime) -> ObjCObject? {
+        guard let kind = objc.classNamed("NSApplication") else {
+            return none
+        }
+
+        let get: (ObjCObject, ObjCSelector) -> ObjCObject = objc.messageSender()
+        let application = get(kind.object, objc.selector("sharedApplication"))
+        return application.isNull ? none : application
+    }
+}

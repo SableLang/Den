@@ -1,0 +1,142 @@
+module Den
+
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+
+// The project navigator: the project open, as a tree of `FileNode`s in the
+// `TreeView` its markup names (`ref="@tree"`), the project itself at the
+// top, as Xcode has it. With a filter typed, the files whose names have it,
+// in a list.
+final class ProjectNavigator {
+    var project: Project
+    let icons: IconSet
+    var tree: TreeView? = none
+    let filter: Signal<String> = Signal("")
+    var filtered: String = ""
+
+    init(project: Project, icons: IconSet) {
+        self.project = project
+        self.icons = icons
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        fill()
+    }
+
+    fn attach(_ view: TreeView) {
+        tree = view
+        view.multiSelect = false
+        view.allowDrag = false
+        let icons = self.icons
+        view.rowBound = { row, node in ProjectNavigator.dress(row, node, icons) }
+        fill()
+    }
+
+    // The icon of a row: made the first time the row is filled in, and named
+    // again for each node it shows.
+    static fn dress(_ row: TreeRow, _ node: TreeNode, _ icons: IconSet) {
+        guard let file = node as? FileNode else {
+            return
+        }
+
+        var found: Icon? = none
+        for child in row.content.children {
+            if let icon = child as? Icon {
+                found = icon
+            }
+        }
+
+        let kind = file.isProject ? .Manifest : file.entry.kind
+        let icon = found ?? Icon(named: kind.icon, in: icons)
+        if found == none {
+            // After the chevron, before the text.
+            row.content.insert(icon, at: 1)
+        }
+
+        icon.name = kind.icon
+        for other in [FileKind.Folder, .Sable, .Manifest, .Markup, .Stylesheet, .Document, .Data, .Image, .Other] {
+            icon.removeClass(other.className)
+        }
+
+        icon.addClass(kind.className)
+    }
+
+    // The tree again, as the filter says.
+    fn fill() {
+        guard let view = tree else {
+            return
+        }
+
+        for child in view.root.children {
+            view.root.remove(child)
+        }
+
+        let wanted = filter.peek().trimmed().lowercased()
+        filtered = wanted
+        if wanted.isEmpty {
+            let top = FileNode(ProjectEntry(name: project.name, path: "\(project.root)", kind: .Folder))
+            top.isProject = true
+            view.root.append(top)
+            view.refresh()
+            view.expand(top)
+            return
+        }
+
+        for file in project.files() {
+            if file.name.lowercased().contains(wanted) {
+                view.root.append(FileNode(file))
+            }
+        }
+
+        view.refresh()
+    }
+
+    // Once a frame: follows the filter as it is typed.
+    fn poll() {
+        if filter.peek().trimmed().lowercased() != filtered {
+            fill()
+        }
+    }
+
+    // Opens the folders down to a file and selects it.
+    fn reveal(_ path: String) {
+        guard let view = tree else {
+            return
+        }
+
+        var level = view.root.children
+        while true {
+            var next: TreeNode? = none
+            for child in level {
+                if let node = child as? FileNode {
+                    if node.entry.path == path {
+                        view.reveal(node)
+                        view.select(node)
+                        return
+                    }
+
+                    if node.entry.isFolder && path.hasPrefix("\(node.entry.path)/") {
+                        next = node
+                    }
+                }
+            }
+
+            guard let folder = next else {
+                return
+            }
+
+            view.expand(folder)
+            level = folder.children
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("filter", signal: filter)
+        return scope
+    }
+}

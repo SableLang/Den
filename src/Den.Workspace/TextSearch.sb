@@ -1,0 +1,66 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// Finding a text in a project's files, whatever its case.
+///
+/// ```sable
+/// let found = TextSearch.matches(of: "main", in: "module Den\n\nfn Main() { }", path: "a.sb")
+/// assert(found.count == 1 && found[0].line == 3 && found[0].column == 4)
+/// assert(found[0].text == "fn Main() { }")
+/// ```
+public enum TextSearch {
+    /// How many matches a search stops at.
+    public static let matchesAtMost: Int = 500
+
+    /// The largest file a search reads, in bytes.
+    public static let largestFile: Int = 1_000_000
+
+    /// The lines of a text that have it, the first place in each.
+    public static fn matches(of query: String, in text: String, path: String) -> TextMatch[>..] {
+        let wanted = query.lowercased()
+        var found: TextMatch[>..] = []
+        if wanted.isEmpty {
+            return found
+        }
+
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            if let (before, _) = line.lowercased().splitOnce(wanted) {
+                found.append(TextMatch(path: path, line: number, column: before.count + 1, text: line.trimmed()))
+            }
+        }
+
+        return found
+    }
+
+    /// The matches in every text file of a project, in the navigator's
+    /// order, up to `matchesAtMost`.
+    public static fn matches(of query: String, in project: Project) -> TextMatch[>..] {
+        var all: TextMatch[>..] = []
+        if query.isEmpty {
+            return all
+        }
+
+        for file in project.files() {
+            let size = (try? File.metadata(FilePath(file.path)).size) ?? 0
+            if !file.kind.isText || size > largestFile {
+                continue
+            }
+
+            // A file that is not text does not read as one.
+            if let text = try? File.read(FilePath(file.path)) {
+                for found in matches(of: query, in: text, path: file.path) {
+                    if all.count == matchesAtMost {
+                        return all
+                    }
+
+                    all.append(found)
+                }
+            }
+        }
+
+        return all
+    }
+}

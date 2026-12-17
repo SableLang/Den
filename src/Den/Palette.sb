@@ -1,0 +1,133 @@
+module Den
+
+import Anbu
+import Anbu.Input
+import Anbu.Markup.Core
+import Anbu.Reactive
+
+// The bar over the window that Open Quickly and Quick Actions are: a list of
+// items filtered by what is typed (each word must be in the title or the
+// detail), chosen with the arrows and Enter, or by a click.
+final class Palette {
+    // How many items it shows: past them, more is typed.
+    static let shown: Int = 12
+
+    let isOpen: Signal<Bool> = Signal(false)
+    let query: Signal<String> = Signal("")
+    let placeholder: Signal<String> = Signal("")
+    let selected: Signal<Int> = Signal(0)
+    let rows: Computed<MarkupScope[>..]>
+
+    // What there is to choose from, and what of it is shown.
+    let source: PaletteSource
+
+    // Told to put the focus in the palette's box once it is shown.
+    var focus: (() -> Void)? = none
+
+    init() {
+        let query = self.query
+        let selected = self.selected
+        let isOpen = self.isOpen
+        let source = PaletteSource()
+        self.source = source
+        rows = Rows.computed {
+            var made: MarkupScope[>..] = []
+            if !isOpen.value {
+                return made
+            }
+
+            let chosen = selected.value
+            source.filter(query.value)
+            for item in source.matches {
+                let row = MarkupScope()
+                row.set("title", item.title)
+                row.set("detail", item.detail)
+                row.set("icon", item.icon)
+                row.set("hasShortcut", !item.shortcut.isEmpty)
+                row.set("shortcut", item.shortcut)
+                row.set("classes", "\(made.count == chosen ? "selected" : "")\(item.isEnabled ? "" : " disabled")")
+                row.on("run") {
+                    isOpen.value = false
+                    item.run()
+                }
+
+                made.append(row)
+            }
+
+            return made
+        }
+    }
+
+    // Opens over a list of items; on the same list, closes.
+    fn toggle(_ items: PaletteItem[>..], placeholder text: String) {
+        if isOpen.peek() {
+            let same = placeholder.peek() == text
+            close()
+            if same {
+                return
+            }
+        }
+
+        source.items = items
+        placeholder.value = text
+        query.value = ""
+        selected.value = 0
+        isOpen.value = true
+        if let then = focus {
+            then()
+        }
+    }
+
+    fn close() {
+        isOpen.value = false
+    }
+
+    // Enter, which a text box says as a submit.
+    fn choose() {
+        let at = selected.peek()
+        if at >= 0 && at < source.matches.count {
+            let item = source.matches[at]
+            close()
+            item.run()
+        }
+    }
+
+    // The arrows move the choice, Escape closes.
+    fn key(_ event: RoutedEvent<KeyEvent>) {
+        if event.args.phase != .Down {
+            return
+        }
+
+        let count = source.matches.count
+        match event.args.key {
+            case .Down => {
+                selected.value = count == 0 ? 0 : (selected.peek() + 1) % count
+                event.handled = true
+            }
+            case .Up => {
+                selected.value = count == 0 ? 0 : (selected.peek() + count - 1) % count
+                event.handled = true
+            }
+            case .Escape => {
+                close()
+                event.handled = true
+            }
+            case _ => { }
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("isOpen", signal: isOpen)
+        scope.set("query", signal: query)
+        scope.set("placeholder", signal: placeholder)
+        scope.set("rows", signal: rows)
+        let palette = self
+        scope.on("close") { palette.close() }
+        scope.on("key", taking: RoutedEvent<KeyEvent>.self) { event in palette.key(event) }
+        scope.on("choose") { palette.choose() }
+        // Typing a new filter starts the choice from the top.
+        scope.on("typed") { palette.selected.value = 0 }
+        return scope
+    }
+}

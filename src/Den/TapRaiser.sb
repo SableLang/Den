@@ -1,0 +1,83 @@
+module Den
+
+import Anbu
+import Anbu.Input
+import Sable.Time
+
+// Raises a `TapEvent` for a press and release that stayed put: what markup's
+// `on:click` hears on an element that is no control, as Den's tabs, toolbar
+// buttons and rows are.
+//
+// ⚠ For SableLang/Anbu#498: Anbu declares the event and raises it nowhere, so
+// without this only the controls can be clicked. SableLang/Den#1 says what to
+// undo once it is fixed there.
+public final class TapRaiser {
+    // How far a pointer may move and still tap, and how soon and how near
+    // another tap counts as the next of a run: Vixen's thresholds.
+    static let slop: F32 = 8
+    static let runDistance: F32 = 16
+    static let runTime: Duration = .milliseconds(300)
+
+    var pressed: Element? = none
+    var press = PointerEvent(phase: .Down, x: 0, y: 0)
+    var last: TapEvent? = none
+
+    public init() { }
+
+    /// Listens to every pointer of the document, those a control has handled
+    /// too: the click of a control is told from a tap where it is heard.
+    public fn attach(to document: Document) {
+        let taps = self
+        EventRouter.addHandler(PointerEvent.self, on: document.root, handledToo: true) { _, event in
+            taps.heard(event.args, at: event.source)
+        }
+    }
+
+    fn heard(_ event: PointerEvent, at target: Element) {
+        match event.phase {
+            case .Down => {
+                // A second button or finger is no tap.
+                pressed = pressed == none && event.button == .Primary ? target : none
+                press = event
+            }
+            case .Move => {
+                if pressed != none && !near(event, press.x, press.y, TapRaiser.slop) {
+                    pressed = none
+                }
+            }
+            case .Up => {
+                let from = pressed
+                pressed = none
+                if let element = from {
+                    if event.pointer == press.pointer && near(event, press.x, press.y, TapRaiser.slop) && element.document != none {
+                        raise(event, at: element)
+                    }
+                }
+            }
+            case .Cancel => pressed = none
+            case _       => { }
+        }
+    }
+
+    fn raise(_ event: PointerEvent, at element: Element) {
+        var tap = TapEvent(count: 1, x: event.x, y: event.y)
+        tap.pointer = event.pointer
+        tap.device = press.device
+        tap.modifiers = event.modifiers
+        tap.timestamp = event.timestamp
+        if let before = last {
+            if event.timestamp - before.timestamp <= TapRaiser.runTime && near(event, before.x, before.y, TapRaiser.runDistance) {
+                tap.count = before.count + 1
+            }
+        }
+
+        last = tap
+        EventRouter.raise(tap, at: element)
+    }
+
+    fn near(_ event: PointerEvent, _ x: F32, _ y: F32, _ distance: F32) -> Bool {
+        let dx = event.x - x
+        let dy = event.y - y
+        return dx * dx + dy * dy <= distance * distance
+    }
+}

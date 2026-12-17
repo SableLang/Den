@@ -1,0 +1,69 @@
+<!-- The navigators: a tab for each, and the one the shell's class names
+     (`nav-project`) under them. The project navigator's tree is filled in
+     code (src/Den/ProjectNavigator.sb): TreeView takes TreeNodes, which
+     markup cannot write. -->
+<navigator-view class="flex flex-col grow min-h-0">
+    <navigator-tabs class="flex items-center justify-between shrink-0 h-[30px] px-2 border-b border-line">
+        <nav-tab class="project" on:click="@cmd.projectNavigator" use:help="Project"><Icon name="folder-fill"/></nav-tab>
+        <nav-tab class="source" on:click="@cmd.sourceNavigator" use:help="Source Control"><Icon name="source-control"/></nav-tab>
+        <nav-tab class="bookmarks" on:click="@cmd.bookmarksNavigator" use:help="Bookmarks"><Icon name="bookmark"/></nav-tab>
+        <nav-tab class="find" on:click="@cmd.findNavigator" use:help="Find"><Icon name="search"/></nav-tab>
+        <nav-tab class="issues" on:click="@cmd.issuesNavigator" use:help="Issues"><Icon name="warning"/></nav-tab>
+        <nav-tab class="tests" on:click="@cmd.testsNavigator" use:help="Tests"><Icon name="test"/></nav-tab>
+        <nav-tab class="debug" on:click="@cmd.debugNavigator" use:help="Debug"><Icon name="bug"/></nav-tab>
+        <nav-tab class="breakpoints" on:click="@cmd.breakpointsNavigator" use:help="Breakpoints"><Icon name="breakpoint"/></nav-tab>
+        <nav-tab class="reports" on:click="@cmd.reportsNavigator" use:help="Reports"><Icon name="report"/></nav-tab>
+    </navigator-tabs>
+
+    <nav-panel class="project">
+        <TreeView ref="@tree" class="file-tree grow min-h-0" use:context-menu="@projectMenu" on:activate="@openNode" on:selectionchanged="@selectNode"/>
+        <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+            <tool-button class="small" on:click="@cmd.newFile" use:help="New file"><Icon name="plus"/></tool-button>
+            <SearchBox class="filter grow" placeholder="Filter" bind:value="@project.filter"/>
+        </nav-filter>
+    </nav-panel>
+
+    <nav-panel class="find">
+        <find-bar class="flex flex-col shrink-0 gap-1.5 p-2 border-b border-line">
+            <SearchBox class="w-full" placeholder="Find in project, then Enter" bind:value="@find.query" on:submit="@find.search"/>
+            <find-summary class="px-1 text-[11px] text-muted">@find.summary</find-summary>
+        </find-bar>
+        <ScrollView class="grow min-h-0 py-1">
+            @for (var row in find.rows) {
+                <nav-row class="@row.classes" on:click="@row.open"><Icon name="@row.icon"/><row-title>@row.title</row-title><row-detail>@row.detail</row-detail></nav-row>
+            }
+        </ScrollView>
+    </nav-panel>
+
+    <nav-panel class="issues">
+        <ScrollView class="grow min-h-0 py-1">
+            @for (var row in issues.rows) {
+                <nav-row class="@row.classes" on:click="@row.open"><Icon name="@row.icon"/><row-title>@row.title</row-title><row-detail>@row.detail</row-detail></nav-row>
+            } @empty {
+                <Empty title="No Issues">Build or analyze the project to look for some.</Empty>
+            }
+        </ScrollView>
+    </nav-panel>
+
+    <nav-panel class="reports">
+        <ScrollView class="grow min-h-0 py-1">
+            @for (var row in build.reports) {
+                <nav-row class="@row.classes"><Icon name="@row.icon"/><row-title>@row.title</row-title><row-detail>@row.detail</row-detail></nav-row>
+            } @empty {
+                <Empty title="No Reports">What Product runs is listed here.</Empty>
+            }
+        </ScrollView>
+    </nav-panel>
+
+    <nav-panel class="source"><Empty title="Source Control">Not built yet.</Empty></nav-panel>
+    <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
+    <nav-panel class="tests"><Empty title="Tests">Not built yet. Product ▸ Test runs them all.</Empty></nav-panel>
+    <nav-panel class="debug"><Empty title="Debug">Not built yet: there is no debugger.</Empty></nav-panel>
+    <nav-panel class="breakpoints"><Empty title="Breakpoints">Not built yet: there is no debugger.</Empty></nav-panel>
+
+    <ContextMenu ref="@projectMenu">
+        <MenuItem label="New File" on:click="@cmd.newFile"/>
+        <MenuItem label="Open…" on:click="@cmd.openProject"/>
+        <MenuItem label="Find in Project…" on:click="@cmd.findInProject"/>
+    </ContextMenu>
+</navigator-view>

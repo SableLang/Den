@@ -1,0 +1,138 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Sable.IO
+
+// The issues the last build, test or analysis found: the issue navigator's
+// rows, by file, the counts in the activity view, and the marks in the
+// editor.
+final class IssueList {
+    var items: Issue[>..] = []
+
+    // The folder the toolchain's paths are from.
+    var root: FilePath = FilePath(".")
+    var stale: Bool = false
+    let rows: Signal<MarkupScope[>..]> = Rows.list()
+    let errors: Signal<Int> = Signal(0)
+    let warnings: Signal<Int> = Signal(0)
+    let hasIssues: Computed<Bool>
+
+    // Told to show a place in a file: its path, line and column, from 1.
+    var open: ((String, Int, Int) -> Void)? = none
+
+    // Told when the issues shown have changed.
+    var changed: (() -> Void)? = none
+
+    init() {
+        let errors = self.errors
+        let warnings = self.warnings
+        hasIssues = Computed { errors.value + warnings.value > 0 }
+    }
+
+    // Starts again, for a run in a project's folder.
+    fn begin(in folder: FilePath) {
+        root = folder
+        items = []
+        stale = true
+    }
+
+    // Keeps an issue, once: a file compiled into a library and its tests is
+    // reported for each.
+    fn add(_ issue: Issue) {
+        for known in items {
+            if known == issue {
+                return
+            }
+        }
+
+        items.append(issue)
+        stale = true
+    }
+
+    fn path(of issue: Issue) -> String => "\(root.appending(issue.file).lexicallyNormalized())"
+
+    // Shows what came since the last frame.
+    fn publish() {
+        if !stale {
+            return
+        }
+
+        stale = false
+        var files: String[>..] = []
+        var bad = 0
+        var doubtful = 0
+        for issue in items {
+            bad += issue.severity == .Error ? 1 : 0
+            doubtful += issue.severity == .Warning ? 1 : 0
+            if !files.contains(issue.file) {
+                files.append(issue.file)
+            }
+        }
+
+        var made: MarkupScope[>..] = []
+        for file in files {
+            made.append(Rows.row([("classes", "issue-file"), ("icon", "sable"), ("title", FilePath(file).fileName ?? file), ("detail", file)]))
+            for issue in items {
+                if issue.file == file {
+                    made.append(row(of: issue))
+                }
+            }
+        }
+
+        rows.value = made
+        errors.value = bad
+        warnings.value = doubtful
+        if let tell = changed {
+            tell()
+        }
+    }
+
+    fn row(of issue: Issue) -> MarkupScope {
+        let row = Rows.row([
+            ("classes", "issue \(issue.severity.className)"),
+            ("icon", issue.severity == .Error ? "error" : (issue.severity == .Warning ? "warning" : "info")),
+            ("title", issue.message),
+            ("detail", "\(issue.code.isEmpty ? "" : "\(issue.code) · ")line \(issue.line)"),
+        ])
+        let list = self
+        row.on("open") {
+            if let show = list.open {
+                show(list.path(of: issue), issue.line, issue.column)
+            }
+        }
+
+        return row
+    }
+
+    // The issues of a file, as the code editor underlines them: from the
+    // place to the end of the word there.
+    fn diagnostics(of path: String, in buffer: CodeBuffer) -> CodeDiagnostic[>..] {
+        var marks: CodeDiagnostic[>..] = []
+        for issue in items {
+            if self.path(of: issue) == path {
+                let start = buffer.clamp(TextPosition(line: issue.line - 1, column: issue.column - 1))
+                let word = buffer.wordEnd(start)
+                let end = word.line == start.line && word.column > start.column ? word : buffer.clamp(TextPosition(line: start.line, column: start.column + 1))
+                marks.append(CodeDiagnostic(
+                    range: TextRange(start: start, end: end),
+                    severity: issue.severity == .Error ? .Error : (issue.severity == .Warning ? .Warning : .Hint),
+                    message: issue.code.isEmpty ? issue.message : "\(issue.code): \(issue.message)"
+                ))
+            }
+        }
+
+        return marks
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("rows", signal: rows)
+        scope.set("errors", signal: errors)
+        scope.set("warnings", signal: warnings)
+        scope.set("hasIssues", signal: hasIssues)
+        return scope
+    }
+}

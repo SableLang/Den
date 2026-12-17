@@ -1,0 +1,50 @@
+# Checks the package is formatted, type-checks, and passes its tests and its
+# doc examples, on every push to master and every pull request. The window is
+# not opened here.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.17.0
+
+      # A type declared in another type's file and named from elsewhere
+      # (AGENTS.md).
+      - name: one type per file
+        run: python3 -I tools/check-type-files.py
+
+      - name: format
+        run: sable fmt --check
+
+      # A warning of any kind fails here.
+      - name: check
+        run: sable check --deny-warnings
+
+      - name: test
+        run: sable test --doc

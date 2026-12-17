@@ -1,0 +1,42 @@
+module Den
+
+import Anbu
+import Anbu.Text
+import Sable.Drawing
+import Sable.IO
+
+// The faces Den is set in: on a Mac the system's own, as Xcode is, with the
+// symbols its menus write shortcuts in (⇧⌘O) behind it. Platform borrows one
+// face (`SystemFonts`), Arial there, which has none of them; it stays in the
+// chain, and is all there is where these files are not.
+//
+// ⚠ For SableLang/Platform#120; SableLang/Den#5 says what to undo once it is
+// fixed.
+enum InterfaceFonts {
+    static fn install(in document: Document) {
+        var fonts: Font[>..] = []
+        if let system = load("/System/Library/Fonts/SFNS.ttf") {
+            fonts.append(system)
+        }
+
+        if let borrowed = document.fonts {
+            fonts.append(contentsOf: borrowed.fonts)
+        }
+
+        if let symbols = load("/System/Library/Fonts/Apple Symbols.ttf") {
+            fonts.append(symbols)
+        }
+
+        if !fonts.isEmpty {
+            document.fonts = FontChain(fonts)
+        }
+    }
+
+    static fn load(_ path: String) -> Font? {
+        guard File.exists(path) else {
+            return none
+        }
+
+        return try? Font.load(path)
+    }
+}

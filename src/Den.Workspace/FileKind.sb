@@ -1,0 +1,110 @@
+module Den.Workspace
+
+/// What a file is, by its name: what the navigator's icon and the file
+/// inspector say.
+///
+/// ```sable
+/// assert(FileKind.of("src/main.sb") == .Sable && FileKind.of("package.sb") == .Manifest)
+/// assert(FileKind.of("ui/app.axml").name == "Anbu Markup")
+/// assert(FileKind.of("LICENSE") == .Other)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum FileKind: Sendable {
+    Folder
+    Sable
+    Manifest
+    Markup
+    Stylesheet
+    Document
+    Data
+    Image
+    Other
+
+    /// The kind of a file, named by its path.
+    public static fn of(_ path: String) -> FileKind {
+        let name = path.lowercased()
+        if name == "package.sb" || name == "workspace.sb" || name.hasSuffix("/package.sb") || name.hasSuffix("/workspace.sb") {
+            return .Manifest
+        }
+
+        if name.hasSuffix(".sb") {
+            return .Sable
+        }
+
+        if name.hasSuffix(".axml") {
+            return .Markup
+        }
+
+        if name.hasSuffix(".acss") || name.hasSuffix(".css") {
+            return .Stylesheet
+        }
+
+        if name.hasSuffix(".md") || name.hasSuffix(".txt") {
+            return .Document
+        }
+
+        if name.hasSuffix(".json") || name.hasSuffix(".yml") || name.hasSuffix(".yaml") || name.hasSuffix(".toml") || name.hasSuffix(".lock") {
+            return .Data
+        }
+
+        if name.hasSuffix(".png") || name.hasSuffix(".jpg") || name.hasSuffix(".jpeg") || name.hasSuffix(".svg") {
+            return .Image
+        }
+
+        return .Other
+    }
+
+    /// What the file inspector calls it.
+    public var name: String {
+        get {
+            return match self {
+                case .Folder     => "Folder"
+                case .Sable      => "Sable Source"
+                case .Manifest   => "Sable Package Manifest"
+                case .Markup     => "Anbu Markup"
+                case .Stylesheet => "Stylesheet"
+                case .Document   => "Text Document"
+                case .Data       => "Data"
+                case .Image      => "Image"
+                case .Other      => "File"
+            }
+        }
+    }
+
+    /// The icon it is shown by, in Den's icon set.
+    public var icon: String {
+        get {
+            return match self {
+                case .Folder     => "folder-fill"
+                case .Sable      => "sable"
+                case .Manifest   => "package"
+                case .Markup     => "markup"
+                case .Stylesheet => "sheet"
+                case .Document   => "document"
+                case .Data       => "data"
+                case .Image      => "picture"
+                case .Other      => "file"
+            }
+        }
+    }
+
+    /// The class the stylesheets colour the icon by.
+    public var className: String {
+        get {
+            return match self {
+                case .Folder     => "kind-folder"
+                case .Sable      => "kind-sable"
+                case .Manifest   => "kind-manifest"
+                case .Markup     => "kind-markup"
+                case .Stylesheet => "kind-sheet"
+                case .Document   => "kind-document"
+                case .Data       => "kind-data"
+                case .Image      => "kind-image"
+                case .Other      => "kind-other"
+            }
+        }
+    }
+
+    /// Whether the editor can show it as text.
+    public var isText: Bool => self != .Folder && self != .Image
+}

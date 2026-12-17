@@ -1,0 +1,34 @@
+module BuildMessageTests
+
+// BuildMessage (Den.Toolchain): the lines of `sable --message-format json`.
+
+import Den.Toolchain
+import Sable.Testing
+
+@test
+fn aDiagnosticIsAnIssueAtItsPlace() {
+    let line = "{\"type\":\"diagnostic\",\"severity\":\"error\",\"code\":\"S3004\",\"message\":\"expected 'Int' but found 'String'\",\"file\":\"src/main.sb\",\"line\":5,\"column\":12,\"rendered\":\"…\"}"
+    if case .Found(let issue) = BuildMessage.read(line) {
+        expect(issue == Issue(.Error, code: "S3004", message: "expected 'Int' but found 'String'", file: "src/main.sb", line: 5, column: 12))
+    } else {
+        expect(false, "not read as an issue")
+    }
+}
+
+@test
+fn aDiagnosticOfNoFileIsText() {
+    if case .Text(let text) = BuildMessage.read("{\"type\":\"diagnostic\",\"severity\":\"error\",\"code\":null,\"message\":\"could not compile bad\"}") {
+        expect(text == "error: could not compile bad")
+    } else {
+        expect(false, "not read as text")
+    }
+}
+
+@test(arguments: ["plain", "", "{not json", "{\"type\":\"other\"}", "{\"a\":1}"])
+fn whatIsNotTheToolchainsIsTheProgramsOutput(_ line: String) {
+    if case .Output(let text) = BuildMessage.read(line) {
+        expect(text == line)
+    } else {
+        expect(false, "not read as output")
+    }
+}

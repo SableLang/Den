@@ -1,0 +1,438 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Platform
+import Platform.Ui
+import Platform.Ui.Desktop
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+
+/// The application: the stores, the markup and stylesheets they are shown
+/// by, the commands and their keys, and the window's loop. It wires; the
+/// stores hold the state and the files under ui/ say how it looks.
+public final class DenApp {
+    var options: UiApplicationOptions = UiApplicationOptions()
+    var uiRoot: FilePath
+    var firstFile: String = ""
+
+    // A command to run once the window is open, by its id: `--do build`.
+    var firstCommand: String = ""
+
+    var project: Project
+    let icons: IconSet = DenIcons.made()
+    let layout: WindowLayout = WindowLayout()
+    let console: Console = Console()
+    let issues: IssueList = IssueList()
+    let inspector: FileInspector = FileInspector()
+    let palette: Palette = Palette()
+    let commands: CommandRegistry = CommandRegistry()
+    let keys: KeyMap = KeyMap()
+    let builder: Builder
+    let navigator: ProjectNavigator
+    let finder: FindNavigator
+
+    // What the toolbar and the bar under the editor say.
+    let title: Signal<String> = Signal("")
+    let branch: Signal<String> = Signal("")
+    let cursor: Signal<String> = Signal("Line: 1  Col: 1")
+
+    // Made once the window is open (`start`).
+    var application: UiApplication? = none
+    var files: UiFiles? = none
+    var dialogs: DialogRunner? = none
+    var documents: Documents? = none
+    var editor: CodeEditor? = none
+
+    // The file in the editor, and the chords of the editor's own commands.
+    var showing: OpenDocument? = none
+    var shownChords: [String: KeyChord] = [:]
+    var closing: Bool = false
+
+    // Whether the question before a quit is up: one ⌘Q asks twice, as Den's
+    // command and as the Quit of the menu SDL makes (SableLang/Platform#118).
+    var askingToClose: Bool = false
+
+    /// Den as a command line asks for it: a project's folder (the working
+    /// directory unless one is named), and README.md's options.
+    public init(arguments: String[:]) {
+        uiRoot = DenApp.uiFolder()
+        options.title = "Den"
+        options.size = Int2(1440, 900)
+        options.organisation = "SableLang"
+        options.application = "Den"
+        options.installControlTheme = false
+        options.ground = Color(r: 0.12, g: 0.12, b: 0.14)
+        options.read(arguments)
+        var folder = "."
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            let next = index + 1 < arguments.count ? arguments[index + 1] : ""
+            match argument {
+                case "--ui"        => uiRoot = FilePath(next)
+                case "--open"      => firstFile = next
+                case "--theme"     => layout.theme.value = next
+                case "--navigator" => layout.navigator.value = next
+                case "--do"        => firstCommand = next
+                case _ => {
+                    if !argument.hasPrefix("--") {
+                        folder = argument
+                    }
+                }
+            }
+
+            // Every option but this one takes a value.
+            index += argument.hasPrefix("--") && argument != "--ui-offscreen" && !argument.contains("=") ? 2 : 1
+        }
+
+        let opened = Project(folder)
+        project = opened
+        builder = Builder(project: opened, console: console, issues: issues)
+        navigator = ProjectNavigator(project: opened, icons: icons)
+        finder = FindNavigator(project: opened)
+    }
+
+    // Where Den's own view is: the `ui` folder beside the program or above
+    // it, as target/release/den has it, or else in the working directory.
+    static fn uiFolder() -> FilePath {
+        var at = Environment.executablePath?.parent
+        while let folder = at {
+            let ui = folder.appending("ui")
+            if File.exists(ui.appending("app.axml")) {
+                return ui
+            }
+
+            at = folder.parent
+        }
+
+        return FilePath("ui")
+    }
+
+    /// Opens the window and runs until it is closed; the exit code.
+    public fn run() -> Int {
+        let app = self
+        options.started = { application in app.start(application) }
+        options.event = { application, event in app.heard(event) }
+        options.frame = { application, frame in app.frame() }
+        return DesktopUiApplication.run(options)
+    }
+
+    // ---- Start -------------------------------------------------------------
+
+    fn start(_ application: UiApplication) {
+        self.application = application
+        let platform = application.platform
+        let window = application.window
+        let dialogs = DialogRunner(platform: platform, window: window)
+        self.dialogs = dialogs
+        let documents = Documents(dialogs: dialogs, console: console, project: project)
+        self.documents = documents
+        layout.systemScheme.value = platform.colorScheme == .Light ? "light" : "dark"
+        MacApplication.freeCloseKey()
+        registerCommands()
+
+        let document = application.document
+        InterfaceFonts.install(in: document)
+        TapRaiser().attach(to: document)
+        let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), document: document, types: elementTypes(), console: console)
+        files = host
+        host.components(Views.markupComponents())
+        applyTheme(document)
+        for sheet in ["theme.acss", "shell.acss", "navigator.acss", "editor.acss", "panels.acss"] {
+            host.sheet(sheet)
+        }
+
+        let scope = rootScope()
+        host.mount("app.axml", in: document.root, scope: scope)
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost")] {
+            if let parent = scope.element(named: hostName) {
+                host.mount(view, in: parent, scope: scope)
+            } else {
+                console.write("app.axml has no element named \(hostName) for \(view)", kind: "error")
+            }
+        }
+
+        wire(scope, document)
+        host.safelist()
+        host.reportUtilities()
+        host.watch()
+
+        // A quit or a close of the window is refused while there is unsaved
+        // work, and asked about instead.
+        let app = self
+        EventRouter.addHandler(CloseRequestEvent.self, on: document.root) { _, event in
+            if !app.closing && documents.anyDirty {
+                event.args.cancel()
+                app.requestClose()
+            }
+        }
+
+        let dispatcher = CommandDispatcher(commands, keys)
+        dispatcher.attach(to: document)
+        documents.shown = { shown in app.show(shown) }
+        issues.changed = { () in app.diagnose() }
+        issues.open = { path, line, column in app.open(path, line: line, column: column) }
+        finder.open = { path, line, column in app.open(path, line: line, column: column) }
+        builder.began = { action in
+            if action == .Run || action == .Test {
+                app.layout.debugAreaShown.value = true
+            }
+        }
+
+        builder.ended = { action, succeeded in
+            if !succeeded && !app.issues.items.isEmpty {
+                app.layout.show(navigator: "issues")
+            }
+        }
+
+        show(project)
+        if !firstFile.isEmpty {
+            documents.open(firstFile)
+        }
+
+        if !firstCommand.isEmpty {
+            commands.execute(firstCommand)
+        }
+
+        // The effects the build made run once before the first frame.
+        EffectScheduler.shared.flush()
+    }
+
+    // The controls, with Den's icons, the advanced controls, the documents'
+    // code, and the events the markup names that Anbu does not register.
+    fn elementTypes() -> ElementTypes {
+        var types = ControlTypes.registry(icons: icons)
+        AdvancedTypes.register(into: &types)
+        types.register(event: "caret", CaretMovedEvent.self)
+        types.register(event: "activate", NodeActivatedEvent.self)
+        types.register(code: Views.markupCode())
+        return types
+    }
+
+    // Everything the markup can name, by store.
+    fn rootScope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("layout", layout.scope())
+        scope.set("console", console.scope())
+        scope.set("issues", issues.scope())
+        scope.set("build", builder.scope())
+        scope.set("project", navigator.scope())
+        scope.set("find", finder.scope())
+        scope.set("docs", documents!.scope())
+        scope.set("file", inspector.scope())
+        scope.set("palette", palette.scope())
+        scope.set("cmd", commandScope())
+        scope.set("keys", keyScope())
+        let window = MarkupScope()
+        window.set("title", signal: title)
+        window.set("branch", signal: branch)
+        window.set("cursor", signal: cursor)
+        scope.set("window", window)
+        let documents = self.documents!
+        scope.on("openNode", taking: RoutedEvent<NodeActivatedEvent>.self) { event in
+            if let file = event.args.node as? FileNode {
+                if file.entry.kind.isText {
+                    documents.open(file.entry.path)
+                }
+            }
+        }
+
+        // A file is shown as it is selected, as Xcode shows it.
+        scope.on("selectNode", taking: RoutedEvent<SelectionChangedEvent>.self) { event in
+            if let tree = event.source as? TreeView {
+                if let file = tree.current as? FileNode {
+                    if file.entry.kind.isText && documents.active?.path != file.entry.path {
+                        documents.open(file.entry.path)
+                    }
+                }
+            }
+        }
+
+        let cursor = self.cursor
+        scope.on("caretMoved", taking: RoutedEvent<CaretMovedEvent>.self) { event in
+            let caret = event.args.caret
+            cursor.value = "Line: \(caret.line + 1)  Col: \(caret.column + 1)"
+        }
+
+        return scope
+    }
+
+    // What the markup handed back by `ref`, given what only code can give it.
+    fn wire(_ scope: MarkupScope, _ document: Document) {
+        if let view = scope.element(named: "editor") as? CodeEditor {
+            editor = view
+            view.isReadOnly = true
+        }
+
+        if let tree = scope.element(named: "tree") as? TreeView {
+            navigator.attach(tree)
+        }
+
+        console.view = scope.element(named: "consoleView") as? ScrollView
+        palette.focus = { () in
+            // The box is there once the palette's `@if` has run.
+            EffectScheduler.shared.flush()
+            if let box = scope.element(named: "paletteBox") {
+                document.focus(box)
+            }
+        }
+
+        let layout = self.layout
+        let app = self
+        _ = Effect {
+            _ = layout.scheme.value
+            app.applyTheme(document)
+        }
+    }
+
+    // The control theme for the scheme in force, and the root's class for
+    // Den's own sheets: `theme-dark`, `theme-light`, or none for "system",
+    // where `prefers-color-scheme` decides.
+    fn applyTheme(_ document: Document) {
+        document.theme = layout.scheme.peek() == "light" ? AdvancedTheme.light : AdvancedTheme.dark
+        document.root.removeClass("theme-dark")
+        document.root.removeClass("theme-light")
+        let chosen = layout.theme.peek()
+        if chosen != "system" {
+            document.root.addClass("theme-\(chosen)")
+        }
+    }
+
+    // ---- What is open ------------------------------------------------------
+
+    // Makes a project the one open.
+    fn show(_ opened: Project) {
+        project = opened
+        builder.project = opened
+        finder.project = opened
+        documents?.project = opened
+        navigator.show(opened)
+        title.value = opened.name
+        branch.value = opened.branch ?? "No repository"
+        application?.window.title = opened.name
+    }
+
+    // Puts a file in the editor, as it was left, coloured and edited as its
+    // language is; with none, an empty one that cannot be typed in.
+    fn show(_ shown: OpenDocument?) {
+        guard let view = editor else {
+            return
+        }
+
+        if let before = showing {
+            before.viewState = view.saveViewState()
+        }
+
+        showing = shown
+        inspector.inspect(shown, in: project)
+        application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
+        guard let chosen = shown else {
+            view.buffer = CodeBuffer("")
+            view.isReadOnly = true
+            return
+        }
+
+        let language = chosen.language
+        view.buffer = chosen.buffer
+        view.tokenizer = language.tokenizer
+        view.language = language.rules
+        view.isReadOnly = false
+        if let left = chosen.viewState {
+            view.restoreViewState(left)
+        }
+
+        diagnose()
+    }
+
+    // Opens a file at a place, its line and column from 1.
+    fn open(_ path: String, line: Int, column: Int) {
+        documents?.open(path)
+        if let view = editor {
+            let place = view.buffer.clamp(TextPosition(line: line - 1, column: column - 1))
+            view.move(to: place)
+            view.document?.focus(view)
+        }
+    }
+
+    // What the last build said is wrong with the file shown, under the text
+    // it is about.
+    fn diagnose() {
+        if let view = editor {
+            view.setDiagnostics(issues.diagnostics(of: showing?.path ?? "", in: view.buffer))
+        }
+    }
+
+    // ---- The loop ----------------------------------------------------------
+
+    fn heard(_ event: PlatformEvent) {
+        if event.kind == .SystemColorSchemeChanged {
+            if let platform = application?.platform {
+                layout.systemScheme.value = platform.colorScheme == .Light ? "light" : "dark"
+            }
+        }
+    }
+
+    // Quits, asking first where something is unsaved.
+    fn requestClose() {
+        guard let documents = self.documents, let dialogs = self.dialogs else {
+            return
+        }
+
+        if !documents.anyDirty {
+            quit()
+            return
+        }
+
+        if askingToClose {
+            return
+        }
+
+        askingToClose = true
+        var options = MessageBoxOptions()
+        options.title = "Unsaved changes"
+        options.message = "\(documents.countDirty()) file(s) have unsaved changes. Save them before quitting?"
+        options.buttons = .YesNoCancel
+        options.severity = .Warning
+        let app = self
+        dialogs.message(options) { answer in
+            app.askingToClose = false
+            match answer {
+                case .Yes => {
+                    _ = documents.saveAll()
+                    if documents.anyDirty {
+                        app.console.write("Some files are still unsaved: save them one by one, or quit without saving", kind: "warning")
+                    } else {
+                        app.quit()
+                    }
+                }
+                case .No => app.quit()
+                case _   => { }
+            }
+        }
+    }
+
+    // Ends, and what it is running with it.
+    fn quit() {
+        builder.stop()
+        closing = true
+        application?.stop()
+    }
+
+    fn frame() {
+        dialogs?.poll()
+        files?.poll()
+        navigator.poll()
+        builder.poll()
+        issues.publish()
+        console.publish()
+        EffectScheduler.shared.flush()
+    }
+}

@@ -1,0 +1,81 @@
+module Den
+
+import Anbu.Controls
+import Anbu.Markup.Core
+import Anbu.Reactive
+
+// The console of the debug area: what the toolchain said, what the program
+// run wrote, and what Den itself did, a line each, newest last. Lines are
+// shown once a frame (`publish`), however many came in it.
+final class Console {
+    static let kept: Int = 400
+
+    var lines: MarkupScope[>..] = []
+    var texts: String[>..] = []
+    var stale: Bool = false
+    let rows: Signal<MarkupScope[>..]> = Rows.list()
+    let filter: Signal<String> = Signal("")
+
+    // The view it scrolls to the end of, as lines come.
+    var view: ScrollView? = none
+    var follows: Int = 0
+    var filtered: String = ""
+
+    // A line of a kind, which is its class: "output" for the program's,
+    // "tool", "info", "warning" or "error".
+    fn write(_ text: String, kind: String = "info") {
+        let row = MarkupScope()
+        row.set("kind", kind)
+        row.set("text", text)
+        lines.append(row)
+        texts.append(text.lowercased())
+        if lines.count > Console.kept {
+            lines.remove(at: 0)
+            texts.remove(at: 0)
+        }
+
+        stale = true
+    }
+
+    fn clear() {
+        lines = []
+        texts = []
+        stale = true
+    }
+
+    // Shows the lines that came since the last frame.
+    fn publish() {
+        let wanted = filter.peek().lowercased()
+        if stale || wanted != filtered {
+            stale = false
+            filtered = wanted
+            var shown: MarkupScope[>..] = []
+            var at = 0
+            while at < lines.count {
+                if wanted.isEmpty || texts[at].contains(wanted) {
+                    shown.append(lines[at])
+                }
+
+                at += 1
+            }
+
+            rows.value = shown
+            // The new rows have no size until the frame's layout has run.
+            follows = 2
+        } else if follows > 0 {
+            follows -= 1
+            if let scroller = view {
+                scroller.scrollTo(top: scroller.maximumTop, left: 0)
+            }
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("rows", signal: rows)
+        scope.set("filter", signal: filter)
+        let console = self
+        scope.on("clear") { console.clear() }
+        return scope
+    }
+}

@@ -1,0 +1,69 @@
+module ToolchainRunTests
+
+// ToolchainRun (Den.Toolchain): a command run beside the caller, which polls
+// it. The programs run are the system's, not `sable`.
+
+import Den.Toolchain
+import Sable.Concurrency
+import Sable.Testing
+
+// Every event of a run, waited for.
+async fn events(of run: ToolchainRun) -> ToolchainEvent[>..] {
+    var all: ToolchainEvent[>..] = []
+    while true {
+        guard let event = run.next() else {
+            try? await Task.sleep(for: .milliseconds(2))
+            continue
+        }
+
+        all.append(event)
+        match event {
+            case .Said(_) => { }
+            case _        => return all
+        }
+    }
+}
+
+#if !os(windows)
+
+@test(timeout: .seconds(30))
+fn itsLinesComeInOrderAndThenItsEnd() async {
+    let run = ToolchainRun(.Run, in: "/", program: "sh", arguments: ["-c", "echo one; echo two; exit 3"])
+    let all = await events(of: run)
+    var lines: String[>..] = []
+    for event in all {
+        if case .Said(.Output(let text)) = event {
+            lines.append(text)
+        }
+    }
+
+    expect(lines == ["one", "two"])
+    if case .Ended(let succeeded) = all[all.count - 1] {
+        expect(!succeeded)
+    } else {
+        expect(false, "it did not end")
+    }
+}
+
+@test(timeout: .seconds(30))
+fn stoppedItEnds() async {
+    let run = ToolchainRun(.Run, in: "/", program: "sh", arguments: ["-c", "sleep 600"])
+    run.stop()
+    let all = await events(of: run)
+    if case .Ended(let succeeded) = all[all.count - 1] {
+        expect(!succeeded)
+    } else {
+        expect(false, "it did not end")
+    }
+}
+
+#endif
+
+@test(timeout: .seconds(30))
+fn aProgramThatIsNotThereIsRefused() async {
+    let all = await events(of: ToolchainRun(.Build, in: ".", program: "no-such-program-as-this"))
+    expect(all.count == 1)
+    if case .Refused(_) = all[0] { } else {
+        expect(false, "it was not refused")
+    }
+}

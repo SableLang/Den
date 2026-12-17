@@ -1,0 +1,101 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A folder open in the IDE: a Sable package, a workspace of them, or any
+/// other folder.
+public final class Project {
+    /// How many files `files` lists at most.
+    public static let filesAtMost: Int = 20_000
+
+    /// The folder, absolute.
+    public let root: FilePath
+
+    /// What its `package.sb` says, or an empty manifest where it has none.
+    public let manifest: ProjectManifest
+
+    /// Opens a folder. One that is not there is an empty project.
+    public init(_ path: String) {
+        root = FilePath(path).absolute().lexicallyNormalized()
+        manifest = .read((try? File.read(root.appending("package.sb"))) ?? "")
+    }
+
+    /// The package's name, or the folder's where it is no package.
+    public var name: String => manifest.name.isEmpty ? (root.fileName ?? "\(root)") : manifest.name
+
+    /// Whether the toolchain can build it.
+    public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
+
+    /// The branch git has checked out, read from `.git/HEAD`; none where
+    /// there is no repository, a commit's short hash where none is on one.
+    public var branch: String? {
+        get {
+            guard let head = try? File.read(root.appending(".git/HEAD")) else {
+                return none
+            }
+
+            let text = head.trimmed()
+            let prefix = "ref: refs/heads/"
+            return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : String(text.prefix(7))
+        }
+    }
+
+    /// What is in a folder: the folders first, each part in order of name.
+    /// Hidden files and what a build makes (`target`) are left out.
+    public static fn entries(of folder: FilePath) -> ProjectEntry[>..] {
+        guard let listed = try? Directory.list(folder) else {
+            return []
+        }
+
+        var names = listed
+        names.sort()
+        var folders: ProjectEntry[>..] = []
+        var files: ProjectEntry[>..] = []
+        for name in names {
+            if name.hasPrefix(".") || name == "target" {
+                continue
+            }
+
+            let path = folder.appending(name)
+            if Directory.exists(path) {
+                folders.append(ProjectEntry(name: name, path: "\(path)", kind: .Folder))
+            } else {
+                files.append(ProjectEntry(name: name, path: "\(path)", kind: .of(name)))
+            }
+        }
+
+        folders.append(contentsOf: files)
+        return folders
+    }
+
+    /// Every file of the project, in the navigator's order, up to
+    /// `filesAtMost`.
+    public fn files() -> ProjectEntry[>..] {
+        var found: ProjectEntry[>..] = []
+        collect(root, into: &found)
+        return found
+    }
+
+    fn collect(_ folder: FilePath, into found: inout ProjectEntry[>..]) {
+        for entry in Project.entries(of: folder) {
+            if found.count >= Project.filesAtMost {
+                return
+            }
+
+            if entry.isFolder {
+                // A linked folder is not followed: it may lead back here.
+                if (try? File.metadata(FilePath(entry.path), followLinks: false).isDirectory) ?? false {
+                    collect(FilePath(entry.path), into: &found)
+                }
+            } else {
+                found.append(entry)
+            }
+        }
+    }
+
+    /// A path as it is shown: from the project's folder, where it is in it.
+    public fn shortened(_ path: String) -> String {
+        let folder = "\(root)/"
+        return path.hasPrefix(folder) ? String(path.dropFirst(folder.count)) : path
+    }
+}

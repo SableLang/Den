@@ -1,0 +1,64 @@
+module Den.Workspace
+
+/// What the IDE needs of a project's `package.sb`, read from its text: the
+/// package's name, its version and its programs.
+///
+/// A manifest is a program the toolchain evaluates; this reads only what is
+/// written out as literals, which is enough to name the scheme. What it does
+/// not find it leaves empty.
+///
+/// ```sable
+/// let read = ProjectManifest.read("""
+///     let manifest = Package {
+///         name: "den",
+///         version: "0.1.0",
+///         targets: [.executable("den", path: "src/bin/den.sb")],
+///     }
+///     """)
+/// assert(read.name == "den" && read.version == "0.1.0" && read.programs == ["den"])
+/// ```
+@derive(Equatable, Debug)
+public struct ProjectManifest: Sendable {
+    public var name: String = ""
+    public var version: String = ""
+
+    /// The names of its `.executable(...)` targets, in order.
+    public var programs: String[>..] = []
+
+    public init() { }
+
+    /// What a manifest's text says.
+    public static fn read(_ text: String) -> ProjectManifest {
+        var found = ProjectManifest()
+        for written in text.lines() {
+            let line = written.trimmed()
+            if line.hasPrefix("//") {
+                continue
+            }
+
+            if found.name.isEmpty && line.hasPrefix("name:") {
+                found.name = quoted(line) ?? ""
+            } else if found.version.isEmpty && line.hasPrefix("version:") {
+                found.version = quoted(line) ?? ""
+            }
+
+            let parts = line.split(".executable(")
+            var at = 1
+            while at < parts.count {
+                if let program = quoted(parts[at]) {
+                    found.programs.append(program)
+                }
+
+                at += 1
+            }
+        }
+
+        return found
+    }
+
+    // The first string literal in a text, as it is written.
+    static fn quoted(_ text: String) -> String? {
+        let parts = text.split(separator: '"')
+        return parts.count >= 3 ? parts[1] : none
+    }
+}
