@@ -6,6 +6,7 @@ import Anbu.Controls.Advanced
 import Anbu.Markup
 import Anbu.Markup.Core
 import Anbu.Reactive
+import Den.SourceControl
 import Den.Toolchain
 import Den.Workspace
 import Platform
@@ -54,7 +55,16 @@ public final class DenApp {
 
     // What the toolbar and the bar under the editor say.
     let title: Signal<String> = Signal("")
-    let branch: Signal<String> = Signal("")
+
+    // Git: the repository, its marks in the editor, the comparison shown
+    // in the editor area in its place, and a clone under way.
+    let repository: Repository = Repository(branch: Signal(""))
+    var changeMarks: ChangeMarks
+    var diffEditor: CodeDiffEditor? = none
+    let comparing: Signal<Bool> = Signal(false)
+    let comparisonTitle: Signal<String> = Signal("")
+    var cloning: GitRun? = none
+    var clonedInto: String = ""
     let cursor: Signal<String> = Signal("Line: 1  Col: 1")
 
     // Made once the window is open (`start`); the last two only on a Mac.
@@ -129,6 +139,7 @@ public final class DenApp {
         debugger = Debugger(project: opened, console: console, builder: builder, schemes: schemes)
         tests = TestNavigator(project: opened, console: console)
         sable = SableCommands(project: opened, console: console)
+        changeMarks = ChangeMarks(repository: repository)
         navigator = ProjectNavigator(project: opened, icons: icons)
         finder = FindNavigator(project: opened)
     }
@@ -259,6 +270,7 @@ public final class DenApp {
         tests.open = { path, line in app.open(path, line: line, column: 1) }
         tests.runs = { command in app.test(command) }
         tests.covered = { app.marksStale = true }
+        wireSourceControl()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         show(project)
@@ -323,6 +335,7 @@ public final class DenApp {
         scope.set("schemes", schemes.scope())
         scope.set("tests", tests.scope())
         scope.set("sable", sable.scope())
+        scope.set("git", repository.scope())
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
         scope.set("docs", documents!.scope())
@@ -332,8 +345,13 @@ public final class DenApp {
         let window = MarkupScope()
         window.set("title", signal: title)
         window.set("project", signal: openProject)
-        window.set("branch", signal: branch)
+        window.set("branch", signal: repository.branch)
         window.set("cursor", signal: cursor)
+        window.set("comparing", signal: comparing)
+        window.set("comparisonTitle", signal: comparisonTitle)
+        let comparing = self.comparing
+        window.set("editorClass", signal: Computed { comparing.value ? "hidden" : "" })
+        window.set("diffClass", signal: Computed { comparing.value ? "" : "hidden" })
         window.set("language", signal: language!.status)
         scope.set("window", window)
         let documents = self.documents!
@@ -394,6 +412,11 @@ public final class DenApp {
             }
         }
 
+        if let diff = scope.element(named: "diffEditor") as? CodeDiffEditor {
+            diffEditor = diff
+            diff.hideUnchangedRegions = true
+        }
+
         if let tree = scope.element(named: "tree") as? TreeView {
             navigator.attach(tree)
         }
@@ -446,7 +469,7 @@ public final class DenApp {
         navigator.show(opened)
         watch(opened)
         title.value = opened.name
-        branch.value = opened.branch ?? "No repository"
+        repository.show(opened)
         application?.window.title = opened.name
     }
 
@@ -462,6 +485,7 @@ public final class DenApp {
         }
 
         showing = shown
+        stopComparing()
         marksStale = true
         justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
@@ -677,6 +701,8 @@ public final class DenApp {
         schemes.poll()
         tests.poll()
         sable.poll()
+        repository.poll()
+        pollClone()
         if isLeaving && !debugger.isLive && !closing {
             quit()
         }

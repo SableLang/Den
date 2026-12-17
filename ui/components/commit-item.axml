@@ -1,0 +1,34 @@
+@component CommitItem
+@tag commit-item
+@param row: CommitRow
+@event chosen: CommitRow
+<!-- A commit in the history: its lane, its subject and branches, who and
+     when. Pressed, it is chosen, its files shown under the list. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<commit-row class="@classes" on:click="@choose">
+    <commit-graph>@graph</commit-graph>
+    <commit-text class="flex flex-col min-w-0 grow">
+        <commit-subject-line class="flex items-center gap-1.5 min-w-0">
+            @if (hasRefs) {
+                <commit-refs>@refs</commit-refs>
+            }
+            <row-title>@subject</row-title>
+        </commit-subject-line>
+        <row-detail>@detail</row-detail>
+    </commit-text>
+</commit-row>
+
+@code {
+    var graph: String => row.graph
+    var subject: String => row.subject
+    var detail: String => row.detail
+    var refs: String => row.refs
+    var hasRefs: Bool => !row.refs.isEmpty
+    var classes: String => row.isChosen ? "commit chosen" : "commit"
+
+    fn choose() {
+        chosen(row)
+    }
+}

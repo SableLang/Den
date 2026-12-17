@@ -38,20 +38,6 @@ public final class Project {
     /// Whether the toolchain can build it.
     public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
 
-    /// The branch git has checked out, read from `.git/HEAD`; none where
-    /// there is no repository, a commit's short hash where none is on one.
-    public var branch: String? {
-        get {
-            guard let head = try? File.read(root.appending(".git/HEAD")) else {
-                return none
-            }
-
-            let text = head.trimmed()
-            let prefix = "ref: refs/heads/"
-            return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : String(text.prefix(7))
-        }
-    }
-
     /// What is in a folder: the folders first, each part in order of name.
     /// Hidden files and what a build makes (`target`) are left out.
     public static fn entries(of folder: FilePath) -> ProjectEntry[>..] {

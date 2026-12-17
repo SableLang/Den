@@ -1,0 +1,79 @@
+@component ChangeItem
+@tag change-item
+@param row: ChangeRow
+@event chosen: ChangeRow
+@event staged: ChangeRow
+@event unstaged: ChangeRow
+@event discarded: ChangeRow
+@event ours: ChangeRow
+@event theirs: ChangeRow
+<!-- A row of Source Control's changes, or of a commit's files: a section,
+     or a file with git's letter. Pressed, a file is compared or opened;
+     its buttons stage, unstage or discard it, or a section's files, and
+     resolve a conflict with one side. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<nav-row class="@classes" on:click="@open">
+    @if (isFile) {
+        <change-letter class="@letterClass">@letter</change-letter>
+    }
+    <row-title>@title</row-title>
+    <row-detail>@folder</row-detail>
+    <change-space class="grow"/>
+    @if (takesSides) {
+        <change-action on:click="@takeOurs" use:help="Take ours: what this branch has">Ours</change-action>
+        <change-action on:click="@takeTheirs" use:help="Take theirs: what is merged in">Theirs</change-action>
+    }
+    @if (discards) {
+        <change-button on:click="@discard" use:help="Discard the changes"><Icon name="undo"/></change-button>
+    }
+    @if (stages) {
+        <change-button on:click="@stage" use:help="Stage"><Icon name="plus"/></change-button>
+    }
+    @if (unstages) {
+        <change-button on:click="@unstage" use:help="Unstage"><Icon name="minus"/></change-button>
+    }
+</nav-row>
+
+@code {
+    var isFile: Bool => row.kind == "file"
+    var title: String => row.title
+    var folder: String => row.from.isEmpty ? row.folder : "from \(row.from)"
+    var letter: String => row.shownLetter
+    var letterClass: String => row.letterClass
+    var classes: String => "change \(row.kind) \(row.section)"
+    var takesSides: Bool => isFile && row.section == "conflicts"
+    var discards: Bool => row.section == "unstaged" || row.section == "untracked"
+    var stages: Bool => row.section == "unstaged" || row.section == "untracked" || row.section == "conflicts"
+    var unstages: Bool => row.section == "staged"
+
+    fn open() {
+        chosen(row)
+    }
+
+    fn stage(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        staged(row)
+    }
+
+    fn unstage(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        unstaged(row)
+    }
+
+    fn discard(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        discarded(row)
+    }
+
+    fn takeOurs(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        ours(row)
+    }
+
+    fn takeTheirs(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        theirs(row)
+    }
+}

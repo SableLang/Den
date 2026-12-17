@@ -19,9 +19,9 @@ can be written, run and debugged; what is missing is in the table.
 
 | Part | Works | Not built yet |
 |---|---|---|
-| Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project and its branch, the activity view, issue counts | choosing a destination |
-| Navigators | Project (tree, filter), Find, Issues, Tests (by module and case, run one or the failed, results as they come), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept) | Source Control, Bookmarks, dependencies and a workspace's members |
-| Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition, uses, rename, format, format on save, code actions, Quick Help on hover, a call's parameters as it is typed | split editors, a test's mark in the gutter, coverage in the gutter |
+| Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project, its branch (pressed, the branches) and how far it is from its upstream, the activity view, issue counts | choosing a destination |
+| Navigators | Project (tree, filter), Find, Issues, Tests (by module and case, run one or the failed, results as they come), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies and a workspace's members |
+| Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition, uses, rename, format, format on save, code actions, Quick Help on hover, a call's parameters as it is typed, git's changes by the line numbers and who last changed the caret's line, a comparison with the last commit | split editors, a test's mark in the gutter, coverage in the gutter, a press on a change's bar |
 | Debug area | variables, watches, the console with a filter, and the debugger's bar | a terminal for the program |
 | Debugger | see [below](#debugging); seen on macOS only | stopping where an error is thrown, async callers, breakpoints for one thread, Linux and Windows |
 | Inspectors | File, Quick Help (an issue's code explained) | History, Quick Help for the name at the caret |
@@ -55,6 +55,38 @@ a terminal of its own needs a pseudo-terminal from Platform
 ([SableLang/Platform#115](https://github.com/SableLang/Platform/issues/115)).
 On Windows its output comes when it ends. One that is debugged reads the lines
 typed under the console too.
+## Source Control
+
+Den runs `git` itself, so the user's settings, hooks, signing and credentials
+work as in a terminal; every command it runs for the user, and what git said,
+is in the console. In the Source Control navigator, Changes lists what is in
+conflict, staged, not staged and untracked, each staged, unstaged or
+discarded by its buttons (discarding asks; an untracked file goes to the
+trash, [SableLang/Den#64](https://github.com/SableLang/Den/issues/64)), with
+the message, Amend and Sign off under it, and Commit or Commit and Push. A
+file pressed is compared in the editor area, the file as it is on the right,
+editable. History has the commits with their lanes, filtered by what is typed,
+of the branch or all; a commit chosen shows its message and its files, each
+compared with the commit before. A merge, rebase, cherry-pick or revert under
+way has a banner with Continue, Skip and Abort, and a file in conflict takes
+ours or theirs, or is edited and staged.
+
+The project navigator has git's letter by each changed file, a dot by its
+folders, and what git ignores greyed. In the editor, a bar by the numbers of
+the lines put in, changed or after some taken out, as it is typed, and at the
+end of the caret's line who changed it last; Stage and Discard Change at
+Caret, and Show Commit of Line, are in the Source Control menu, as a press on
+the bar needs [SableLang/Anbu#549](https://github.com/SableLang/Anbu/issues/549).
+The menu has the rest: Pull, Push (a new branch's upstream set; one refused
+offers to pull), Fetch, Stop; branches (switch, bringing or stashing the
+changes, new, rename, delete, a remote one, a tag), merge and rebase, said
+first what they do; stashes; the history of a file or of its selected lines;
+Show Authors; cherry-pick, revert, reset and tag the commit chosen; Create
+Repository, Clone Repository, and Set Author for a repository whose author is
+not set. Nothing that loses work happens unasked, and what can be brought back
+is said how. [SableLang/Den#24](https://github.com/SableLang/Den/issues/24) has
+what is not built.
+
 On macOS the menus are in the system's menu bar and the toolbar is the window's
 title bar; elsewhere the menus are in the window.
 
@@ -106,7 +138,8 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 | Module | Tier | What it is |
 |---|---|---|
 | `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
-| `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching |
+| `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, the trash |
+| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, a change made into a patch |
 | `Den` | extension | the application: the stores and the window's wiring |
 
 A core module knows nothing of a window, so it is tested without one. The

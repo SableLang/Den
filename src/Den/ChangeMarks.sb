@@ -1,0 +1,192 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.SourceControl
+import Sable.Time
+
+// What git knows of the file in the editor: the lines changed since the
+// last commit, as bars by their numbers, worked out again as it is typed;
+// and who last changed the caret's line, at its end, or every line's.
+final class ChangeMarks {
+    let repository: Repository
+
+    // The last commit's text of each file asked for, by its whole path;
+    // empty where it has none (a new file), and asked for once.
+    var heads: [String: String] = [:]
+    var asked: [String: Bool] = [:]
+
+    // The changes of the file shown, as diffed at `version` of its buffer.
+    var path: String = ""
+    var version: Int = -1
+    var editedAt: Instant = .now()
+    var changes: CodeLineChange[>..] = []
+
+    // Who changed the caret's line, or every line, as git blamed them.
+    var blamed: GitBlame? = none
+    var blamedLine: Int = -1
+    var blamedVersion: Int = -1
+    var caretAt: Instant = .now()
+    var all: GitBlame[>..] = []
+    var showsAll: Bool = false
+    var showsLine: Bool = true
+
+    // That the marks are to be drawn again.
+    var stale: (() -> Void)? = none
+
+    init(repository: Repository) {
+        self.repository = repository
+    }
+
+    // The repository changed: a commit, a checkout. Asked for again.
+    fn forget() {
+        heads = [:]
+        asked = [:]
+        version = -1
+        blamedVersion = -1
+        all = []
+    }
+
+    // Once a frame, with the file shown.
+    fn follow(_ shown: String, _ buffer: CodeBuffer, caret line: Int) {
+        guard let git = repository.git, git.exists, let inside = git.relative(shown) else {
+            if !changes.isEmpty || blamed != none {
+                changes = []
+                blamed = none
+                stale?()
+            }
+
+            return
+        }
+
+        if shown != path {
+            path = shown
+            version = -1
+            blamedVersion = -1
+            all = []
+            changes = []
+            blamed = none
+            stale?()
+        }
+
+        if asked[shown] == none {
+            asked[shown] = true
+            let marks = self
+            git.run(["show", "HEAD:\(inside)"], quietly: true) { result in
+                marks.heads[shown] = result.succeeded ? result.output : ""
+                marks.version = -1
+            }
+        }
+
+        let now = Instant.now()
+        if let head = heads[shown], buffer.version != version {
+            // As it is typed: once the typing pauses.
+            if version >= 0 && now - editedAt < .milliseconds(250) {
+                return
+            }
+
+            editedAt = now
+            version = buffer.version
+            changes = git.change(of: shown)?.isUntracked ?? false ? [] : CodeDiff(original: head, modified: buffer.text, ignoreTrimWhitespace: false).changes
+            stale?()
+        }
+
+        if showsAll && blamedVersion != buffer.version {
+            blamedVersion = buffer.version
+            let marks = self
+            git.run(["blame", "--porcelain", "--contents", "-", "--", inside], input: buffer.text, quietly: true) { result in
+                marks.all = result.succeeded ? GitBlame.read(result.output) : []
+                marks.stale?()
+            }
+        }
+
+        if !showsLine || showsAll {
+            return
+        }
+
+        if line != blamedLine {
+            blamedLine = line
+            caretAt = now
+            if blamed != none {
+                blamed = none
+                stale?()
+            }
+
+            return
+        }
+
+        // Once the caret rests.
+        if blamedVersion == buffer.version || now - caretAt < .milliseconds(400) {
+            return
+        }
+
+        blamedVersion = buffer.version
+        let marks = self
+        let asking = line
+        git.run(["blame", "--porcelain", "-L", "\(line + 1),\(line + 1)", "--contents", "-", "--", inside], input: buffer.text, quietly: true) { result in
+            if marks.blamedLine == asking {
+                marks.blamed = result.succeeded ? GitBlame.read(result.output).first : none
+                marks.stale?()
+            }
+        }
+    }
+
+    // The bars, and who changed the lines, for the file shown.
+    fn decorations(_ buffer: CodeBuffer) -> CodeDecoration[>..] {
+        var made: CodeDecoration[>..] = []
+        let count = buffer.lineCount
+        for change in changes {
+            if change.modifiedStart == change.modifiedEnd {
+                let line = change.modifiedStart < count ? change.modifiedStart : count - 1
+                made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineNumberClass: "change-removed", overviewClass: "change-removed"))
+                continue
+            }
+
+            let kind = change.originalStart == change.originalEnd ? "change-added" : "change-modified"
+            for line in change.modifiedStart..<change.modifiedEnd {
+                if line < count {
+                    made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineNumberClass: kind, overviewClass: kind))
+                }
+            }
+        }
+
+        let now = UtcDateTime.now().unixMilliseconds / 1000
+        var said = showsAll ? all : []
+        if !showsAll, let one = blamed {
+            said = [one]
+        }
+
+        for each in said {
+            let line = each.line - 1
+            if line < 0 || line >= count {
+                continue
+            }
+
+            let text = each.isUncommitted ? "Not committed yet" : "\(each.author), \(GitCommit.age(each.time, now: now)) · \(each.summary)"
+            let end = TextPosition(line: line, column: buffer.lines[line].count)
+            made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "blame", inlay: "      \(text)"))
+        }
+
+        return made
+    }
+
+    // The change the line is in, or just after, from 0.
+    fn change(at line: Int) -> CodeLineChange? {
+        for change in changes {
+            let end = change.modifiedEnd == change.modifiedStart ? change.modifiedStart + 1 : change.modifiedEnd
+            if line >= change.modifiedStart && line < end {
+                return change
+            }
+        }
+
+        return none
+    }
+
+    // The commit that last changed the caret's line, or a line's.
+    fn commit(at line: Int) -> GitBlame? {
+        if let one = blamed, one.line == line + 1 {
+            return one
+        }
+
+        return all.first(where: { $0.line == line + 1 })
+    }
+}

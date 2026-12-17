@@ -1,0 +1,616 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.SourceControl
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// Git in the window: the Source Control menu, branches, stashes, merging
+// and rebasing, the history's commits, the comparison in the editor area,
+// and the changes and authors by the lines.
+extension DenApp {
+    fn registerSourceControl() {
+        let app = self
+        let repository = self.repository
+        // Once git has said what is there.
+        let inRepository = { (repository.git?.exists ?? false) && (repository.git?.isKnown ?? false) }
+        let menu = "Source Control"
+        var made: (String, String, String, () -> Void)[>..] = [
+            ("commit", "Commit…", "Ctrl+Alt+C", {
+                app.layout.show(navigator: "source");
+                repository.mode.value = "changes"
+            }),
+            ("commitAndPush", "Commit and Push", "", { repository.commit(thenPush: true) }),
+            ("push", "Push", "", { repository.push() }),
+            ("pull", "Pull", "", { repository.pull() }),
+            ("fetch", "Fetch Changes", "", { repository.fetch() }),
+            ("stageAll", "Stage All Changes", "", { repository.stageAll() }),
+            ("unstageAll", "Unstage All Changes", "", { repository.unstageAll() }),
+            ("discardAll", "Discard All Changes…", "", { repository.discardAll() }),
+            ("stageChange", "Stage Change at Caret", "", { app.stageChange() }),
+            ("discardChange", "Discard Change at Caret", "", { app.discardChange() }),
+            ("compareFile", "Compare File with Last Commit", "", { app.compareShown() }),
+            ("chooseBranch", "Branches…", "", { app.chooseBranch() }),
+            ("newBranch", "New Branch…", "", { app.newBranch() }),
+            ("merge", "Merge into Current Branch…", "", { app.mergeOrRebase(rebase: false) }),
+            ("rebase", "Rebase Current Branch onto…", "", { app.mergeOrRebase(rebase: true) }),
+            ("continueOperation", "Continue", "", { app.operation("--continue") }),
+            ("skipOperation", "Skip", "", { app.operation("--skip") }),
+            ("abortOperation", "Abort…", "", { app.abortOperation() }),
+            ("stash", "Stash Changes…", "", { app.stash() }),
+            ("stashes", "Stashes…", "", { app.stashes() }),
+            ("history", "History", "", {
+                app.layout.show(navigator: "source");
+                repository.showHistory(of: "")
+            }),
+            ("fileHistory", "History of File", "", { app.fileHistory(lines: false) }),
+            ("lineHistory", "History of Selected Lines", "", { app.fileHistory(lines: true) }),
+            ("showAuthors", "Show Authors", "", {
+                app.changeMarks.showsAll = !app.changeMarks.showsAll;
+                app.changeMarks.blamedVersion = -1;
+                app.marksStale = true
+            }),
+            ("blameLine", "Blame the Caret's Line", "", {
+                app.changeMarks.showsLine = !app.changeMarks.showsLine;
+                app.changeMarks.blamed = none;
+                app.marksStale = true
+            }),
+            ("lineCommit", "Show Commit of Line", "", { app.lineCommit(before: false) }),
+            ("lineBefore", "Compare Line Before Its Commit", "", { app.lineCommit(before: true) }),
+            ("cherryPick", "Cherry-Pick Commit", "", { app.onChosen("cherry-pick") }),
+            ("revertCommit", "Revert Commit", "", { app.onChosen("revert") }),
+            ("resetToCommit", "Reset to Commit…", "", { app.resetToChosen() }),
+            ("newTag", "New Tag…", "", { app.newTag() }),
+            ("setAuthor", "Set Author…", "", { app.setAuthor() }),
+            ("stopGit", "Stop Git", "", { repository.stop() }),
+        ]
+
+        made.append(("createRepository", "Create Repository", "", { app.createRepository() }))
+        for (id, title, chord, run) in made {
+            command(id, title, menu, chord, run)
+            if id != "createRepository" {
+                commands.command(id)!.enablement = inRepository
+            }
+        }
+
+        commands.command("createRepository")!.enablement = { (repository.git?.isKnown ?? false) && !(repository.git?.exists ?? true) }
+        commands.command("stopGit")!.enablement = { repository.git?.isBusy ?? false }
+        command("cloneRepository", "Clone Repository…", "File") { app.cloneRepository() }
+        command("stopComparing", "Close Comparison", "View") { app.stopComparing() }
+    }
+
+    // What the store asks of the window.
+    fn wireSourceControl() {
+        let app = self
+        let repository = self.repository
+        repository.open = { path in app.documents?.open(path) }
+        repository.compare = { wanted in app.compare(wanted) }
+        repository.log = { text, kind in
+            app.console.write(text, kind: kind == "command" || kind == "output" ? "tool" : kind)
+        }
+
+        repository.confirm = { (title: String, message: String, yes: String, then: @escaping () -> Void) in app.confirm(title, message, yes, then) }
+        repository.saveAll = { app.documents?.saveAll() ?? true }
+        repository.changed = {
+            app.changeMarks.forget()
+            app.navigator.mark(repository)
+        }
+
+        changeMarks.stale = { app.marksStale = true }
+    }
+
+    // A question with a yes, as a dialog: what is to happen, and what
+    // comes of it.
+    fn confirm(_ title: String, _ message: String, _ yes: String, _ then: @escaping () -> Void) {
+        guard let dialogs = self.dialogs else {
+            return
+        }
+
+        var options = MessageBoxOptions()
+        options.title = title
+        options.message = "\(message)\n\n(\(yes))"
+        options.buttons = .OkCancel
+        options.severity = .Warning
+        dialogs.message(options) { answer in
+            if answer == .Ok {
+                then()
+            }
+        }
+    }
+
+    // A name or a line asked for in the palette: what is typed, as one item
+    // that says what it does.
+    fn ask(_ placeholder: String, _ described: @escaping (String) -> (String, String)?, _ accept: @escaping (String) -> Void) {
+        let palette = self.palette
+        palette.toggle([], placeholder: placeholder, search: { typed in
+            let wanted = typed.trimmed()
+            guard !wanted.isEmpty, let (title, detail) = described(wanted) else {
+                return
+            }
+
+            palette.add([PaletteItem { title: title, detail: detail, icon: "source-control", run: { accept(wanted) } }], for: typed)
+        })
+    }
+
+    // ---- The changes in the editor ----------------------------------------
+
+    // The change at the caret staged alone: a patch of it, against what the
+    // index has of the file, applied to the index.
+    fn stageChange() {
+        guard let view = editor, let shown = showing, let git = repository.git, let inside = git.relative(shown.path) else {
+            return
+        }
+
+        let line = view.caret.line
+        let text = view.buffer.text
+        let app = self
+        git.run(["show", ":\(inside)"], quietly: true) { result in
+            let index = result.succeeded ? result.output : ""
+            let changes = CodeDiff(original: index, modified: text, ignoreTrimWhitespace: false).changes
+            guard let change = changes.first(where: { line >= $0.modifiedStart && line < ($0.modifiedEnd == $0.modifiedStart ? $0.modifiedStart + 1 : $0.modifiedEnd) }) else {
+                app.console.write("The caret's line is not changed from what is staged", kind: "warning")
+                return
+            }
+
+            let patch = GitPatch.of(path: inside, before: GitPatch.lines(index), after: GitPatch.lines(text), start: change.originalStart, end: change.originalEnd, newStart: change.modifiedStart, newEnd: change.modifiedEnd)
+            app.repository.run(["apply", "--cached", "--unidiff-zero", "-"], input: patch)
+        }
+    }
+
+    // The change at the caret taken back to the last commit's text, as an
+    // edit that can be undone.
+    fn discardChange() {
+        guard let view = editor, let shown = showing, let change = changeMarks.change(at: view.caret.line), let head = changeMarks.heads[shown.path] else {
+            console.write("The caret's line is not changed from the last commit", kind: "warning")
+            return
+        }
+
+        let old = GitPatch.lines(head)
+        var put = ""
+        for at in change.originalStart..<change.originalEnd {
+            if at < old.count {
+                put += "\(old[at])\n"
+            }
+        }
+
+        let lines = view.buffer.lineCount
+        let start = TextPosition(line: change.modifiedStart, column: 0)
+        let end = change.modifiedEnd < lines ? TextPosition(line: change.modifiedEnd, column: 0) : TextPosition(line: lines - 1, column: view.buffer.lines[lines - 1].count)
+        if change.modifiedEnd >= lines && put.hasSuffix("\n") {
+            put = String(put.dropLast(1))
+            if change.modifiedStart >= lines {
+                put = "\n\(put)"
+            }
+        }
+
+        view.move(to: change.modifiedStart >= lines ? end : start)
+        view.move(to: end, extending: true)
+        view.insert(put)
+    }
+
+    fn compareShown() {
+        guard let shown = showing, let git = repository.git, let inside = git.relative(shown.path) else {
+            return
+        }
+
+        compare(Comparison(title: "\(shown.name) — since the last commit", relative: inside, original: "HEAD", modified: ""))
+    }
+
+    // ---- The comparison ---------------------------------------------------
+
+    // Two versions of a file, side by side in the editor area: what git has,
+    // read, and the file as it is, which can be edited there.
+    fn compare(_ wanted: Comparison) {
+        guard let git = repository.git, let diff = diffEditor else {
+            return
+        }
+
+        let whole = git.whole(wanted.relative)
+        let language = Language.of(whole)
+        let read = { (revision: String, path: String, then: @escaping (String) -> Void) in
+            if revision.isEmpty {
+                then("")
+                return
+            }
+
+            git.run(["show", revision == ":" ? ":\(path)" : "\(revision):\(path)"], quietly: true) { result in
+                then(result.succeeded ? result.output : "")
+            }
+        }
+
+        if wanted.modified.isEmpty {
+            documents?.open(whole)
+        }
+
+        let app = self
+        read(wanted.original, wanted.originalPath.isEmpty ? wanted.relative : wanted.originalPath) { original in
+            diff.original.buffer = CodeBuffer(original)
+            diff.original.tokenizer = language.tokenizer
+            diff.modified.tokenizer = language.tokenizer
+            let shown = { () in
+                app.comparing.value = true
+                app.comparisonTitle.value = wanted.title
+                diff.update()
+            }
+
+            if wanted.modified.isEmpty, let document = app.documents?.items.first(where: { $0.path == whole }) {
+                diff.modified.buffer = document.buffer
+                diff.modified.isReadOnly = document.isReadOnly
+                shown()
+            } else {
+                read(wanted.modified, wanted.relative) { modified in
+                    diff.modified.buffer = CodeBuffer(modified)
+                    diff.modified.isReadOnly = true
+                    shown()
+                }
+            }
+        }
+    }
+
+    fn stopComparing() {
+        if comparing.peek() {
+            comparing.value = false
+        }
+    }
+
+    // ---- Branches -----------------------------------------------------------
+
+    // The branches, remote ones and tags, to switch to; and new, rename,
+    // delete.
+    fn chooseBranch() {
+        guard let git = repository.git, git.exists else {
+            createRepository()
+            return
+        }
+
+        let app = self
+        let current = git.status.branch
+        var items: PaletteItem[>..] = []
+        for branch in git.branches {
+            let detail = branch.isTag ? "tag · \(branch.commit)" : (branch.isRemote ? "remote · \(branch.commit)" : ([branch.isCurrent ? "checked out" : "", branch.upstream, branch.track, branch.commit].filter { !$0.isEmpty }.joined(separator: " · ")))
+            let icon = branch.isTag ? "tag" : (branch.isRemote ? "download" : "source-control")
+            items.append(PaletteItem { title: branch.name, detail: detail, icon: icon, isEnabled: !branch.isCurrent, run: { app.switchTo(branch) } })
+        }
+
+        items.append(PaletteItem { title: "New Branch…", detail: "From \(git.title)", icon: "plus", run: { app.newBranch() } })
+        if !current.isEmpty {
+            items.append(PaletteItem { title: "Rename Branch…", detail: current, icon: "edit", run: { app.renameBranch() } })
+        }
+
+        items.append(PaletteItem { title: "Delete Branch…", detail: "One not checked out", icon: "trash", run: { app.deleteBranch() } })
+        items.append(PaletteItem { title: "Merge into \(git.title)…", detail: "Another branch's commits", icon: "source-control", run: { app.mergeOrRebase(rebase: false) } })
+        items.append(PaletteItem { title: "Rebase \(git.title) onto…", detail: "Its commits replayed on another branch", icon: "source-control", run: { app.mergeOrRebase(rebase: true) } })
+        palette.toggle(items, placeholder: "Branches and tags of \(FilePath(git.root).fileName ?? git.root)")
+    }
+
+    // Switches to a branch; with changes, asks whether to bring them, stash
+    // them, or stay.
+    fn switchTo(_ branch: GitBranch) {
+        guard let git = repository.git else {
+            return
+        }
+
+        let repository = self.repository
+        let arguments: String[>..] = branch.isTag ? ["switch", "--detach", branch.name] : (branch.isRemote ? ["switch", "--track", branch.name] : ["switch", branch.name])
+        if !git.status.isDirty {
+            repository.run(arguments)
+            return
+        }
+
+        palette.toggle([
+            PaletteItem { title: "Bring the Changes", detail: "To \(branch.name), where they do not clash with it", icon: "arrow-right", run: { repository.run(arguments) } },
+            PaletteItem { title: "Stash the Changes", detail: "Then switch; Stashes… brings them back", icon: "download", run: {
+                repository.run(["stash", "push", "--include-untracked", "--message", "Before switching to \(branch.name)"]) { result in
+                    if result.succeeded {
+                        repository.run(arguments)
+                    }
+                }
+            } },
+            PaletteItem { title: "Stay on \(git.title)", detail: "Nothing is switched", icon: "undo", run: { } },
+        ], placeholder: "\(git.title) has changes")
+    }
+
+    fn newBranch() {
+        let repository = self.repository
+        let from = repository.git?.title ?? ""
+        ask("Name the new branch", { name in
+            name.contains(" ") ? none : (name, "New branch from \(from), and switch to it")
+        }) { name in repository.run(["switch", "--create", name]) }
+    }
+
+    fn renameBranch() {
+        let repository = self.repository
+        let current = repository.git?.status.branch ?? ""
+        ask("Rename \(current) to", { name in
+            name.contains(" ") ? none : (name, "\(current) is named this")
+        }) { name in repository.run(["branch", "--move", current, name]) }
+    }
+
+    // A branch deleted: asked first, and again where its commits are on no
+    // other branch.
+    fn deleteBranch() {
+        guard let git = repository.git else {
+            return
+        }
+
+        let app = self
+        let repository = self.repository
+        var items: PaletteItem[>..] = []
+        for branch in git.branches.filter({ $0.kind == "local" && !$0.isCurrent }) {
+            items.append(PaletteItem { title: branch.name, detail: branch.commit, icon: "trash", run: {
+                app.confirm("Delete the branch \(branch.name)?", "Its last commit is \(branch.commit): git branch \(branch.name) \(branch.commit) brings it back.", "Delete") {
+                    repository.run(["branch", "--delete", branch.name]) { result in
+                        if !result.succeeded && result.errors.contains("not fully merged") {
+                            app.confirm("\(branch.name) has commits on no other branch", "Delete it all the same? Its last commit is \(branch.commit), which git branch \(branch.name) \(branch.commit) brings back while git keeps it.", "Delete") {
+                                repository.run(["branch", "-D", branch.name])
+                            }
+                        }
+                    }
+                }
+            } })
+        }
+
+        palette.toggle(items, placeholder: items.isEmpty ? "No other branch to delete" : "Delete which branch?")
+    }
+
+    // Another branch merged in, or the current one rebased onto it, said
+    // first what it does.
+    fn mergeOrRebase(rebase: Bool) {
+        guard let git = repository.git else {
+            return
+        }
+
+        let repository = self.repository
+        let current = git.title
+        var items: PaletteItem[>..] = []
+        for branch in git.branches.filter({ !$0.isCurrent && !$0.isTag }) {
+            let detail = rebase ? "Replays \(current)'s own commits on \(branch.name): they are written again" : "Brings \(branch.name)'s commits into \(current), with a merge commit where both moved"
+            items.append(PaletteItem { title: branch.name, detail: detail, icon: "source-control", run: {
+                repository.run(rebase ? ["rebase", branch.name] : ["merge", "--no-edit", branch.name], doing: rebase ? "Rebasing…" : "Merging…")
+            } })
+        }
+
+        palette.toggle(items, placeholder: rebase ? "Rebase \(current) onto" : "Merge into \(current)")
+    }
+
+    // The merge, rebase, cherry-pick or revert under way, continued or
+    // skipped.
+    fn operation(_ how: String) {
+        guard let git = repository.git, !git.operation.isEmpty else {
+            console.write("Nothing is under way", kind: "warning")
+            return
+        }
+
+        if how == "--continue" && !git.status.conflicts.isEmpty {
+            console.write("\(git.status.conflicts.count) file(s) are still in conflict: resolve them, and stage them, first", kind: "warning")
+            return
+        }
+
+        repository.run([git.operation, how])
+    }
+
+    fn abortOperation() {
+        guard let git = repository.git, !git.operation.isEmpty else {
+            return
+        }
+
+        let repository = self.repository
+        let doing = git.operation
+        confirm("Abort the \(doing)?", "The branch and the files go back to how they were before it; what was resolved so far is lost.", "Abort") {
+            repository.run([doing, "--abort"])
+        }
+    }
+
+    // ---- Stashes -------------------------------------------------------------
+
+    fn stash() {
+        let repository = self.repository
+        let staged = repository.git?.status.changes.contains(where: { $0.isStaged }) ?? false
+        let palette = self.palette
+        palette.toggle([], placeholder: "Say what the stash holds", search: { typed in
+            let message = typed.trimmed()
+            var items: PaletteItem[>..] = [PaletteItem { title: message.isEmpty ? "Stash All Changes" : "Stash All: \(message)", detail: "With untracked files", icon: "download", run: {
+                var arguments: String[>..] = ["stash", "push", "--include-untracked"]
+                if !message.isEmpty {
+                    arguments.append(contentsOf: ["--message", message])
+                }
+
+                repository.run(arguments)
+            } }]
+
+            if staged {
+                items.append(PaletteItem { title: message.isEmpty ? "Stash What Is Staged" : "Stash Staged: \(message)", detail: "The rest stays", icon: "download", run: {
+                    var staging: String[>..] = ["stash", "push", "--staged"]
+                    if !message.isEmpty {
+                        staging.append(contentsOf: ["--message", message])
+                    }
+
+                    repository.run(staging)
+                } })
+            }
+
+            palette.add(items, for: typed)
+        })
+
+        palette.search?("")
+    }
+
+    // The stashes, each to look at, apply, pop or drop.
+    fn stashes() {
+        guard let git = repository.git else {
+            return
+        }
+
+        let app = self
+        let repository = self.repository
+        git.run(["stash", "list", GitStash.format], quietly: true) { result in
+            var items: PaletteItem[>..] = []
+            for each in GitStash.read(result.output) {
+                items.append(PaletteItem { title: each.message, detail: each.name, icon: "download", run: {
+                    app.palette.toggle([
+                        PaletteItem { title: "Look at \(each.name)", detail: "What it changes, in the console", icon: "eye", run: { repository.run(["stash", "show", "--stat", "--include-untracked", each.name]) } },
+                        PaletteItem { title: "Apply", detail: "Its changes put back; it is kept", icon: "upload", run: { repository.run(["stash", "apply", each.name]) } },
+                        PaletteItem { title: "Pop", detail: "Its changes put back; it is dropped where they go in cleanly", icon: "upload", run: { repository.run(["stash", "pop", each.name]) } },
+                        PaletteItem { title: "Drop…", detail: "Thrown away", icon: "trash", run: {
+                            app.confirm("Drop \(each.name)?", "\(each.message). git fsck --unreachable finds it again, while git keeps it.", "Drop") {
+                                repository.run(["stash", "drop", each.name])
+                            }
+                        } },
+                    ], placeholder: each.message)
+                } })
+            }
+
+            app.palette.toggle(items, placeholder: items.isEmpty ? "No stashes" : "Stashes")
+        }
+    }
+
+    // ---- History -------------------------------------------------------------
+
+    fn fileHistory(lines: Bool) {
+        guard let shown = showing, let view = editor else {
+            return
+        }
+
+        layout.show(navigator: "source")
+        if lines {
+            let range = view.selection
+            repository.showHistory(of: shown.path, lines: (range.start.line + 1, range.end.line + 1))
+        } else {
+            repository.showHistory(of: shown.path)
+        }
+    }
+
+    // The commit that last changed the caret's line, in the history; or the
+    // file as it was before that commit, compared with that commit.
+    fn lineCommit(before: Bool) {
+        guard let view = editor, let shown = showing, let git = repository.git, let inside = git.relative(shown.path) else {
+            return
+        }
+
+        guard let blamed = changeMarks.commit(at: view.caret.line), !blamed.isUncommitted else {
+            console.write("The caret's line is not blamed yet, or not committed", kind: "warning")
+            return
+        }
+
+        if before {
+            compare(Comparison(title: "\(shown.name) — \(String(blamed.commit.prefix(8)))", relative: inside, original: blamed.previous.isEmpty ? "" : blamed.previous, modified: blamed.commit, originalPath: blamed.previousPath))
+        } else {
+            layout.show(navigator: "source")
+            repository.showHistory(of: "")
+            repository.choose(commit: blamed.commit)
+        }
+    }
+
+    // A cherry-pick or a revert of the commit chosen in the history.
+    fn onChosen(_ how: String) {
+        let id = repository.chosen.peek()
+        if id.isEmpty {
+            console.write("Choose a commit in the history first", kind: "warning")
+            return
+        }
+
+        repository.run([how, "--no-edit", id])
+    }
+
+    // The branch moved to the commit chosen, with what each kind of reset
+    // does to the files said; a hard one asked again.
+    fn resetToChosen() {
+        let id = repository.chosen.peek()
+        guard let git = repository.git, !id.isEmpty else {
+            console.write("Choose a commit in the history first", kind: "warning")
+            return
+        }
+
+        let app = self
+        let repository = self.repository
+        let short = String(id.prefix(8))
+        palette.toggle([
+            PaletteItem { title: "Soft", detail: "\(git.title) moves to \(short); what it leaves is staged", icon: "undo", run: { repository.run(["reset", "--soft", id]) } },
+            PaletteItem { title: "Mixed", detail: "\(git.title) moves to \(short); what it leaves is in the files, not staged", icon: "undo", run: { repository.run(["reset", "--mixed", id]) } },
+            PaletteItem { title: "Hard…", detail: "\(git.title) moves to \(short); every change in the files is lost", icon: "trash", run: {
+                app.confirm("Reset hard to \(short)?", "Every change not committed is lost. The commits left behind stay in the reflog: git reset --hard \(git.status.commit) goes back.", "Reset") {
+                    repository.run(["reset", "--hard", id])
+                }
+            } },
+        ], placeholder: "Reset \(git.title) to \(short)")
+    }
+
+    fn newTag() {
+        let repository = self.repository
+        let chosen = repository.chosen.peek()
+        let at = chosen.isEmpty ? "HEAD" : chosen
+        ask("Name the tag", { name in
+            name.contains(" ") ? none : (name, "At \(chosen.isEmpty ? "the last commit" : String(chosen.prefix(8)))")
+        }) { name in repository.run(["tag", name, at]) }
+    }
+
+    // ---- The repository --------------------------------------------------------
+
+    fn createRepository() {
+        let repository = self.repository
+        let folder = "\(project.root)"
+        confirm("Create a git repository in \(project.name)?", "git init makes one in \(folder), with nothing committed.", "Create") {
+            repository.run(["init"])
+        }
+    }
+
+    // A repository cloned into a folder chosen, then opened.
+    fn cloneRepository() {
+        guard let dialogs = self.dialogs else {
+            return
+        }
+
+        let app = self
+        ask("The repository's address, to clone", { address in
+            let name = String((FilePath(address).fileName ?? "repository").trimmingSuffix(".git"))
+            return (address, "Clone it as \(name), in a folder chosen next")
+        }) { address in
+            dialogs.openFolder(FileDialogOptions()) { chosen in
+                guard let parent = chosen else {
+                    return
+                }
+
+                let name = String((FilePath(address).fileName ?? "repository").trimmingSuffix(".git"))
+                let into = "\(parent)/\(name)"
+                app.console.write("$ git clone \(address) \(into)", kind: "tool")
+                app.cloning = GitRun(["clone", "--progress", address, into], in: parent)
+                app.clonedInto = into
+            }
+        }
+    }
+
+    // A clone, once it has ended.
+    fn pollClone() {
+        guard let run = cloning, let result = run.result() else {
+            return
+        }
+
+        cloning = none
+        repository.tell(result)
+        if result.succeeded {
+            show(Project(clonedInto))
+        }
+    }
+
+    // Who commits, for this repository only.
+    fn setAuthor() {
+        let repository = self.repository
+        ask("Your name and address: Ada Lovelace <ada@example.org>", { typed in
+            guard typed.contains("<"), typed.hasSuffix(">") else {
+                return none
+            }
+
+            return (typed, "Commits in this repository say so (git config user.name and user.email)")
+        }) { typed in
+            let parts = typed.split("<")
+            let name = parts[0].trimmed()
+            let address = String(parts[1].dropLast(1)).trimmed()
+            repository.run(["config", "user.name", name]) { _ in
+                repository.run(["config", "user.email", address])
+            }
+        }
+    }
+}

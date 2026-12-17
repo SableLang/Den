@@ -53,7 +53,80 @@
         </ScrollView>
     </nav-panel>
 
-    <nav-panel class="source"><Empty title="Source Control">Not built yet.</Empty></nav-panel>
+    <nav-panel class="source">
+        <source-modes class="flex items-center shrink-0 gap-1 px-2 pt-1.5 pb-1 @git.mode">
+            <source-mode class="changes" on:click="@git.showChanges">Changes</source-mode>
+            <source-mode class="history" on:click="@git.showHistory">History</source-mode>
+            <source-space class="grow"/>
+            <source-sync class="text-[11px] text-muted">@git.sync</source-sync>
+        </source-modes>
+        @if (git.isOperating) {
+            <operation-banner class="flex flex-col shrink-0 gap-1.5 mx-2 mb-1 p-2 rounded-md">
+                <operation-text class="text-[11px]">@git.operation</operation-text>
+                <operation-actions class="flex gap-1.5">
+                    <Button label="Continue" variant="Primary" on:click="@cmd.continueOperation"/>
+                    @if (git.canSkip) {
+                        <Button label="Skip" on:click="@cmd.skipOperation"/>
+                    }
+                    <Button label="Abort…" on:click="@cmd.abortOperation"/>
+                </operation-actions>
+            </operation-banner>
+        }
+        @if (git.isChanges) {
+            <ScrollView class="grow min-h-0 py-1">
+                @for (var row in git.rows) {
+                    <ChangeItem row="@row" on:chosen="@git.choose" on:staged="@git.stage" on:unstaged="@git.unstage" on:discarded="@git.discard" on:ours="@git.ours" on:theirs="@git.theirs"/>
+                } @empty {
+                    <Empty title="Source Control">@git.notice</Empty>
+                }
+            </ScrollView>
+            @if (git.exists) {
+                <commit-box class="flex flex-col shrink-0 gap-1.5 p-2 border-t border-line">
+                    <TextArea class="commit-message" placeholder="A subject, then what changed and why" bind:value="@git.message"/>
+                    <commit-subject class="text-[11px] text-muted">@git.subject</commit-subject>
+                    <commit-options class="flex items-center gap-3">
+                        <CheckBox label="Amend" bind:isChecked="@git.amends"/>
+                        <CheckBox label="Sign off" bind:isChecked="@git.signsOff"/>
+                    </commit-options>
+                    <commit-actions class="flex gap-1.5">
+                        <Button label="Commit" variant="Primary" on:click="@git.commit"/>
+                        <Button label="Commit and Push" on:click="@git.commitAndPush"/>
+                    </commit-actions>
+                </commit-box>
+            }
+        } else {
+            @if (git.hasHistoryOf) {
+                <history-of class="flex items-center shrink-0 gap-1.5 px-3 py-1 text-[11px] text-muted"><Icon name="clock"/><history-title class="grow">@git.historyOf</history-title><source-mode on:click="@git.showHistory">All</source-mode></history-of>
+            }
+            <ScrollView class="grow min-h-0 py-1">
+                @for (var commit in git.commits) {
+                    <CommitItem row="@commit" on:chosen="@git.chooseCommit"/>
+                } @empty {
+                    <Empty title="No History">@git.notice</Empty>
+                }
+            </ScrollView>
+            @if (git.hasChosen) {
+                <commit-detail class="flex flex-col shrink-0 max-h-[45%] border-t border-line">
+                    <commit-message-text class="shrink-0 px-3 pt-2 pb-1 text-[11px] whitespace-pre-wrap">@git.chosenTitle</commit-message-text>
+                    <ScrollView class="min-h-0 pb-1">
+                        @for (var file in git.commitFiles) {
+                            <ChangeItem row="@file" on:chosen="@git.choose"/>
+                        }
+                    </ScrollView>
+                </commit-detail>
+            }
+            <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+                <SearchBox class="filter grow" placeholder="Filter by subject, author or commit" bind:value="@git.historyFilter"/>
+                <tool-button class="small all-branches @git.allBranches" on:click="@git.toggleAllBranches" use:help="Every branch, or the one checked out"><Icon name="source-control"/></tool-button>
+            </nav-filter>
+        }
+        @if (git.isBusy) {
+            <git-busy class="flex items-center shrink-0 gap-1.5 px-3 py-1 border-t border-line text-[11px] text-muted">
+                <Icon name="clock"/><busy-text class="grow">@git.busy</busy-text>
+                <tool-button class="small" on:click="@git.stop" use:help="Stop"><Icon name="stop"/></tool-button>
+            </git-busy>
+        }
+    </nav-panel>
     <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
     <nav-panel class="tests">
         <test-summary class="shrink-0 px-3 pt-1.5 pb-1 text-[11px] text-muted">@tests.summary</test-summary>

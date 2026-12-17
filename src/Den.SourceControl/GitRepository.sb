@@ -1,0 +1,217 @@
+module Den.SourceControl
+
+import Sable.IO
+
+/// The repository a project is in, as git says it, kept as it is: asked
+/// again when `refresh()` is called (when files, the index or the refs
+/// change), never twice at once, and polled from the frame loop, which it
+/// never makes wait. Commands are run by `run`, each told of when it ends
+/// (`told`), and the state is asked again after them.
+///
+/// The repository's root may be above the project's folder, and its git
+/// folder elsewhere (a worktree, where `.git` is a file).
+public final class GitRepository {
+    /// The project's folder, and the repository's root and git folder;
+    /// these empty where the folder is in none.
+    public let folder: String
+    public private(set) var root: String = ""
+    public private(set) var gitFolder: String = ""
+
+    public private(set) var status: GitStatus = GitStatus()
+    public private(set) var branches: GitBranch[>..] = []
+
+    /// What git is in the middle of: "merge", "rebase", … or empty.
+    public private(set) var operation: String = ""
+
+    /// Whether git has answered once; and why it could not, where it could
+    /// not be run at all.
+    public private(set) var isKnown: Bool = false
+    public private(set) var failure: String = ""
+
+    /// Each command run by `run`, once it has ended, with what it said.
+    public var told: ((GitResult) -> Void)? = none
+
+    let program: String
+    var locating: GitRun? = none
+    var asking: GitRun? = none
+    var listing: GitRun? = none
+    var said: GitStatus? = none
+    var listed: GitBranch[>..]? = none
+    var isStale: Bool = false
+    var changed: Bool = false
+    var commands: (GitRun, Bool, (GitResult) -> Void)[>..] = []
+
+    public init(_ folder: String, program: String = "git") {
+        self.folder = folder
+        self.program = program
+        refresh()
+    }
+
+    /// Whether the folder is in a repository.
+    public var exists: Bool => !root.isEmpty
+
+    /// Whether a command of the user's is running.
+    public var isBusy: Bool => commands.contains(where: { !$0.1 })
+
+    /// Asks git again; at once, or once what it asks now has been answered.
+    public fn refresh() {
+        if locating != none || asking != none || listing != none {
+            isStale = true
+            return
+        }
+
+        isStale = false
+        if root.isEmpty {
+            locating = GitRun(["rev-parse", "--show-toplevel", "--absolute-git-dir"], in: folder, program: program)
+            return
+        }
+
+        ask()
+    }
+
+    fn ask() {
+        asking = GitRun(["status", "--porcelain=v2", "--branch", "--show-stash", "-z", "--untracked-files=all", "--ignored"], in: root, program: program)
+        listing = GitRun(["for-each-ref", GitBranch.format, "refs/heads", "refs/remotes", "refs/tags"], in: root, program: program)
+    }
+
+    /// Runs git in the repository's root (the project's folder where there
+    /// is none), and `then` with what it did once it ends; the state is
+    /// asked again after, and the command told of (`told`). A command that
+    /// only reads (`quietly`) is neither.
+    @discardable
+    public fn run(_ arguments: String[>..], input: String? = none, quietly: Bool = false, then: @escaping (GitResult) -> Void = { _ in }) -> GitRun {
+        let started = GitRun(arguments, in: root.isEmpty ? folder : root, input: input, program: program)
+        commands.append((started, quietly, then))
+        return started
+    }
+
+    /// Stops the commands of the user's that are running.
+    public fn stop() {
+        for (each, quietly, _) in commands {
+            if !quietly {
+                each.stop()
+            }
+        }
+    }
+
+    /// Takes what has been answered; whether the state changed. It never
+    /// waits.
+    public fn poll() -> Bool {
+        changed = false
+        if let run = locating, let result = run.result() {
+            locating = none
+            let lines = result.output.lines()
+            if result.succeeded && lines.count >= 2 {
+                root = lines[0]
+                gitFolder = lines[1]
+                ask()
+            } else {
+                failure = result.errors.contains("not a git repository") || result.succeeded ? "" : result.reason
+                isKnown = true
+                status = GitStatus()
+                branches = []
+                changed = true
+                if isStale {
+                    refresh()
+                }
+            }
+        }
+
+        if let run = asking, let result = run.result() {
+            asking = none
+            said = result.succeeded ? .read(result.output) : GitStatus()
+            if !result.succeeded {
+                failure = result.reason
+            }
+        }
+
+        if let run = listing, let result = run.result() {
+            listing = none
+            listed = result.succeeded ? GitBranch.read(result.output) : []
+        }
+
+        if let now = said, let refs = listed, asking == none && listing == none {
+            if now != status || refs != branches || !isKnown {
+                changed = true
+            }
+
+            status = now
+            branches = refs
+            said = none
+            listed = none
+            isKnown = true
+            let before = operation
+            operation = GitOperation.of(FilePath(gitFolder))
+            changed = changed || before != operation
+            if isStale {
+                refresh()
+            }
+        }
+
+        var still: (GitRun, Bool, (GitResult) -> Void)[>..] = []
+        var ended: (GitResult, Bool, (GitResult) -> Void)[>..] = []
+        for (each, quietly, then) in commands {
+            if let result = each.result() {
+                ended.append((result, quietly, then))
+            } else {
+                still.append((each, quietly, then))
+            }
+        }
+
+        commands = still
+        var acted = false
+        for (result, quietly, then) in ended {
+            if !quietly {
+                acted = true
+                told?(result)
+                // A command may have made the repository.
+                if result.arguments.first == "init" {
+                    root = ""
+                }
+            }
+
+            then(result)
+        }
+
+        if acted {
+            refresh()
+        }
+
+        return changed
+    }
+
+    /// A file's path from the repository's root, as git names it; none where
+    /// it is not in it.
+    public fn relative(_ path: String) -> String? {
+        if root.isEmpty || !path.hasPrefix("\(root)/") {
+            return none
+        }
+
+        return String(path.dropFirst(root.count + 1))
+    }
+
+    /// A path git names, made whole.
+    public fn whole(_ path: String) -> String => "\(root)/\(path)"
+
+    /// The change git has for a file, by its whole path; none where it has
+    /// none.
+    public fn change(of path: String) -> GitChange? {
+        guard let inside = relative(path) else {
+            return none
+        }
+
+        return status.changes.first(where: { $0.path == inside })
+    }
+
+    /// The branch checked out, as the toolbar says it: its name, the commit
+    /// where none is, "No repository" where there is none.
+    public var title: String {
+        get {
+            if !exists {
+                return isKnown ? "No repository" : ""
+            }
+
+            return status.branch.isEmpty ? "\(status.commit) (detached)" : status.branch
+        }
+    }
+}

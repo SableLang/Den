@@ -1,0 +1,556 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.SourceControl
+import Den.Workspace
+import Sable.IO
+import Sable.Time
+
+// Source Control: the repository the project is in (`GitRepository`), and
+// what the Source Control navigator shows of it — its changes, to stage and
+// commit, and its history. What a command does that asks the user, or that
+// opens something, it tells DenApp by the closures below.
+final class Repository {
+    var git: GitRepository? = none
+
+    // "changes" or "history".
+    let mode: Signal<String> = Signal("changes")
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let notice: Signal<String> = Signal("Asking git…")
+    let exists: Signal<Bool> = Signal(false)
+
+    // The commit's message, whether it amends the last, and whether it is
+    // signed off; what is said of the subject's length.
+    let message: Signal<String> = Signal("")
+    let amends: Signal<Bool> = Signal(false)
+    let signsOff: Signal<Bool> = Signal(false)
+    let subject: Signal<String> = Signal("")
+
+    // What git is in the middle of, as the banner says it.
+    let operation: Signal<String> = Signal("")
+    let isOperating: Signal<Bool> = Signal(false)
+    let canSkip: Signal<Bool> = Signal(false)
+
+    // How far the branch is from its upstream, for the toolbar: "↑1 ↓2".
+    let sync: Signal<String> = Signal("")
+
+    // What runs that the user asked for, and whether anything does.
+    let busy: Signal<String> = Signal("")
+    let isBusy: Signal<Bool> = Signal(false)
+
+    // The history: its rows, the filter typed, what it is a history of,
+    // and the commit chosen with its files.
+    let commits: Signal<(any Any)[>..]> = Rows.values()
+    let historyFilter: Signal<String> = Signal("")
+    let historyOf: Signal<String> = Signal("")
+    let allBranches: Signal<Bool> = Signal(false)
+    let chosen: Signal<String> = Signal("")
+    let chosenTitle: Signal<String> = Signal("")
+    let commitFiles: Signal<(any Any)[>..]> = Rows.values()
+
+    // The branch, as the toolbar shows it.
+    let branch: Signal<String>
+
+    var history: GitCommit[>..] = []
+    var historyArguments: String[>..] = []
+    var shownFilter: String = ""
+
+    // What it tells DenApp: a file to open, two versions to compare, a
+    // line for the log, a question with a yes, that the state changed.
+    var open: ((String) -> Void)? = none
+    var compare: ((Comparison) -> Void)? = none
+    var log: ((String, String) -> Void)? = none
+    var confirm: ((String, String, String, @escaping () -> Void) -> Void)? = none
+    var saveAll: (() -> Bool)? = none
+    var changed: (() -> Void)? = none
+
+    init(branch: Signal<String>) {
+        self.branch = branch
+    }
+
+    fn show(_ project: Project) {
+        git?.stop()
+        let made = GitRepository("\(project.root)")
+        let store = self
+        made.told = { result in store.tell(result) }
+        git = made
+        history = []
+        chosen.value = ""
+        commitFiles.value = []
+        historyOf.value = ""
+        historyArguments = []
+        notice.value = "Asking git…"
+        publish()
+    }
+
+    // Once a frame.
+    fn poll() {
+        guard let repository = git else {
+            return
+        }
+
+        let busyNow = repository.isBusy
+        if isBusy.peek() != busyNow {
+            isBusy.value = busyNow
+            if !busyNow {
+                busy.value = ""
+            }
+        }
+
+        let message = self.message.peek()
+        let first = message.lines().first ?? ""
+        let said = first.isEmpty ? "" : "\(first.count) of 50 in the subject\(first.count > 50 ? ": shorter reads better" : "")"
+        if subject.peek() != said {
+            subject.value = said
+        }
+
+        if repository.poll() {
+            publish()
+            changed?()
+        }
+
+        if shownFilter != historyFilter.peek() {
+            listHistory()
+        }
+    }
+
+    // Asks git again: files, the index or the refs changed.
+    fn refresh() {
+        git?.refresh()
+    }
+
+    // ---- What the navigator shows ------------------------------------
+
+    fn publish() {
+        guard let repository = git else {
+            return
+        }
+
+        let status = repository.status
+        branch.value = repository.title
+        exists.value = repository.exists
+        sync.value = !repository.exists || status.upstream.isEmpty ? "" : [status.ahead > 0 ? "↑\(status.ahead)" : "", status.behind > 0 ? "↓\(status.behind)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
+        let doing = repository.operation
+        isOperating.value = !doing.isEmpty
+        canSkip.value = GitOperation.skips(doing)
+        operation.value = doing.isEmpty ? "" : "A \(doing) is under way\(status.conflicts.isEmpty ? "" : ", with \(status.conflicts.count) file(s) in conflict"): resolve, then continue."
+        if !repository.failure.isEmpty && !repository.exists {
+            notice.value = repository.failure
+        } else if !repository.exists {
+            notice.value = repository.isKnown ? "The project is in no git repository: Source Control ▸ Create Repository makes one." : "Asking git…"
+        } else {
+            notice.value = "No changes: the files are as the last commit has them."
+        }
+
+        var made: ChangeRow[>..] = []
+        for (section, title, wanted) in [
+            ("conflicts", "Conflicts", (c: GitChange) => c.isConflicted),
+            ("staged", "Staged", (c: GitChange) => c.isStaged),
+            ("unstaged", "Not Staged", (c: GitChange) => c.isUnstaged),
+            ("untracked", "Untracked", (c: GitChange) => c.isUntracked),
+        ] {
+            let files = status.changes.filter(wanted)
+            if files.isEmpty {
+                continue
+            }
+
+            made.append(ChangeRow(kind: "section", section: section, title: "\(title) (\(files.count))"))
+            for file in files {
+                made.append(Repository.row(section, file.path, letter: section == "staged" ? file.staged : (section == "unstaged" ? file.unstaged : file.letter), from: file.from, root: repository.root))
+            }
+        }
+
+        rows.value = Rows.boxed(made)
+    }
+
+    static fn row(_ section: String, _ relative: String, letter: String, from: String, root: String) -> ChangeRow {
+        let path = FilePath(relative)
+        let folder = path.parent.map { "\($0)" } ?? ""
+        return ChangeRow(kind: "file", section: section, title: path.fileName ?? relative, folder: folder == "." ? "" : folder, path: "\(root)/\(relative)", relative: relative, letter: letter, from: from)
+    }
+
+    // ---- What is done to the changes -----------------------------------
+
+    fn run(_ arguments: String[>..], input: String? = none, doing: String = "", then: @escaping (GitResult) -> Void = { _ in }) {
+        guard let repository = git else {
+            return
+        }
+
+        if !doing.isEmpty {
+            busy.value = doing
+        }
+
+        log?("$ git \(arguments.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "))", "command")
+        repository.run(arguments, input: input, then: then)
+    }
+
+    // What a command said, in the log; what it refused, as an error.
+    fn tell(_ result: GitResult) {
+        let said = [result.output, result.errors].map { $0.trimmed() }.filter { !$0.isEmpty }.joined(separator: "\n")
+        for line in said.lines() {
+            log?(line, result.succeeded ? "output" : "error")
+        }
+
+        if !result.succeeded && said.isEmpty {
+            log?("git \(result.arguments.first ?? "") failed", "error")
+        }
+    }
+
+    fn stage(_ row: ChangeRow) {
+        if row.kind == "section" {
+            stageAll(row.section)
+        } else {
+            run(["add", "--", row.relative])
+        }
+    }
+
+    fn stageAll(_ section: String = "") {
+        guard let repository = git else {
+            return
+        }
+
+        let files = repository.status.changes.filter { section.isEmpty ? ($0.isUnstaged || $0.isUntracked) : (section == "untracked" ? $0.isUntracked : (section == "conflicts" ? $0.isConflicted : $0.isUnstaged)) }
+        if !files.isEmpty {
+            run(Repository.joined(["add", "--"], files.map { $0.path }))
+        }
+    }
+
+    fn unstage(_ row: ChangeRow) {
+        guard let repository = git else {
+            return
+        }
+
+        let paths = row.kind == "section" ? repository.status.changes.filter { $0.isStaged }.map { $0.path } : [row.relative]
+        if paths.isEmpty {
+            return
+        }
+
+        // Before the first commit there is nothing to restore from.
+        if repository.status.commit.hasPrefix("(initial") {
+            run(Repository.joined(["rm", "--cached", "-r", "-q", "--"], paths))
+        } else {
+            run(Repository.joined(["restore", "--staged", "--"], paths))
+        }
+    }
+
+    static fn joined(_ first: String[>..], _ rest: String[>..]) -> String[>..] {
+        var all = first
+        all.append(contentsOf: rest)
+        return all
+    }
+
+    fn unstageAll() {
+        unstage(ChangeRow(kind: "section", section: "staged", title: ""))
+    }
+
+    // Discards what is not staged of a file, or a section's: asked first,
+    // and untracked files moved to the trash.
+    fn discard(_ row: ChangeRow) {
+        guard let repository = git else {
+            return
+        }
+
+        let files = row.kind == "section" ? repository.status.changes.filter { row.section == "untracked" ? $0.isUntracked : $0.isUnstaged } : repository.status.changes.filter { $0.path == row.relative }
+        if files.isEmpty {
+            return
+        }
+
+        let untracked = files.filter { $0.isUntracked }
+        let tracked = files.filter { !$0.isUntracked && $0.isUnstaged }
+        let named = files.count == 1 ? (FilePath(files[0].path).fileName ?? files[0].path) : "\(files.count) files"
+        let how = untracked.isEmpty ? "The changes cannot be brought back." : (tracked.isEmpty ? "They go to the trash, where they can be brought back from." : "Untracked files go to the trash; the changes to the others cannot be brought back.")
+        let store = self
+        confirm?("Discard the changes to \(named)?", how, "Discard") {
+            for file in untracked {
+                do {
+                    let went = try Trash.move(repository.whole(file.path))
+                    store.log?("\(file.path) moved to \(went)", "output")
+                } catch {
+                    store.log?("\(file.path) could not be moved to the trash: \(error)", "error")
+                }
+            }
+
+            if !tracked.isEmpty {
+                store.run(Repository.joined(["restore", "--worktree", "--"], tracked.map { $0.path }))
+            } else {
+                repository.refresh()
+            }
+        }
+    }
+
+    fn discardAll() {
+        discard(ChangeRow(kind: "section", section: "unstaged", title: ""))
+    }
+
+    // A file in conflict, as one side has it, then marked resolved.
+    fn take(_ row: ChangeRow, ours: Bool) {
+        let side = ours ? "--ours" : "--theirs"
+        let store = self
+        confirm?("Take \(ours ? "ours" : "theirs") for \(row.title)?", "The other side's changes to it are dropped, and it is marked resolved.", ours ? "Take Ours" : "Take Theirs") {
+            store.run(["checkout", side, "--", row.relative]) { result in
+                if result.succeeded {
+                    store.run(["add", "--", row.relative])
+                }
+            }
+        }
+    }
+
+    // What a row opens: a file in conflict, itself, with the markers; a
+    // change, compared with the last commit; a commit's file, with the
+    // commit before.
+    fn choose(_ row: ChangeRow) {
+        if row.kind != "file" {
+            return
+        }
+
+        match row.section {
+            case "conflicts", "untracked" => open?(row.path)
+            case "staged"                 => compare?(Comparison(title: "\(row.title) — staged", relative: row.relative, original: "HEAD", modified: ":", originalPath: row.from))
+            case "unstaged"               => compare?(Comparison(title: "\(row.title) — not staged", relative: row.relative, original: ":", modified: ""))
+            case "commit" => {
+                let id = chosen.peek()
+                compare?(Comparison(title: "\(row.title) — \(String(id.prefix(8)))", relative: row.relative, original: row.letter == "A" ? "" : "\(id)^", modified: row.letter == "D" ? "" : id, originalPath: row.from))
+            }
+            case _ => { }
+        }
+    }
+
+    // ---- Committing --------------------------------------------------
+
+    fn commit(thenPush: Bool = false) {
+        guard let repository = git else {
+            return
+        }
+
+        let text = message.peek().trimmed()
+        if text.isEmpty && !amends.peek() {
+            log?("A commit needs a message", "warning")
+            return
+        }
+
+        if !repository.status.changes.contains(where: { $0.isStaged }) && !amends.peek() {
+            log?("Nothing is staged: stage the changes to commit first", "warning")
+            return
+        }
+
+        // What is not saved is not what is committed.
+        if !(saveAll?() ?? true) {
+            log?("Some files are not saved, and are committed as they are on the disk", "warning")
+        }
+
+        var arguments: String[>..] = ["commit"]
+        if amends.peek() {
+            arguments.append("--amend")
+        }
+
+        if signsOff.peek() {
+            arguments.append("--signoff")
+        }
+
+        if text.isEmpty {
+            arguments.append("--no-edit")
+        } else {
+            arguments.append(contentsOf: ["--file", "-"])
+        }
+
+        let store = self
+        run(arguments, input: text.isEmpty ? none : text, doing: "Committing…") { result in
+            if result.succeeded {
+                store.message.value = ""
+                store.amends.value = false
+                store.reloadHistory()
+                if thenPush {
+                    store.push()
+                }
+            } else if result.errors.contains("tell me who you are") {
+                store.log?("git does not know who you are: Source Control ▸ Set Author… says, for this repository", "warning")
+            }
+        }
+    }
+
+    // ---- The network ---------------------------------------------------
+
+    fn fetch() {
+        run(["fetch", "--all", "--prune"], doing: "Fetching…")
+    }
+
+    fn pull(then: @escaping () -> Void = { }) {
+        run(["pull"], doing: "Pulling…") { result in
+            if result.succeeded {
+                then()
+            }
+        }
+    }
+
+    // Pushes the branch; one with no upstream to the first remote, setting
+    // it. One refused for what the remote has offers to pull first.
+    fn push() {
+        guard let repository = git else {
+            return
+        }
+
+        let status = repository.status
+        if status.branch.isEmpty {
+            log?("No branch is checked out: make one to push", "warning")
+            return
+        }
+
+        let store = self
+        if status.upstream.isEmpty {
+            run(["remote"], doing: "Pushing…") { result in
+                guard let remote = result.output.lines().first, !remote.isEmpty else {
+                    store.log?("The repository has no remote to push to: add one with git remote add", "warning")
+                    return
+                }
+
+                store.run(["push", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in store.refused(pushed) }
+            }
+        } else {
+            run(["push"], doing: "Pushing…") { pushed in store.refused(pushed) }
+        }
+    }
+
+    fn refused(_ result: GitResult) {
+        if !result.wantsPull {
+            return
+        }
+
+        let store = self
+        confirm?("The remote has commits that are not here", "Pull them, then push again?", "Pull and Push") {
+            store.pull { store.push() }
+        }
+    }
+
+    fn stop() {
+        git?.stop()
+    }
+
+    // ---- History -------------------------------------------------------
+
+    // The history again, as it was asked for: of the branch or all, of a
+    // file, of some lines.
+    fn reloadHistory() {
+        guard let repository = git, repository.exists else {
+            return
+        }
+
+        var arguments: String[>..] = ["log", "--topo-order", "-z", GitCommit.format, "--max-count=500"]
+        if allBranches.peek() {
+            arguments.append("--all")
+        }
+
+        arguments.append(contentsOf: historyArguments)
+        let store = self
+        repository.run(arguments, quietly: true) { result in
+            store.history = result.succeeded ? GitCommit.read(result.output) : []
+            if !result.succeeded {
+                store.log?(result.reason, "error")
+            }
+
+            store.listHistory()
+        }
+    }
+
+    fn listHistory() {
+        shownFilter = historyFilter.peek()
+        let wanted = shownFilter.lowercased()
+        let graph = GitGraph.rows(history)
+        let now = UtcDateTime.now().unixMilliseconds / 1000
+        var made: CommitRow[>..] = []
+        for (at, commit) in history.enumerated() {
+            if !wanted.isEmpty && !"\(commit.subject) \(commit.author) \(commit.id) \(commit.refs.joined(separator: " "))".lowercased().contains(wanted) {
+                continue
+            }
+
+            // A filtered history has no lanes to draw.
+            made.append(CommitRow(id: commit.id, graph: wanted.isEmpty && historyArguments.isEmpty ? graph[at] : "●", subject: commit.subject, detail: "\(commit.author) · \(GitCommit.age(commit.time, now: now)) · \(commit.short)", refs: commit.refs.map { $0.replacing("HEAD -> ", with: "") }.joined(separator: ", "), isChosen: commit.id == chosen.peek()))
+        }
+
+        commits.value = Rows.boxed(made)
+    }
+
+    // The history of everything, of a file (following renames), or of a
+    // file's lines, from 1.
+    fn showHistory(of path: String = "", lines: (Int, Int)? = none) {
+        guard let repository = git else {
+            return
+        }
+
+        mode.value = "history"
+        if path.isEmpty {
+            historyArguments = []
+            historyOf.value = ""
+        } else if let inside = repository.relative(path) {
+            if let (first, last) = lines {
+                historyArguments = ["-L", "\(first),\(last):\(inside)", "--no-patch"]
+                historyOf.value = "Lines \(first)–\(last) of \(FilePath(inside).fileName ?? inside)"
+            } else {
+                historyArguments = ["--follow", "--", inside]
+                historyOf.value = "History of \(FilePath(inside).fileName ?? inside)"
+            }
+        }
+
+        reloadHistory()
+    }
+
+    // A commit, with the files it changed.
+    fn choose(commit id: String) {
+        guard let repository = git else {
+            return
+        }
+
+        chosen.value = id
+        let found = history.first(where: { $0.id == id })
+        chosenTitle.value = found.map { "\($0.subject)\n\($0.author) <\($0.email)> · \($0.short)\($0.body.isEmpty ? "" : "\n\n\($0.body)")" } ?? id
+        listHistory()
+        let store = self
+        repository.run(["show", "--name-status", "-z", "--format=", "--first-parent", "-m", id], quietly: true) { result in
+            var made: ChangeRow[>..] = []
+            for file in GitFileChange.read(result.output) {
+                made.append(Repository.row("commit", file.path, letter: file.letter, from: file.from, root: repository.root))
+            }
+
+            store.commitFiles.value = Rows.boxed(made)
+        }
+    }
+
+    // ---- Markup ----------------------------------------------------------
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        for (name, signal) in [("mode", mode), ("notice", notice), ("message", message), ("subject", subject), ("operation", operation), ("sync", sync), ("busy", busy), ("historyFilter", historyFilter), ("historyOf", historyOf), ("chosen", chosen), ("chosenTitle", chosenTitle)] {
+            scope.set(name, signal: signal)
+        }
+
+        for (name, signal) in [("exists", exists), ("amends", amends), ("signsOff", signsOff), ("isOperating", isOperating), ("canSkip", canSkip), ("isBusy", isBusy), ("allBranches", allBranches)] {
+            scope.set(name, signal: signal)
+        }
+
+        scope.set("rows", signal: rows)
+        scope.set("commits", signal: commits)
+        scope.set("commitFiles", signal: commitFiles)
+        let store = self
+        scope.set("isChanges", signal: Computed { store.mode.value == "changes" })
+        scope.set("hasHistoryOf", signal: Computed { !store.historyOf.value.isEmpty })
+        scope.set("hasChosen", signal: Computed { !store.chosen.value.isEmpty })
+        scope.on("showChanges") { store.mode.value = "changes" }
+        scope.on("showHistory") { store.showHistory(of: "") }
+        scope.on("toggleAllBranches") {
+            store.allBranches.value = !store.allBranches.peek()
+            store.reloadHistory()
+        }
+
+        scope.on("commit") { store.commit() }
+        scope.on("commitAndPush") { store.commit(thenPush: true) }
+        scope.on("stage", taking: ChangeRow.self) { row in store.stage(row) }
+        scope.on("unstage", taking: ChangeRow.self) { row in store.unstage(row) }
+        scope.on("discard", taking: ChangeRow.self) { row in store.discard(row) }
+        scope.on("ours", taking: ChangeRow.self) { row in store.take(row, ours: true) }
+        scope.on("theirs", taking: ChangeRow.self) { row in store.take(row, ours: false) }
+        scope.on("choose", taking: ChangeRow.self) { row in store.choose(row) }
+        scope.on("chooseCommit", taking: CommitRow.self) { row in store.choose(commit: row.id) }
+        scope.on("stop") { store.stop() }
+        return scope
+    }
+}

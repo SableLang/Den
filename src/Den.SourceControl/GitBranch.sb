@@ -1,0 +1,68 @@
+module Den.SourceControl
+
+/// A branch or a tag, as `git for-each-ref` lists it with `format`.
+///
+/// ```sable
+/// let refs = GitBranch.read("refs/heads/main\u{1F}7211377\u{1F}origin/main\u{1F}[ahead 1]\u{1F}*\nrefs/remotes/origin/main\u{1F}6a2c\u{1F}\u{1F}\u{1F} \nrefs/tags/v1\u{1F}6a2c\u{1F}\u{1F}\u{1F} \n")
+/// assert(refs.count == 3 && refs[0].name == "main" && refs[0].isCurrent && refs[0].upstream == "origin/main" && refs[0].track == "ahead 1")
+/// assert(refs[1].isRemote && refs[1].name == "origin/main" && refs[2].isTag && refs[2].name == "v1")
+/// ```
+@derive(Equatable, Debug)
+public struct GitBranch: Sendable {
+    /// Its name as git takes it: `main`, `origin/main`, `v1`.
+    public var name: String
+
+    /// "local", "remote" or "tag".
+    public var kind: String
+    public var commit: String = ""
+    public var upstream: String = ""
+
+    /// How far it is from its upstream: "ahead 1, behind 2", "gone", or
+    /// empty.
+    public var track: String = ""
+    public var isCurrent: Bool = false
+
+    public init(name: String, kind: String) {
+        self.name = name
+        self.kind = kind
+    }
+
+    public var isRemote: Bool => kind == "remote"
+    public var isTag: Bool => kind == "tag"
+
+    /// What `for-each-ref` is given to write what `read` reads.
+    public static let format: String = "--format=%(refname)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(HEAD)"
+
+    public static fn read(_ said: String) -> GitBranch[>..] {
+        var found: GitBranch[>..] = []
+        for line in said.lines() {
+            let parts = line.split("\u{1F}")
+            if parts.count < 5 {
+                continue
+            }
+
+            let full = parts[0]
+            var kind = "local"
+            var name = full
+            for (prefix, named) in [("refs/heads/", "local"), ("refs/remotes/", "remote"), ("refs/tags/", "tag")] {
+                if full.hasPrefix(prefix) {
+                    kind = named
+                    name = String(full.dropFirst(prefix.count))
+                }
+            }
+
+            if kind == "remote" && name.hasSuffix("/HEAD") {
+                continue
+            }
+
+            var branch = GitBranch(name: name, kind: kind)
+            branch.commit = parts[1]
+            branch.upstream = parts[2]
+            branch.track = parts[3].replacing("[", with: "").replacing("]", with: "")
+            branch.isCurrent = parts[4] == "*"
+            found.append(branch)
+        }
+
+        return found
+    }
+}

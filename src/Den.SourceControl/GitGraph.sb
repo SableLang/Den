@@ -1,0 +1,74 @@
+module Den.SourceControl
+
+/// The lanes of a history, as a line of text for each commit (`commits` in
+/// the topological order `log --topo-order` gives): `●` where the commit
+/// is, `│` for each other line of history going past it.
+///
+/// ```sable
+/// var merge = GitCommit(id: "m")
+/// merge.parents = ["a", "b"]
+/// var a = GitCommit(id: "a")
+/// a.parents = ["o"]
+/// var b = GitCommit(id: "b")
+/// b.parents = ["o"]
+/// let root = GitCommit(id: "o")
+/// assert(GitGraph.rows([merge, a, b, root]) == ["●", "● │", "│ ●", "●"])
+/// ```
+public enum GitGraph {
+    public static fn rows(_ commits: GitCommit[:]) -> String[>..] {
+        // The commit each lane waits for.
+        var lanes: String[>..] = []
+        var rows: String[>..] = []
+        for commit in commits {
+            var column = -1
+            for (at, waited) in lanes.enumerated() {
+                if waited == commit.id {
+                    column = at
+                    break
+                }
+            }
+
+            if column < 0 {
+                lanes.append(commit.id)
+                column = lanes.count - 1
+            }
+
+            var drawn: String[>..] = []
+            for at in 0..<lanes.count {
+                drawn.append(at == column ? "●" : (lanes[at].isEmpty ? " " : "│"))
+            }
+
+            while let last = drawn.last, last == " " {
+                drawn.removeLast()
+            }
+
+            rows.append(drawn.joined(separator: " "))
+            // Lanes that waited for it too end here.
+            for at in 0..<lanes.count {
+                if lanes[at] == commit.id {
+                    lanes[at] = ""
+                }
+            }
+
+            if let first = commit.parents.first {
+                lanes[column] = first
+            }
+
+            for parent in commit.parents.dropFirst(1) {
+                if !lanes.contains(parent) {
+                    if let free = lanes.firstIndex(of: "") {
+                        lanes[free] = parent
+                    } else {
+                        lanes.append(parent)
+                    }
+                }
+            }
+
+            while let last = lanes.last, last.isEmpty {
+                lanes.removeLast()
+            }
+        }
+
+        return rows
+    }
+}
