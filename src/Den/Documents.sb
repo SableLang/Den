@@ -32,6 +32,11 @@ final class Documents {
     var place: Int = -1
     let dirtyCount: Signal<Int> = Signal(0)
 
+    // The one whose unsaved changes are being asked about, its file having
+    // been changed elsewhere; and those to be asked about after it.
+    var asking: OpenDocument? = none
+    var contested: OpenDocument[>..] = []
+
     // Told when the shown document changes, with it or none.
     var shown: ((OpenDocument?) -> Void)? = none
 
@@ -284,7 +289,10 @@ final class Documents {
 
     fn write(_ document: OpenDocument) -> Bool {
         do {
-            try File.write(FilePath(document.path), document.buffer.text)
+            let text = document.buffer.text
+            try File.write(FilePath(document.path), text)
+            document.onDisk = text
+            document.isGone = false
             document.dirty.value = false
             console.write("Saved \(document.path)")
             refresh()
@@ -292,6 +300,87 @@ final class Documents {
         } catch {
             console.write("Could not save \(document.path): \(error)", kind: "error")
             return false
+        }
+    }
+
+    // ---- Changed elsewhere ---------------------------------------------------
+
+    // Looks at every open file again. One changed elsewhere is read again
+    // where nothing typed here would be lost, and asked about otherwise; one
+    // removed stays open, as not saved.
+    fn check() {
+        for document in items {
+            if !document.isUntitled && !document.isReadOnly {
+                check(document)
+            }
+        }
+
+        refresh()
+        ask()
+    }
+
+    fn check(_ document: OpenDocument) {
+        let path = FilePath(document.path)
+        guard let text = try? File.read(path) else {
+            if !document.isGone && !File.exists(path) {
+                document.isGone = true
+                document.dirty.value = true
+                console.write("\(document.path) was removed: its text is still open, and not saved", kind: "warning")
+            }
+
+            return
+        }
+
+        let wasGone = document.isGone
+        document.isGone = false
+        if text == document.onDisk {
+            if wasGone {
+                document.dirty.value = document.buffer.text != text
+            }
+
+            return
+        }
+
+        let typed = document.dirty.peek() && document.buffer.text != document.onDisk && document.buffer.text != text
+        document.onDisk = text
+        if !typed {
+            document.take(text)
+            console.write("Read \(document.path) again: it was changed elsewhere")
+        } else if document !== asking && !contested.contains(where: { $0 === document }) {
+            contested.append(document)
+        }
+    }
+
+    // Asks about the next one that was changed both here and elsewhere, one
+    // at a time.
+    fn ask() {
+        if asking != none || contested.isEmpty {
+            return
+        }
+
+        let document = contested.remove(at: 0)
+        if index(of: document) < 0 {
+            ask()
+            return
+        }
+
+        asking = document
+        var options = MessageBoxOptions()
+        options.title = "\(document.name) was changed elsewhere"
+        options.message = "Another program changed \(document.name), which has unsaved changes here. Read it again from the disk, and lose the changes made here?"
+        options.buttons = .YesNo
+        options.severity = .Warning
+        let documents = self
+        dialogs.message(options) { answer in
+            documents.asking = none
+            if answer == .Yes {
+                document.take(document.onDisk)
+                documents.refresh()
+            } else {
+                documents.console.write("Kept the changes to \(document.name): saving it writes over what the other program did", kind: "warning")
+            }
+
+            documents.ask()
         }
     }
 

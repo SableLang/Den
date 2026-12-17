@@ -4,6 +4,7 @@ import Anbu.Controls.Advanced
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
+import Sable.IO
 import Sable.Serialize.Json
 
 // Sable's language server for the project open: started with the project,
@@ -26,6 +27,9 @@ final class LanguageSupport {
     let status: Signal<String> = Signal("")
     var project: Project
     var server: LanguageServer? = none
+
+    // The project's Sable files, for what was in a folder that is gone.
+    var sources: String[>..] = []
     var questions: ServerQuestion[>..] = []
 
     // What it last said is wrong with each file, as it said it: what a quick
@@ -72,6 +76,7 @@ final class LanguageSupport {
 
         let started = LanguageServer(in: "\(opened.root)")
         server = started
+        readSources()
         let support = self
         started.told = { method, parameters in
             if method == "textDocument/publishDiagnostics" {
@@ -188,6 +193,62 @@ final class LanguageSupport {
             member("version", integer(version)),
             member("text", text(document.buffer.text)),
         ]))]))
+    }
+
+    // Tells the server what happened to the project's files: it reads those
+    // that are not open here from the disk.
+    fn follow(_ changes: ProjectChange[>..]) {
+        if project.isPackage && server == none {
+            start(project)
+            return
+        }
+
+        guard let running = server, running.isRunning else {
+            return
+        }
+
+        var told: JsonValue[>..] = []
+        for change in changes {
+            // More than it can be told of by name: it reads all of it again.
+            if change.kind == .Rescan {
+                start(project)
+                return
+            }
+
+            if change.path.hasSuffix(".sb") || change.path.hasSuffix("/sable.lock") {
+                told.append(event(change.path, change.kind))
+            } else if change.kind == .Created {
+                // A folder moved here is told of without what is in it.
+                for file in Project.files(in: FilePath(change.path)) {
+                    if file.path.hasSuffix(".sb") && !changes.contains(where: { $0.path == file.path }) {
+                        told.append(event(file.path, .Created))
+                    }
+                }
+            } else if change.kind == .Removed {
+                // And one moved away.
+                for path in sources {
+                    if path.hasPrefix("\(change.path)/") && !changes.contains(where: { $0.path == path }) {
+                        told.append(event(path, .Removed))
+                    }
+                }
+            }
+        }
+
+        if !told.isEmpty {
+            running.notify("workspace/didChangeWatchedFiles", object([member("changes", array(told))]))
+        }
+
+        if changes.contains(where: { $0.isListed }) {
+            readSources()
+        }
+    }
+
+    fn event(_ path: String, _ kind: FileEventKind) -> JsonValue {
+        return object([member("uri", text(FileUri.of(path))), member("type", integer(kind == .Created ? 1 : (kind == .Removed ? 3 : 2)))])
+    }
+
+    fn readSources() {
+        sources = project.files().map { $0.path }.filter { $0.hasSuffix(".sb") }
     }
 
     // A file was closed, or saved under another name.

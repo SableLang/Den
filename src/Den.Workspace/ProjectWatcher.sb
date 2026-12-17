@@ -1,0 +1,126 @@
+module Den.Workspace
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// Watches a project's folder for what other programs, and Den, do to it.
+/// Hidden files and what a build makes (`target`) are left out, as they are
+/// of `Project.entries`, but for `.git/HEAD`, which says the branch.
+///
+/// A save is often several events, and the file half written between them: so
+/// what happened is told once nothing has for `settled`, a path once.
+public final class ProjectWatcher {
+    static let settled: Duration = .milliseconds(150)
+
+    // A program that never stops writing is told of as often as this.
+    static let atMost: Duration = .seconds(2)
+
+    let events: ConcurrentQueue<ProjectChange> = ConcurrentQueue()
+    var task: Task<Void>? = none
+    var held: ProjectChange[>..] = []
+    var first: Instant = .now()
+    var last: Instant = .now()
+
+    /// Why it watches nothing, where it does not.
+    public private(set) var failure: String? = none
+
+    public init(_ root: FilePath) {
+        do {
+            let watcher = try FileWatcher.watch(root)
+            let events = self.events
+            task = Task.detached {
+                for await event in watcher {
+                    if let old = event.oldPath, ProjectWatcher.wants(old, in: root) {
+                        events.enqueue(ProjectChange("\(old)", .Removed))
+                    }
+
+                    if ProjectWatcher.wants(event.path, in: root) {
+                        events.enqueue(ProjectChange("\(event.path)", event.kind == .Renamed ? .Created : event.kind))
+                    }
+                }
+            }
+        } catch {
+            failure = "\(error)"
+        }
+    }
+
+    public fn stop() {
+        task?.cancel()
+        task = none
+    }
+
+    /// What has happened since it was last told, once it has settled; empty
+    /// until then. It never waits.
+    public fn take() -> ProjectChange[>..] {
+        let now = Instant.now()
+        while let event = events.dequeue() {
+            if held.isEmpty {
+                first = now
+            }
+
+            last = now
+            held.append(event)
+        }
+
+        if held.isEmpty || (now - last < ProjectWatcher.settled && now - first < ProjectWatcher.atMost) {
+            return []
+        }
+
+        let all = held
+        held = []
+        return ProjectWatcher.summed(all) { File.exists($0) || Directory.exists($0) }
+    }
+
+    /// Whether a path is one of those told of.
+    public static fn wants(_ path: FilePath, in root: FilePath) -> Bool {
+        let whole = "\(path)"
+        let folder = "\(root)/"
+        if !whole.hasPrefix(folder) {
+            return true
+        }
+
+        let inside = String(whole.dropFirst(folder.count))
+        if inside == ".git/HEAD" {
+            return true
+        }
+
+        return !inside.split("/", omittingEmpty: true).contains(where: { $0.hasPrefix(".") || $0 == "target" })
+    }
+
+    /// Each path once, with what came of it in the end: one removed and made
+    /// again was modified.
+    public static fn summed(_ events: ProjectChange[>..], exists: (String) -> Bool) -> ProjectChange[>..] {
+        var order: String[>..] = []
+        var kinds: [String: FileEventKind] = [:]
+        for event in events {
+            guard let before = kinds[event.path] else {
+                order.append(event.path)
+                kinds[event.path] = event.kind
+                continue
+            }
+
+            if event.kind == .Rescan || before == .Rescan {
+                kinds[event.path] = .Rescan
+            } else if before == .Modified && event.kind == .Created {
+                kinds[event.path] = .Created
+            } else if before == .Removed && event.kind == .Created {
+                kinds[event.path] = .Modified
+            }
+        }
+
+        var told: ProjectChange[>..] = []
+        for path in order {
+            let kind = kinds[path]!
+            if kind == .Rescan {
+                told.append(ProjectChange(path, kind))
+            } else if !exists(path) {
+                told.append(ProjectChange(path, .Removed))
+            } else {
+                told.append(ProjectChange(path, kind == .Removed ? .Modified : kind))
+            }
+        }
+
+        return told
+    }
+}

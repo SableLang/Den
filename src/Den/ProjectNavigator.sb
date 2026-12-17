@@ -95,6 +95,55 @@ final class ProjectNavigator {
         view.refresh()
     }
 
+    // The same project, its manifest read again.
+    fn rename(_ opened: Project) {
+        project = opened
+        if let view = tree {
+            for child in view.root.children {
+                if let top = child as? FileNode, top.isProject {
+                    top.text = opened.name
+                }
+            }
+
+            view.refresh()
+        }
+    }
+
+    // Follows what was made, removed or renamed in the project, the folders
+    // staying open as they are.
+    fn follow(_ changes: ProjectChange[>..]) {
+        let listed = changes.filter { $0.isListed }
+        guard let view = tree, !listed.isEmpty else {
+            return
+        }
+
+        if !filtered.isEmpty {
+            fill()
+            return
+        }
+
+        for child in view.root.children {
+            if let top = child as? FileNode {
+                relist(top, after: listed)
+            }
+        }
+
+        view.refresh()
+    }
+
+    fn relist(_ node: FileNode, after changes: ProjectChange[>..]) {
+        let path = node.entry.path
+        if changes.contains(where: { $0.folder == path || ($0.kind == .Rescan && ($0.path == path || path.hasPrefix("\($0.path)/"))) }) {
+            node.relist()
+        }
+
+        for child in node.children {
+            if let folder = child as? FileNode, folder.isListed {
+                relist(folder, after: changes)
+            }
+        }
+    }
+
     // Once a frame: follows the filter as it is typed.
     fn poll() {
         if filter.peek().trimmed().lowercased() != filtered {

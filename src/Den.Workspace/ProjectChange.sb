@@ -1,0 +1,25 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// What became of a file or a folder of the project, whoever did it.
+@derive(Equatable, Debug)
+public struct ProjectChange: Sendable {
+    /// Its whole path.
+    public let path: String
+
+    /// `.Created`, `.Modified` or `.Removed`; or `.Rescan`, where more
+    /// happened at or below the path than was told.
+    public let kind: FileEventKind
+
+    public init(_ path: String, _ kind: FileEventKind) {
+        self.path = path
+        self.kind = kind
+    }
+
+    /// The folder it is in.
+    public var folder: String => FilePath(path).parent.map { "\($0)" } ?? ""
+
+    /// Whether it is there now, or not, where before it was not, or was.
+    public var isListed: Bool => kind != .Modified
+}

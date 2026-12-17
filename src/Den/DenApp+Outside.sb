@@ -1,0 +1,63 @@
+module Den
+
+import Den.Workspace
+
+// What happens to the project's files outside Den — a checkout, another
+// editor, a formatter — brought into it: the open tabs, the navigator's
+// tree, the language server, the project's name and its branch.
+extension DenApp {
+    // Watches a project in the place of the one before.
+    fn watch(_ opened: Project) {
+        watcher?.stop()
+        let started = ProjectWatcher(opened.root)
+        watcher = started
+        if let reason = started.failure {
+            console.write("Changes made to \(opened.root) elsewhere are not seen until Den is come back to (\(reason))", kind: "warning")
+        }
+    }
+
+    // Once a frame.
+    fn follow() {
+        guard let changes = watcher?.take() else {
+            return
+        }
+
+        if changes.isEmpty {
+            return
+        }
+
+        // A manifest first: what follows reads the project.
+        let rescan = changes.contains(where: { $0.kind == .Rescan })
+        let manifests = ["package.sb", "workspace.sb"].map { "\(project.root.appending($0))" }
+        if rescan || changes.contains(where: { manifests.contains($0.path) }) {
+            reread()
+        }
+
+        let branchNow = project.branch ?? "No repository"
+        if branch.peek() != branchNow {
+            branch.value = branchNow
+        }
+
+        documents?.check()
+        // Lines put in above the caret move it without its saying so.
+        if let view = editor, showing != none {
+            cursor.value = DenApp.place(view.caret)
+        }
+
+        navigator.follow(changes)
+        language?.follow(changes)
+    }
+
+    // Reads the project's manifest again, the project staying open.
+    fn reread() {
+        let again = Project("\(project.root)")
+        project = again
+        openProject.value = again
+        builder.project = again
+        finder.project = again
+        title.value = again.name
+        navigator.rename(again)
+        language?.project = again
+        application?.window.title = showing.map { "\(again.name) — \($0.name)" } ?? again.name
+    }
+}

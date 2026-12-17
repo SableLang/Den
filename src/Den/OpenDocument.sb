@@ -14,6 +14,11 @@ final class OpenDocument {
     let dirty: Signal<Bool> = Signal(false)
     let isActive: Signal<Bool> = Signal(false)
 
+    // The file's text as it was last read or written here, which says whether
+    // it has been changed elsewhere since; and whether the file is gone.
+    var onDisk: String
+    var isGone: Bool = false
+
     // Where the editor was in it when another tab was chosen: the scroll, the
     // carets and the folds.
     var viewState: CodeEditorViewState? = none
@@ -27,6 +32,7 @@ final class OpenDocument {
     init(path: String, title: String, text: String) {
         location = Signal(path)
         buffer = CodeBuffer(text)
+        onDisk = text
         self.title = Signal(title)
         let dirty = self.dirty
         buffer.observe { _ in
@@ -39,6 +45,38 @@ final class OpenDocument {
     var path: String {
         get => location.value
         set => location.value = newValue
+    }
+
+    // Takes the file's text as it is now for its own. Only the lines that
+    // differ are put in, so the carets and the folds stay by theirs.
+    fn take(_ text: String) {
+        let wanted = CodeBuffer(text).lines
+        let held = buffer.lines
+        var top = 0
+        while top < held.count && top < wanted.count && held[top] == wanted[top] {
+            top += 1
+        }
+
+        if top < held.count || top < wanted.count {
+            // One line at least stays on each side, for the break before or
+            // after it to be part of what is replaced.
+            let shorter = held.count < wanted.count ? held.count : wanted.count
+            top = top < shorter ? top : shorter - 1
+            var below = 0
+            while below < held.count - top - 1 && below < wanted.count - top - 1 && held[held.count - 1 - below] == wanted[wanted.count - 1 - below] {
+                below += 1
+            }
+
+            let last = held.count - 1 - below
+            buffer.replace(
+                from: TextPosition(line: top, column: 0),
+                to: TextPosition(line: last, column: held[last].count),
+                with: wanted[top..<(wanted.count - below)].joined(separator: "\n")
+            )
+        }
+
+        onDisk = text
+        dirty.value = false
     }
 
     var isUntitled: Bool => path.isEmpty

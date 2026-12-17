@@ -34,6 +34,12 @@ says so, and what was asked meanwhile is answered then. Definitions in a
 dependency or the standard library open too, read-only. Other languages have
 colours and no more.
 
+What other programs do to the project is followed as it happens: a file open and
+unchanged is read again, one with unsaved changes is asked about, one removed
+stays open as not saved, and the navigator, the branch and the language server
+keep up. A file from outside the project is looked at again when Den's window
+is come back to.
+
 A program run from Den has its output in the console and nothing to read: a
 terminal needs a pseudo-terminal
 ([SableLang/Platform#115](https://github.com/SableLang/Platform/issues/115)).

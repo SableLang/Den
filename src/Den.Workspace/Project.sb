@@ -70,13 +70,17 @@ public final class Project {
 
     /// Every file of the project, in the navigator's order, up to
     /// `filesAtMost`.
-    public fn files() -> ProjectEntry[>..] {
+    public fn files() -> ProjectEntry[>..] => Project.files(in: root)
+
+    /// Every file in a folder and the folders in it, as `files` lists them;
+    /// none where it is no folder.
+    public static fn files(in folder: FilePath) -> ProjectEntry[>..] {
         var found: ProjectEntry[>..] = []
-        collect(root, into: &found)
+        collect(folder, into: &found)
         return found
     }
 
-    fn collect(_ folder: FilePath, into found: inout ProjectEntry[>..]) {
+    static fn collect(_ folder: FilePath, into found: inout ProjectEntry[>..]) {
         for entry in Project.entries(of: folder) {
             if found.count >= Project.filesAtMost {
                 return

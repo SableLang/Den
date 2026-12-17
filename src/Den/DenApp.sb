@@ -28,6 +28,12 @@ public final class DenApp {
 
     var project: Project
 
+    // Whether the editor is marked as having all of its file in view.
+    var rulerHidden: Bool = false
+
+    // Tells what happens to its files.
+    var watcher: ProjectWatcher? = none
+
     // The same, for the views.
     let openProject: Signal<Project?> = Signal(none, in: .shared, equals: (a, b) => a === b)
     let icons: IconSet = DenIcons.made()
@@ -136,6 +142,7 @@ public final class DenApp {
         // it started.
         builder.stop()
         language?.stop()
+        watcher?.stop()
         return code
     }
 
@@ -315,12 +322,14 @@ public final class DenApp {
 
         let cursor = self.cursor
         scope.on("caretMoved", taking: RoutedEvent<CaretMovedEvent>.self) { event in
-            let caret = event.args.caret
-            cursor.value = "Line: \(caret.line + 1)  Col: \(caret.column + 1)"
+            cursor.value = DenApp.place(event.args.caret)
         }
 
         return scope
     }
+
+    // A caret's place, as the bar under the editor says it.
+    static fn place(_ caret: TextPosition) -> String => "Line: \(caret.line + 1)  Col: \(caret.column + 1)"
 
     // What the markup handed back by `ref`, given what only code can give it.
     fn wire(_ scope: MarkupScope, _ document: Document) {
@@ -381,6 +390,7 @@ public final class DenApp {
         issues.root = opened.root
         language?.start(opened)
         navigator.show(opened)
+        watch(opened)
         title.value = opened.name
         branch.value = opened.branch ?? "No repository"
         application?.window.title = opened.name
@@ -465,6 +475,23 @@ public final class DenApp {
         }
     }
 
+    // Says whether the whole file is in view, where the marks down the
+    // editor's right are far from their lines (SableLang/Anbu#560,
+    // SableLang/Den#30).
+    fn markRuler() {
+        if let view = editor {
+            let fits = view.scroller.maximumTop <= 0
+            if fits != rulerHidden {
+                rulerHidden = fits
+                if fits {
+                    view.addClass("fits")
+                } else {
+                    view.removeClass("fits")
+                }
+            }
+        }
+    }
+
     // What the language server and the last build said is wrong with the file
     // shown, under the text it is about.
     fn diagnose() {
@@ -494,6 +521,9 @@ public final class DenApp {
             if let platform = application?.platform {
                 layout.systemScheme.value = platform.colorScheme == .Light ? "light" : "dark"
             }
+        } else if event.kind == .WindowFocusGained {
+            // A file of no project, or of one that is not watched.
+            documents?.check()
         }
     }
 
@@ -545,12 +575,14 @@ public final class DenApp {
         files?.poll()
         navigator.poll()
         builder.poll()
+        follow()
         language?.poll()
         if let view = editor {
             language?.watchCompletion(view)
         }
 
         centre()
+        markRuler()
         issues.publish()
         console.publish()
         EffectScheduler.shared.flush()

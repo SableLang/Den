@@ -12,6 +12,9 @@ final class FileNode: TreeNode {
     // Whether it is the project itself, at the top of the tree.
     var isProject: Bool = false
 
+    // Whether what is in it has been read.
+    var isListed: Bool = false
+
     init(_ entry: ProjectEntry) {
         self.entry = entry
         super.init(entry.name)
@@ -25,8 +28,33 @@ final class FileNode: TreeNode {
     }
 
     fn list() {
+        isListed = true
         for child in Project.entries(of: FilePath(entry.path)) {
             append(FileNode(child))
+        }
+    }
+
+    // Reads a folder again, where it has been read: what is still there keeps
+    // its node, open as it was.
+    fn relist() {
+        if !isListed {
+            return
+        }
+
+        let now = Project.entries(of: FilePath(entry.path))
+        for child in children {
+            if let file = child as? FileNode, !now.contains(file.entry) {
+                remove(file)
+            }
+        }
+
+        var at = 0
+        while at < now.count {
+            if at >= children.count || (children[at] as? FileNode)?.entry != now[at] {
+                insert(FileNode(now[at]), at: at)
+            }
+
+            at += 1
         }
     }
 }
