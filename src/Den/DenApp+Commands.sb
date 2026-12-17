@@ -37,6 +37,7 @@ extension DenApp {
 
         commands.command(id)!.enablement = { app.editor?.canExecute(named) ?? false }
         shownChords[id] = CodeEditorCommands.keys.chord(for: named)
+        shownEditing.append(named)
     }
 
     // A command of Product's that runs the toolchain, every file saved first.
@@ -177,6 +178,10 @@ extension DenApp {
         }
 
         command("quickActions", "Quick Actions…", "Help", "Ctrl+Shift+A") { app.quickActions() }
+        // F1 is the editor's key for a palette of its own, which
+        // `useQuickActions(in:)` puts this in the place of.
+        command("allCommands", "Show All Commands", "Help", "F1") { app.quickActions() }
+        commands.command("allCommands")!.isHiddenFromPalette = true
         command("about", "About Den", "Help") {
             var options = MessageBoxOptions()
             options.title = "Den"
@@ -198,14 +203,50 @@ extension DenApp {
         palette.toggle(items, placeholder: "Open Quickly")
     }
 
-    // Quick Actions: the commands, with their keys.
+    // One palette, not two: the editor's F1 and the last item of its context
+    // menu open Quick Actions, which has the editor's commands too.
+    fn useQuickActions(in view: CodeEditor) {
+        CodeEditorCommands.keys.bind(CodeEditorCommands.commandPalette, .unbound)
+        let app = self
+        view.contextMenuOpening = { editor, menu in
+            let items = menu.children
+            for item in items {
+                if item.id == CodeEditorCommands.commandPalette {
+                    menu.remove(item)
+                }
+            }
+
+            let item = MenuItem(label: "Quick Actions…")
+            EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in app.quickActions() }
+            menu.append(item)
+        }
+    }
+
+    // Quick Actions: the commands, with their keys, and then what else the
+    // editor can do as it is.
     fn quickActions() {
         let registry = commands
         var items: PaletteItem[>..] = []
         for command in registry.commands {
             let id = command.id
-            if id != "quickActions" {
+            if id != "quickActions" && !command.isHiddenFromPalette {
                 items.append(PaletteItem { title: command.title, detail: command.category, icon: "symbol-event", shortcut: shortcut(of: id), isEnabled: command.canExecute, run: { _ = registry.execute(id) } })
+            }
+        }
+
+        if let view = editor {
+            let symbols = EditingKeymap.current == .MacOs
+            for command in view.commands.commands {
+                let id = command.id
+                if command.isHiddenFromPalette || shownEditing.contains(id) || !view.canExecute(id) {
+                    continue
+                }
+
+                let chord = view.keys.chord(for: id).forPlatform(.current)
+                items.append(PaletteItem { title: command.title, detail: command.category, icon: "symbol-event", shortcut: ShortcutText.of(chord, symbols: symbols), run: {
+                    view.document?.focus(view)
+                    view.execute(id)
+                } })
             }
         }
 
