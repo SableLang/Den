@@ -1,0 +1,126 @@
+module Den.Workspace
+
+/// What can be told of a line of Sable without knowing the program: for the
+/// debugger, which names things in the source.
+public enum SourceLine {
+    /// The names a line calls, in order, each once: what may be stepped into.
+    ///
+    /// ```sable
+    /// assert(SourceLine.calls(in: "total += add(i, point.sum(i)) // gone(1)") == ["add", "sum"])
+    /// assert(SourceLine.calls(in: "if (a) { while (b) { } }").isEmpty)
+    /// ```
+    public static fn calls(in line: String) -> String[>..] {
+        var found: String[>..] = []
+        var word = ""
+        var isQuoted = false
+        var before = ' '
+        for character in line {
+            if character == '"' && before != '\\' {
+                isQuoted = !isQuoted
+            }
+
+            if character == '/' && before == '/' && !isQuoted {
+                break
+            }
+
+            if isQuoted {
+                word = ""
+            } else if isName(character) {
+                word += "\(character)"
+            } else {
+                if character == '(' && !word.isEmpty && !found.contains(word) && !["if", "while", "for", "match", "return", "in", "guard", "fn", "init"].contains(word) {
+                    found.append(word)
+                }
+
+                word = ""
+            }
+
+            before = character
+        }
+
+        return found
+    }
+
+    /// Whether a line makes a variable of a name: `let x`, `var x`, `for x`.
+    ///
+    /// ```sable
+    /// assert(SourceLine.declares("total", in: "    var total = 0"))
+    /// assert(!SourceLine.declares("total", in: "    total += subtotal"))
+    /// ```
+    public static fn declares(_ name: String, in line: String) -> Bool {
+        let words = names(in: line)
+        var at = 1
+        while at < words.count {
+            if words[at] == name && ["let", "var", "for"].contains(words[at - 1]) {
+                return true
+            }
+
+            at += 1
+        }
+
+        return false
+    }
+
+    /// The names in a line, in order.
+    ///
+    /// ```sable
+    /// assert(SourceLine.names(in: "a.b + c1(2)") == ["a", "b", "c1", "2"])
+    /// ```
+    public static fn names(in line: String) -> String[>..] {
+        var found: String[>..] = []
+        var word = ""
+        for character in line {
+            if isName(character) {
+                word += "\(character)"
+            } else if !word.isEmpty {
+                found.append(word)
+                word = ""
+            }
+        }
+
+        if !word.isEmpty {
+            found.append(word)
+        }
+
+        return found
+    }
+
+    /// The name a place in a line is in, with what it is a member of:
+    /// `point.x` at the `x`; empty where there is none.
+    ///
+    /// ```sable
+    /// assert(SourceLine.expression(at: 10, in: "f(a, point.x)") == "point.x")
+    /// assert(SourceLine.expression(at: 6, in: "f(a, point.x)") == "point")
+    /// assert(SourceLine.expression(at: 1, in: "f(a, point.x)").isEmpty)
+    /// ```
+    public static fn expression(at column: Int, in line: String) -> String {
+        let characters = line.map { $0 }
+        if column >= characters.count || !isName(characters[column]) {
+            return ""
+        }
+
+        var end = column
+        while end < characters.count && isName(characters[end]) {
+            end += 1
+        }
+
+        var start = column
+        while start > 0 && (isName(characters[start - 1]) || characters[start - 1] == '.') {
+            start -= 1
+        }
+
+        var made = ""
+        while start < end {
+            made += "\(characters[start])"
+            start += 1
+        }
+
+        // A call's or an element's member has something before the point that
+        // is no name; a number is no expression worth asking for.
+        return made.hasPrefix(".") || (made.first.map { $0 >= '0' && $0 <= '9' } ?? true) ? "" : made
+    }
+
+    static fn isName(_ character: Char) -> Bool {
+        return character == '_' || (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character > '\u{7F}'
+    }
+}

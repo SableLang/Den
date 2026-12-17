@@ -1,0 +1,111 @@
+@component BreakpointItem
+@tag breakpoint-item
+@param row: BreakpointRow
+@param editing: Int
+@event changed: Breakpoint
+@event removed: Breakpoint
+@event edited: Breakpoint
+@event opened: Breakpoint
+<!-- A breakpoint, under the name of its file where it is the first there.
+     The mark turns it on and off, a click on it goes to its line, and its
+     options are under it once they have been asked for. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+@if (isFirst) {
+    <nav-row class="break-file"><Icon name="@fileIcon"/><row-title>@file</row-title></nav-row>
+}
+<nav-row class="@classes" on:click="@open">
+    <break-mark class="@mark" on:click="@turn" use:help="Turn it on or off"><Icon name="breakpoint-fill"/></break-mark>
+    <row-title class="overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title>
+    <row-detail class="shrink overflow-hidden whitespace-nowrap text-ellipsis">@detail</row-detail>
+    <break-tool on:click="@edit" use:help="Options"><Icon name="chevron-down"/></break-tool>
+    <break-tool on:click="@remove" use:help="Remove"><Icon name="close"/></break-tool>
+</nav-row>
+@if (isEditing) {
+    <break-options class="flex flex-col gap-1.5 mx-3 mb-2 p-2 rounded-md bg-field">
+        <option-name>Condition</option-name>
+        <TextBox bind:value="@condition" placeholder="n == 3" on:submit="@save"/>
+        <option-name>Stop only from hit</option-name>
+        <TextBox bind:value="@hits" placeholder="1" on:submit="@save"/>
+        @if (isLine) {
+            <option-name>Say this, and go on</option-name>
+            <TextBox bind:value="@message" placeholder="n is {n}" on:submit="@save"/>
+        }
+        <option-name>Only after this one was stopped at</option-name>
+        <TextBox bind:value="@after" placeholder="main.sb:12" on:submit="@save"/>
+        <CheckBox label="Remove once stopped at" bind:isChecked="@isOnce"/>
+        <Button label="Done" on:click="@done"/>
+    </break-options>
+}
+
+@code {
+    var condition = ""
+    var hits = ""
+    var message = ""
+    var after = ""
+    var isOnce = false
+
+    var one: Breakpoint => row.breakpoint
+    var isLine: Bool => one.function.isEmpty
+    var isEditing: Bool => editing == one.id
+    var file: String => isLine ? one.file : "Functions"
+    var fileIcon: String => isLine ? "sable" : "symbol-event"
+    var isFirst: Bool => row.isFirst
+    var isPlaced: Bool => row.isPlaced
+    var title: String => isLine ? "Line \(one.line)" : one.function
+    var detail: String => isPlaced ? one.summary : "no code here"
+    var classes: String => "break\(one.isEnabled && row.isActive ? "" : " off")"
+    var mark: String => !one.isEnabled || !row.isActive ? "break-off" : (isPlaced ? (one.hasOptions ? "break-options" : "break-on") : "break-unplaced")
+
+    // The options start as they are, as they are opened.
+    fn appeared(_ link: MarkupCodeLink) {
+        read()
+        link.refresh()
+    }
+
+    fn read() {
+        condition = one.condition
+        hits = one.hitCount
+        message = one.message
+        after = one.after
+        isOnce = one.isOnce
+    }
+
+    fn open() {
+        opened(one)
+    }
+
+    fn turn(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        var made = one
+        made.isEnabled = !made.isEnabled
+        changed(made)
+    }
+
+    fn edit(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        read()
+        edited(one)
+    }
+
+    fn remove(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        removed(one)
+    }
+
+    fn save() {
+        var made = one
+        made.condition = condition.trimmed()
+        made.hitCount = hits.trimmed()
+        made.message = message
+        made.after = after.trimmed()
+        made.isOnce = isOnce
+        changed(made)
+    }
+
+    fn done() {
+        save()
+        edited(one)
+    }
+}

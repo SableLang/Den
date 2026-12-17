@@ -37,3 +37,35 @@ foot-item:hover { @apply text-fg; }
 
 /* Its marks are far from their lines there (SableLang/Anbu#560, SableLang/Den#30). */
 .fits code-overview-ruler { display: none; }
+
+/* A breakpoint is a flag over its line's number, as Xcode's: the number on
+   the colour, rounded by 4px, and under its end the glyph, turned on its
+   corner for the point. The glyph's sides go on from the arcs of the number's
+   corners, which is what its size and its place are worked out from (a number
+   16px high): change one and the others are to change with it. In two parts, as Anbu
+   rounds all corners alike (SableLang/Anbu#563, SableLang/Den#41). One that
+   stops, one with options, one turned off, and one with no code at its line. */
+code-editor.code code-gutter-row { padding-right: 10px; }
+code-editor.code code-gutter-number { padding-right: 4px; position: relative; z-index: 1; }
+code-editor.code code-glyph {
+    position: absolute; right: 6.75px; top: 50%; margin-top: -5.5px; width: 11.66px; height: 11.66px;
+    border-radius: 2px; transform: rotate(45deg); background-color: var(--flag, transparent);
+}
+code-glyph.no-breakpoint { visibility: hidden; }
+code-gutter-row.break-on { --flag: var(--accent); }
+code-gutter-row.break-options { --flag: var(--den-sable); }
+code-gutter-row.break-off { --flag: var(--den-break-off); }
+code-gutter-row.break-unplaced { --flag: var(--den-break-unplaced); }
+code-gutter-row.break-on, code-gutter-row.break-options, code-gutter-row.break-off, code-gutter-row.break-unplaced { color: #ffffff; }
+code-gutter-row.break-on code-gutter-number, code-gutter-row.break-options code-gutter-number,
+code-gutter-row.break-off code-gutter-number, code-gutter-row.break-unplaced code-gutter-number { line-height: 16px; border-radius: 4px; background-color: var(--flag); }
+
+/* The line the program is at, across the gutter too, and why it stopped at
+   the right of it. */
+.stopped-line { background-color: var(--den-stopped); }
+.stopped-fatal { background-color: var(--den-trapped); }
+.stopped-caller { background-color: var(--den-caller); }
+code-editor.code code-token.inlay { @apply text-muted; background-color: transparent; }
+code-editor.code code-token.stop-flag { margin-left: auto; padding: 0px 20px 0px 10px; @apply font-sans text-fg; background-color: var(--den-stopped-flag); }
+code-editor.code .stopped-fatal code-token.stop-flag { background-color: var(--den-trapped-flag); }
+code-editor.code .stopped-caller code-token.stop-flag { display: none; }

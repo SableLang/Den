@@ -1,0 +1,134 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// What debugging a project keeps from one launch of Den to the next: its
+/// breakpoints and watches, and what its program is started with.
+///
+/// ```sable
+/// var kept = DebugSettings()
+/// var one = Breakpoint(1, path: "/p/src/main.sb", line: 12)
+/// one.condition = "n > 3"
+/// one.isEnabled = false
+/// kept.breakpoints = [one]
+/// kept.watches = ["n + 1"]
+/// kept.arguments = "--name 'a b'"
+/// assert(DebugSettings.read(kept.written) == kept)
+/// assert(DebugSettings.read("no JSON") == DebugSettings())
+/// ```
+@derive(Equatable, Debug)
+public struct DebugSettings: Sendable {
+    public var breakpoints: Breakpoint[>..] = []
+
+    /// Whether any of them stops.
+    public var areActive: Bool = true
+    public var watches: String[>..] = []
+
+    /// Which of the package's programs; empty for the one it has.
+    public var program: String = ""
+
+    /// Its arguments and its environment (`NAME=value`), as a shell takes
+    /// them (`ShellWords`), and the folder it starts in, empty for the
+    /// project's.
+    public var arguments: String = ""
+    public var environment: String = ""
+    public var folder: String = ""
+
+    public init() { }
+
+    /// The name of the file a project's are kept in: the project's, and a
+    /// number of its whole path, for two of one name.
+    ///
+    /// ```sable
+    /// assert(DebugSettings.fileName(for: "/a/den") != DebugSettings.fileName(for: "/b/den"))
+    /// assert(DebugSettings.fileName(for: "/a/den").hasPrefix("den-"))
+    /// ```
+    public static fn fileName(for root: String) -> String {
+        // FNV-1a, which is the same in every run.
+        var hash: U64 = 14695981039346656037
+        for byte in root.utf8Bytes() {
+            hash = (hash ^ U64(byte)) &* 1099511628211
+        }
+
+        return "\(root.split("/").last ?? "")-\(hash).json"
+    }
+
+    /// Them as JSON.
+    public var written: String {
+        get {
+            var listed: JsonValue[>..] = []
+            for each in breakpoints {
+                if !each.isPassing {
+                    listed.append(DebugSettings.json(each))
+                }
+            }
+
+            return renderWith(object([
+                member("breakpoints", array(listed)),
+                member("breakpointsActive", boolean(areActive)),
+                member("watches", array(watches.map { text($0) })),
+                member("program", text(program)),
+                member("arguments", text(arguments)),
+                member("environment", text(environment)),
+                member("folder", text(folder)),
+            ]), pretty(2))
+        }
+    }
+
+    static fn json(_ one: Breakpoint) -> JsonValue {
+        var members: Member[>..] = [member("enabled", boolean(one.isEnabled))]
+        if one.line > 0 {
+            members.append(member("line", integer(one.line)))
+        }
+
+        for (key, value) in [("path", one.path), ("function", one.function), ("condition", one.condition), ("hitCount", one.hitCount), ("message", one.message), ("after", one.after)] {
+            if !value.isEmpty {
+                members.append(member(key, text(value)))
+            }
+        }
+
+        if one.isOnce {
+            members.append(member("once", boolean(true)))
+        }
+
+        return object(members)
+    }
+
+    /// Them as they were written; none of it for what is no such thing.
+    public static fn read(_ written: String) -> DebugSettings {
+        var made = DebugSettings()
+        guard let said = try? parse(written) else {
+            return made
+        }
+
+        let list = itemsOf(field(said, "breakpoints") ?? .Null)
+        var id = 1
+        for each in list {
+            var one = Breakpoint(id, path: word(each, "path"), line: field(each, "line").flatMap { asInteger($0, as: Int.self) } ?? 0)
+            one.function = word(each, "function")
+            one.isEnabled = flag(each, "enabled", otherwise: true)
+            one.condition = word(each, "condition")
+            one.hitCount = word(each, "hitCount")
+            one.message = word(each, "message")
+            one.after = word(each, "after")
+            one.isOnce = flag(each, "once", otherwise: false)
+            if !one.function.isEmpty || (!one.path.isEmpty && one.line > 0) {
+                made.breakpoints.append(one)
+                id += 1
+            }
+        }
+
+        made.areActive = flag(said, "breakpointsActive", otherwise: true)
+        made.watches = itemsOf(field(said, "watches") ?? .Null).map { asText($0) ?? "" }.filter { !$0.isEmpty }
+        made.program = word(said, "program")
+        made.arguments = word(said, "arguments")
+        made.environment = word(said, "environment")
+        made.folder = word(said, "folder")
+        return made
+    }
+
+    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    static fn flag(_ value: JsonValue, _ key: String, otherwise: Bool) -> Bool => field(value, key).flatMap { asBool($0) } ?? otherwise
+}

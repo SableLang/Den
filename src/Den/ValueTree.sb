@@ -1,0 +1,247 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+
+// The variables view's rows: the watches, and the variables of the frame
+// chosen, in their groups. What is in one is asked for when it is opened;
+// what was open stays open from one stop to the next, and a value that
+// changed between them is marked.
+final class ValueTree {
+    // How many of a variable's parts are asked for at a time: a list of a
+    // million has as many.
+    static let batch: Int = 100
+
+    var session: DebugSession? = none
+    var watches: String[>..] = []
+    var scopes: ValueRow[>..] = []
+    var watched: ValueRow[>..] = []
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+
+    // The keys that are open, and the values now and at the stop before.
+    var opened: [String: Bool] = ["Locals": true]
+    var now: [String: String] = [:]
+    var before: [String: String] = [:]
+
+    // The function of the frame shown, which the values are kept under.
+    var place: String = ""
+    var stale: Bool = false
+
+    // Counts what was asked anew, for the answers of the last frame to be
+    // left.
+    var asked: Int = 0
+
+    // Whether a variable is made by the line of the frame, given its name
+    // and that line: the file's text says.
+    var declares: ((String, Int) -> Bool)? = none
+
+    // Whether a line is a function's own, where its arguments are.
+    var isArgument: ((Int) -> Bool)? = none
+
+    // Told when the rows are others.
+    var changed: (() -> Void)? = none
+
+    // The program stopped again: what there was is what is compared with.
+    fn turn() {
+        before = now
+        now = [:]
+    }
+
+    // Asks for the groups' variables and the watches anew, for the frame the
+    // session has chosen.
+    fn read(_ current: DebugSession) {
+        session = current
+        asked += 1
+        place = current.frame?.name ?? ""
+        scopes = []
+        for scope in current.scopes {
+            var value = DebugValue(name: scope.name == "Locals" ? "Variables" : scope.name, type: "", value: "")
+            value.reference = scope.reference
+            let row = ValueRow("scope", key: scope.name, depth: 0, value)
+            scopes.append(row)
+            if opened[row.key] ?? false {
+                open(row)
+            }
+        }
+
+        readWatches()
+        stale = true
+    }
+
+    fn readWatches() {
+        watched = []
+        for expression in watches {
+            let row = ValueRow("watch", key: "watch \(expression)", depth: 0, DebugValue(name: expression, type: "", value: ""))
+            watched.append(row)
+            let asked = self.asked
+            session?.evaluate(expression, [weak self] (found, why) => {
+                if self?.asked != asked {
+                    return
+                }
+
+                if let value = found {
+                    row.value = value
+                    self?.note(row)
+                    if self?.opened[row.key] ?? false {
+                        self?.open(row)
+                    }
+                } else {
+                    row.problem = why
+                }
+
+                self?.stale = true
+            })
+        }
+
+        stale = true
+    }
+
+    // Nothing is stopped: only the watches are left, with no values.
+    fn clear() {
+        asked += 1
+        session = none
+        scopes = []
+        watched = watches.map { ValueRow("watch", key: "watch \($0)", depth: 0, DebugValue(name: $0, type: "", value: "")) }
+        stale = true
+    }
+
+    fn toggle(_ row: ValueRow) {
+        if row.kind == "more" {
+            if let parent = find(row.key) {
+                ask(parent, from: parent.children.count)
+            }
+        } else if row.isOpen {
+            row.isOpen = false
+            opened[row.key] = false
+            stale = true
+        } else if row.canOpen {
+            opened[row.key] = true
+            open(row)
+        }
+    }
+
+    fn find(_ key: String) -> ValueRow? {
+        var left = scopes
+        left.append(contentsOf: watched)
+        while !left.isEmpty {
+            let row = left.remove(at: left.count - 1)
+            if row.key == key {
+                return row
+            }
+
+            left.append(contentsOf: row.children)
+        }
+
+        return none
+    }
+
+    fn open(_ row: ValueRow) {
+        row.isOpen = true
+        row.children = []
+        ask(row, from: 0)
+        stale = true
+    }
+
+    fn ask(_ row: ValueRow, from first: Int) {
+        let asked = self.asked
+        session?.values(of: row.value.reference, from: first, atMost: ValueTree.batch, [weak self] (found) => {
+            if self?.asked != asked || row.children.count != first {
+                return
+            }
+
+            for value in found {
+                let child = ValueRow("value", key: "\(row.key)/\(value.name)", depth: row.depth + 1, value)
+                child.container = row.value.reference
+                row.children.append(child)
+                self?.note(child)
+                if row.key == "Locals" {
+                    self?.declared(child)
+                }
+
+                if self?.opened[child.key] ?? false {
+                    self?.open(child)
+                }
+            }
+
+            self?.stale = true
+        })
+    }
+
+    // Finds where a local is made: one whose line has not run yet holds what
+    // the stack held before.
+    fn declared(_ row: ValueRow) {
+        let asked = self.asked
+        session?.line(declaring: row.value, [weak self] (line) => {
+            if self?.asked != asked {
+                return
+            }
+
+            row.line = line
+            let at = self?.session?.frame?.line ?? 0
+            row.badge = self?.isArgument?(line) ?? false ? "A" : "L"
+            row.isUnset = line > at || (line == at && (self?.declares?(row.value.name, line) ?? false))
+            self?.stale = true
+        })
+    }
+
+    fn note(_ row: ValueRow) {
+        let key = "\(place)|\(row.key)"
+        now[key] = row.value.shown
+        row.isChanged = before[key].map { $0 != row.value.shown } ?? false
+    }
+
+    // Takes what a variable was set to.
+    fn set(_ row: ValueRow, to value: DebugValue) {
+        let container = row.container
+        row.value = value
+        row.container = container
+        row.isChanged = true
+        row.children = []
+        now["\(place)|\(row.key)"] = value.shown
+        if row.isOpen && row.canOpen {
+            open(row)
+        } else {
+            row.isOpen = false
+        }
+
+        readWatches()
+    }
+
+    // The locals that can be shown beside the text.
+    var locals: ValueRow[>..] => scopes.first(where: { $0.key == "Locals" })?.children ?? []
+
+    // Shows what came since the last frame.
+    fn publish() {
+        if !stale {
+            return
+        }
+
+        stale = false
+        var made: (any Any)[>..] = []
+        for row in watched {
+            add(row, to: &made)
+        }
+
+        for row in scopes {
+            add(row, to: &made)
+        }
+
+        rows.value = made
+        changed?()
+    }
+
+    fn add(_ row: ValueRow, to made: inout (any Any)[>..]) {
+        made.append(ValueLine { row: row })
+        if !row.isOpen {
+            return
+        }
+
+        for child in row.children {
+            add(child, to: &made)
+        }
+
+        if !row.children.isEmpty && row.children.count % ValueTree.batch == 0 {
+            made.append(ValueLine { row: ValueRow("more", key: row.key, depth: row.depth + 1, DebugValue(name: "More…", type: "", value: "")) })
+        }
+    }
+}

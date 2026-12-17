@@ -1,0 +1,53 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A breakpoint as a session is given it: at a line of a file, or where a
+/// function starts.
+@derive(Equatable, Debug)
+public struct DebugBreakpoint: Sendable {
+    /// What its owner knows it by, above 0.
+    public let id: Int
+
+    /// The file, and the line in it from 1; empty for a function's.
+    public var path: String = ""
+    public var line: Int = 0
+
+    /// The function's whole name, as the debugger has it.
+    public var function: String = ""
+
+    /// It stops only where this holds, as lldb reads it; empty for always.
+    public var condition: String = ""
+
+    /// It stops only from this many times on, as lldb reads it; empty for
+    /// the first.
+    public var hitCount: String = ""
+
+    /// Said in place of stopping, `{…}` in it evaluated; empty to stop.
+    public var message: String = ""
+
+    public init(_ id: Int, path: String, line: Int) {
+        self.id = id
+        self.path = path
+        self.line = line
+    }
+
+    public init(_ id: Int, function: String) {
+        self.id = id
+        self.function = function
+    }
+
+    /// As the protocol writes it.
+    public var json: JsonValue {
+        get {
+            var members: Member[>..] = [function.isEmpty ? member("line", integer(line)) : member("name", text(function))]
+            for (key, value) in [("condition", condition), ("hitCondition", hitCount), ("logMessage", message)] {
+                if !value.isEmpty && (key != "logMessage" || function.isEmpty) {
+                    members.append(member(key, text(value)))
+                }
+            }
+
+            return object(members)
+        }
+    }
+}

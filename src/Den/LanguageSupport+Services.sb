@@ -2,6 +2,7 @@ module Den
 
 import Anbu.Controls.Advanced
 import Den.Toolchain
+import Den.Workspace
 import Sable.Serialize.Json
 
 // What the editor asks of the language server, through Anbu's
@@ -10,9 +11,12 @@ extension LanguageSupport {
     fn provide() {
         let support = self
         services.hover = { buffer, query, reply in
-            support.ask("textDocument/hover", buffer, reply, [support.at(query.position, buffer)], otherwise: CodeMarkup("")) { answer, _ in
-                let said = field(answer, "contents").flatMap { field($0, "value") }.flatMap { asText($0) } ?? ""
-                return CodeMarkup(markdown: HoverText.brief(said))
+            // What it holds first, where the program is stopped.
+            support.value(at: query.position, in: buffer) { held in
+                support.ask("textDocument/hover", buffer, reply, [support.at(query.position, buffer)], otherwise: CodeMarkup(markdown: held)) { answer, _ in
+                    let said = HoverText.brief(field(answer, "contents").flatMap { field($0, "value") }.flatMap { asText($0) } ?? "")
+                    return CodeMarkup(markdown: held.isEmpty || said.isEmpty ? "\(held)\(said)" : "\(held)\n\n---\n\n\(said)")
+                }
             }
         }
 
@@ -75,6 +79,17 @@ extension LanguageSupport {
         }
 
         services.resolveCompletion = { buffer, query, reply in support.fill(query.item, reply) }
+    }
+
+    // What the program being debugged holds under a place, as Markdown; empty
+    // for nothing.
+    fn value(at position: TextPosition, in buffer: CodeBuffer, _ then: @escaping (String) -> Void) {
+        let expression = SourceLine.expression(at: position.column, in: buffer.lines[position.line])
+        if let find = evaluate, !expression.isEmpty {
+            find(expression, then)
+        } else {
+            then("")
+        }
     }
 
     // Asks the server about a file, as it is now, for the editor.

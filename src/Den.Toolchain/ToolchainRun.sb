@@ -13,11 +13,17 @@ public final class ToolchainRun {
     let events: ConcurrentQueue<ToolchainEvent> = ConcurrentQueue()
     var child: Child? = none
 
-    /// Starts the action in a folder, with `program` as the `sable` command.
-    public init(_ action: ToolchainAction, in folder: String, program: String = "sable", arguments: String[>..]? = none) {
+    /// Starts the action in a folder, with `program` as the `sable` command,
+    /// and `environment` (`NAME=value` each) beside Den's own.
+    public init(_ action: ToolchainAction, in folder: String, program: String = "sable", arguments: String[>..]? = none, environment: String[>..] = []) {
         self.action = action
         let events = self.events
-        let command = Command(program).arguments(arguments ?? action.arguments).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped)
+        var command = Command(program).arguments(arguments ?? action.arguments).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped)
+        for each in environment {
+            let name = each.split("=")[0]
+            command = command.environment(name, String(each.dropFirst(name.count + 1)))
+        }
+
         do {
             let started = try command.spawn()
             child = started

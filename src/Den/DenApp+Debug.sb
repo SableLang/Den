@@ -1,0 +1,492 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Markup.Core
+import Den.Toolchain
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// Debugging in the window: its commands and their keys, and what the editor
+// shows of it — the breakpoints in the gutter, the line the program is at,
+// and what its variables hold beside them.
+extension DenApp {
+    fn wireDebugger(dataFolder: FilePath) {
+        debugger.folder = dataFolder
+        let app = self
+        debugger.marked = { app.marksStale = true }
+        debugger.stopped = { app.programStopped() }
+        debugger.chose = { app.showFrame() }
+        debugger.text = { line in app.text(at: line) }
+        language?.evaluate = { expression, then in
+            if !app.showsFrame {
+                then("")
+                return
+            }
+
+            app.debugger.session?.evaluate(expression) { found, _ in
+                then(found.map { "```sable\n\(expression): \($0.type) = \($0.shown)\n```" } ?? "")
+            }
+        }
+    }
+
+    // ---- Commands --------------------------------------------------------------
+
+    // A command of the debugger's, there only while `when` says.
+    fn debugging(_ id: String, _ title: String, _ chord: String = "", when: @escaping () -> Bool, _ run: @escaping () -> Void) {
+        command(id, title, "Debug", chord, run)
+        commands.command(id)!.enablement = when
+    }
+
+    fn registerDebugging() {
+        let app = self
+        let debugger = self.debugger
+        let isStopped = { debugger.isStopped }
+        let isIdle = { !debugger.isLive && !app.builder.isRunning }
+
+        command("debug", "Debug", "Product", "Ctrl+Shift+R") { app.debugProgram() }
+        commands.command("debug")!.enablement = isIdle
+        debugging("debugTest", "Debug a Test…", when: isIdle) { app.chooseTest() }
+        command("launchOptions", "Edit Launch Options…", "Product", "Ctrl+Shift+Comma") { debugger.options.open(debugger.settings, of: app.project) }
+
+        // Xcode's own keys, where Control and Command are both held.
+        debugging("continue", "Continue or Pause", "Ctrl+Meta+Y", when: { debugger.isStopped || debugger.isRunning }) {
+            if debugger.isStopped {
+                debugger.session?.resume()
+            } else {
+                debugger.session?.pause()
+            }
+        }
+
+        debugging("stepOver", "Step Over", "F6", when: isStopped) { debugger.session?.step(.Over) }
+        debugging("stepInto", "Step Into", "F7", when: isStopped) { debugger.session?.step(.Into) }
+        debugging("stepOut", "Step Out", "F8", when: isStopped) { debugger.session?.step(.Out) }
+        debugging("stepIntoCall", "Step Into a Call of the Line…", "Shift+F7", when: isStopped) { app.chooseCall() }
+        debugging("stepInstruction", "Step Over an Instruction", "Ctrl+Meta+F6", when: isStopped) { debugger.session?.step(.Over, byInstruction: true) }
+        debugging("stepIntoInstruction", "Step Into an Instruction", "Ctrl+Meta+F7", when: isStopped) { debugger.session?.step(.Into, byInstruction: true) }
+        debugging("runToCursor", "Continue to Current Line", "Ctrl+Meta+C", when: { app.canBreak && (debugger.isStopped || isIdle()) }) {
+            if let (path, line) = app.caretLine {
+                debugger.breakpoints.addPassing(path, line)
+                if debugger.isStopped {
+                    debugger.session?.resume()
+                } else {
+                    app.debugProgram()
+                }
+            }
+        }
+
+        debugging("moveExecution", "Make Current Line the Next to Run", when: { app.showsFrame }) {
+            if let (_, line) = app.caretLine {
+                debugger.session?.jump(to: line) { why in
+                    if why.isEmpty {
+                        app.showFrame()
+                    } else {
+                        app.console.write("The program was not moved to line \(line): \(why)", kind: "error")
+                    }
+                }
+            }
+        }
+
+        debugging("restart", "Restart", when: { debugger.isLive && debugger.session?.launch.command == "launch" }) { debugger.session?.restart() }
+
+        debugging("toggleBreakpoint", "Add or Remove Breakpoint at Current Line", "Ctrl+Backslash", when: { app.canBreak }) {
+            if let (path, line) = app.caretLine {
+                debugger.breakpoints.toggle(path, line)
+            }
+        }
+
+        // Control and Y is Redo elsewhere.
+        debugging("activateBreakpoints", "Turn Breakpoints On or Off", EditingKeymap.current == .MacOs ? "Ctrl+Y" : "", when: { true }) { debugger.breakpoints.setActive(!debugger.breakpoints.areActive) }
+        debugging("removeBreakpoints", "Remove All Breakpoints", when: { !debugger.breakpoints.items.isEmpty }) { debugger.breakpoints.removeAll() }
+        debugging("watchExpression", "Watch the Name at the Caret", when: { app.editor != none && app.showing != none }) { app.watchName() }
+
+        debugging("breakOnWrite", "Stop When the Name at the Caret Is Written To", when: { debugger.isStopped && app.local != none }) {
+            if let row = app.local {
+                debugger.watch(row)
+            }
+        }
+
+        debugging("attach", "Attach to a Process…", when: isIdle) { app.chooseProcess() }
+        debugging("detach", "Detach", when: { debugger.isLive }) { debugger.stop(detaching: true) }
+        debugging("openCore", "Open a Core Dump…", when: isIdle) {
+            app.dialogs?.openFile(FileDialogOptions()) { path in
+                if let chosen = path {
+                    app.beginDebugging()
+                    debugger.open(core: chosen)
+                }
+            }
+        }
+
+        debugging("disassembly", "Show Disassembly", when: isStopped) { app.showInstructions() }
+        debugging("memory", "Show Memory of a Variable…", when: isStopped) { app.chooseMemory() }
+    }
+
+    // Runs the program as the launch options say. It starts in the project's
+    // folder whatever they say: `sable run` reads the package from there.
+    fn runProgram() {
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        let settings = debugger.settings
+        var arguments = ToolchainAction.Run.arguments
+        if project.programs.contains(settings.program) {
+            arguments.append(contentsOf: ["--bin", settings.program])
+        }
+
+        let own = ShellWords.split(settings.arguments)
+        if !own.isEmpty {
+            arguments.append("--")
+            arguments.append(contentsOf: own)
+        }
+
+        builder.start(.Run, arguments: arguments, environment: ShellWords.split(settings.environment))
+    }
+
+    fn beginDebugging() {
+        showedStack = false
+        layout.debugAreaShown.value = true
+    }
+
+    fn debugProgram() {
+        if documents?.saveAll() ?? true {
+            beginDebugging()
+            debugger.start()
+        }
+    }
+
+    fn chooseTest() {
+        let app = self
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        console.write("Listing the tests…", kind: "tool")
+        debugger.listTests { found in
+            let items = found.map { test in
+                PaletteItem { title: test.0, detail: "\(test.1), line \(test.2)", icon: "test", run: {
+                    app.beginDebugging()
+                    app.debugger.start(test: test.0)
+                } }
+            }
+
+            app.palette.toggle(items, placeholder: "Debug a Test")
+        }
+    }
+
+    // The functions the line calls, to step into one and not the others.
+    fn chooseCall() {
+        guard let line = debugger.session?.frame?.line, let text = self.text(at: line) else {
+            return
+        }
+
+        let debugger = self.debugger
+        let items = SourceLine.calls(in: text).map { name in
+            PaletteItem { title: name, detail: "Step into", icon: "step-into", run: { debugger.session?.step(into: name) } }
+        }
+
+        palette.toggle(items, placeholder: "Step Into")
+    }
+
+    fn chooseProcess() {
+        let app = self
+        debugger.run(["ps", "-xo", "pid=,comm="]) { succeeded, lines in
+            if !succeeded {
+                app.console.write("The processes could not be listed: \(lines.last ?? "ps failed")", kind: "error")
+                return
+            }
+
+            var items: PaletteItem[>..] = []
+            for line in lines.reversed() {
+                let words = line.trimmed().split(" ")
+                guard let id = try? Int.parse(words[0]) else {
+                    continue
+                }
+
+                let path = String(line.trimmed().dropFirst(words[0].count)).trimmed()
+                let name = path.split("/").last ?? path
+                items.append(PaletteItem { title: name, detail: "\(id)  \(path)", icon: "terminal", run: {
+                    app.beginDebugging()
+                    app.debugger.attach(to: id, called: name)
+                } })
+            }
+
+            app.palette.toggle(items, placeholder: "Attach to a Process")
+        }
+    }
+
+    // The variable of the frame chosen that the caret is in the name of.
+    var local: ValueRow? {
+        get {
+            guard let view = editor, showsFrame else {
+                return none
+            }
+
+            let name = SourceLine.expression(at: view.caret.column, in: view.buffer.lines[view.caret.line])
+            return debugger.values.locals.first(where: { $0.value.name == name })
+        }
+    }
+
+    fn watchName() {
+        if let view = editor {
+            let caret = view.caret
+            let expression = SourceLine.expression(at: caret.column, in: view.buffer.lines[caret.line])
+            layout.debugAreaShown.value = true
+            debugger.addWatch(expression)
+        }
+    }
+
+    // The instructions around the one the frame chosen is at.
+    fn showInstructions() {
+        guard let frame = debugger.session?.frame else {
+            return
+        }
+
+        let app = self
+        debugger.session?.disassemble(frame.address) { found in
+            var lines: String[>..] = []
+            var at = 0
+            for (address, instruction, line) in found {
+                if address == frame.address {
+                    at = lines.count
+                }
+
+                lines.append("\(address == frame.address ? "->" : "  ") \(address)  \(instruction)\(line > 0 ? "    ; line \(line)" : "")")
+            }
+
+            app.documents?.show(generated: lines.joined(separator: "\n"), called: "Disassembly")
+            app.reveal(TextPosition(line: at, column: 0))
+        }
+    }
+
+    fn chooseMemory() {
+        let app = self
+        var items: PaletteItem[>..] = []
+        for row in debugger.values.locals {
+            let value = row.value
+            if !value.memory.isEmpty && !row.isUnset {
+                items.append(PaletteItem { title: value.name, detail: "\(value.type)  \(value.memory)", icon: "data", run: {
+                    app.debugger.session?.command("memory read --count 512 \(value.memory)") { said in
+                        app.documents?.show(generated: said, called: "Memory of \(value.name)")
+                    }
+                } })
+            }
+        }
+
+        palette.toggle(items, placeholder: "Show Memory")
+    }
+
+    // ---- Where the program is --------------------------------------------------
+
+    // The program stopped: Den comes forward, with the line it is at.
+    fn programStopped() {
+        layout.debugAreaShown.value = true
+        if !showedStack {
+            showedStack = true
+            layout.show(navigator: "debug")
+        }
+
+        application?.platform.showApplication()
+        application?.window.focus()
+        showFrame()
+    }
+
+    // Shows the file and the line of the frame chosen.
+    fn showFrame() {
+        marksStale = true
+        guard let frame = debugger.session?.frame, frame.hasSource, let documents = self.documents else {
+            return
+        }
+
+        let place = TextPosition(line: frame.line - 1, column: 0)
+        guard let library = frame.library else {
+            documents.open(frame.path)
+            if documents.active?.path == "\(FilePath(frame.path).absolute().lexicallyNormalized())" {
+                reveal(place)
+            }
+
+            return
+        }
+
+        // The language server's copy, where it has written one.
+        let copy = Environment.temporaryDirectory.appending("sable-lsp").appending("lib").appending("lib").appending(library)
+        if File.exists(copy) {
+            documents.open("\(copy)")
+            reveal(place)
+            return
+        }
+
+        let app = self
+        let index = debugger.session?.chosen ?? 0
+        debugger.session?.source(ofFrame: index) { text in
+            if text.isEmpty {
+                app.console.write("The debugger has no text of \(library)", kind: "warning")
+                return
+            }
+
+            documents.show(generated: text, called: library.split("/").last ?? library, at: frame.path)
+            app.reveal(place)
+        }
+    }
+
+    // Whether the file shown is the one of the frame chosen.
+    var showsFrame: Bool {
+        get {
+            guard let frame = debugger.session?.frame, let shown = showing else {
+                return false
+            }
+
+            return !shown.path.isEmpty && Debugger.source(shown.path) == Debugger.source(frame.path)
+        }
+    }
+
+    fn text(at line: Int) -> String? {
+        if let view = editor, showsFrame && line > 0 && line <= view.buffer.lineCount {
+            return view.buffer.lines[line - 1]
+        }
+
+        return none
+    }
+
+    // ---- In the editor ------------------------------------------------------------
+
+    // Whether a breakpoint can be put in the file shown.
+    var canBreak: Bool => showing.map { $0.path.hasSuffix(".sb") } ?? false
+
+    var caretLine: (String, Int)? {
+        get {
+            if let view = editor, let shown = showing, canBreak {
+                return (shown.path, view.caret.line + 1)
+            }
+
+            return none
+        }
+    }
+
+    // A press on a line's number or beside it puts a breakpoint there or
+    // takes it away, and with the second button shows its options. The
+    // gutter tells of no press itself, and folds the line on one
+    // (SableLang/Anbu#549, SableLang/Den#36): its arrow still does.
+    fn breakByClick(in view: CodeEditor) {
+        let app = self
+        EventRouter.addHandler(PointerEvent.self, on: view.gutter) { _, event in
+            if event.args.phase != .Down || !app.canBreak {
+                return
+            }
+
+            guard let shown = app.showing else {
+                return
+            }
+
+            var walk: Element? = event.source
+            while let at = walk {
+                if let row = at as? CodeGutterRow {
+                    if row.index >= 0 {
+                        app.pressed(shown.path, row.index + 1, event.args.button)
+                        event.handled = true
+                    }
+
+                    return
+                }
+
+                if at.tag == "icon" && !(at.parent?.hasClass("unfoldable") ?? true) {
+                    return
+                }
+
+                walk = at.parent
+            }
+        }
+    }
+
+    fn pressed(_ path: String, _ line: Int, _ button: PointerButton?) {
+        let list = debugger.breakpoints
+        if button == .Primary {
+            list.toggle(path, line)
+        } else if button == .Secondary {
+            if list.at(path, line) == none {
+                list.toggle(path, line)
+            }
+
+            list.editing.value = list.at(path, line)?.id ?? 0
+            layout.show(navigator: "breakpoints")
+        }
+    }
+
+    // Puts what the debugger marks in the file shown, where it has changed.
+    fn markDebugging() {
+        for document in documents?.items ?? [] {
+            debugger.breakpoints.follow(document)
+        }
+
+        if !marksStale {
+            return
+        }
+
+        marksStale = false
+        guard let view = editor, let shown = showing, let set = marks else {
+            return
+        }
+
+        // One with nothing to see, for the gutter to be as wide with a
+        // breakpoint as without.
+        var made: CodeDecoration[>..] = [CodeDecoration(range: TextRange(at: .start), glyphClass: "no-breakpoint")]
+        let list = debugger.breakpoints
+        for each in list.items {
+            if each.path == shown.path && !each.path.isEmpty && !each.isPassing && each.line <= view.buffer.lineCount {
+                let range = TextRange(at: TextPosition(line: each.line - 1, column: 0))
+                let isPlaced = list.isPlaced(each)
+                let kind = !each.isEnabled || !list.areActive ? "break-off" : (isPlaced ? (each.hasOptions ? "break-options" : "break-on") : "break-unplaced")
+                made.append(CodeDecoration(range: range, lineNumberClass: kind, glyphClass: kind))
+            }
+        }
+
+        if showsFrame, let session = debugger.session, let frame = session.frame, frame.line > 0 && frame.line <= view.buffer.lineCount {
+            let line = TextRange(at: TextPosition(line: frame.line - 1, column: 0))
+            let kind = session.chosen == session.firstWithSource ? (session.stop?.isFatal ?? false ? "stopped-fatal" : "stopped-line") : "stopped-caller"
+            made.append(CodeDecoration(range: line, lineClass: kind, lineNumberClass: kind))
+            for (at, text) in held(upTo: frame.line, in: view.buffer) {
+                let end = TextPosition(line: at - 1, column: view.buffer.lines[at - 1].count)
+                made.append(CodeDecoration(range: TextRange(at: end), inlay: "   \(text)"))
+            }
+
+            // Why, at the right of the line.
+            let why = session.stop?.reason ?? ""
+            let end = TextPosition(line: frame.line - 1, column: view.buffer.lines[frame.line - 1].count)
+            made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "stop-flag", inlay: "\(debugger.thread.peek()): \(why.isEmpty ? "step" : why)"))
+        }
+
+        set.set(made)
+    }
+
+    // What the locals hold, by the lines down to the one the program is at
+    // that name them.
+    fn held(upTo last: Int, in buffer: CodeBuffer) -> [Int: String] {
+        var told: [Int: String] = [:]
+        var named: [Int: String[>..]] = [:]
+        for row in debugger.values.locals {
+            let value = row.value.shown
+            // Lines far above are out of view; a long value has the variables
+            // view.
+            if row.line == 0 || row.isUnset || value.isEmpty || value == row.value.type || value.count > 40 {
+                continue
+            }
+
+            var line = row.line > last - 60 ? row.line : last - 60
+            line = line < 1 ? 1 : line
+            while line <= last {
+                let names = named[line] ?? SourceLine.names(in: buffer.lines[line - 1])
+                named[line] = names
+                if names.contains(row.value.name) {
+                    told[line] = "\(told[line].map { "\($0)  " } ?? "")\(row.value.name): \(value)"
+                }
+
+                line += 1
+            }
+        }
+
+        return told
+    }
+}

@@ -23,8 +23,9 @@ public final class DenApp {
     var uiRoot: FilePath
     var firstFile: String = ""
 
-    // A command to run once the window is open, by its id: `--do build`.
-    var firstCommand: String = ""
+    // What to do once the window is open, each as soon as it can be
+    // (`doNext`): `--do debug,stepOver`.
+    var todo: String[>..] = []
 
     var project: Project
 
@@ -44,6 +45,7 @@ public final class DenApp {
     let commands: CommandRegistry = CommandRegistry()
     let keys: KeyMap = KeyMap()
     let builder: Builder
+    let debugger: Debugger
     let navigator: ProjectNavigator
     let finder: FindNavigator
 
@@ -69,6 +71,15 @@ public final class DenApp {
     // The editor's commands that are Den's too, under names of its own.
     var shownEditing: String[>..] = []
     var closing: Bool = false
+
+    // What the debugger marks in the editor, and whether it is to be worked
+    // out again; and whether Den ends once the program debugged has.
+    var marks: CodeDecorationSet? = none
+    var marksStale: Bool = true
+    var isLeaving: Bool = false
+
+    // Whether the stack was shown in this debugging session.
+    var showedStack: Bool = false
 
     // Whether the file shown was put in the editor since the last frame, and
     // in how many frames the caret's line is to be put in the middle.
@@ -96,7 +107,7 @@ public final class DenApp {
                 case "--open"      => firstFile = next
                 case "--theme"     => layout.theme.value = next
                 case "--navigator" => layout.navigator.value = next
-                case "--do"        => firstCommand = next
+                case "--do"        => todo = next.split(",")
                 case _ => {
                     if !argument.hasPrefix("--") {
                         folder = argument
@@ -111,6 +122,7 @@ public final class DenApp {
         let opened = Project(folder)
         project = opened
         builder = Builder(project: opened, console: console, issues: issues)
+        debugger = Debugger(project: opened, console: console, builder: builder)
         navigator = ProjectNavigator(project: opened, icons: icons)
         finder = FindNavigator(project: opened)
     }
@@ -141,6 +153,7 @@ public final class DenApp {
         // However it ended: a program waits for the tasks that read what
         // it started.
         builder.stop()
+        debugger.kill()
         language?.stop()
         watcher?.stop()
         return code
@@ -172,7 +185,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -222,6 +235,7 @@ public final class DenApp {
             }
         }
 
+        wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         show(project)
         if !firstFile.isEmpty {
             // With a place in it, as the toolchain writes one: file:3:12.
@@ -234,10 +248,6 @@ public final class DenApp {
             } else {
                 documents.open(firstFile)
             }
-        }
-
-        if !firstCommand.isEmpty {
-            commands.execute(firstCommand)
         }
 
         // The effects the build made run once before the first frame.
@@ -283,6 +293,8 @@ public final class DenApp {
         scope.set("console", console.scope())
         scope.set("issues", issues.scope())
         scope.set("build", builder.scope())
+        scope.set("debug", debugger.scope())
+        scope.set("options", debugger.options.scope())
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
         scope.set("docs", documents!.scope())
@@ -320,6 +332,13 @@ public final class DenApp {
             }
         }
 
+        let app = self
+        scope.on("openBreakpoint", taking: Breakpoint.self) { one in
+            if one.line > 0 {
+                app.open(one.path, line: one.line, column: 1)
+            }
+        }
+
         let cursor = self.cursor
         scope.on("caretMoved", taking: RoutedEvent<CaretMovedEvent>.self) { event in
             cursor.value = DenApp.place(event.args.caret)
@@ -338,6 +357,8 @@ public final class DenApp {
             view.isReadOnly = true
             useQuickActions(in: view)
             jumpByClick(in: view)
+            marks = view.createDecorations()
+            breakByClick(in: view)
             let app = self
             EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
                 let place = event.args.location
@@ -383,11 +404,13 @@ public final class DenApp {
 
     // Makes a project the one open.
     fn show(_ opened: Project) {
+        debugger.drop()
         project = opened
         openProject.value = opened
         builder.project = opened
         finder.project = opened
         issues.root = opened.root
+        debugger.show(opened)
         language?.start(opened)
         navigator.show(opened)
         watch(opened)
@@ -408,6 +431,7 @@ public final class DenApp {
         }
 
         showing = shown
+        marksStale = true
         justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
         guard let chosen = shown else {
@@ -562,19 +586,66 @@ public final class DenApp {
 
     // Ends, and what it is running with it.
     fn quit() {
+        // The program debugged first, which is asked and not waited for.
+        if debugger.isLive && !isLeaving {
+            isLeaving = true
+            debugger.stop()
+            return
+        }
+
         builder.stop()
         language?.stop()
         closing = true
         application?.stop()
     }
 
+    // Does the next thing `--do` asked for, once it can be: a command, by its
+    // id; `>text`, which chooses in the palette by what is typed; or `=text`
+    // and `<text`, a line typed under the console where the program is
+    // stopped and while it runs.
+    fn doNext() {
+        guard let wanted = todo.first else {
+            return
+        }
+
+        let text = String(wanted.dropFirst(1))
+        if wanted.hasPrefix(">") {
+            if !palette.isOpen.peek() {
+                return
+            }
+
+            palette.query.value = text
+            palette.source.filter(text)
+            palette.choose()
+        } else if wanted.hasPrefix("=") || wanted.hasPrefix("<") {
+            if wanted.hasPrefix("=") ? !debugger.isStopped : !debugger.isRunning {
+                return
+            }
+
+            debugger.entry.value = text
+            debugger.enter()
+        } else if commands.command(wanted)?.canExecute ?? true {
+            commands.execute(wanted)
+        } else {
+            return
+        }
+
+        todo.remove(at: 0)
+    }
+
     fn frame() {
+        doNext()
         systemMenu?.poll()
         systemWindow?.poll()
         dialogs?.poll()
         files?.poll()
         navigator.poll()
         builder.poll()
+        debugger.poll()
+        if isLeaving && !debugger.isLive && !closing {
+            quit()
+        }
+
         follow()
         language?.poll()
         if let view = editor {
@@ -583,6 +654,7 @@ public final class DenApp {
 
         centre()
         markRuler()
+        markDebugging()
         issues.publish()
         console.publish()
         EffectScheduler.shared.flush()

@@ -1,0 +1,98 @@
+module Den.Workspace
+
+/// A place a program is to stop at when it is debugged, as it is kept with
+/// the project: a line of a file, or a function's start.
+@derive(Equatable, Debug)
+public struct Breakpoint: Sendable {
+    /// What it is known by while Den runs.
+    public var id: Int
+
+    /// The file, and the line in it from 1; empty for a function's.
+    public var path: String = ""
+    public var line: Int = 0
+
+    /// The function's whole name, `Module.Type.name`; empty for a line's.
+    public var function: String = ""
+    public var isEnabled: Bool = true
+
+    /// It stops only where this holds; empty for always.
+    public var condition: String = ""
+
+    /// It stops only from this many times on; empty for the first.
+    public var hitCount: String = ""
+
+    /// Said in the console in place of stopping; empty to stop.
+    public var message: String = ""
+
+    /// Whether it is removed once it has been stopped at.
+    public var isOnce: Bool = false
+
+    /// The breakpoint that must have been stopped at before this one is
+    /// there at all, as `file.sb:12` or a function's name; empty for none.
+    public var after: String = ""
+
+    /// Whether it is there only to run to: not listed, not kept, and gone at
+    /// the next stop wherever that is.
+    public var isPassing: Bool = false
+
+    public init(_ id: Int, path: String, line: Int) {
+        self.id = id
+        self.path = path
+        self.line = line
+    }
+
+    public init(_ id: Int, function: String) {
+        self.id = id
+        self.function = function
+    }
+
+    /// The file's name.
+    public var file: String => path.split("/").last ?? path
+
+    /// What it is said to be, and named by in another's `after`.
+    ///
+    /// ```sable
+    /// let one = Breakpoint(1, path: "/p/src/main.sb", line: 12)
+    /// assert(one.title == "main.sb:12" && !one.hasOptions)
+    /// assert(Breakpoint(2, function: "App.run").title == "App.run")
+    /// ```
+    public var title: String => function.isEmpty ? "\(file):\(line)" : function
+
+    /// Whether it does other than stop each time.
+    public var hasOptions: Bool => !condition.isEmpty || !hitCount.isEmpty || !message.isEmpty || isOnce || !after.isEmpty
+
+    /// What else it does, in words; empty for nothing.
+    ///
+    /// ```sable
+    /// var one = Breakpoint(1, function: "App.run")
+    /// one.condition = "n == 3"
+    /// one.isOnce = true
+    /// assert(one.summary == "if n == 3, once")
+    /// ```
+    public var summary: String {
+        get {
+            var parts: String[>..] = []
+            if !condition.isEmpty {
+                parts.append("if \(condition)")
+            }
+
+            if !hitCount.isEmpty {
+                parts.append("from hit \(hitCount)")
+            }
+
+            if !message.isEmpty {
+                parts.append("says “\(message)”")
+            }
+
+            if isOnce {
+                parts.append("once")
+            }
+
+            if !after.isEmpty {
+                parts.append("after \(after)")
+            }
+
+            return parts.joined(separator: ", ")
+        }
+    }
+}

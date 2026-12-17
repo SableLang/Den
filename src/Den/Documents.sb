@@ -87,6 +87,25 @@ final class Documents {
         }
     }
 
+    // Shows text Den wrote, in the tab it was in before where there is one:
+    // `path` is the file it is said to be, empty for none.
+    fn show(generated text: String, called title: String, at path: String = "") {
+        var at = 0
+        while at < items.count {
+            if items[at].isGenerated && items[at].name == title && items[at].path == path {
+                items[at].take(text)
+                select(at)
+                return
+            }
+
+            at += 1
+        }
+
+        let made = OpenDocument(path: path, title: title, text: text)
+        made.isGenerated = true
+        add(made)
+    }
+
     // A file's document, in a tab but not shown unless it is already: for an
     // edit of several files, a rename's.
     fn quietly(open path: String) -> OpenDocument? {

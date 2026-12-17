@@ -1,0 +1,87 @@
+module Den.Toolchain
+
+import Sable.Concurrency
+import Sable.Process
+
+/// A command running for what it prints: its lines, taken together when it
+/// has ended, by whoever polls it (`poll`).
+public final class CommandOutput {
+    let events: ConcurrentQueue<ToolchainEvent> = ConcurrentQueue()
+    var child: Child? = none
+    var then: ((Bool, String[>..]) -> Void)? = none
+    var lines: String[>..] = []
+
+    /// Starts a command in a folder; `then` takes whether it went well and
+    /// what it wrote.
+    public init(_ command: String[>..], in folder: String, then: @escaping (Bool, String[>..]) -> Void) {
+        self.then = then
+        let events = self.events
+        do {
+            let started = try Command(command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped).spawn()
+            child = started
+            _ = Task.spawn {
+                let errors = Task.spawn { await CommandOutput.forward(started.stderr, to: events) }
+                await CommandOutput.forward(started.stdout, to: events)
+                _ = await errors.value
+                let status = try? await started.wait()
+                events.enqueue(.Ended(succeeded: status?.success ?? false))
+            }
+        } catch {
+            events.enqueue(.Refused(reason: "\(error)"))
+        }
+    }
+
+    /// Whether it has ended and `then` was told.
+    public var isOver: Bool => then == none
+
+    /// Takes what it has written, and tells `then` where it has ended.
+    public fn poll() {
+        while let event = events.dequeue() {
+            match event {
+                case .Said(let message) => {
+                    if let line = CommandOutput.text(of: message) {
+                        lines.append(line)
+                    }
+                }
+                case .Ended(let succeeded) => finish(succeeded)
+                case .Refused(let reason) => {
+                    lines.append(reason)
+                    finish(false)
+                }
+            }
+        }
+    }
+
+    /// Ends it, telling nobody.
+    public fn stop() {
+        then = none
+        child?.kill(tree: true)
+    }
+
+    fn finish(_ succeeded: Bool) {
+        let tell = then
+        then = none
+        tell?(succeeded, lines)
+    }
+
+    static fn text(of message: BuildMessage) -> String? {
+        return match message {
+            case .Output(let text) => text
+            case _                 => none
+        }
+    }
+
+    static async fn forward(_ output: ChildOutput?, to events: ConcurrentQueue<ToolchainEvent>) {
+        guard let source = output else {
+            return
+        }
+
+        do {
+            for try await line in source.lines() {
+                events.enqueue(.Said(message: .Output(text: line)))
+            }
+        } catch {
+            events.enqueue(.Said(message: .Output(text: "\(error)")))
+        }
+    }
+}

@@ -50,7 +50,7 @@ extension DenApp {
             }
         }
 
-        commands.command(id)!.enablement = { !app.builder.isRunning }
+        commands.command(id)!.enablement = { !app.builder.isRunning && !app.debugger.isLive }
     }
 
     // The chord a command is run by, as its own or the editor's key map says.
@@ -182,13 +182,19 @@ extension DenApp {
         shownEditing.append(CodeEditorCommands.quickFix)
         command("restartLanguageServer", "Restart Language Server", "Editor") { app.language?.start(app.project) }
 
-        product("run", "Run", .Run, "Ctrl+R")
+        command("run", "Run", "Product", "Ctrl+R") { app.runProgram() }
+        commands.command("run")!.enablement = { !app.builder.isRunning && !app.debugger.isLive }
         product("test", "Test", .Test, "Ctrl+U")
         product("analyze", "Analyze", .Analyze, "Ctrl+Shift+B")
         product("build", "Build", .Build, "Ctrl+B")
         product("clean", "Clean Build Folder", .Clean, "Ctrl+Shift+K")
-        command("stop", "Stop", "Product", "Ctrl+Period") { app.builder.stop() }
-        commands.command("stop")!.enablement = { app.builder.isRunning }
+        command("stop", "Stop", "Product", "Ctrl+Period") {
+            app.debugger.stop()
+            app.builder.stop()
+        }
+
+        commands.command("stop")!.enablement = { app.builder.isRunning || app.debugger.isLive }
+        registerDebugging()
 
         command("clearConsole", "Clear Console", "Debug", "Ctrl+K") { app.console.clear() }
         command("minimise", "Minimise", "Window", "Ctrl+M") { app.application?.window.minimise() }

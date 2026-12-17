@@ -23,6 +23,27 @@ public final class Project {
     /// The package's name, or the folder's where it is no package.
     public var name: String => manifest.name.isEmpty ? (root.fileName ?? "\(root)") : manifest.name
 
+    /// The programs it builds: those its manifest names, and the ones the
+    /// toolchain finds by itself, `src/main.sb` under the package's name and
+    /// each file of `src/bin` under its own.
+    public var programs: String[>..] {
+        get {
+            var found = manifest.programs
+            if found.isEmpty && File.exists(root.appending("src/main.sb")) {
+                found.append(name)
+            }
+
+            for entry in Project.entries(of: root.appending("src/bin")) {
+                let named = String(entry.name.dropLast(3))
+                if entry.name.hasSuffix(".sb") && !found.contains(named) {
+                    found.append(named)
+                }
+            }
+
+            return found
+        }
+    }
+
     /// Whether the toolchain can build it.
     public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
 

@@ -1,0 +1,152 @@
+module Den.Toolchain
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Serialize.Json
+
+/// `lldb-dap` running: LLVM's debug adapter, spoken to in the Debug Adapter
+/// Protocol over its standard input and output, whose messages are framed as
+/// the language server's are. As with `LanguageServer`, tasks write and read,
+/// and what it says is heard inside `poll`.
+public final class DebugAdapter: DebugWire {
+    let events: ConcurrentQueue<ServerEvent> = ConcurrentQueue()
+    let outgoing: Channel<String> = Channel()
+    var child: Child? = none
+    var pending: [Int: (DebugAnswer) -> Void] = [:]
+    var asked: Int = 0
+
+    public private(set) var isRunning: Bool = true
+
+    /// Told what it says unasked: the event and its body.
+    public var told: ((String, JsonValue) -> Void)? = none
+
+    /// Told when it has ended without being stopped, and why where it said.
+    public var ended: ((String) -> Void)? = none
+
+    /// Starts it: `command` is the program and its arguments, by default
+    /// where this machine has it.
+    public init(command: String[>..] = DebugAdapter.command) {
+        let events = self.events
+        let outgoing = self.outgoing
+        do {
+            let started = try Command(command[0]).arguments(command[1...].toArray()).stdin(.Piped).stdout(.Piped).stderr(.Piped).spawn()
+            child = started
+            _ = Task.spawn { await LanguageServer.write(outgoing, to: started.stdin) }
+            _ = Task.spawn {
+                let errors = Task.spawn { await LanguageServer.lastLine(of: started.stderr) }
+                await LanguageServer.forward(started.stdout, to: events)
+                outgoing.close()
+                let said = await errors.value
+                _ = try? await started.wait()
+                events.enqueue(.Ended(reason: said))
+            }
+        } catch {
+            events.enqueue(.Ended(reason: "\(error)"))
+        }
+    }
+
+    /// The command that starts it: `LLDB_DAP` where that is set; on a Mac
+    /// Xcode's, through `xcrun`, which becomes the program it finds; else
+    /// the one on the path.
+    public static var command: String[>..] {
+        get {
+            if let chosen = Environment.variable("LLDB_DAP"), !chosen.isEmpty {
+                return [chosen]
+            }
+
+            #if os(macos)
+            return ["xcrun", "lldb-dap"]
+            #else
+            return ["lldb-dap"]
+            #endif
+        }
+    }
+
+    /// What to do where there is none.
+    public static var advice: String {
+        get {
+            #if os(macos)
+            return "Debugging needs lldb-dap, which comes with Xcode and its command line tools (xcode-select --install); LLDB_DAP names another."
+            #else
+            return "Debugging needs LLVM's lldb-dap on the path (the package is often called lldb); LLDB_DAP names another."
+            #endif
+        }
+    }
+
+    public fn request(_ command: String, _ arguments: JsonValue, _ answer: @escaping (DebugAnswer) -> Void) {
+        if !isRunning {
+            answer(DebugAnswer(refused: "The debugger is not running"))
+            return
+        }
+
+        asked += 1
+        pending[asked] = answer
+        send([member("seq", integer(asked)), member("type", text("request")), member("command", text(command)), member("arguments", arguments)])
+    }
+
+    /// Hears what it has said since the last time.
+    public fn poll() {
+        while let event = events.dequeue() {
+            match event {
+                case .Sent(let said) => {
+                    if let message = try? parse(said) {
+                        hear(message)
+                    }
+                }
+                case .Ended(let reason) => {
+                    let wasRunning = isRunning
+                    finish()
+                    if let tell = ended, wasRunning {
+                        tell(reason)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends it, and the program it started.
+    public fn stop() {
+        finish()
+        child?.kill(tree: true)
+    }
+
+    fn finish() {
+        isRunning = false
+        pending = [:]
+    }
+
+    fn hear(_ message: JsonValue) {
+        match BuildMessage.text(of: message, "type") {
+            case "response" => {
+                let id = field(message, "request_seq").flatMap { asInteger($0, as: Int.self) } ?? 0
+                if let answer = pending[id] {
+                    pending[id] = none
+                    answer(.read(message))
+                }
+            }
+            case "event" => {
+                if let tell = told {
+                    tell(BuildMessage.text(of: message, "event"), field(message, "body") ?? .Null)
+                }
+            }
+            case _ => {
+                // A request of its own, for a terminal or another session:
+                // neither is offered to it.
+                asked += 1
+                send([
+                    member("seq", integer(asked)),
+                    member("type", text("response")),
+                    member("request_seq", field(message, "seq") ?? .Null),
+                    member("command", field(message, "command") ?? .Null),
+                    member("success", boolean(false)),
+                    member("message", text("not supported")),
+                ])
+            }
+        }
+    }
+
+    fn send(_ members: Member[>..]) {
+        outgoing.trySend(ServerFrames.framed(render(object(members))))
+    }
+}

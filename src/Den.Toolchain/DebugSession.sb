@@ -1,0 +1,680 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A program being debugged: where it is (`state`), what it is stopped in,
+/// and what may be asked of it there, over a debug adapter (`DebugWire`).
+///
+/// The adapter's events are handed to it (`hear`), and everything it asks is
+/// answered later: nothing here waits. What the adapter names a frame or a
+/// variable by is good only until the program goes on, so an answer that
+/// comes after that is dropped.
+public final class DebugSession {
+    /// Where the runtime goes when a program traps, with what was wrong as
+    /// its first argument: it is stopped there, before it ends.
+    public static let trap: String = "sable_trap_at"
+
+    /// How many of a thread's frames are asked for.
+    public static let framesAtMost: Int = 200
+
+    let wire: any DebugWire
+    public let launch: DebugLaunch
+    public private(set) var state: DebugState = .Launching
+
+    /// What the adapter said it can do.
+    public private(set) var capabilities: JsonValue = .Null
+
+    /// While it is stopped: the threads, the one looked at, its frames from
+    /// the innermost, which of them is chosen, and that one's variables'
+    /// groups.
+    public private(set) var threads: DebugThread[>..] = []
+    public private(set) var thread: Int = 0
+    public private(set) var frames: DebugFrame[>..] = []
+    public private(set) var chosen: Int = 0
+    public private(set) var scopes: DebugScope[>..] = []
+
+    /// Why it last stopped.
+    public private(set) var stop: DebugStop? = none
+
+    /// The process, once there is one.
+    public private(set) var process: Int = 0
+
+    /// Told that any of it has changed; that the program stopped, its frame
+    /// chosen; what it wrote (`isError`) or the debugger said of itself
+    /// (`isTool`); where a breakpoint is, by its owner's id; and that it is
+    /// over, with the program's exit code where it had one, and why where
+    /// something went wrong.
+    public var changed: (() -> Void)? = none
+    public var stopped: ((DebugStop) -> Void)? = none
+    public var printed: ((String, Bool, Bool) -> Void)? = none
+    public var placed: ((Int, DebugPlacement) -> Void)? = none
+    public var ended: ((Int?, String) -> Void)? = none
+
+    // Counts the stops, for an answer to know whether it is still its own.
+    var stops: Int = 0
+    var isConfigured: Bool = false
+    var isPausing: Bool = false
+    var isEnding: Bool = false
+    var exitCode: Int? = none
+    var breakpoints: DebugBreakpoint[>..] = []
+
+    // The files the adapter was given breakpoints for, as it was given them.
+    var sent: [String: DebugBreakpoint[>..]] = [:]
+    var sentFunctions: DebugBreakpoint[>..]? = none
+
+    // Whose each of the adapter's own breakpoints is.
+    var owners: [Int: Int] = [:]
+
+    public init(_ launch: DebugLaunch, over wire: any DebugWire) {
+        self.launch = launch
+        self.wire = wire
+    }
+
+    /// Starts it, with the breakpoints it has from the start.
+    public fn start(_ breakpoints: DebugBreakpoint[>..]) {
+        self.breakpoints = breakpoints
+        // Xcode's adapter refuses one without `pathFormat`, which the
+        // protocol lets be left out.
+        let client = object([
+            member("clientID", text("den")),
+            member("clientName", text("Den")),
+            member("adapterID", text("lldb-dap")),
+            member("pathFormat", text("path")),
+            member("linesStartAt1", boolean(true)),
+            member("columnsStartAt1", boolean(true)),
+        ])
+        wire.request("initialize", client, [weak self] (answer) => {
+            guard let session = self else {
+                return
+            }
+
+            if !answer.succeeded {
+                session.finish(answer.reason)
+                return
+            }
+
+            session.capabilities = answer.body
+            // Its answer may come only after `configurationDone`, so nothing
+            // waits for it.
+            session.wire.request(session.launch.command, session.launch.json, [weak session] (begun) => {
+                if !begun.succeeded {
+                    session?.finish(begun.reason)
+                }
+            })
+        })
+    }
+
+    /// Whether the adapter says it can do something, by the protocol's name.
+    public fn can(_ what: String) -> Bool => field(capabilities, what).flatMap { asBool($0) } ?? false
+
+    /// The frame chosen, while it is stopped.
+    public var frame: DebugFrame? => state == .Stopped && chosen < frames.count ? frames[chosen] : none
+
+    // ---- What the adapter says ----------------------------------------------
+
+    /// Takes an event of the adapter's.
+    public fn hear(_ event: String, _ body: JsonValue) {
+        if state == .Ended {
+            return
+        }
+
+        match event {
+            case "initialized" => configure()
+            case "stopped"     => halt(body)
+            case "continued"   => go()
+            case "process"     => process = ServerRange.number(body, "systemProcessId")
+            case "breakpoint" => {
+                if let said = field(body, "breakpoint"), let owner = owners[ServerRange.number(said, "id")] {
+                    placed?(owner, .read(said))
+                }
+            }
+            case "capabilities" => {
+                if let more = field(body, "capabilities") {
+                    var members = membersOf(capabilities)
+                    members.append(contentsOf: membersOf(more))
+                    capabilities = object(members)
+                    changed?()
+                }
+            }
+            case "output" => {
+                let category = BuildMessage.text(of: body, "category")
+                if category != "telemetry" {
+                    printed?(BuildMessage.text(of: body, "output"), category == "stderr", category != "stdout" && category != "stderr")
+                }
+            }
+            case "exited"     => exitCode = ServerRange.number(body, "exitCode")
+            case "terminated" => finish("")
+            case _            => { }
+        }
+    }
+
+    /// The adapter itself ended.
+    public fn lost(_ reason: String) {
+        finish(reason.isEmpty ? "The debugger ended" : reason)
+    }
+
+    fn configure() {
+        isConfigured = true
+        sendBreakpoints()
+        wire.request("configurationDone", object([])) { _ in }
+        go()
+    }
+
+    fn go() {
+        state = .Running
+        stops += 1
+        forget()
+        changed?()
+    }
+
+    fn forget() {
+        threads = []
+        frames = []
+        scopes = []
+        chosen = 0
+        stop = none
+    }
+
+    fn finish(_ reason: String) {
+        if state == .Ended {
+            return
+        }
+
+        state = .Ended
+        stops += 1
+        forget()
+        changed?()
+        ended?(exitCode, reason)
+    }
+
+    // Stopped: the thread it is, its frames, and then whoever listens.
+    fn halt(_ body: JsonValue) {
+        // Others of its threads stopped with the first.
+        if state == .Stopped && (field(body, "preserveFocusHint").flatMap { asBool($0) } ?? false) {
+            return
+        }
+
+        state = .Stopped
+        stops += 1
+        forget()
+        thread = ServerRange.number(body, "threadId")
+        var hit: Int[>..] = []
+        for id in itemsOf(field(body, "hitBreakpointIds") ?? .Null) {
+            if let owner = owners[asInteger(id, as: Int.self) ?? 0] {
+                hit.append(owner)
+            }
+        }
+
+        let kind = BuildMessage.text(of: body, "reason")
+        let description = BuildMessage.text(of: body, "description")
+        // lldb says a signal stopped it, or early on a step.
+        let isPause = isPausing && kind != "breakpoint"
+        isPausing = false
+        let why = isPause || kind == "pause" ? DebugStop(reason: "Paused") : match kind {
+            case "exception" => DebugStop(reason: description, isFatal: true)
+            case "step"      => DebugStop(reason: "")
+            case _           => DebugStop(reason: description.hasPrefix("watchpoint") ? "Watchpoint" : "Breakpoint", breakpoints: hit)
+        }
+
+        askThreads()
+        stack(of: thread, [weak self] (found) => {
+            self?.frames = found
+            if found.count > 1 && found[0].name == DebugSession.trap {
+                self?.trapped()
+            } else {
+                self?.settle(why)
+            }
+        })
+    }
+
+    // Asks for the threads; again, twice at most, where the one stopped is not
+    // among them: lldb-dap's first answer after a stop can be from before the
+    // others were started.
+    fn askThreads(again: Int = 2) {
+        ask("threads", object([]), [weak self] (answer) => {
+            guard let session = self else {
+                return
+            }
+
+            session.threads = itemsOf(field(answer, "threads") ?? .Null).map { DebugThread(id: ServerRange.number($0, "id"), name: BuildMessage.text(of: $0, "name")) }
+            if again > 0 && !session.threads.contains(where: { $0.id == session.thread }) {
+                session.askThreads(again: again - 1)
+            }
+
+            session.changed?()
+        })
+    }
+
+    // In the runtime's trap: asks what was wrong, and shows the program's own
+    // frame. A trap's call does not return, so what is after it has no line,
+    // and the adapter looks there (Rikarin/Sable#1173, SableLang/Den#32): the
+    // line is asked of the instruction before.
+    fn trapped() {
+        let outer = frames[1]
+        evaluate("(const char*)$arg1", in: frames[0].id, context: "watch", [weak self] (told) => {
+            let said = told.flatMap { DebugSession.quoted($0.value) } ?? ""
+            let why = DebugStop(reason: said.isEmpty ? "Trapped" : said, isFatal: true)
+            if outer.hasSource {
+                self?.settle(why)
+                return
+            }
+
+            self?.command("image lookup -v -a \(outer.address)-1", in: outer.id) { found in
+                if let place = DebugFrame.place(inLookup: found), let session = self, session.frames.count > 1 {
+                    session.frames[1].path = place.0
+                    session.frames[1].line = place.1
+                    session.frames[1].column = place.2
+                }
+
+                self?.settle(why)
+            }
+        })
+    }
+
+    // What lldb shows of a C string: its address, and it in quotes.
+    static fn quoted(_ value: String) -> String? {
+        let parts = value.split(" \"")
+        return parts.count == 2 && parts[1].hasSuffix("\"") ? String(parts[1].dropLast(1)) : none
+    }
+
+    fn settle(_ why: DebugStop) {
+        stop = why
+        choose(firstWithSource)
+        stopped?(why)
+    }
+
+    /// The innermost frame whose file can be read, for it to be shown; the
+    /// innermost of all where there is none.
+    public var firstWithSource: Int {
+        get {
+            var at = 0
+            while at < frames.count {
+                if frames[at].hasSource {
+                    return at
+                }
+
+                at += 1
+            }
+
+            return 0
+        }
+    }
+
+    // ---- While it is stopped --------------------------------------------------
+
+    /// Chooses a frame of the thread looked at: its variables are what
+    /// `scopes` are then, and expressions are evaluated in it.
+    public fn choose(_ index: Int) {
+        if index >= frames.count || state != .Stopped {
+            return
+        }
+
+        chosen = index
+        scopes = []
+        changed?()
+        ask("scopes", object([member("frameId", integer(frames[index].id))]), [weak self] (answer) => {
+            if self?.chosen == index {
+                self?.scopes = itemsOf(field(answer, "scopes") ?? .Null).map { DebugScope(name: BuildMessage.text(of: $0, "name"), reference: ServerRange.number($0, "variablesReference")) }
+                self?.changed?()
+            }
+        })
+    }
+
+    /// Looks at another thread; `then` once its frame is chosen.
+    public fn look(at other: Int, _ then: @escaping () -> Void) {
+        stack(of: other, [weak self] (found) => {
+            self?.thread = other
+            self?.frames = found
+            if let session = self {
+                session.choose(session.firstWithSource)
+                then()
+            }
+        })
+    }
+
+    /// Asks for the thread's frames again, where the program was moved
+    /// without running.
+    public fn lookAgain(_ then: @escaping () -> Void) {
+        stops += 1
+        look(at: thread, then)
+    }
+
+    fn stack(of thread: Int, _ then: @escaping (DebugFrame[>..]) -> Void) {
+        ask("stackTrace", object([member("threadId", integer(thread)), member("startFrame", integer(0)), member("levels", integer(DebugSession.framesAtMost))])) { answer in
+            then(itemsOf(field(answer, "stackFrames") ?? .Null).map { DebugFrame.read($0) })
+        }
+    }
+
+    /// The variables of a scope, or the parts of one.
+    /// From the `first` on, and `count` at most.
+    public fn values(of reference: Int, from first: Int = 0, atMost count: Int = 200, _ then: @escaping (DebugValue[>..]) -> Void) {
+        ask("variables", object([member("variablesReference", integer(reference)), member("start", integer(first)), member("count", integer(count))])) { answer in
+            then(itemsOf(field(answer, "variables") ?? .Null).map { DebugValue.read($0) })
+        }
+    }
+
+    /// The line a variable is declared at, from 1: before it, what the
+    /// debugger says it holds is what the stack held.
+    public fn line(declaring value: DebugValue, _ then: @escaping (Int) -> Void) {
+        if value.declaration != 0 {
+            ask("locations", object([member("locationReference", integer(value.declaration))])) { answer in then(ServerRange.number(answer, "line")) }
+        }
+    }
+
+    /// Evaluates an expression in the frame chosen: none, with why, where it
+    /// cannot be. lldb reads C++, which Sable's fields and arithmetic look
+    /// like; for what it cannot read Sable's formatters are asked, whose
+    /// answer is text with nothing to open (Rikarin/Sable#1174,
+    /// SableLang/Den#33).
+    public fn evaluate(_ expression: String, context: String = "watch", _ then: @escaping (DebugValue?, String) -> Void) {
+        guard let at = frame else {
+            then(none, "The program is not stopped")
+            return
+        }
+
+        evaluate(expression, in: at.id, context: context, [weak self] (found) => {
+            if let value = found {
+                then(value, "")
+                return
+            }
+
+            self?.command("sable-expr \(expression)", in: at.id) { printed in
+                let read = DebugValue.read(printed: printed, of: expression)
+                then(read, read == none ? DebugSession.brief(printed) : "")
+            }
+        })
+    }
+
+    // What of an error is worth a line.
+    static fn brief(_ said: String) -> String {
+        let first = said.trimmed().lines().first ?? ""
+        return first.hasPrefix("error: ") ? String(first.dropFirst(7)) : first
+    }
+
+    fn evaluate(_ expression: String, in frame: Int, context: String, _ then: @escaping (DebugValue?) -> Void) {
+        let asked = stops
+        wire.request("evaluate", object([member("expression", text(expression)), member("frameId", integer(frame)), member("context", text(context))]), [weak self] (answer) => {
+            if self?.stops == asked {
+                var read = answer.succeeded ? DebugValue.read(answer.body) : none
+                read?.name = expression
+                read?.expression = expression
+                then(read)
+            }
+        })
+    }
+
+    /// Runs a command of lldb's, in a frame where one is given; `then` takes
+    /// what it wrote.
+    public fn command(_ line: String, in frame: Int? = none, _ then: @escaping (String) -> Void) {
+        var members: Member[>..] = [member("expression", text("`\(line)")), member("context", text("repl"))]
+        if let id = frame {
+            members.append(member("frameId", integer(id)))
+        }
+
+        wire.request("evaluate", object(members)) { answer in
+            then(answer.succeeded ? BuildMessage.text(of: answer.body, "result") : "error: \(answer.reason)")
+        }
+    }
+
+    /// Writes a value over a variable's, in the scope or the variable it is
+    /// part of; `then` takes what it is now, or why it is not.
+    public fn set(_ value: DebugValue, in container: Int, to written: String, _ then: @escaping (DebugValue?, String) -> Void) {
+        let asked = stops
+        wire.request("setVariable", object([member("variablesReference", integer(container)), member("name", text(value.name)), member("value", text(written))]), [weak self] (answer) => {
+            if self?.stops != asked {
+                return
+            }
+
+            if !answer.succeeded {
+                then(none, DebugSession.brief(answer.reason))
+                return
+            }
+
+            var made = DebugValue.read(answer.body)
+            made.name = value.name
+            made.expression = value.expression
+            made.declaration = value.declaration
+            then(made, "")
+        })
+    }
+
+    /// The instructions around an address, a line each: the address, the
+    /// instruction, and the source's line where one starts there.
+    public fn disassemble(_ address: String, _ then: @escaping ((String, String, Int)[>..]) -> Void) {
+        ask("disassemble", object([member("memoryReference", text(address)), member("instructionOffset", integer(-40)), member("instructionCount", integer(160))])) { answer in
+            then(itemsOf(field(answer, "instructions") ?? .Null).map { (BuildMessage.text(of: $0, "address"), BuildMessage.text(of: $0, "instruction").trimmed(), ServerRange.number($0, "line")) })
+        }
+    }
+
+    // Asks something about the stop it is at; the answer is dropped once the
+    // program has gone on, and where it was refused.
+    fn ask(_ command: String, _ arguments: JsonValue, _ then: @escaping (JsonValue) -> Void) {
+        let asked = stops
+        wire.request(command, arguments, [weak self] (answer) => {
+            if answer.succeeded && self?.stops == asked {
+                then(answer.body)
+            }
+        })
+    }
+
+    // ---- Going on ---------------------------------------------------------------
+
+    /// Goes on from a stop.
+    public fn resume() {
+        move("continue", [])
+    }
+
+    /// Goes on to the next stop a step is; by an instruction rather than a
+    /// line where told.
+    public fn step(_ step: DebugStep, byInstruction: Bool = false) {
+        move(step.command, byInstruction ? [member("granularity", text("instruction"))] : [])
+    }
+
+    fn move(_ command: String, _ more: Member[>..]) {
+        if state != .Stopped {
+            return
+        }
+
+        var members: Member[>..] = [member("threadId", integer(thread))]
+        members.append(contentsOf: more)
+        go()
+        wire.request(command, object(members), [weak self] (answer) => {
+            if !answer.succeeded {
+                self?.printed?("\(answer.reason)\n", true, true)
+            }
+        })
+    }
+
+    /// Steps into a function the line calls, by its name, over the others.
+    /// The adapter has no such step, so lldb is told.
+    public fn step(into function: String) {
+        if state == .Stopped {
+            command("thread step-in --step-in-target \"\(function)\"", in: frame?.id) { _ in }
+        }
+    }
+
+    /// Makes a line of the function the next to run, running nothing: lldb's
+    /// own, as the adapter has no such request. `then` is told what lldb said
+    /// against it, empty for nothing.
+    public fn jump(to line: Int, _ then: @escaping (String) -> Void) {
+        if state != .Stopped {
+            return
+        }
+
+        command("thread jump --line \(line)", in: frame?.id, [weak self] (said) => {
+            if said.hasPrefix("error") {
+                then(DebugSession.brief(said))
+                return
+            }
+
+            self?.lookAgain { then("") }
+        })
+    }
+
+    /// Stops the program where it is.
+    public fn pause() {
+        if state == .Running {
+            isPausing = true
+            wire.request("pause", object([member("threadId", integer(thread))])) { _ in }
+        }
+    }
+
+    /// Writes to the program's input, through lldb's own Python, as the
+    /// adapter has no request for it (SableLang/Platform#115, SableLang/Den#37).
+    public fn write(_ input: String) {
+        // A JSON string is one of Python's too.
+        command("script _ = lldb.debugger.GetSelectedTarget().process.PutSTDIN(\(render(text(input))))") { _ in }
+    }
+
+    /// Starts the program again.
+    public fn restart() {
+        if state.isLive {
+            go()
+            wire.request("restart", object([]), [weak self] (answer) => {
+                if !answer.succeeded {
+                    self?.printed?("\(answer.reason)\n", true, true)
+                }
+            })
+        }
+    }
+
+    /// Ends it: the program too, unless it was there before (`isAttached`)
+    /// or is to be let go of.
+    public fn end(detaching: Bool = false) {
+        if state == .Ended || isEnding {
+            return
+        }
+
+        isEnding = true
+        wire.request("disconnect", object([member("terminateDebuggee", boolean(!detaching && !launch.isAttached))]), [weak self] (_) => { self?.finish("") })
+    }
+
+    // ---- Breakpoints ----------------------------------------------------------
+
+    /// The breakpoints there are to be, in place of those there were. They
+    /// may be changed while the program runs.
+    public fn set(_ breakpoints: DebugBreakpoint[>..]) {
+        self.breakpoints = breakpoints
+        if isConfigured && state != .Ended {
+            sendBreakpoints()
+        }
+    }
+
+    // A file's are replaced together, so those of one that has them as they
+    // are to be are left alone.
+    fn sendBreakpoints() {
+        var files: [String: DebugBreakpoint[>..]] = [:]
+        var functions: DebugBreakpoint[>..] = []
+        for (path, _) in sent {
+            files[path] = []
+        }
+
+        for each in breakpoints {
+            if each.function.isEmpty {
+                files[each.path, default: []].append(each)
+            } else {
+                functions.append(each)
+            }
+        }
+
+        for (path, wanted) in files {
+            if (sent[path] ?? []) != wanted {
+                sent[path] = wanted
+                send("setBreakpoints", [member("source", object([member("path", text(path))]))], wanted, after: 0)
+            }
+        }
+
+        if sentFunctions == none || sentFunctions! != functions {
+            sentFunctions = functions
+            send("setFunctionBreakpoints", [], functions, after: 1)
+        }
+    }
+
+    // The trap's own is the first of the functions'.
+    fn send(_ command: String, _ about: Member[>..], _ wanted: DebugBreakpoint[>..], after first: Int) {
+        var written = wanted.map { $0.json }
+        if first == 1 {
+            written.insert(object([member("name", text(DebugSession.trap))]), at: 0)
+        }
+
+        var members = about
+        members.append(member("breakpoints", array(written)))
+        wire.request(command, object(members), [weak self] (answer) => {
+            let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
+            var at = first
+            while at < said.count && at - first < wanted.count {
+                let owner = wanted[at - first].id
+                self?.owners[ServerRange.number(said[at], "id")] = owner
+                self?.placed?(owner, .read(said[at]))
+                at += 1
+            }
+        })
+    }
+
+    /// Stops where a variable is written: `then` takes what it is known by,
+    /// or why it cannot be. They are all set together (`watch`).
+    public fn watchable(_ value: DebugValue, in container: Int, _ then: @escaping (String, String) -> Void) {
+        ask("dataBreakpointInfo", object([member("variablesReference", integer(container)), member("name", text(value.name))])) { answer in
+            let id = BuildMessage.text(of: answer, "dataId")
+            then(id, id.isEmpty ? BuildMessage.text(of: answer, "description") : "")
+        }
+    }
+
+    /// The watchpoints there are to be, by what each is known by; `then` is
+    /// told whether all of them could be set: a processor has few.
+    public fn watch(_ ids: String[>..], _ then: @escaping (Bool) -> Void) {
+        let wanted = ids.map { object([member("dataId", text($0)), member("accessType", text("write"))]) }
+        wire.request("setDataBreakpoints", object([member("breakpoints", array(wanted))])) { answer in
+            let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
+            then(answer.succeeded && !said.contains(where: { !(field($0, "verified").flatMap { asBool($0) } ?? false) }))
+        }
+    }
+
+    // ---- The library's source ---------------------------------------------------
+
+    /// The text of the file a frame is in, for one of the standard library's:
+    /// the debug information carries it, and the adapter does not give it
+    /// out. lldb prints it around a frame, numbered, when it is told to
+    /// print that many lines (Rikarin/Sable#1188, SableLang/Den#34).
+    public fn source(ofFrame index: Int, _ then: @escaping (String) -> Void) {
+        if index >= frames.count {
+            return
+        }
+
+        let asked = stops
+        let id = frames[index].id
+        command("settings set stop-line-count-before 100000") { _ in }
+        command("settings set stop-line-count-after 100000") { _ in }
+        command("frame select \(index)", in: id, [weak self] (said) => {
+            if self?.stops == asked {
+                then(DebugSession.source(inListing: said))
+            }
+        })
+
+        command("settings clear stop-line-count-before") { _ in }
+        command("settings clear stop-line-count-after") { _ in }
+    }
+
+    /// The lines of a listing of lldb's, without their numbers.
+    ///
+    /// ```sable
+    /// let listing = "frame #0: 0x1 p`f at a.sb:2:5\n   1   \tfn f() {\n-> 2   \t    g()\n    \t    ^\n   3   \t}\n"
+    /// assert(DebugSession.source(inListing: listing) == "fn f() {\n    g()\n}")
+    /// ```
+    public static fn source(inListing said: String) -> String {
+        var lines: String[>..] = []
+        for line in said.lines() {
+            let parts = line.split("\t")
+            if parts.count < 2 {
+                continue
+            }
+
+            let number = parts[0].hasPrefix("->") ? String(parts[0].dropFirst(2)).trimmed() : parts[0].trimmed()
+            if (try? Int.parse(number)) != none {
+                lines.append(String(line.dropFirst(parts[0].count + 1)))
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+}

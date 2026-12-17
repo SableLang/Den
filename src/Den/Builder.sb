@@ -30,6 +30,16 @@ final class Builder {
     var began: ((ToolchainAction) -> Void)? = none
     var ended: ((ToolchainAction, Bool) -> Void)? = none
 
+    // What the command running is a step of.
+    var then: ((Bool) -> Void)? = none
+
+    // Says in the activity view what something else is doing: the debugger.
+    fn say(_ what: String, _ more: String, _ kind: String) {
+        activity.value = what
+        detail.value = more
+        state.value = kind
+    }
+
     init(project: Project, console: Console, issues: IssueList) {
         self.project = project
         self.console = console
@@ -38,7 +48,9 @@ final class Builder {
 
     var isRunning: Bool => running != none
 
-    fn start(_ action: ToolchainAction) {
+    // With `arguments` in place of the action's own, and `then` told whether
+    // it went well, where it is a step of something else.
+    fn start(_ action: ToolchainAction, arguments: String[>..]? = none, environment: String[>..] = [], in folder: String? = none, then: ((Bool) -> Void)? = none) {
         if isRunning {
             console.write("\(running!.action.name) is still going: stop it first", kind: "warning")
             return
@@ -51,13 +63,15 @@ final class Builder {
 
         console.clear()
         issues.begin(in: project.root)
-        console.write("$ sable \(action.arguments[0])", kind: "tool")
+        let command = arguments ?? action.arguments
+        console.write("$ sable \(command[0])", kind: "tool")
         activity.value = "\(action.progress) \(project.name)"
         detail.value = ""
         state.value = "working"
         started = .now()
         stopped = false
-        running = ToolchainRun(action, in: "\(project.root)")
+        self.then = then
+        running = ToolchainRun(action, in: folder ?? "\(project.root)", arguments: command, environment: environment)
         if let tell = began {
             tell(action)
         }
@@ -121,6 +135,10 @@ final class Builder {
         if let tell = ended {
             tell(action, succeeded)
         }
+
+        let next = then
+        then = none
+        next?(succeeded && !stopped)
     }
 
     fn scope() -> MarkupScope {

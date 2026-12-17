@@ -1,0 +1,231 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+
+// The project's breakpoints: where they are, whether each stops, and where
+// the debugger put them while it runs. They keep to their lines as the files
+// open here are edited.
+final class BreakpointList {
+    var items: Breakpoint[>..] = []
+
+    // Whether any of them stops.
+    var areActive: Bool = true
+    var nextId: Int = 1
+
+    // Where the debugger has them; empty while nothing is debugged.
+    var placements: [Int: DebugPlacement] = [:]
+
+    // The places in the open files' text that the lines move with.
+    var tracked: [Int: (CodeBuffer, TrackedRange)] = [:]
+
+    // What the navigator lists, the one whose options are open there, and
+    // how many there are.
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let editing: Signal<Int> = Signal(0)
+    let isOff: Signal<Bool> = Signal(false)
+
+    // Told that they changed: `true` where it is to be kept and the debugger
+    // told, `false` for what only shows otherwise.
+    var changed: ((Bool) -> Void)? = none
+
+    fn show() {
+        var made: (any Any)[>..] = []
+        for file in files {
+            var isFirst = true
+            for each in items.sorted(by: { $0.line < $1.line }) {
+                if each.path == file && !each.isPassing {
+                    made.append(BreakpointRow { breakpoint: each, isPlaced: isPlaced(each), isActive: areActive, isFirst: isFirst })
+                    isFirst = false
+                }
+            }
+        }
+
+        rows.value = made
+        isOff.value = !areActive
+    }
+
+    fn isPlaced(_ one: Breakpoint) -> Bool => placements[one.id].map { $0.isPlaced } ?? true
+
+    fn tell(_ isOwn: Bool = true) {
+        show()
+        changed?(isOwn)
+    }
+
+    // The files with some, those of functions (no file) last.
+    var files: String[>..] {
+        get {
+            var found: String[>..] = []
+            for each in items {
+                if !found.contains(each.path) {
+                    found.append(each.path)
+                }
+            }
+
+            found.sort()
+            if found.first == "" {
+                found.remove(at: 0)
+                found.append("")
+            }
+
+            return found
+        }
+    }
+
+    // Takes the place of all there were.
+    fn take(_ kept: Breakpoint[>..], active: Bool) {
+        items = kept
+        areActive = active
+        placements = [:]
+        tracked = [:]
+        nextId = 1
+        for each in kept {
+            nextId = each.id >= nextId ? each.id + 1 : nextId
+        }
+
+        show()
+    }
+
+    fn at(_ path: String, _ line: Int) -> Breakpoint? => items.first(where: { $0.path == path && $0.line == line && !$0.isPassing })
+
+    fn index(of id: Int) -> Int? => items.firstIndex(where: { $0.id == id })
+
+    // Puts one at a line, from 1, or takes away the one there.
+    fn toggle(_ path: String, _ line: Int) {
+        if let there = at(path, line) {
+            remove(there.id)
+        } else {
+            add(Breakpoint(nextId, path: path, line: line))
+        }
+    }
+
+    fn add(_ one: Breakpoint) {
+        items.append(one)
+        nextId = one.id + 1
+        tell()
+    }
+
+    fn add(function name: String) {
+        let wanted = name.trimmed()
+        if !wanted.isEmpty && !items.contains(where: { $0.function == wanted }) {
+            add(Breakpoint(nextId, function: wanted))
+        }
+    }
+
+    // One to run to, gone at the next stop.
+    fn addPassing(_ path: String, _ line: Int) {
+        var one = Breakpoint(nextId, path: path, line: line)
+        one.isPassing = true
+        add(one)
+    }
+
+    fn remove(_ id: Int) {
+        if let at = index(of: id) {
+            items.remove(at: at)
+            placements[id] = none
+            forget(id)
+            tell()
+        }
+    }
+
+    fn removeAll() {
+        for (id, _) in tracked {
+            forget(id)
+        }
+
+        items = []
+        placements = [:]
+        tell()
+    }
+
+    // Puts one in the place of the one it is, as its options are changed.
+    fn change(_ one: Breakpoint) {
+        if let at = index(of: one.id), items[at] != one {
+            items[at] = one
+            tell()
+        }
+    }
+
+    fn setActive(_ active: Bool) {
+        areActive = active
+        tell()
+    }
+
+    fn place(_ id: Int, _ placement: DebugPlacement) {
+        if index(of: id) != none && placements[id] != placement {
+            placements[id] = placement
+            tell(false)
+        }
+    }
+
+    fn unplace() {
+        placements = [:]
+        tell(false)
+    }
+
+    fn forget(_ id: Int) {
+        if let (buffer, range) = tracked[id] {
+            buffer.untrack(range)
+            tracked[id] = none
+        }
+    }
+
+    // ---- Edits ------------------------------------------------------------------
+
+    // Keeps those of the file shown by their lines; once a frame, which is
+    // what notices an edit.
+    fn follow(_ document: OpenDocument) {
+        var moved = false
+        var gone: Int[>..] = []
+        var at = 0
+        while at < items.count {
+            let one = items[at]
+            at += 1
+            if one.path != document.path || one.path.isEmpty {
+                continue
+            }
+
+            guard let (buffer, range) = tracked[one.id], buffer === document.buffer else {
+                forget(one.id)
+                let line = one.line <= document.buffer.lineCount ? one.line - 1 : document.buffer.lineCount - 1
+                // The whole line: text put in before it moves it down.
+                let whole = TextRange(TextPosition(line: line, column: 0), TextPosition(line: line, column: document.buffer.lines[line].count))
+                tracked[one.id] = (document.buffer, document.buffer.track(whole))
+                continue
+            }
+
+            let line = range.range.start.line + 1
+            if line != one.line {
+                if items.contains(where: { $0.id != one.id && $0.path == one.path && $0.line == line }) {
+                    gone.append(one.id)
+                } else {
+                    rename(one.title, to: "\(one.file):\(line)")
+                    items[at - 1].line = line
+                    moved = true
+                }
+            }
+        }
+
+        for id in gone {
+            remove(id)
+        }
+
+        if moved {
+            tell()
+        }
+    }
+
+    // What waits for one is told of its new name.
+    fn rename(_ title: String, to other: String) {
+        var at = 0
+        while at < items.count {
+            if items[at].after == title {
+                items[at].after = other
+            }
+
+            at += 1
+        }
+    }
+}
