@@ -1,0 +1,57 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A range of a file to put a text in the place of, as a rename, a format or
+/// a fix has it.
+///
+/// ```sable
+/// let said = try parse("{\"changes\":{\"file:///a.sb\":[{\"range\":{},\"newText\":\"x\"}]}}")
+/// let edits = ServerEdit.all(inWorkspaceEdit: said)
+/// assert(edits.count == 1 && edits[0].path == "/a.sb" && edits[0].text == "x")
+/// ```
+@derive(Equatable, Debug)
+public struct ServerEdit: Sendable {
+    public let path: String
+    public let range: ServerRange
+    public let text: String
+
+    public init(path: String, range: ServerRange, text: String) {
+        self.path = path
+        self.range = range
+        self.text = text
+    }
+
+    /// The edits of a list of `TextEdit`s, all in one file.
+    public static fn all(in value: JsonValue, path: String) -> ServerEdit[>..] {
+        var made: ServerEdit[>..] = []
+        for each in itemsOf(value) {
+            made.append(ServerEdit(path: path, range: .read(field(each, "range")), text: field(each, "newText").flatMap { asText($0) } ?? ""))
+        }
+
+        return made
+    }
+
+    /// The edits of a `WorkspaceEdit`, file by file, in either form it has.
+    public static fn all(inWorkspaceEdit value: JsonValue) -> ServerEdit[>..] {
+        var made: ServerEdit[>..] = []
+        if let changes = field(value, "changes") {
+            for each in membersOf(changes) {
+                if let path = FileUri.path(each.key) {
+                    made.append(contentsOf: all(in: each.value, path: path))
+                }
+            }
+        }
+
+        if let changes = field(value, "documentChanges") {
+            for each in itemsOf(changes) {
+                let uri = field(each, "textDocument").flatMap { field($0, "uri") }.flatMap { asText($0) } ?? ""
+                if let path = FileUri.path(uri), let edits = field(each, "edits") {
+                    made.append(contentsOf: all(in: edits, path: path))
+                }
+            }
+        }
+
+        return made
+    }
+}

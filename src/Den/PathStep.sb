@@ -1,0 +1,39 @@
+module Den
+
+import Den.Workspace
+
+// A step of the jump bar on the way to a file.
+@derive(Equatable)
+struct PathStep {
+    let title: String
+    let type: FileType
+    var isLast: Bool = false
+
+    // The project or the package a file is in, the folders, and the file.
+    static fn all(to shown: OpenDocument?, in project: Project?) -> PathStep[>..] {
+        guard let document = shown else {
+            return []
+        }
+
+        if document.isUntitled {
+            return [PathStep { title: document.title.value, type: .Other, isLast: true }]
+        }
+
+        let package = PackageFile.of(document.path)
+        let path = package?.path ?? project?.shortened(document.path) ?? document.path
+        var steps: PathStep[>..] = []
+        if path != document.path {
+            steps.append(PathStep { title: package?.package ?? project?.name ?? "", type: .Manifest })
+        }
+
+        let parts = path.split("/", omittingEmpty: true)
+        var at = 0
+        while at < parts.count {
+            let isLast = at + 1 == parts.count
+            steps.append(PathStep { title: parts[at], type: isLast ? .of(path) : .Folder, isLast: isLast })
+            at += 1
+        }
+
+        return steps
+    }
+}

@@ -1,0 +1,69 @@
+module Den.Toolchain
+
+import Sable.Text
+
+/// The messages in a stream of bytes, as the Language Server Protocol frames
+/// them: `Content-Length: N`, an empty line, and N bytes of JSON.
+///
+/// ```sable
+/// var frames = ServerFrames()
+/// frames.feed("Content-Length: 2\r\n\r\n{}Content-Le".utf8Bytes())
+/// assert(frames.next() == "{}" && frames.next() == none)
+/// frames.feed("ngth: 4\r\n\r\nnull".utf8Bytes())
+/// assert(frames.next() == "null")
+/// assert(ServerFrames.framed("é") == "Content-Length: 2\r\n\r\né")
+/// ```
+public struct ServerFrames: Sendable {
+    var bytes: U8[>..] = []
+
+    // How many bytes the message being read has, once its header is.
+    var wanted: Int? = none
+
+    public init() { }
+
+    /// A message as it is sent.
+    public static fn framed(_ message: String) -> String => "Content-Length: \(message.utf8Bytes().count)\r\n\r\n\(message)"
+
+    /// Takes what has come.
+    public mutating fn feed(_ more: U8[:]) {
+        bytes.append(contentsOf: more)
+    }
+
+    /// The next whole message; none until the rest of it has come.
+    public mutating fn next() -> String? {
+        if wanted == none {
+            var at = 0
+            while at + 3 < bytes.count && !(bytes[at] == 13 && bytes[at + 1] == 10 && bytes[at + 2] == 13 && bytes[at + 3] == 10) {
+                at += 1
+            }
+
+            if at + 3 >= bytes.count {
+                return none
+            }
+
+            wanted = ServerFrames.length(in: .fromUtf8Lossy(bytes[0..<at]))
+            bytes = bytes[(at + 4)...].toArray()
+        }
+
+        let count = wanted ?? 0
+        if bytes.count < count {
+            return none
+        }
+
+        let message = String.fromUtf8Lossy(bytes[0..<count])
+        bytes = bytes[count...].toArray()
+        wanted = none
+        return message
+    }
+
+    static fn length(in header: String) -> Int {
+        for line in header.split("\r\n") {
+            let parts = line.split(":")
+            if parts.count == 2 && parts[0].lowercased() == "content-length" {
+                return (try? Int.parse(parts[1].trimmed())) ?? 0
+            }
+        }
+
+        return 0
+    }
+}

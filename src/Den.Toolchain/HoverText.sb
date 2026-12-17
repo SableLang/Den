@@ -1,0 +1,39 @@
+module Den.Toolchain
+
+/// What the language server says of a name, cut to what a hover has room
+/// for: it writes Markdown, with the declaration in a fence, where it is
+/// from, a rule, and then all of the documentation.
+public enum HoverText {
+    /// The declaration, where it is from, and the first paragraph of the
+    /// documentation, as Markdown.
+    ///
+    /// ```sable
+    /// let said = "in `A.B`\n\n---\n\nReads one\nnumber.\n\nMore of it."
+    /// assert(HoverText.brief(said) == "in `A.B`\n\n---\n\nReads one\nnumber.")
+    /// assert(HoverText.brief("in `A.B`") == "in `A.B`")
+    /// ```
+    public static fn brief(_ markdown: String) -> String {
+        var head: String[>..] = []
+        var first: String[>..] = []
+        var inDocumentation = false
+        for line in markdown.split("\n") {
+            if !inDocumentation {
+                if line == "---" {
+                    inDocumentation = true
+                } else {
+                    head.append(line)
+                }
+            } else if line.trimmed().isEmpty || line.hasPrefix("```") {
+                if !first.isEmpty || line.hasPrefix("```") {
+                    break
+                }
+            } else {
+                first.append(line)
+            }
+        }
+
+        let declared = head.joined(separator: "\n").trimmed()
+        let summary = first.joined(separator: "\n")
+        return summary.isEmpty ? declared : (declared.isEmpty ? summary : "\(declared)\n\n---\n\n\(summary)")
+    }
+}

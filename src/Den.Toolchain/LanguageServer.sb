@@ -1,0 +1,241 @@
+module Den.Toolchain
+
+import Sable.Concurrency
+import Sable.Process
+import Sable.Serialize.Json
+
+/// `sable lsp` running on a project's folder: what is asked of it, and what
+/// it answers and tells. Tasks of its own write to it and read from it;
+/// everything it says is heard inside `poll`, on the caller's thread.
+///
+/// What is asked before it has said it is ready waits until it has.
+public final class LanguageServer {
+    let events: ConcurrentQueue<ServerEvent> = ConcurrentQueue()
+    let outgoing: Channel<String> = Channel()
+    var child: Child? = none
+    var pending: [Int: (JsonValue?) -> Void] = [:]
+    var waiting: String[>..] = []
+    var asked: Int = 0
+
+    /// What it said it can do, once it is ready; none before.
+    public private(set) var capabilities: JsonValue? = none
+    public private(set) var isRunning: Bool = true
+
+    /// Told when it is ready to be asked.
+    public var ready: (() -> Void)? = none
+
+    /// Told what it says unasked: the method and its parameters.
+    public var told: ((String, JsonValue) -> Void)? = none
+
+    /// Told when it has ended without being stopped, and why where it said.
+    public var ended: ((String) -> Void)? = none
+
+    /// Starts it on a folder, with `program` as the `sable` command.
+    public init(in folder: String, program: String = "sable", arguments: String[>..] = ["lsp"]) {
+        let events = self.events
+        let outgoing = self.outgoing
+        let command = Command(program).arguments(arguments).workingDirectory(folder).stdin(.Piped).stdout(.Piped).stderr(.Piped)
+        do {
+            let started = try command.spawn()
+            child = started
+            _ = Task.spawn { await LanguageServer.write(outgoing, to: started.stdin) }
+            _ = Task.spawn {
+                let errors = Task.spawn { await LanguageServer.lastLine(of: started.stderr) }
+                await LanguageServer.forward(started.stdout, to: events)
+                outgoing.close()
+                let said = await errors.value
+                _ = try? await started.wait()
+                events.enqueue(.Ended(reason: said))
+            }
+        } catch {
+            events.enqueue(.Ended(reason: "\(error)"))
+        }
+
+        greet(folder)
+    }
+
+    /// Asks it something. The answer comes in a later `poll`: none where it
+    /// refused, failed or was cancelled. What it was asked as, to cancel it
+    /// by.
+    @discardable
+    public fn request(_ method: String, _ parameters: JsonValue, _ answer: @escaping (JsonValue?) -> Void) -> Int {
+        asked += 1
+        pending[asked] = answer
+        send([member("id", integer(asked)), member("method", text(method)), member("params", parameters)])
+        return asked
+    }
+
+    /// Tells it something.
+    public fn notify(_ method: String, _ parameters: JsonValue) {
+        send([member("method", text(method)), member("params", parameters)])
+    }
+
+    /// Takes a question back: nobody hears its answer.
+    public fn cancel(_ id: Int) {
+        if pending[id] != none {
+            pending[id] = none
+            notify("$/cancelRequest", object([member("id", integer(id))]))
+        }
+    }
+
+    /// Hears what it has said since the last time.
+    public fn poll() {
+        while let event = events.dequeue() {
+            match event {
+                case .Sent(let said) => {
+                    if let message = try? parse(said) {
+                        hear(message)
+                    }
+                }
+                case .Ended(let reason) => {
+                    let wasRunning = isRunning
+                    isRunning = false
+                    pending = [:]
+                    if let tell = ended, wasRunning {
+                        tell(reason)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends it.
+    public fn stop() {
+        isRunning = false
+        pending = [:]
+        child?.kill(tree: true)
+    }
+
+    // ---- Inside -------------------------------------------------------------
+
+    fn greet(_ folder: String) {
+        let uri = text(FileUri.of(folder))
+        let plain = array([text("plaintext"), text("markdown")])
+        let documents = object([
+            member("publishDiagnostics", object([member("versionSupport", boolean(true))])),
+            member("hover", object([member("contentFormat", plain)])),
+            member("completion", object([member("completionItem", object([member("snippetSupport", boolean(true)), member("documentationFormat", plain)]))])),
+            member("documentSymbol", object([member("hierarchicalDocumentSymbolSupport", boolean(true))])),
+            member("codeAction", object([member("codeActionLiteralSupport", object([member("codeActionKind", object([member("valueSet", array([text("quickfix"), text("refactor"), text("source")]))]))]))])),
+        ])
+        asked += 1
+        pending[asked] = [weak self] (answer) => { self?.begin(answer) }
+        queue(object([
+            member("jsonrpc", text("2.0")),
+            member("id", integer(asked)),
+            member("method", text("initialize")),
+            member("params", object([
+                member("processId", .Null),
+                member("rootUri", uri),
+                member("workspaceFolders", array([object([member("uri", uri), member("name", text(folder))])])),
+                member("capabilities", object([member("textDocument", documents)])),
+            ])),
+        ]))
+    }
+
+    fn begin(_ answer: JsonValue?) {
+        capabilities = answer.flatMap { field($0, "capabilities") } ?? .Null
+        notify("initialized", object([]))
+        let held = waiting
+        waiting = []
+        for message in held {
+            outgoing.trySend(message)
+        }
+
+        if let tell = ready {
+            tell()
+        }
+    }
+
+    fn send(_ members: Member[>..]) {
+        var all: Member[>..] = [member("jsonrpc", text("2.0"))]
+        all.append(contentsOf: members)
+        if capabilities == none {
+            waiting.append(ServerFrames.framed(render(object(all))))
+        } else {
+            queue(object(all))
+        }
+    }
+
+    fn queue(_ message: JsonValue) {
+        outgoing.trySend(ServerFrames.framed(render(message)))
+    }
+
+    fn hear(_ message: JsonValue) {
+        let method = field(message, "method").flatMap { asText($0) }
+        let id = field(message, "id")
+        guard let name = method else {
+            if let number = id.flatMap({ asInteger($0, as: Int.self) }) {
+                if let answer = pending[number] {
+                    pending[number] = none
+                    answer(field(message, "result"))
+                }
+            }
+
+            return
+        }
+
+        // A question of its own (to register a watcher, for its settings):
+        // nothing is done about it, and it is told so.
+        if let asking = id {
+            queue(object([member("jsonrpc", text("2.0")), member("id", asking), member("result", .Null)]))
+            return
+        }
+
+        if let tell = told {
+            tell(name, field(message, "params") ?? .Null)
+        }
+    }
+
+    static async fn write(_ messages: Channel<String>, to input: ChildInput?) {
+        guard let into = input else {
+            return
+        }
+
+        for await message in messages {
+            do {
+                try await into.write(message)
+            } catch {
+                return
+            }
+        }
+    }
+
+    static async fn forward(_ output: ChildOutput?, to events: ConcurrentQueue<ServerEvent>) {
+        guard let from = output else {
+            return
+        }
+
+        var frames = ServerFrames()
+        while true {
+            guard let bytes = try? await from.read(upTo: 65536) else {
+                return
+            }
+
+            if bytes.isEmpty {
+                return
+            }
+
+            frames.feed(bytes)
+            while let message = frames.next() {
+                events.enqueue(.Sent(text: message))
+            }
+        }
+    }
+
+    // The last line it wrote of itself: why it ended, where it says.
+    static async fn lastLine(of output: ChildOutput?) -> String {
+        guard let from = output else {
+            return ""
+        }
+
+        var last = ""
+        do {
+            for try await line in from.lines() {
+                last = line
+            }
+        } catch { }
+
+        return last
+    }
+}

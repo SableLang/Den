@@ -1,0 +1,31 @@
+@component PaletteRow
+@tag palette-choice
+@param item: PaletteItem
+@param index: Int
+@param selected: Int
+@event chosen: PaletteItem
+<!-- A command or a file in the palette: run or opened by a click. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<choice-body class="@classes" on:click="@choose">
+    <Icon name="@icon"/>
+    <palette-title>@title</palette-title>
+    <palette-detail class="grow shrink overflow-hidden whitespace-nowrap">@detail</palette-detail>
+    @if (hasShortcut) {
+        <palette-shortcut>@shortcut</palette-shortcut>
+    }
+</choice-body>
+
+@code {
+    var title: String => item.title
+    var detail: String => item.detail
+    var icon: String => item.icon
+    var shortcut: String => item.shortcut
+    var hasShortcut: Bool => !item.shortcut.isEmpty
+    var classes: String => "\(index == selected ? "selected" : "")\(item.isEnabled ? "" : " disabled")"
+
+    fn choose() {
+        chosen(item)
+    }
+}

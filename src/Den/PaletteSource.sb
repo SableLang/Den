@@ -5,6 +5,9 @@ final class PaletteSource {
     var items: PaletteItem[>..] = []
     var matches: PaletteItem[>..] = []
 
+    // What was found elsewhere for the query: after the items' own titles.
+    var found: PaletteItem[>..] = []
+
     // Keeps the items with every word of a query in them, those whose title
     // has them all first, up to `Palette.shown`.
     fn filter(_ query: String) {
@@ -21,6 +24,12 @@ final class PaletteSource {
                 titled.append(item)
             } else if PaletteSource.has(words, in: "\(title) \(item.detail.lowercased())") {
                 others.append(item)
+            }
+        }
+
+        for item in found {
+            if titled.count < Palette.shown && PaletteSource.has(words, in: item.title.lowercased()) {
+                titled.append(item)
             }
         }
 

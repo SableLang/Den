@@ -6,15 +6,8 @@
     <palette class="absolute top-[120px] left-[28%] right-[28%] flex flex-col p-2 gap-1.5 rounded-xl border border-line bg-raised">
         <TextBox class="palette-box w-full" ref="@paletteBox" placeholder="@palette.placeholder" bind:value="@palette.query" on:keydown="@palette.key" on:submit="@palette.choose" on:textinput="@palette.typed"/>
         <palette-list class="flex flex-col overflow-hidden">
-            @for (var row in palette.rows) {
-                <palette-row class="@row.classes" on:click="@row.run">
-                    <Icon name="@row.icon"/>
-                    <palette-title>@row.title</palette-title>
-                    <palette-detail class="grow shrink overflow-hidden whitespace-nowrap">@row.detail</palette-detail>
-                    @if (row.hasShortcut) {
-                        <palette-shortcut>@row.shortcut</palette-shortcut>
-                    }
-                </palette-row>
+            @for (var item, i in palette.matches) {
+                <PaletteRow item="@item" index="@i" selected="@palette.selected" on:chosen="@palette.run"/>
             } @empty {
                 <palette-empty class="px-2 py-1 text-muted">No Matches</palette-empty>
             }

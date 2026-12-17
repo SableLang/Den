@@ -1,0 +1,28 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A place in a file as the language server says it: the line and the UTF-16
+/// unit in it, from 0.
+@derive(Equatable, Hashable, Debug)
+public struct ServerPlace: Sendable {
+    public let line: Int
+    public let unit: Int
+
+    public init(line: Int, unit: Int) {
+        self.line = line
+        self.unit = unit
+    }
+
+    /// The place a `Position` is.
+    public static fn read(_ value: JsonValue?) -> ServerPlace {
+        guard let given = value else {
+            return ServerPlace(line: 0, unit: 0)
+        }
+
+        return ServerPlace(line: ServerRange.number(given, "line"), unit: ServerRange.number(given, "character"))
+    }
+
+    /// It as a `Position`.
+    public var json: JsonValue => object([member("line", integer(line)), member("character", integer(unit))])
+}

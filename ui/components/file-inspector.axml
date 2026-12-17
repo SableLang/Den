@@ -1,0 +1,41 @@
+@component FileInspector
+@tag file-inspector
+@param document: OpenDocument?
+@param project: Project?
+<!-- What the file inspector says of the file in the editor. -->
+<style>
+    :host { @apply flex flex-col grow; }
+</style>
+@if (hasFile) {
+    <Inspect title="Identity and Type">
+        <Field label="Name">@name</Field>
+        <Field label="Type">@kind</Field>
+        <Field label="Location">@location</Field>
+        <Field label="Full Path">@path</Field>
+    </Inspect>
+    <Inspect title="Target Membership">
+        <member class="flex items-center gap-1.5"><Icon class="kind-manifest" name="package"/>@target</member>
+    </Inspect>
+    <Inspect title="Text Settings">
+        <Field label="Encoding">Unicode (UTF-8)</Field>
+        <Field label="Language">@language</Field>
+        <Field label="Lines">@lines</Field>
+    </Inspect>
+} else {
+    <Empty title="No Selection"></Empty>
+}
+
+@code {
+    var hasFile: Bool => document != none
+    var isSaved: Bool => document.map { !$0.isUntitled } ?? false
+    var name: String => document?.title.value ?? ""
+    var path: String => isSaved ? document!.path : "—"
+    var kind: String => isSaved ? FileType.of(path).name : "Not saved"
+    var language: String => document?.language.name ?? ""
+    var lines: String => "\(document?.buffer.lineCount ?? 0)"
+
+    // A dependency's file is said to be the dependency's, and not where the
+    // toolchain keeps it.
+    var location: String => isSaved ? PackageFile.of(path)?.path ?? project?.shortened(path) ?? path : "—"
+    var target: String => PackageFile.of(path)?.package ?? project?.name ?? ""
+}

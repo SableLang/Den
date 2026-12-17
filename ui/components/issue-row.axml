@@ -1,0 +1,20 @@
+@component IssueRow
+@tag issue-row
+@param issue: Issue
+@event opened: Issue
+<!-- An issue in its navigator: shown in the editor by a click. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<nav-row class="@classes" on:click="@open"><Icon name="@icon"/><row-title>@message</row-title><row-detail>@detail</row-detail></nav-row>
+
+@code {
+    var message: String => issue.message
+    var classes: String => "issue \(issue.severity.className)"
+    var icon: String => issue.severity == .Error ? "error" : (issue.severity == .Warning ? "warning" : "info")
+    var detail: String => "\(issue.code.isEmpty ? "" : "\(issue.code) · ")line \(issue.line)"
+
+    fn open() {
+        opened(issue)
+    }
+}

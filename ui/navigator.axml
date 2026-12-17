@@ -29,17 +29,15 @@
             <find-summary class="px-1 text-[11px] text-muted">@find.summary</find-summary>
         </find-bar>
         <ScrollView class="grow min-h-0 py-1">
-            @for (var row in find.rows) {
-                <nav-row class="@row.classes" on:click="@row.open"><Icon name="@row.icon"/><row-title>@row.title</row-title><row-detail>@row.detail</row-detail></nav-row>
-            }
+            <MatchFiles matches="@find.matches" project="@window.project" on:opened="@find.open"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="issues">
         <ScrollView class="grow min-h-0 py-1">
-            @for (var row in issues.rows) {
-                <nav-row class="@row.classes" on:click="@row.open"><Icon name="@row.icon"/><row-title>@row.title</row-title><row-detail>@row.detail</row-detail></nav-row>
-            } @empty {
+            @if (issues.hasIssues) {
+                <IssueFiles issues="@issues.all" on:opened="@issues.open"/>
+            } else {
                 <Empty title="No Issues">Build or analyze the project to look for some.</Empty>
             }
         </ScrollView>
@@ -47,8 +45,8 @@
 
     <nav-panel class="reports">
         <ScrollView class="grow min-h-0 py-1">
-            @for (var row in build.reports) {
-                <nav-row class="@row.classes"><Icon name="@row.icon"/><row-title>@row.title</row-title><row-detail>@row.detail</row-detail></nav-row>
+            @for (var report in build.reports) {
+                <ReportRow report="@report"/>
             } @empty {
                 <Empty title="No Reports">What Product runs is listed here.</Empty>
             }

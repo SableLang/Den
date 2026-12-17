@@ -1,0 +1,181 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+import Sable.Serialize.Json
+
+// Going from a name to where it is declared or used, in whatever file that
+// is.
+extension LanguageSupport {
+    static var declared: Member => member("context", object([member("includeDeclaration", boolean(true))]))
+
+    // Where the name at a place is declared. Each is named by its path, in
+    // this file too, so that `DenApp` goes there and Back comes back. At the
+    // declaration itself, lists its uses instead.
+    fn define(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeLocation[>..]>) {
+        let support = self
+        let here = place(query.position, in: buffer)
+        ask("textDocument/definition", buffer, reply, [at(query.position, buffer)], otherwise: []) { answer, document in
+            let all = ServerLocation.all(in: answer)
+            for each in all {
+                let range = each.range
+                if each.path == document.path && range.start.line == here.line && range.start.unit <= here.unit && here.unit <= range.end.unit {
+                    if !reply.isCancelled {
+                        support.findUses(of: query.position, in: document)
+                    }
+
+                    return []
+                }
+            }
+
+            return all.map { CodeLocation(support.range($0.range, in: support.buffer(of: $0.path)), in: $0.path) }
+        }
+    }
+
+    // A place as the editor takes one: named by its path where it is in
+    // another file.
+    fn location(_ said: ServerLocation, from document: OpenDocument) -> CodeLocation {
+        let range = range(said.range, in: buffer(of: said.path))
+        return said.path == document.path ? CodeLocation(range) : CodeLocation(range, in: said.path)
+    }
+
+    fn go(to target: ServerLocation) {
+        documents.jump(to: target.path) { self.position(target.range.start, in: $0) }
+    }
+
+    fn findUses(of position: TextPosition, in document: OpenDocument) {
+        let support = self
+        let word = word(at: position, in: document.buffer)
+        server?.request("textDocument/references", object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            at(position, document.buffer),
+            LanguageSupport.declared,
+        ])) { answer in support.list(ServerLocation.all(in: answer ?? .Null), of: word) }
+    }
+
+    // Lists uses in the find navigator.
+    fn list(_ found: ServerLocation[>..], of name: String) {
+        var matches: TextMatch[>..] = []
+        var texts: [String: CodeBuffer] = [:]
+        for each in found {
+            let known = texts[each.path] ?? buffer(of: each.path)
+            texts[each.path] = known
+            let place = range(each.range, in: known)
+            matches.append(TextMatch(path: each.path, line: place.start.line + 1, column: place.start.column + 1, text: known.line(place.start.line).trimmed()))
+        }
+
+        if let tell = uses, !matches.isEmpty {
+            tell(matches, name)
+        }
+    }
+
+    // A file's text: as it is typed where it is open, else as it is on disk.
+    fn buffer(of path: String) -> CodeBuffer {
+        for document in documents.items {
+            if document.path == path {
+                return document.buffer
+            }
+        }
+
+        return CodeBuffer((try? File.read(FilePath(path))) ?? "")
+    }
+
+    fn word(at position: TextPosition, in buffer: CodeBuffer) -> String {
+        let end = buffer.wordEnd(position)
+        let start = buffer.wordStart(end)
+        return start.line == end.line ? buffer.slice(from: start, to: end) : ""
+    }
+
+    // ---- Renaming ------------------------------------------------------------
+
+    // Makes a rename's edits in every file but one, each opened in a tab and
+    // left unsaved, to be looked at; that one's, for the editor to make.
+    fn applyElsewhere(_ changes: ServerEdit[>..], but document: OpenDocument) -> CodeTextEdit[>..] {
+        var paths: String[>..] = []
+        for change in changes {
+            if change.path != document.path && !paths.contains(change.path) {
+                paths.append(change.path)
+            }
+        }
+
+        for path in paths {
+            if let other = documents.quietly(open: path) {
+                var edits = edits(changes.filter { $0.path == path }, in: other)
+                // From the last, so that each moves none still to be made.
+                edits.sort(by: { a, b in a.range.start > b.range.start })
+                for edit in edits {
+                    other.buffer.delete(from: edit.range.start, to: edit.range.end)
+                    other.buffer.insert(edit.text, at: edit.range.start)
+                }
+            }
+        }
+
+        if !paths.isEmpty {
+            console.write("Renamed in \(paths.count) other file(s) too, open and not saved yet: File ▸ Save All writes them")
+        }
+
+        return edits(changes.filter { $0.path == document.path }, in: document)
+    }
+
+    // ---- Symbols --------------------------------------------------------------
+
+    // Finds what the project declares by a name.
+    fn symbols(named query: String, _ then: @escaping (PaletteItem[>..]) -> Void) {
+        let support = self
+        server?.request("workspace/symbol", object([member("query", text(query))])) { answer in
+            var items: PaletteItem[>..] = []
+            for each in itemsOf(answer ?? .Null) {
+                if items.count == Palette.shown {
+                    break
+                }
+
+                if let target = field(each, "location").flatMap({ ServerLocation.all(in: $0).first }) {
+                    items.append(support.item(each, detail: support.project.shortened(target.path), target))
+                }
+            }
+
+            then(items)
+        }
+    }
+
+    // What a file declares, in its order.
+    fn symbols(of document: OpenDocument, _ then: @escaping (PaletteItem[>..]) -> Void) {
+        let support = self
+        tell(document)
+        server?.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])) { answer in
+            var items: PaletteItem[>..] = []
+            support.collect(itemsOf(answer ?? .Null), "", document.path, &items)
+            then(items)
+        }
+    }
+
+    fn collect(_ symbols: JsonValue[>..], _ owner: String, _ path: String, _ items: inout PaletteItem[>..]) {
+        for each in symbols {
+            let name = BuildMessage.text(of: each, "name")
+            let detail = BuildMessage.text(of: each, "detail")
+            items.append(item(each, detail: owner.isEmpty ? detail : (detail.isEmpty ? owner : "\(detail) — \(owner)"), ServerLocation(path: path, range: .read(field(each, "selectionRange")))))
+            collect(itemsOf(field(each, "children") ?? .Null), owner.isEmpty ? name : "\(owner).\(name)", path, &items)
+        }
+    }
+
+    fn item(_ symbol: JsonValue, detail: String, _ target: ServerLocation) -> PaletteItem {
+        let support = self
+        let kind = field(symbol, "kind").flatMap { asInteger($0, as: Int.self) } ?? 0
+        let icon = match kind {
+            case 2, 3, 4  => "symbol-module"
+            case 5, 23    => "symbol-class"
+            case 6, 9, 12 => "symbol-method"
+            case 8        => "symbol-field"
+            case 10, 22   => "symbol-enum"
+            case 11       => "symbol-interface"
+            case 13       => "symbol-variable"
+            case 14       => "symbol-constant"
+            case 26       => "symbol-type-parameter"
+            case _        => "symbol-property"
+        }
+
+        return PaletteItem { title: BuildMessage.text(of: symbol, "name"), detail: detail, icon: icon, run: { support.go(to: target) } }
+    }
+}

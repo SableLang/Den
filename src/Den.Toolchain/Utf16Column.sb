@@ -1,0 +1,43 @@
+module Den.Toolchain
+
+/// A place in a line counted in characters, as an editor counts it, and in
+/// UTF-16 units, as the language server does: the same but after a character
+/// past U+FFFF, which is two units.
+///
+/// ```sable
+/// assert(Utf16Column.units(to: 2, in: "a😀b") == 3 && Utf16Column.characters(to: 3, in: "a😀b") == 2)
+/// assert(Utf16Column.units(to: 9, in: "ab") == 2)
+/// ```
+public enum Utf16Column {
+    /// The units before a character of a line.
+    public static fn units(to column: Int, in line: String) -> Int {
+        var units = 0
+        var at = 0
+        for character in line {
+            if at >= column {
+                break
+            }
+
+            units += character.codePoint > 0xFFFF ? 2 : 1
+            at += 1
+        }
+
+        return units
+    }
+
+    /// The characters before a unit of a line.
+    public static fn characters(to unit: Int, in line: String) -> Int {
+        var units = 0
+        var at = 0
+        for character in line {
+            if units >= unit {
+                break
+            }
+
+            units += character.codePoint > 0xFFFF ? 2 : 1
+            at += 1
+        }
+
+        return at
+    }
+}

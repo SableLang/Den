@@ -1,0 +1,312 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Serialize.Json
+
+// Sable's language server for the project open: started with the project,
+// told of every open Sable file as it is typed in, and asked on behalf of
+// the editor (`services`, in LanguageSupport+Services.sb) and of the commands
+// that go from file to file (LanguageSupport+Navigation.sb).
+//
+// Everything happens in `poll`, once a frame, or as the editor asks: nothing
+// waits for the server.
+final class LanguageSupport {
+    // What a word starts with, or a member's name after.
+    static let wordCharacters: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_."
+
+    let documents: Documents
+    let console: Console
+    let issues: IssueList
+    let services: CodeLanguageServices = CodeLanguageServices("sable")
+
+    // What the bar under the editor says of it; empty while all is well.
+    let status: Signal<String> = Signal("")
+    var project: Project
+    var server: LanguageServer? = none
+    var questions: ServerQuestion[>..] = []
+
+    // What it last said is wrong with each file, as it said it: what a quick
+    // fix is asked for with.
+    var found: [String: JsonValue] = [:]
+
+    // The completion list shown last, as it was sent, by each item's sort
+    // key, which is its own: an item is filled in by sending it back.
+    var offered: [String: JsonValue] = [:]
+
+    // Whether the code actions asked for next were asked for by the user,
+    // not by the caret coming to a line.
+    var wantsActions: Bool = false
+
+    // Told that the file shown has been checked; that the server has come or
+    // gone; and the uses of a name to list.
+    var checked: (() -> Void)? = none
+    var changed: (() -> Void)? = none
+    var uses: ((TextMatch[>..], String) -> Void)? = none
+
+    init(project: Project, documents: Documents, console: Console, issues: IssueList) {
+        self.project = project
+        self.documents = documents
+        self.console = console
+        self.issues = issues
+        provide()
+    }
+
+    var isRunning: Bool => server?.isRunning ?? false
+
+    // Whether the server is to be asked about a file.
+    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && document.path.hasSuffix(".sb")
+
+    // Starts the server on a project, in the place of the one running; one
+    // that is no package has none.
+    fn start(_ opened: Project) {
+        stop()
+        project = opened
+        issues.checked = [:]
+        issues.stale = true
+        if !opened.isPackage {
+            return
+        }
+
+        let started = LanguageServer(in: "\(opened.root)")
+        server = started
+        let support = self
+        started.told = { method, parameters in
+            if method == "textDocument/publishDiagnostics" {
+                support.take(parameters)
+            }
+        }
+
+        started.ended = { reason in
+            support.console.write("The language server ended\(reason.isEmpty ? "" : ": \(reason)"). Editor ▸ Restart Language Server starts it again.", kind: "error")
+            support.changed?()
+        }
+
+        changed?()
+    }
+
+    fn stop() {
+        server?.stop()
+        server = none
+        questions = []
+        found = [:]
+        offered = [:]
+        for document in documents.items {
+            document.toldAs = ""
+        }
+    }
+
+    // Once a frame.
+    fn poll() {
+        guard let running = server else {
+            return
+        }
+
+        running.poll()
+        var open: ServerQuestion[>..] = []
+        for question in questions {
+            if question.isOver() {
+                running.cancel(question.id)
+            } else {
+                open.append(question)
+            }
+        }
+
+        questions = open
+        for document in documents.items {
+            if serves(document) {
+                tell(document)
+            }
+        }
+
+        let said = state(running)
+        if status.peek() != said {
+            status.value = said
+        }
+    }
+
+    fn state(_ running: LanguageServer) -> String {
+        if !running.isRunning {
+            return "No language server"
+        }
+
+        guard let shown = documents.active else {
+            return ""
+        }
+
+        if !serves(shown) {
+            return ""
+        }
+
+        if running.capabilities == none {
+            return "Starting the language server…"
+        }
+
+        return isBehind(shown) ? "Checking…" : ""
+    }
+
+    // Whether a file has been edited since the server last checked it. What
+    // is not the project's own it never reports on.
+    fn isBehind(_ document: OpenDocument) -> Bool => !document.isReadOnly && document.checkedVersion != document.buffer.version
+
+    // ---- The files ----------------------------------------------------------
+
+    // Tells the server of a file's text, where it has not been told of it as
+    // it is now.
+    fn tell(_ document: OpenDocument) {
+        guard let running = server else {
+            return
+        }
+
+        let version = document.buffer.version
+        if document.toldAs == document.path {
+            if document.toldVersion != version {
+                document.toldVersion = version
+                running.notify("textDocument/didChange", object([
+                    member("textDocument", object([member("uri", text(FileUri.of(document.path))), member("version", integer(version))])),
+                    member("contentChanges", array([object([member("text", text(document.buffer.text))])])),
+                ]))
+            }
+
+            return
+        }
+
+        if !document.toldAs.isEmpty {
+            forget(document)
+        }
+
+        document.toldAs = document.path
+        document.toldVersion = version
+        // One checked before it was opened, and the same since, is not
+        // reported on again.
+        document.checkedVersion = found[document.path] != none && !document.dirty.peek() ? version : -1
+        running.notify("textDocument/didOpen", object([member("textDocument", object([
+            member("uri", text(FileUri.of(document.path))),
+            member("languageId", text("sable")),
+            member("version", integer(version)),
+            member("text", text(document.buffer.text)),
+        ]))]))
+    }
+
+    // A file was closed, or saved under another name.
+    fn forget(_ document: OpenDocument) {
+        if !document.toldAs.isEmpty {
+            server?.notify("textDocument/didClose", object([member("textDocument", object([member("uri", text(FileUri.of(document.toldAs)))]))]))
+            document.toldAs = ""
+        }
+    }
+
+    // The document whose text a buffer is.
+    fn document(of buffer: CodeBuffer) -> OpenDocument? {
+        for document in documents.items {
+            if document.buffer === buffer {
+                return serves(document) ? document : none
+            }
+        }
+
+        return none
+    }
+
+    // ---- What is wrong ------------------------------------------------------
+
+    fn take(_ parameters: JsonValue) {
+        guard let path = FileUri.path(field(parameters, "uri").flatMap { asText($0) } ?? "") else {
+            return
+        }
+
+        // The server takes a dependency's file for a program of its own, and
+        // reports each name of its package's other files (Rikarin/Sable#1172,
+        // SableLang/Den#9).
+        if PackageFile.of(path) != none {
+            return
+        }
+
+        let said = field(parameters, "diagnostics") ?? .Null
+        found[path] = said
+        for document in documents.items {
+            if document.path == path {
+                let version = field(parameters, "version").flatMap { asInteger($0, as: Int.self) }
+                document.checkedVersion = version ?? document.toldVersion
+            }
+        }
+
+        let file = project.shortened(path)
+        var listed: Issue[>..] = []
+        for each in itemsOf(said) {
+            let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
+            // A hint is for the text it is under, not for a list.
+            if level < 4 {
+                let start = ServerRange.read(field(each, "range")).start
+                listed.append(Issue(
+                    level == 1 ? .Error : (level == 2 ? .Warning : .Note),
+                    code: field(each, "code").flatMap { asText($0) } ?? "",
+                    message: field(each, "message").flatMap { asText($0) } ?? "",
+                    file: file,
+                    line: start.line + 1,
+                    column: start.unit + 1
+                ))
+            }
+        }
+
+        issues.check(file, listed)
+        if let tell = checked, documents.active?.path == path {
+            tell()
+        }
+    }
+
+    // What the server found in a file, for the editor to underline; none
+    // where it has not checked the text as it is, and what is underlined
+    // stays until it has.
+    fn marks(of document: OpenDocument) -> CodeDiagnostic[>..]? {
+        if !isRunning || !serves(document) {
+            return []
+        }
+
+        guard let said = found[document.path] else {
+            return []
+        }
+
+        if isBehind(document) {
+            return none
+        }
+
+        var made: CodeDiagnostic[>..] = []
+        for each in itemsOf(said) {
+            let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
+            let code = field(each, "code").flatMap { asText($0) } ?? ""
+            let message = field(each, "message").flatMap { asText($0) } ?? ""
+            made.append(CodeDiagnostic(
+                range: range(.read(field(each, "range")), in: document.buffer),
+                severity: level == 1 ? .Error : (level == 2 ? .Warning : .Hint),
+                message: code.isEmpty ? message : "\(code): \(message)"
+            ))
+        }
+
+        return made
+    }
+
+    // ---- Places --------------------------------------------------------------
+
+    fn place(_ position: TextPosition, in buffer: CodeBuffer) -> ServerPlace {
+        let at = buffer.clamp(position)
+        return ServerPlace(line: at.line, unit: Utf16Column.units(to: at.column, in: buffer.line(at.line)))
+    }
+
+    fn position(_ place: ServerPlace, in buffer: CodeBuffer) -> TextPosition {
+        if place.line >= buffer.lineCount {
+            return buffer.end
+        }
+
+        return TextPosition(line: place.line, column: Utf16Column.characters(to: place.unit, in: buffer.line(place.line)))
+    }
+
+    fn range(_ said: ServerRange, in buffer: CodeBuffer) -> TextRange {
+        return TextRange(start: position(said.start, in: buffer), end: position(said.end, in: buffer))
+    }
+
+    fn json(_ range: TextRange, in buffer: CodeBuffer) -> JsonValue {
+        return ServerRange(start: place(range.start, in: buffer), end: place(range.end, in: buffer)).json
+    }
+}

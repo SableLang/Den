@@ -20,6 +20,14 @@ is what to hold to while changing things.
 - **The view is markup and stylesheets.** Elements are made in code only where
   markup cannot (a `TreeView`'s nodes and their icons). Colours are tokens
   from `ui/theme.acss`, in both themes.
+- **What only a view needs is in its `@code`.** Text, icons, classes and rows
+  worked out for one view, and state nothing else reads (a press, a hover),
+  belong to a component under `ui/components/` that takes the model as a
+  `@param` and tells its parent by an `@event`: not to a class that copies a
+  model into signals and a `MarkupScope`. A class is for what several views or
+  commands share, or what outlives the view (`Documents`, `LanguageSupport`,
+  `Builder`); what needs no window stays in the core modules. `@code` is
+  compiled, so a change to it needs a build; the markup around it does not.
 - **Say what is not there.** A part that is not built says so where it would
   be, and in README.md's table; no made-up data.
 - **The frame loop never waits.** What blocks runs in a task and is polled.

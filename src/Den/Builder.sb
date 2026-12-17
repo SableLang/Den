@@ -20,7 +20,7 @@ final class Builder {
     let activity: Signal<String> = Signal("Ready")
     let detail: Signal<String> = Signal("")
     let state: Signal<String> = Signal("idle")
-    let reports: Signal<MarkupScope[>..]> = Rows.list()
+    let reports: Signal<(any Any)[>..]> = Rows.values()
 
     var running: ToolchainRun? = none
     var started: Instant = .now()
@@ -108,20 +108,15 @@ final class Builder {
 
     fn finish(_ action: ToolchainAction, _ succeeded: Bool) {
         running = none
-        let outcome = stopped ? "Stopped" : (succeeded ? "Succeeded" : "Failed")
+        let outcome: BuildOutcome = stopped ? .Stopped : (succeeded ? .Succeeded : .Failed)
         let seconds = (Instant.now() - started).totalNanoseconds / 1_000_000_000
         let time = LocalDateTime.now().format(pattern: "HH:mm")
-        activity.value = "\(action.name) \(outcome)"
+        activity.value = "\(action.name) \(outcome.name)"
         detail.value = "Today at \(time)"
-        state.value = stopped ? "idle" : (succeeded ? "succeeded" : "failed")
-        console.write("\(action.name) \(outcome.lowercased()) after \(seconds) s", kind: stopped ? "warning" : (succeeded ? "tool" : "error"))
+        state.value = outcome.className
+        console.write("\(action.name) \(outcome.name.lowercased()) after \(seconds) s", kind: stopped ? "warning" : (succeeded ? "tool" : "error"))
         var all = reports.peek()
-        all.insert(Rows.row([
-            ("classes", "report \(state.peek())"),
-            ("icon", stopped ? "stop" : (succeeded ? "check" : "error")),
-            ("title", action.name),
-            ("detail", "\(outcome) · \(time) · \(seconds) s"),
-        ]), at: 0)
+        all.insert(BuildReport { action: action, outcome: outcome, time: time, seconds: seconds }, at: 0)
         reports.value = all
         if let tell = ended {
             tell(action, succeeded)

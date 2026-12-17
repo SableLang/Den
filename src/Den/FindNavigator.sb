@@ -3,7 +3,6 @@ module Den
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Workspace
-import Sable.IO
 
 // The find navigator: a text looked for in the project's files when Enter is
 // pressed, and its matches by file.
@@ -11,7 +10,7 @@ final class FindNavigator {
     var project: Project
     let query: Signal<String> = Signal("")
     let summary: Signal<String> = Signal("")
-    let rows: Signal<MarkupScope[>..]> = Rows.list()
+    let matches: Signal<TextMatch[>..]> = Signal([])
 
     // Told to show a place in a file: its path, line and column, from 1.
     var open: ((String, Int, Int) -> Void)? = none
@@ -22,38 +21,43 @@ final class FindNavigator {
 
     fn search() {
         let found = TextSearch.matches(of: query.peek(), in: project)
-        var made: MarkupScope[>..] = []
-        var files = 0
-        var last = ""
-        let navigator = self
+        let files = show(found)
+        summary.value = query.peek().isEmpty ? "" : "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results in \(files) \(files == 1 ? "file" : "files")"
+    }
+
+    // Lists the uses of a name, which the language server found.
+    fn show(uses found: TextMatch[>..], of name: String) {
+        query.value = ""
+        let files = show(found)
+        summary.value = "\(found.count) uses of \(name) in \(files) \(files == 1 ? "file" : "files")"
+    }
+
+    // Lists matches; how many files they are in.
+    fn show(_ found: TextMatch[>..]) -> Int {
+        matches.value = found
+        var files: String[>..] = []
         for hit in found {
-            if hit.path != last {
-                last = hit.path
-                files += 1
-                made.append(Rows.row([("classes", "find-file"), ("icon", FileKind.of(hit.path).icon), ("title", FilePath(hit.path).fileName ?? hit.path), ("detail", project.shortened(hit.path))]))
+            if !files.contains(hit.path) {
+                files.append(hit.path)
             }
-
-            let row = Rows.row([("classes", "find-match"), ("icon", "search"), ("title", hit.text), ("detail", "\(hit.line)")])
-            row.on("open") {
-                if let show = navigator.open {
-                    show(hit.path, hit.line, hit.column)
-                }
-            }
-
-            made.append(row)
         }
 
-        rows.value = made
-        summary.value = query.peek().isEmpty ? "" : "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results in \(files) files"
+        return files.count
     }
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         scope.set("query", signal: query)
         scope.set("summary", signal: summary)
-        scope.set("rows", signal: rows)
+        scope.set("matches", signal: matches)
         let navigator = self
         scope.on("search") { navigator.search() }
+        scope.on("open", taking: TextMatch.self) { hit in
+            if let show = navigator.open {
+                show(hit.path, hit.line, hit.column)
+            }
+        }
+
         return scope
     }
 }

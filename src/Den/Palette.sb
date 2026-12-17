@@ -16,50 +16,38 @@ final class Palette {
     let query: Signal<String> = Signal("")
     let placeholder: Signal<String> = Signal("")
     let selected: Signal<Int> = Signal(0)
-    let rows: Computed<MarkupScope[>..]>
+    let matches: Computed<(any Any)[>..]>
 
     // What there is to choose from, and what of it is shown.
     let source: PaletteSource
+
+    // Counts what was found since it opened, for the rows to be made again;
+    // and told the query as it changes, to find more.
+    let finds: Signal<Int> = Signal(0)
+    var search: ((String) -> Void)? = none
 
     // Told to put the focus in the palette's box once it is shown.
     var focus: (() -> Void)? = none
 
     init() {
         let query = self.query
-        let selected = self.selected
         let isOpen = self.isOpen
+        let finds = self.finds
         let source = PaletteSource()
         self.source = source
-        rows = Rows.computed {
-            var made: MarkupScope[>..] = []
+        matches = Computed(in: .shared, equals: (a, b) => false) {
             if !isOpen.value {
-                return made
+                return []
             }
 
-            let chosen = selected.value
+            _ = finds.value
             source.filter(query.value)
-            for item in source.matches {
-                let row = MarkupScope()
-                row.set("title", item.title)
-                row.set("detail", item.detail)
-                row.set("icon", item.icon)
-                row.set("hasShortcut", !item.shortcut.isEmpty)
-                row.set("shortcut", item.shortcut)
-                row.set("classes", "\(made.count == chosen ? "selected" : "")\(item.isEnabled ? "" : " disabled")")
-                row.on("run") {
-                    isOpen.value = false
-                    item.run()
-                }
-
-                made.append(row)
-            }
-
-            return made
+            return Rows.boxed(source.matches)
         }
     }
 
     // Opens over a list of items; on the same list, closes.
-    fn toggle(_ items: PaletteItem[>..], placeholder text: String) {
+    fn toggle(_ items: PaletteItem[>..], placeholder text: String, search: ((String) -> Void)? = none) {
         if isOpen.peek() {
             let same = placeholder.peek() == text
             close()
@@ -69,12 +57,22 @@ final class Palette {
         }
 
         source.items = items
+        source.found = []
+        self.search = search
         placeholder.value = text
         query.value = ""
         selected.value = 0
         isOpen.value = true
         if let then = focus {
             then()
+        }
+    }
+
+    // Adds what was found for a query, unless another has been typed since.
+    fn add(_ items: PaletteItem[>..], for asked: String) {
+        if isOpen.peek() && query.peek() == asked {
+            source.found = items
+            finds.value = finds.peek() + 1
         }
     }
 
@@ -86,10 +84,13 @@ final class Palette {
     fn choose() {
         let at = selected.peek()
         if at >= 0 && at < source.matches.count {
-            let item = source.matches[at]
-            close()
-            item.run()
+            run(source.matches[at])
         }
+    }
+
+    fn run(_ item: PaletteItem) {
+        close()
+        item.run()
     }
 
     // The arrows move the choice, Escape closes.
@@ -118,14 +119,25 @@ final class Palette {
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
+        let typed = query
+        let searching = self
+        _ = Effect {
+            let wanted = typed.value
+            if let find = searching.search, !wanted.isEmpty {
+                find(wanted)
+            }
+        }
+
         scope.set("isOpen", signal: isOpen)
         scope.set("query", signal: query)
         scope.set("placeholder", signal: placeholder)
-        scope.set("rows", signal: rows)
+        scope.set("matches", signal: matches)
+        scope.set("selected", signal: selected)
         let palette = self
         scope.on("close") { palette.close() }
         scope.on("key", taking: RoutedEvent<KeyEvent>.self) { event in palette.key(event) }
         scope.on("choose") { palette.choose() }
+        scope.on("run", taking: PaletteItem.self) { item in palette.run(item) }
         // Typing a new filter starts the choice from the top.
         scope.on("typed") { palette.selected.value = 0 }
         return scope

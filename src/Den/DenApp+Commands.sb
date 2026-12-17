@@ -3,6 +3,7 @@ module Den
 import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
+import Anbu.Input
 import Anbu.Markup.Core
 import Den.Toolchain
 import Den.Workspace
@@ -96,11 +97,12 @@ extension DenApp {
             }
         }
 
+        command("saveAll", "Save All", "File", "Ctrl+Alt+S") { _ = documents.saveAll() }
         command("closeEditor", "Close Editor", "File", "Ctrl+W") {
             // With no tab left to close, a Mac's window goes out of the way
             // and the application stays, for its Dock icon to bring back.
             if documents.active == none {
-                MacApplication.hide()
+                app.application?.platform.hideApplication()
             } else {
                 documents.close(documents.activeIndex.peek())
             }
@@ -129,7 +131,7 @@ extension DenApp {
         command("toggleInspectors", "Show or Hide Inspectors", "View", "Ctrl+Alt+Number0") { layout.inspectorsShown.value = !layout.inspectorsShown.peek() }
         command("toggleDebugArea", "Show or Hide Debug Area", "View", "Ctrl+Shift+Y") { layout.debugAreaShown.value = !layout.debugAreaShown.peek() }
         command("minimap", "Minimap", "View") { layout.minimap.value = !layout.minimap.peek() }
-        command("wordWrap", "Wrap Lines", "View") { layout.wordWrap.value = !layout.wordWrap.peek() }
+        command("wordWrap", "Wrap Lines", "View") { layout.wordWrap.value = layout.wordWrap.peek() == .Off ? .On : .Off }
         command("stickyScroll", "Sticky Scroll", "View") { layout.stickyScroll.value = !layout.stickyScroll.peek() }
         command("themeDark", "Appearance: Dark", "View") { layout.theme.value = "dark" }
         command("themeLight", "Appearance: Light", "View") { layout.theme.value = "light" }
@@ -148,6 +150,9 @@ extension DenApp {
             }
         }
 
+        editing("jumpToDefinition", "Jump to Definition", "Navigate", CodeEditorCommands.goToDefinition)
+        editing("findUses", "Find Uses of Name", "Navigate", CodeEditorCommands.goToReferences)
+        command("goToSymbol", "Go to Symbol in File…", "Navigate", "Ctrl+Alt+Shift+O") { app.goToSymbol() }
         command("back", "Go Back", "Navigate", "Ctrl+Alt+Left") { documents.step(-1) }
         command("forward", "Go Forward", "Navigate", "Ctrl+Alt+Right") { documents.step(1) }
         command("nextIssue", "Jump to Next Issue", "Navigate", "Ctrl+Apostrophe") { _ = app.editor?.nextProblem() }
@@ -160,6 +165,22 @@ extension DenApp {
         editing("deleteLine", "Delete Line", "Editor", CodeEditorCommands.deleteLines)
         editing("nextOccurrence", "Select Next Occurrence", "Editor", CodeEditorCommands.addNextOccurrence)
         editing("goToBracket", "Go to Bracket", "Editor", CodeEditorCommands.jumpToBracket)
+
+        editing("rename", "Rename…", "Editor", CodeEditorCommands.rename)
+        editing("format", "Format File", "Editor", CodeEditorCommands.formatDocument)
+        editing("showHover", "Show Quick Help", "Editor", CodeEditorCommands.showHover)
+        command("quickFix", "Show Code Actions…", "Editor", "Ctrl+Shift+Period") {
+            if let view = app.editor {
+                app.language?.wantsActions = true
+                view.document?.focus(view)
+                view.showCodeActions()
+                app.language?.services.scheduler.flush()
+                app.language?.wantsActions = false
+            }
+        }
+
+        shownEditing.append(CodeEditorCommands.quickFix)
+        command("restartLanguageServer", "Restart Language Server", "Editor") { app.language?.start(app.project) }
 
         product("run", "Run", .Run, "Ctrl+R")
         product("test", "Test", .Test, "Ctrl+U")
@@ -200,13 +221,48 @@ extension DenApp {
             }
         }
 
-        palette.toggle(items, placeholder: "Open Quickly")
+        // And what the project declares, as it is typed.
+        let palette = self.palette
+        let support = language
+        palette.toggle(items, placeholder: "Open Quickly", search: { query in
+            support?.symbols(named: query) { found in palette.add(found, for: query) }
+        })
+    }
+
+    // What the file shown declares, to go to one.
+    fn goToSymbol() {
+        if let shown = showing, let support = language {
+            let palette = self.palette
+            if support.isRunning && support.serves(shown) {
+                support.symbols(of: shown) { found in palette.toggle(found, placeholder: "Go to Symbol") }
+            }
+        }
+    }
+
+    // A click with ⌘ held (Control elsewhere) goes to the definition of what
+    // is under it. The press has put the caret there; a drag selects, as
+    // without. The editor has no such click (SableLang/Anbu#545, SableLang/Den#8).
+    fn jumpByClick(in view: CodeEditor) {
+        let held: Anbu.Input.KeyModifiers = EditingKeymap.current == .MacOs ? .Meta : .Control
+        EventRouter.addHandler(PointerEvent.self, on: view, strategy: .Tunnel) { element, event in
+            let args = event.args
+            if args.phase == .Up && args.button == .Primary && args.modifiers == held {
+                if let editor = element as? CodeEditor {
+                    if !editor.hasSelection {
+                        editor.goToDefinition()
+                    }
+                }
+            }
+        }
     }
 
     // One palette, not two: the editor's F1 and the last item of its context
     // menu open Quick Actions, which has the editor's commands too.
     fn useQuickActions(in view: CodeEditor) {
         CodeEditorCommands.keys.bind(CodeEditorCommands.commandPalette, .unbound)
+        // ⇧⌘O is Open Quickly's, and ⌘. is Stop's.
+        CodeEditorCommands.keys.bind(CodeEditorCommands.goToSymbol, .unbound)
+        CodeEditorCommands.keys.bind(CodeEditorCommands.quickFix, .unbound)
         let app = self
         view.contextMenuOpening = { editor, menu in
             let items = menu.children

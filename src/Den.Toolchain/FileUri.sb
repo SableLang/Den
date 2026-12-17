@@ -1,0 +1,56 @@
+module Den.Toolchain
+
+import Sable.Text
+
+/// A file's path as the `file:` URI the language server names it by, and
+/// back.
+///
+/// ```sable
+/// assert(FileUri.of("/a b/é.sb") == "file:///a%20b/%C3%A9.sb")
+/// assert(FileUri.path("file:///a%20b/%C3%A9.sb") == "/a b/é.sb")
+/// assert(FileUri.path("untitled:1") == none)
+/// ```
+public enum FileUri {
+    /// The URI of an absolute path.
+    public static fn of(_ path: String) -> String {
+        var uri = path.hasPrefix("/") ? "file://" : "file:///"
+        for byte in path.utf8Bytes() {
+            let plain = (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 45 && byte <= 57) || byte == 95 || byte == 126 || byte == 43
+            uri += plain ? .fromUtf8Lossy([byte]) : "%\(digit(byte >> 4))\(digit(byte & 15))"
+        }
+
+        return uri
+    }
+
+    /// The path a URI names; none for one that is no file's.
+    public static fn path(_ uri: String) -> String? {
+        if !uri.hasPrefix("file://") {
+            return none
+        }
+
+        let bytes = String(uri.dropFirst(7)).utf8Bytes()
+        var decoded: U8[>..] = []
+        var at = 0
+        while at < bytes.count {
+            if bytes[at] == 37 && at + 2 < bytes.count {
+                decoded.append(value(bytes[at + 1]) << 4 | value(bytes[at + 2]))
+                at += 3
+            } else {
+                decoded.append(bytes[at])
+                at += 1
+            }
+        }
+
+        return .fromUtf8Lossy(decoded)
+    }
+
+    static fn digit(_ value: U8) -> String => .fromUtf8Lossy([value < 10 ? 48 + value : 55 + value])
+
+    static fn value(_ digit: U8) -> U8 {
+        if digit >= 97 {
+            return digit - 87
+        }
+
+        return digit >= 65 ? digit - 55 : digit - 48
+    }
+}

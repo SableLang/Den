@@ -1,0 +1,25 @@
+@component JumpPath
+@tag jump-path
+@param document: OpenDocument?
+@param project: Project?
+<!-- The jump bar's steps to a file: the project or the package it is in, the
+     folders, and the file. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-1; }
+</style>
+@for (var step in steps) {
+    <JumpStep step="@step"/>
+}
+
+@code {
+    var steps: (any Any)[>..] {
+        get {
+            var made: (any Any)[>..] = []
+            for step in PathStep.all(to: document, in: project) {
+                made.append(step)
+            }
+
+            return made
+        }
+    }
+}

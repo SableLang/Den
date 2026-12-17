@@ -13,7 +13,7 @@
 | `tests/<Type>Tests.sb` | one per type, its module `<Type>Tests` |
 | `ui/app.axml` | the shell: the menu bar, and the hosts the other documents are mounted in |
 | `ui/toolbar.axml`, `navigator.axml`, `editor.axml`, `debug.axml`, `inspectors.axml`, `palette.axml` | each part of the window |
-| `ui/components/` | components (`@component`): `Empty`, `Inspect`, `Field` |
+| `ui/components/` | components (`@component`) and their `@code`: an inspector, a tab, the rows of the navigators and the palette |
 | `ui/theme.acss` | the palette as tokens, light and dark, and the utilities' (`@theme`) |
 | `ui/shell.acss` and the rest | what depends on a state; layout is utility classes in the markup |
 

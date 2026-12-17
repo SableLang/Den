@@ -1,6 +1,7 @@
 module Den
 
 import Anbu
+import Anbu.Controls.Advanced
 import Anbu.Input
 import Anbu.Markup.Core
 import Anbu.Reactive
@@ -14,32 +15,37 @@ import Sable.IO
 final class Documents {
     let dialogs: DialogRunner
     let console: Console
-    var project: Project
     var items: OpenDocument[>..] = []
     var untitled: Int = 0
 
-    let tabs: Signal<MarkupScope[>..]> = Rows.list()
+    let tabs: Signal<(any Any)[>..]> = Rows.values()
     let activeIndex: Signal<Int> = Signal(-1)
     let count: Signal<Int> = Signal(0)
     let hasDocuments: Computed<Bool>
-    let crumbs: Signal<MarkupScope[>..]> = Rows.list()
 
-    // The paths shown, for the jump bar's Back and Forward, and where in
+    // The one in the editor, for what is said of it.
+    let current: Signal<OpenDocument?> = Signal(none, in: .shared, equals: (a, b) => a === b)
+
+    // The places shown, for the jump bar's Back and Forward, and where in
     // them the one shown is.
-    var trail: String[>..] = []
+    var trail: TrailPlace[>..] = []
     var place: Int = -1
     let dirtyCount: Signal<Int> = Signal(0)
-
-    // The one whose tab the wheel's button is held down on.
-    var middlePressed: OpenDocument? = none
 
     // Told when the shown document changes, with it or none.
     var shown: ((OpenDocument?) -> Void)? = none
 
-    init(dialogs: DialogRunner, console: Console, project: Project) {
+    // Told of a document closed.
+    var closed: ((OpenDocument) -> Void)? = none
+
+    // Where the caret is in the shown document, and told to put it in a
+    // place there: the editor's, which the trail's places are for.
+    var caret: (() -> TextPosition)? = none
+    var go: ((TextPosition) -> Void)? = none
+
+    init(dialogs: DialogRunner, console: Console) {
         self.dialogs = dialogs
         self.console = console
-        self.project = project
         let count = self.count
         hasDocuments = Computed { count.value > 0 }
     }
@@ -71,37 +77,46 @@ final class Documents {
             at += 1
         }
 
+        if let document = read(path) {
+            add(document)
+        }
+    }
+
+    // A file's document, in a tab but not shown unless it is already: for an
+    // edit of several files, a rename's.
+    fn quietly(open path: String) -> OpenDocument? {
+        for document in items {
+            if document.path == path {
+                return document
+            }
+        }
+
+        guard let document = read(path) else {
+            return none
+        }
+
+        append(document)
+        return document
+    }
+
+    fn read(_ path: String) -> OpenDocument? {
         do {
             let text = try File.read(FilePath(path))
-            add(OpenDocument(path: path, title: FilePath(path).fileName ?? path, text: text))
+            return OpenDocument(path: path, title: FilePath(path).fileName ?? path, text: text)
         } catch {
             console.write("Could not open \(path): \(error)", kind: "error")
+            return none
         }
     }
 
     fn add(_ document: OpenDocument) {
-        let index = items.count
+        append(document)
+        select(items.count - 1)
+    }
+
+    fn append(_ document: OpenDocument) {
         items.append(document)
         let documents = self
-        document.row.on("select") { documents.select(documents.index(of: document)) }
-        document.row.on("close") { documents.close(documents.index(of: document)) }
-        document.row.on("pressed", taking: RoutedEvent<PointerEvent>.self) { event in
-            if event.args.button == .Middle {
-                documents.middlePressed = document
-            }
-        }
-
-        // The wheel's button closes the tab it was pressed on.
-        document.row.on("released", taking: RoutedEvent<PointerEvent>.self) { event in
-            if event.args.button == .Middle {
-                let pressed = documents.middlePressed
-                documents.middlePressed = none
-                if pressed === document {
-                    documents.close(documents.index(of: document))
-                }
-            }
-        }
-
         // After the document's own observer, which marks it dirty.
         document.buffer.observe { _ in
             if documents.dirtyCount.peek() != documents.countDirty() {
@@ -110,7 +125,6 @@ final class Documents {
         }
 
         refresh()
-        select(index)
     }
 
     fn index(of document: OpenDocument) -> Int {
@@ -139,57 +153,71 @@ final class Documents {
         }
 
         let document = items[index]
-        crumbs.value = trail(to: document)
+        current.value = document
         visit(document.path)
         if let tell = shown {
             tell(document)
         }
     }
 
-    // The jump bar's steps to a document: the project, the folders and the
-    // file.
-    fn trail(to document: OpenDocument) -> MarkupScope[>..] {
-        var steps: MarkupScope[>..] = []
-        if document.isUntitled {
-            return [Rows.row([("icon", "file"), ("kind", "kind-other"), ("title", document.name)])]
-        }
-
-        let shown = project.shortened(document.path)
-        if shown != document.path {
-            steps.append(Rows.row([("icon", FileKind.Manifest.icon), ("kind", FileKind.Manifest.className), ("title", project.name)]))
-        }
-
-        let parts = shown.split("/", omittingEmpty: true)
-        var at = 0
-        while at < parts.count {
-            let kind = at + 1 < parts.count ? .Folder : FileKind.of(shown)
-            steps.append(Rows.row([("icon", kind.icon), ("kind", kind.className), ("title", parts[at])]))
-            at += 1
-        }
-
-        return steps
-    }
-
     // Remembers a file shown, after the one shown before it.
     fn visit(_ path: String) {
-        if path.isEmpty || (place >= 0 && trail[place] == path) {
+        if path.isEmpty || (place >= 0 && trail[place].path == path) {
             return
         }
 
+        remember(TrailPlace { path: path })
+    }
+
+    fn remember(_ next: TrailPlace) {
         while trail.count > place + 1 {
             trail.remove(at: trail.count - 1)
         }
 
-        trail.append(path)
+        trail.append(next)
         place = trail.count - 1
     }
 
-    // Back (-1) or forward (1) among the files shown.
+    // Notes where the caret is, for Back to come back to.
+    fn leave() {
+        if place >= 0 && active?.path == trail[place].path {
+            trail[place].position = caret?()
+        }
+    }
+
+    // Goes to a place in a file, which Back goes back from; where in it is
+    // asked once the file is open, of its text.
+    fn jump(to path: String, _ find: (CodeBuffer) -> TextPosition) {
+        leave()
+        let before = active
+        open(path)
+        guard let document = active else {
+            return
+        }
+
+        if document.path != path {
+            return
+        }
+
+        let position = find(document.buffer)
+        if before === document {
+            remember(TrailPlace { path: path, position: position })
+        }
+
+        go?(position)
+    }
+
+    // Back (-1) or forward (1) among the places shown.
     fn step(_ by: Int) {
         let to = place + by
         if to >= 0 && to < trail.count {
+            leave()
             place = to
-            open(trail[to])
+            let next = trail[to]
+            open(next.path)
+            if let position = next.position {
+                go?(position)
+            }
         }
     }
 
@@ -215,10 +243,10 @@ final class Documents {
     }
 
     fn refresh() {
-        var made: MarkupScope[>..] = []
+        var made: (any Any)[>..] = []
         var dirty = 0
         for document in items {
-            made.append(document.row)
+            made.append(document)
             if document.dirty.peek() {
                 dirty += 1
             }
@@ -260,10 +288,6 @@ final class Documents {
             document.dirty.value = false
             console.write("Saved \(document.path)")
             refresh()
-            if active === document {
-                crumbs.value = trail(to: document)
-            }
-
             return true
         } catch {
             console.write("Could not save \(document.path): \(error)", kind: "error")
@@ -309,10 +333,11 @@ final class Documents {
         }
 
         items.remove(at: at)
+        closed?(document)
         refresh()
         if items.isEmpty {
             activeIndex.value = -1
-            crumbs.value = []
+            current.value = none
             if let tell = shown {
                 tell(none)
             }
@@ -352,7 +377,10 @@ final class Documents {
         scope.set("tabs", signal: tabs)
         scope.set("count", signal: count)
         scope.set("hasDocuments", signal: hasDocuments)
-        scope.set("crumbs", signal: crumbs)
+        scope.set("shown", signal: current)
+        let documents = self
+        scope.on("select", taking: OpenDocument.self) { document in documents.select(documents.index(of: document)) }
+        scope.on("close", taking: OpenDocument.self) { document in documents.close(documents.index(of: document)) }
         scope.set("dirtyCount", signal: dirtyCount)
         return scope
     }

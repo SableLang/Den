@@ -1,0 +1,363 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Sable.Serialize.Json
+
+// What the editor asks of the language server, through Anbu's
+// `CodeLanguageServices`.
+extension LanguageSupport {
+    fn provide() {
+        let support = self
+        services.hover = { buffer, query, reply in
+            support.ask("textDocument/hover", buffer, reply, [support.at(query.position, buffer)], otherwise: CodeMarkup("")) { answer, _ in
+                let said = field(answer, "contents").flatMap { field($0, "value") }.flatMap { asText($0) } ?? ""
+                return CodeMarkup(markdown: HoverText.brief(said))
+            }
+        }
+
+        services.definition = { buffer, query, reply in support.define(buffer, query, reply) }
+        services.references = { buffer, query, reply in
+            support.ask("textDocument/references", buffer, reply, [support.at(query.position, buffer), LanguageSupport.declared], otherwise: []) { answer, document in
+                ServerLocation.all(in: answer).map { support.location($0, from: document) }
+            }
+        }
+
+        services.documentText = { buffer, query, reply in reply.answer(support.buffer(of: query.text).text) }
+        services.signatureTriggerCharacters = "(,"
+        services.signatureHelp = { buffer, query, reply in
+            support.ask("textDocument/signatureHelp", buffer, reply, [support.at(query.position, buffer)], otherwise: none) { answer, _ in
+                support.signature(in: answer)
+            }
+        }
+
+        services.prepareRename = { buffer, query, reply in
+            support.ask("textDocument/prepareRename", buffer, reply, [support.at(query.position, buffer)], otherwise: none) { answer, document in
+                field(answer, "range").map { support.range(.read($0), in: document.buffer) }
+            }
+        }
+
+        services.rename = { buffer, query, reply in
+            support.ask("textDocument/rename", buffer, reply, [support.at(query.position, buffer), member("newName", text(query.text))], otherwise: []) { answer, document in
+                if reply.isCancelled {
+                    return []
+                }
+
+                return support.applyElsewhere(ServerEdit.all(inWorkspaceEdit: answer), but: document)
+            }
+        }
+
+        let options = member("options", object([member("tabSize", integer(4)), member("insertSpaces", boolean(true))]))
+        services.formatDocument = { buffer, query, reply in
+            support.ask("textDocument/formatting", buffer, reply, [options], otherwise: []) { answer, document in
+                support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
+            }
+        }
+
+        services.formatRange = { buffer, query, reply in
+            support.ask("textDocument/rangeFormatting", buffer, reply, [member("range", support.json(query.range, in: buffer)), options], otherwise: []) { answer, document in
+                support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
+            }
+        }
+
+        services.semanticTokens = { buffer, query, reply in
+            support.ask("textDocument/semanticTokens/full", buffer, reply, [], otherwise: []) { answer, document in
+                support.tokens(in: answer, for: document.buffer)
+            }
+        }
+
+        services.codeActions = { buffer, query, reply in support.offerActions(buffer, query, reply) }
+        services.completionTriggerCharacters = LanguageSupport.wordCharacters
+        services.completion = { buffer, query, reply in
+            support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList([])) { answer, _ in
+                support.completions(in: answer)
+            }
+        }
+
+        services.resolveCompletion = { buffer, query, reply in support.fill(query.item, reply) }
+    }
+
+    // Asks the server about a file, as it is now, for the editor.
+    fn ask<T: Sendable>(_ method: String, _ buffer: CodeBuffer, _ reply: CodeReply<T>, _ more: Member[>..], otherwise empty: T, _ read: @escaping (JsonValue, OpenDocument) -> T) {
+        guard let document = document(of: buffer), let running = server else {
+            reply.answer(empty)
+            return
+        }
+
+        tell(document)
+        var parameters: Member[>..] = [member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))]
+        parameters.append(contentsOf: more)
+        let id = running.request(method, object(parameters)) { answer in
+            reply.answer(answer.map { read($0, document) } ?? empty)
+        }
+
+        questions.append(ServerQuestion { id: id, isOver: { reply.isCancelled || reply.hasAnswered } })
+    }
+
+    fn at(_ position: TextPosition, _ buffer: CodeBuffer) -> Member => member("position", place(position, in: buffer).json)
+
+    fn edits(_ said: ServerEdit[>..], in document: OpenDocument) -> CodeTextEdit[>..] {
+        return said.map { CodeTextEdit(range: self.range($0.range, in: document.buffer), text: $0.text) }
+    }
+
+    // ---- Colours ------------------------------------------------------------
+
+    // What the names of a file are, as scopes the theme colours: the types
+    // and what is called. The rest keeps the grammar's colour.
+    fn tokens(in answer: JsonValue, for buffer: CodeBuffer) -> CodeSemanticToken[>..] {
+        let legend = server?.capabilities.flatMap { field($0, "semanticTokensProvider") }.flatMap { field($0, "legend") }.flatMap { field($0, "tokenTypes") } ?? .Null
+        let scopes = itemsOf(legend).map { LanguageSupport.scope(of: asText($0) ?? "") }
+        let numbers = itemsOf(field(answer, "data") ?? .Null).map { asInteger($0, as: Int.self) ?? 0 }
+        var made: CodeSemanticToken[>..] = []
+        var line = 0
+        var unit = 0
+        var at = 0
+        while at + 4 < numbers.count {
+            line += numbers[at]
+            unit = numbers[at] == 0 ? unit + numbers[at + 1] : numbers[at + 1]
+            let kind = numbers[at + 3]
+            let length = numbers[at + 2]
+            at += 5
+            if line >= buffer.lineCount || kind >= scopes.count {
+                continue
+            }
+
+            guard let scope = scopes[kind] else {
+                continue
+            }
+
+            let written = buffer.line(line)
+            let start = Utf16Column.characters(to: unit, in: written)
+            let end = Utf16Column.characters(to: unit + length, in: written)
+            made.append(CodeSemanticToken(line: line, start: start, length: end - start, scope: scope))
+        }
+
+        return made
+    }
+
+    static fn scope(of kind: String) -> CodeScope? {
+        return match kind {
+            case "type", "struct", "class", "enum", "interface", "typeParameter" => CodeScope("entity.name.type")
+            case "function", "method"                                            => CodeScope("entity.name.function")
+            case "excludedCode"                                                  => CodeScope("comment")
+            case _                                                               => none
+        }
+    }
+
+    // ---- Completion ---------------------------------------------------------
+
+    // A word is completed from its first letter, as in Xcode: a letter asks
+    // while no list is shown, and while one is, only filters it. Once a
+    // frame, as the editor asks on every character it is given here.
+    fn watchCompletion(_ view: CodeEditor) {
+        let wanted = view.isCompleting || view.isAwaitingCompletion ? "." : LanguageSupport.wordCharacters
+        if services.completionTriggerCharacters != wanted {
+            services.completionTriggerCharacters = wanted
+        }
+    }
+
+    fn completions(in answer: JsonValue) -> CompletionList {
+        let list = kindOf(answer) == "array" ? answer : field(answer, "items") ?? .Null
+        var items: CompletionItem[>..] = []
+        offered = [:]
+        for each in itemsOf(list) {
+            let item = completion(each)
+            offered[item.sortKey] = each
+            items.append(item)
+        }
+
+        return CompletionList(items, isIncomplete: field(answer, "isIncomplete").flatMap { asBool($0) } ?? false)
+    }
+
+    fn completion(_ said: JsonValue) -> CompletionItem {
+        let edit = field(said, "textEdit").flatMap { field($0, "newText") }.flatMap { asText($0) }
+        return CompletionItem(
+            BuildMessage.text(of: said, "label"),
+            kind: LanguageSupport.kind(field(said, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1),
+            detail: BuildMessage.text(of: said, "detail"),
+            documentation: documentation(of: said),
+            sortText: BuildMessage.text(of: said, "sortText"),
+            filterText: BuildMessage.text(of: said, "filterText"),
+            insertText: edit ?? BuildMessage.text(of: said, "insertText"),
+            isSnippet: field(said, "insertTextFormat").flatMap { asInteger($0, as: Int.self) } == 2
+        )
+    }
+
+    // Asks for the documentation of an item chosen in the list.
+    fn fill(_ chosen: CompletionItem?, _ reply: CodeReply<CompletionItem>) {
+        guard let item = chosen else {
+            return
+        }
+
+        guard let sent = offered[item.sortKey], let running = server else {
+            reply.answer(item)
+            return
+        }
+
+        let support = self
+        let id = running.request("completionItem/resolve", sent) { answer in
+            var filled = item
+            if let said = answer {
+                filled.documentation = support.completion(said).documentation
+            }
+
+            reply.answer(filled)
+        }
+
+        questions.append(ServerQuestion { id: id, isOver: { reply.isCancelled || reply.hasAnswered } })
+    }
+
+    // The kind a number of the protocol's is.
+    static fn kind(_ number: Int) -> CompletionItemKind {
+        return match number {
+            case 2  => .Method
+            case 3  => .Function
+            case 4  => .Constructor
+            case 5  => .Field
+            case 6  => .Variable
+            case 7  => .Class
+            case 8  => .Interface
+            case 9  => .Module
+            case 10 => .Property
+            case 11 => .Unit
+            case 12 => .Value
+            case 13 => .Enum
+            case 14 => .Keyword
+            case 15 => .Snippet
+            case 16 => .Color
+            case 17 => .File
+            case 18 => .Reference
+            case 19 => .Folder
+            case 20 => .EnumMember
+            case 21 => .Constant
+            case 22 => .Struct
+            case 23 => .Event
+            case 24 => .Operator
+            case 25 => .TypeParameter
+            case _  => .Text
+        }
+    }
+
+    // ---- Calls --------------------------------------------------------------
+
+    // What the call being typed takes, with the parameter the caret is at.
+    fn signature(in answer: JsonValue) -> CodeSignatureHelp? {
+        var all: CodeSignature[>..] = []
+        for each in itemsOf(field(answer, "signatures") ?? .Null) {
+            let label = BuildMessage.text(of: each, "label")
+            let parameters = itemsOf(field(each, "parameters") ?? .Null).map { CodeSignatureParameter(LanguageSupport.part(field($0, "label") ?? .Null, of: label)) }
+            all.append(CodeSignature(label, documentation: documentation(of: each), parameters: parameters))
+        }
+
+        if all.isEmpty {
+            return none
+        }
+
+        let active = field(answer, "activeSignature").flatMap { asInteger($0, as: Int.self) } ?? 0
+        let parameter = field(answer, "activeParameter").flatMap { asInteger($0, as: Int.self) } ?? 0
+        return CodeSignatureHelp(all, active: active < all.count ? active : 0, activeParameter: parameter)
+    }
+
+    // A parameter's name: as text, or as where it is in its signature.
+    static fn part(_ said: JsonValue, of label: String) -> String {
+        if let name = asText(said) {
+            return name
+        }
+
+        let ends = itemsOf(said).map { asInteger($0, as: Int.self) ?? 0 }
+        return ends.count == 2 ? label.slice(from: Utf16Column.characters(to: ends[0], in: label), to: Utf16Column.characters(to: ends[1], in: label)) : ""
+    }
+
+    fn documentation(of said: JsonValue) -> CodeMarkup {
+        let written = field(said, "documentation").flatMap { asText($0) ?? field($0, "value").flatMap { asText($0) } } ?? ""
+        return CodeMarkup(markdown: HoverText.brief("---\n\(written)"))
+    }
+
+    // ---- Fixes --------------------------------------------------------------
+
+    // What can be done at a place. Asked by the caret coming to a line, only
+    // where something is wrong there: the server has a refactoring for
+    // nearly every line, and a light bulb on each would say nothing.
+    fn offerActions(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeAction[>..]>) {
+        let asked = wantsActions
+        wantsActions = false
+        guard let document = document(of: buffer) else {
+            reply.answer([])
+            return
+        }
+
+        var wrong: JsonValue[>..] = []
+        for each in itemsOf(found[document.path] ?? .Null) {
+            let place = ServerRange.read(field(each, "range"))
+            if place.start.line <= query.range.end.line && place.end.line >= query.range.start.line {
+                wrong.append(each)
+            }
+        }
+
+        if !asked && wrong.isEmpty {
+            reply.answer([])
+            return
+        }
+
+        // A fix is for the text that is wrong, wherever on the line the
+        // caret is.
+        var about = json(query.range, in: buffer)
+        if query.range.isEmpty && !wrong.isEmpty {
+            about = field(wrong[0], "range") ?? about
+        }
+
+        let context = member("context", object([member("diagnostics", array(wrong))]))
+        let support = self
+        tell(document)
+        server?.request("textDocument/codeAction", object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            member("range", about),
+            context,
+        ])) { answer in support.resolve(itemsOf(answer ?? .Null), [], document, reply) }
+    }
+
+    // Asks for the edits of each action that came without, one after the
+    // other, and then answers. One that edits other files too is left out:
+    // the editor makes the edits of its own.
+    fn resolve(_ left: JsonValue[>..], _ done: CodeAction[>..], _ document: OpenDocument, _ reply: CodeReply<CodeAction[>..]>) {
+        if left.isEmpty || reply.isCancelled {
+            reply.answer(done)
+            return
+        }
+
+        var rest = left
+        let next = rest.remove(at: 0)
+        if field(next, "edit") == none {
+            let support = self
+            server?.request("codeAction/resolve", next) { answer in
+                var made = done
+                if let said = answer {
+                    made.append(contentsOf: support.action(said, document))
+                }
+
+                support.resolve(rest, made, document, reply)
+            }
+
+            return
+        }
+
+        var made = done
+        made.append(contentsOf: action(next, document))
+        resolve(rest, made, document, reply)
+    }
+
+    // An action, or none where it has no edits or not all of them here.
+    fn action(_ said: JsonValue, _ document: OpenDocument) -> CodeAction[>..] {
+        let changes = ServerEdit.all(inWorkspaceEdit: field(said, "edit") ?? .Null)
+        if changes.isEmpty || changes.contains(where: { $0.path != document.path }) {
+            return []
+        }
+
+        return [CodeAction(
+            title: BuildMessage.text(of: said, "title"),
+            kind: BuildMessage.text(of: said, "kind"),
+            edits: edits(changes, in: document),
+            isPreferred: field(said, "isPreferred").flatMap { asBool($0) } ?? false
+        )]
+    }
+}

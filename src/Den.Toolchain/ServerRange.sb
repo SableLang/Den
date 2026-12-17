@@ -1,0 +1,30 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A range of a file as the language server says it.
+///
+/// ```sable
+/// let range = ServerRange(start: ServerPlace(line: 1, unit: 2), end: ServerPlace(line: 1, unit: 5))
+/// assert(ServerRange.read(range.json) == range)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct ServerRange: Sendable {
+    public let start: ServerPlace
+    public let end: ServerPlace
+
+    public init(start: ServerPlace, end: ServerPlace) {
+        self.start = start
+        self.end = end
+    }
+
+    /// The range a `Range` is.
+    public static fn read(_ value: JsonValue?) -> ServerRange {
+        return ServerRange(start: .read(value.flatMap { field($0, "start") }), end: .read(value.flatMap { field($0, "end") }))
+    }
+
+    /// It as a `Range`.
+    public var json: JsonValue => object([member("start", start.json), member("end", end.json)])
+
+    static fn number(_ value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+}

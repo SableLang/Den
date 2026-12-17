@@ -1,7 +1,6 @@
 module Den
 
 import Anbu.Controls.Advanced
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Workspace
 
@@ -9,42 +8,27 @@ import Den.Workspace
 // when the tab is chosen, so each tab keeps its own; where it was read
 // from (empty for one never saved); and whether it has changed since.
 final class OpenDocument {
-    var path: String
+    let location: Signal<String>
     let buffer: CodeBuffer
     let title: Signal<String>
     let dirty: Signal<Bool> = Signal(false)
     let isActive: Signal<Bool> = Signal(false)
-    let classes: Computed<String>
-    let row: MarkupScope = MarkupScope()
 
     // Where the editor was in it when another tab was chosen: the scroll, the
     // carets and the folds.
     var viewState: CodeEditorViewState? = none
 
+    // What the language server knows of it: the path and the version of the
+    // text it was last told, and the last version it has said is checked.
+    var toldAs: String = ""
+    var toldVersion: Int = -1
+    var checkedVersion: Int = -1
+
     init(path: String, title: String, text: String) {
-        self.path = path
+        location = Signal(path)
         buffer = CodeBuffer(text)
         self.title = Signal(title)
         let dirty = self.dirty
-        let isActive = self.isActive
-        classes = Computed {
-            var made = "tab"
-            if dirty.value {
-                made += " dirty"
-            }
-
-            if isActive.value {
-                made += " active"
-            }
-
-            return made
-        }
-
-        row.set("title", signal: self.title)
-        row.set("dirty", signal: dirty)
-        row.set("classes", signal: classes)
-        row.set("icon", FileKind.of(path).icon)
-        row.set("kind", FileKind.of(path).className)
         buffer.observe { _ in
             if !dirty.peek() {
                 dirty.value = true
@@ -52,10 +36,19 @@ final class OpenDocument {
         }
     }
 
+    var path: String {
+        get => location.value
+        set => location.value = newValue
+    }
+
     var isUntitled: Bool => path.isEmpty
 
     // What the tab, the title bar and the inspector call it.
     var name: String => title.peek()
+
+    // Whether it is a dependency's or the standard library's, which a jump
+    // to a definition opens: the toolchain's copy, not to be changed.
+    var isReadOnly: Bool => PackageFile.of(path) != none
 
     // What its extension says it is written in.
     var language: Language => .of(path)

@@ -6,16 +6,20 @@ import Anbu.Reactive
 import Den.Toolchain
 import Sable.IO
 
-// The issues the last build, test or analysis found: the issue navigator's
-// rows, by file, the counts in the activity view, and the marks in the
-// editor.
+// The issues the last build, test or analysis found, and those the language
+// server finds between them: what the issue navigator lists, the counts in the
+// activity view, and the marks in the editor.
 final class IssueList {
     var items: Issue[>..] = []
+
+    // What the language server says of each file as it is typed, by the
+    // file's path from the project; a file it found nothing in is here too.
+    var checked: [String: Issue[>..]] = [:]
 
     // The folder the toolchain's paths are from.
     var root: FilePath = FilePath(".")
     var stale: Bool = false
-    let rows: Signal<MarkupScope[>..]> = Rows.list()
+    let shown: Signal<Issue[>..]> = Signal([])
     let errors: Signal<Int> = Signal(0)
     let warnings: Signal<Int> = Signal(0)
     let hasIssues: Computed<Bool>
@@ -27,9 +31,8 @@ final class IssueList {
     var changed: (() -> Void)? = none
 
     init() {
-        let errors = self.errors
-        let warnings = self.warnings
-        hasIssues = Computed { errors.value + warnings.value > 0 }
+        let shown = self.shown
+        hasIssues = Computed { !shown.value.isEmpty }
     }
 
     // Starts again, for a run in a project's folder.
@@ -52,6 +55,39 @@ final class IssueList {
         stale = true
     }
 
+    // Takes what the language server says of a file now. An error a build
+    // found there is the server's to say from then on.
+    fn check(_ file: String, _ found: Issue[>..]) {
+        let known = checked[file]
+        if known != none && known! == found {
+            return
+        }
+
+        checked[file] = found
+        items = items.filter({ $0.file != file || $0.severity != .Error })
+        stale = true
+    }
+
+    // What there is to show: the server's, and what only a build said.
+    var all: Issue[>..] {
+        get {
+            var made: Issue[>..] = []
+            for (_, found) in checked {
+                made.append(contentsOf: found)
+            }
+
+            for issue in items {
+                let same = made.contains(where: { $0.file == issue.file && $0.line == issue.line && $0.column == issue.column && $0.code == issue.code })
+                if !same {
+                    made.append(issue)
+                }
+            }
+
+            made.sort(by: { a, b in a.file != b.file ? a.file < b.file : a.line < b.line })
+            return made
+        }
+    }
+
     fn path(of issue: Issue) -> String => "\(root.appending(issue.file).lexicallyNormalized())"
 
     // Shows what came since the last frame.
@@ -61,50 +97,20 @@ final class IssueList {
         }
 
         stale = false
-        var files: String[>..] = []
+        let items = all
         var bad = 0
         var doubtful = 0
         for issue in items {
             bad += issue.severity == .Error ? 1 : 0
             doubtful += issue.severity == .Warning ? 1 : 0
-            if !files.contains(issue.file) {
-                files.append(issue.file)
-            }
         }
 
-        var made: MarkupScope[>..] = []
-        for file in files {
-            made.append(Rows.row([("classes", "issue-file"), ("icon", "sable"), ("title", FilePath(file).fileName ?? file), ("detail", file)]))
-            for issue in items {
-                if issue.file == file {
-                    made.append(row(of: issue))
-                }
-            }
-        }
-
-        rows.value = made
+        shown.value = items
         errors.value = bad
         warnings.value = doubtful
         if let tell = changed {
             tell()
         }
-    }
-
-    fn row(of issue: Issue) -> MarkupScope {
-        let row = Rows.row([
-            ("classes", "issue \(issue.severity.className)"),
-            ("icon", issue.severity == .Error ? "error" : (issue.severity == .Warning ? "warning" : "info")),
-            ("title", issue.message),
-            ("detail", "\(issue.code.isEmpty ? "" : "\(issue.code) · ")line \(issue.line)"),
-        ])
-        let list = self
-        row.on("open") {
-            if let show = list.open {
-                show(list.path(of: issue), issue.line, issue.column)
-            }
-        }
-
-        return row
     }
 
     // The issues of a file, as the code editor underlines them: from the
@@ -129,7 +135,14 @@ final class IssueList {
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("rows", signal: rows)
+        scope.set("all", signal: shown)
+        let list = self
+        scope.on("open", taking: Issue.self) { issue in
+            if let show = list.open {
+                show(list.path(of: issue), issue.line, issue.column)
+            }
+        }
+
         scope.set("errors", signal: errors)
         scope.set("warnings", signal: warnings)
         scope.set("hasIssues", signal: hasIssues)

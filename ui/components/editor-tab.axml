@@ -1,0 +1,45 @@
+@component EditorTab
+@tag tab-item
+@param document: OpenDocument
+@event selected: OpenDocument
+@event closed: OpenDocument
+<!-- A tab of an open file: shown by a click, closed by its button or by the
+     wheel's. -->
+<style>
+    :host { @apply flex shrink-0; }
+</style>
+<tab-body class="@classes" on:click="@select" on:pointerdown="@press" on:pointerup="@release">
+    <tab-close on:click.stop="@close"><Icon name="close"/></tab-close>
+    <Icon class="@kind" name="@icon"/>
+    <tab-title>@title</tab-title>
+</tab-body>
+
+@code {
+    // Whether the wheel's button went down on this tab.
+    var pressed = false
+
+    var title: String => document.title.value
+    var icon: String => FileType.of(document.path).icon
+    var kind: String => FileType.of(document.path).className
+    var classes: String => "tab\(document.dirty.value ? " dirty" : "")\(document.isActive.value ? " active" : "")"
+
+    fn select() {
+        selected(document)
+    }
+
+    fn close() {
+        closed(document)
+    }
+
+    fn press(_ event: RoutedEvent<PointerEvent>) {
+        pressed = event.args.button == .Middle
+    }
+
+    fn release(_ event: RoutedEvent<PointerEvent>) {
+        let closes = pressed && event.args.button == .Middle
+        pressed = false
+        if closes {
+            closed(document)
+        }
+    }
+}

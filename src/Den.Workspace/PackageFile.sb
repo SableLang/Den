@@ -1,0 +1,57 @@
+module Den.Workspace
+
+/// A file of a package the project uses, or of the standard library: where
+/// a jump to a definition may lead. It is the toolchain's copy, not to be
+/// changed, under folders that mean nothing to who reads it.
+///
+/// ```sable
+/// let file = PackageFile.of("/Users/me/.sable/cache/git/checkouts/Anbu-fef33b/409221/src/Document.sb")
+/// assert(file?.package == "Anbu")
+/// assert(file?.path == "src/Document.sb")
+/// assert(PackageFile.of("/Users/me/Den/src/main.sb") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct PackageFile: Sendable {
+    /// What the package is called.
+    public let package: String
+
+    /// Where the file is in it.
+    public let path: String
+
+    /// What a path is of; none where it is no package's.
+    public static fn of(_ path: String) -> PackageFile? {
+        let parts = path.split("/", omittingEmpty: true)
+        var at = 0
+        while at < parts.count {
+            // …/.sable/cache/git/checkouts/<name>-<hash>/<revision>/…
+            if parts[at] == "checkouts" && at + 3 < parts.count && path.contains("/.sable/") {
+                var name = parts[at + 1].split("-")
+                if name.count > 1 {
+                    name.remove(at: name.count - 1)
+                }
+
+                return PackageFile(package: name.joined(separator: "-"), path: rest(of: parts, from: at + 3))
+            }
+
+            // …/sable-lsp/lib/lib/…
+            if parts[at] == "sable-lsp" && at + 3 < parts.count {
+                return PackageFile(package: "Sable", path: rest(of: parts, from: at + 3))
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+
+    static fn rest(of parts: String[>..], from start: Int) -> String {
+        var kept: String[>..] = []
+        var at = start
+        while at < parts.count {
+            kept.append(parts[at])
+            at += 1
+        }
+
+        return kept.joined(separator: "/")
+    }
+}

@@ -27,11 +27,13 @@ public final class DenApp {
     var firstCommand: String = ""
 
     var project: Project
+
+    // The same, for the views.
+    let openProject: Signal<Project?> = Signal(none, in: .shared, equals: (a, b) => a === b)
     let icons: IconSet = DenIcons.made()
     let layout: WindowLayout = WindowLayout()
     let console: Console = Console()
     let issues: IssueList = IssueList()
-    let inspector: FileInspector = FileInspector()
     let palette: Palette = Palette()
     let commands: CommandRegistry = CommandRegistry()
     let keys: KeyMap = KeyMap()
@@ -49,6 +51,7 @@ public final class DenApp {
     var files: UiFiles? = none
     var dialogs: DialogRunner? = none
     var documents: Documents? = none
+    var language: LanguageSupport? = none
     var editor: CodeEditor? = none
     var systemMenu: MacMenu? = none
     var systemWindow: MacWindow? = none
@@ -61,9 +64,10 @@ public final class DenApp {
     var shownEditing: String[>..] = []
     var closing: Bool = false
 
-    // Whether the question before a quit is up: one ⌘Q asks twice, as Den's
-    // command and as the Quit of the menu SDL makes (SableLang/Platform#118).
-    var askingToClose: Bool = false
+    // Whether the file shown was put in the editor since the last frame, and
+    // in how many frames the caret's line is to be put in the middle.
+    var justShown: Bool = false
+    var centring: Int = 0
 
     /// Den as a command line asks for it: a project's folder (the working
     /// directory unless one is named), and README.md's options.
@@ -127,7 +131,12 @@ public final class DenApp {
         options.started = { application in app.start(application) }
         options.event = { application, event in app.heard(event) }
         options.frame = { application, frame in app.frame() }
-        return DesktopUiApplication.run(options)
+        let code = DesktopUiApplication.run(options)
+        // However it ended: a program waits for the tasks that read what
+        // it started.
+        builder.stop()
+        language?.stop()
+        return code
     }
 
     // ---- Start -------------------------------------------------------------
@@ -138,14 +147,14 @@ public final class DenApp {
         let window = application.window
         let dialogs = DialogRunner(platform: platform, window: window)
         self.dialogs = dialogs
-        let documents = Documents(dialogs: dialogs, console: console, project: project)
+        let documents = Documents(dialogs: dialogs, console: console)
         self.documents = documents
+        let language = LanguageSupport(project: project, documents: documents, console: console, issues: issues)
+        self.language = language
         layout.systemScheme.value = platform.colorScheme == .Light ? "light" : "dark"
         registerCommands()
 
         let document = application.document
-        InterfaceFonts.install(in: document)
-        TapRaiser().attach(to: document)
         let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), document: document, types: elementTypes(), console: console)
         files = host
         host.components(Views.markupComponents())
@@ -165,7 +174,6 @@ public final class DenApp {
         }
 
         wire(scope, document)
-        host.safelist()
         host.reportUtilities()
         host.watch()
 
@@ -182,6 +190,16 @@ public final class DenApp {
         let dispatcher = CommandDispatcher(commands, keys)
         dispatcher.attach(to: document)
         documents.shown = { shown in app.show(shown) }
+        documents.caret = { app.editor?.caret ?? .start }
+        documents.go = { position in app.reveal(position) }
+        documents.closed = { document in language.forget(document) }
+        language.checked = { app.diagnose() }
+        language.changed = { app.serve() }
+        language.uses = { found, name in
+            app.finder.show(uses: found, of: name)
+            app.layout.show(navigator: "find")
+        }
+
         issues.changed = { () in app.diagnose() }
         issues.open = { path, line, column in app.open(path, line: line, column: column) }
         finder.open = { path, line, column in app.open(path, line: line, column: column) }
@@ -199,7 +217,16 @@ public final class DenApp {
 
         show(project)
         if !firstFile.isEmpty {
-            documents.open(firstFile)
+            // With a place in it, as the toolchain writes one: file:3:12.
+            let parts = firstFile.split(":")
+            let line = parts.count > 1 ? (try? Int.parse(parts[1])) : none
+            let column = parts.count > 2 ? (try? Int.parse(parts[2])) : none
+            if let wanted = line {
+                documents.open(parts[0])
+                reveal(TextPosition(line: wanted - 1, column: (column ?? 1) - 1))
+            } else {
+                documents.open(firstFile)
+            }
         }
 
         if !firstCommand.isEmpty {
@@ -252,14 +279,15 @@ public final class DenApp {
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
         scope.set("docs", documents!.scope())
-        scope.set("file", inspector.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
         scope.set("keys", keyScope())
         let window = MarkupScope()
         window.set("title", signal: title)
+        window.set("project", signal: openProject)
         window.set("branch", signal: branch)
         window.set("cursor", signal: cursor)
+        window.set("language", signal: language!.status)
         scope.set("window", window)
         let documents = self.documents!
         scope.on("openNode", taking: RoutedEvent<NodeActivatedEvent>.self) { event in
@@ -300,6 +328,12 @@ public final class DenApp {
             editor = view
             view.isReadOnly = true
             useQuickActions(in: view)
+            jumpByClick(in: view)
+            let app = self
+            EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
+                let place = event.args.location
+                app.documents?.jump(to: place.uri) { _ in place.range.start }
+            }
         }
 
         if let tree = scope.element(named: "tree") as? TreeView {
@@ -341,9 +375,11 @@ public final class DenApp {
     // Makes a project the one open.
     fn show(_ opened: Project) {
         project = opened
+        openProject.value = opened
         builder.project = opened
         finder.project = opened
-        documents?.project = opened
+        issues.root = opened.root
+        language?.start(opened)
         navigator.show(opened)
         title.value = opened.name
         branch.value = opened.branch ?? "No repository"
@@ -362,19 +398,22 @@ public final class DenApp {
         }
 
         showing = shown
-        inspector.inspect(shown, in: project)
+        justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
         guard let chosen = shown else {
+            view.languageServices = none
             view.buffer = CodeBuffer("")
             view.isReadOnly = true
             return
         }
 
         let language = chosen.language
+        view.languageServices = none
         view.buffer = chosen.buffer
         view.tokenizer = language.tokenizer
         view.language = language.rules
-        view.isReadOnly = false
+        view.isReadOnly = chosen.isReadOnly
+        serve()
         if let left = chosen.viewState {
             view.restoreViewState(left)
         }
@@ -382,22 +421,70 @@ public final class DenApp {
         diagnose()
     }
 
-    // Opens a file at a place, its line and column from 1.
-    fn open(_ path: String, line: Int, column: Int) {
-        documents?.open(path)
-        if let view = editor {
-            let place = view.buffer.clamp(TextPosition(line: line - 1, column: column - 1))
-            view.move(to: place)
-            view.document?.focus(view)
+    // Has the language server answer for the file shown, where it can.
+    fn serve() {
+        if let view = editor, let support = language, let shown = showing {
+            view.languageServices = support.isRunning && support.serves(shown) ? support.services : none
         }
     }
 
-    // What the last build said is wrong with the file shown, under the text
-    // it is about.
-    fn diagnose() {
+    // Opens a file at a place, its line and column from 1.
+    fn open(_ path: String, line: Int, column: Int) {
+        documents?.jump(to: path) { $0.clamp(TextPosition(line: line - 1, column: column - 1)) }
+    }
+
+    // Puts the caret at a place in the file shown, its line in the middle
+    // unless it was in view already.
+    fn reveal(_ position: TextPosition) {
         if let view = editor {
-            view.setDiagnostics(issues.diagnostics(of: showing?.path ?? "", in: view.buffer))
+            let top = view.scroller.scrollTop
+            view.move(to: view.buffer.clamp(position))
+            view.document?.focus(view)
+            if justShown || view.scroller.scrollTop != top {
+                // A file just shown has no height to scroll in until it has
+                // been laid out.
+                centring = 2
+            }
         }
+    }
+
+    fn centre() {
+        justShown = false
+        if centring == 0 {
+            return
+        }
+
+        centring -= 1
+        if let view = editor, centring == 0 {
+            let scroller = view.scroller
+            scroller.scrollTo(top: 0, left: 0)
+            view.reveal()
+            if scroller.scrollTop > 0 {
+                scroller.scrollTo(top: scroller.scrollTop + scroller.bounds.height / 2, left: scroller.scrollLeft)
+            }
+        }
+    }
+
+    // What the language server and the last build said is wrong with the file
+    // shown, under the text it is about.
+    fn diagnose() {
+        guard let view = editor, let shown = showing, let support = language else {
+            return
+        }
+
+        // Edited since it was checked: the marks move with the text until
+        // it has been again.
+        guard var marks = support.marks(of: shown) else {
+            return
+        }
+
+        for built in issues.diagnostics(of: shown.path, in: view.buffer) {
+            if !marks.contains(where: { $0.range.start.line == built.range.start.line && $0.message == built.message }) {
+                marks.append(built)
+            }
+        }
+
+        view.setDiagnostics(marks)
     }
 
     // ---- The loop ----------------------------------------------------------
@@ -421,11 +508,6 @@ public final class DenApp {
             return
         }
 
-        if askingToClose {
-            return
-        }
-
-        askingToClose = true
         var options = MessageBoxOptions()
         options.title = "Unsaved changes"
         options.message = "\(documents.countDirty()) file(s) have unsaved changes. Save them before quitting?"
@@ -433,7 +515,6 @@ public final class DenApp {
         options.severity = .Warning
         let app = self
         dialogs.message(options) { answer in
-            app.askingToClose = false
             match answer {
                 case .Yes => {
                     _ = documents.saveAll()
@@ -452,6 +533,7 @@ public final class DenApp {
     // Ends, and what it is running with it.
     fn quit() {
         builder.stop()
+        language?.stop()
         closing = true
         application?.stop()
     }
@@ -463,6 +545,12 @@ public final class DenApp {
         files?.poll()
         navigator.poll()
         builder.poll()
+        language?.poll()
+        if let view = editor {
+            language?.watchCompletion(view)
+        }
+
+        centre()
         issues.publish()
         console.publish()
         EffectScheduler.shared.flush()
