@@ -12,22 +12,32 @@ public final class CommandOutput {
     var lines: String[>..] = []
 
     /// Starts a command in a folder; `then` takes whether it went well and
-    /// what it wrote.
-    public init(_ command: String[>..], in folder: String, then: @escaping (Bool, String[>..]) -> Void) {
+    /// what it wrote. With `output`, what it wrote to its errors is kept
+    /// apart and given only where it failed: a JSON answer is not mixed with
+    /// warnings.
+    public init(_ command: String[>..], in folder: String, output: Bool = false, then: @escaping (Bool, String[>..]) -> Void) {
         self.then = then
         let events = self.events
+        let errorsApart: ConcurrentQueue<ToolchainEvent> = output ? ConcurrentQueue() : events
         do {
-            let started = try Command(command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped).spawn()
+            let started = try Command(command[0] == "sable" ? SableProgram.path() : command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped).spawn()
             child = started
             _ = Task.spawn {
-                let errors = Task.spawn { await CommandOutput.forward(started.stderr, to: events) }
+                let errors = Task.spawn { await CommandOutput.forward(started.stderr, to: errorsApart) }
                 await CommandOutput.forward(started.stdout, to: events)
                 _ = await errors.value
                 let status = try? await started.wait()
+                if output && !(status?.success ?? false) {
+                    while let line = errorsApart.dequeue() {
+                        events.enqueue(line)
+                    }
+                }
+
                 events.enqueue(.Ended(succeeded: status?.success ?? false))
+                return
             }
         } catch {
-            events.enqueue(.Refused(reason: "\(error)"))
+            events.enqueue(.Refused(reason: command[0] == "sable" ? SableProgram.advice : "\(error)"))
         }
     }
 

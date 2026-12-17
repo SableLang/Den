@@ -1,6 +1,7 @@
 module ProjectTests
 
-// Project (Den.Workspace): a folder, its manifest, its files and its branch.
+// Project (Den.Workspace): a folder, what the toolchain says of it, its files
+// and its branch.
 
 import Den.Workspace
 import Sable.IO
@@ -26,11 +27,18 @@ fn made() -> TempDirectory {
 }
 
 @test
-fn itIsNamedByItsManifest() {
+fn itIsNamedByTheToolchainsTree() {
     let folder = made()
     let project = Project("\(folder.path)")
-    expect(project.name == "sample" && project.isPackage)
-    expect(project.manifest.programs == ["one", "two"])
+    expect(project.name == folder.path.fileName && project.isPackage && project.programs.isEmpty)
+    var member = PackageMember(name: "sample")
+    member.directory = "\(project.root)"
+    member.targets = [PackageTarget(kind: "binary", name: "one", path: "a.sb"), PackageTarget(kind: "binary", name: "two", path: "b.sb")]
+    var tree = PackageTree()
+    tree.root = "\(project.root)"
+    tree.members = [member]
+    project.tree = tree
+    expect(project.name == "sample" && project.programs == ["one", "two"])
     expect(project.branch == "feature/one")
 }
 

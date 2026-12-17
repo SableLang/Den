@@ -11,7 +11,7 @@ import Sable.Time
 
 // Debugging: builds the program, runs it under the debugger and shows where
 // it is. It owns the session and the adapter, what is kept of debugging with
-// the project (`settings`), and what the debug area and the two navigators
+// the project (with its schemes, `Schemes`), and what the debug area and the two navigators
 // show. What the editor shows is worked out in `DenApp+Debug`.
 final class Debugger {
     // How long a program is given to end once it has been asked to.
@@ -27,8 +27,9 @@ final class Debugger {
     let values: ValueTree = ValueTree()
     var project: Project
 
-    // What is kept with the project, and the folder it is kept in.
-    var settings: DebugSettings = DebugSettings()
+    // The project's schemes, with which the breakpoints and watches are
+    // kept, and the folder Den keeps its own files in.
+    let schemes: Schemes
     var folder: FilePath? = none
 
     var adapter: DebugAdapter? = none
@@ -78,7 +79,6 @@ final class Debugger {
     let entry: Signal<String> = Signal("")
     let newWatch: Signal<String> = Signal("")
     let newFunction: Signal<String> = Signal("")
-    let options: LaunchOptions = LaunchOptions()
 
     // What was typed in the console, for Up and Down.
     var typed: String[>..] = []
@@ -94,7 +94,8 @@ final class Debugger {
     var chose: (() -> Void)? = none
     var marked: (() -> Void)? = none
 
-    init(project: Project, console: Console, builder: Builder) {
+    init(project: Project, console: Console, builder: Builder, schemes: Schemes) {
+        self.schemes = schemes
         self.project = project
         self.console = console
         self.builder = builder
@@ -110,12 +111,7 @@ final class Debugger {
         values.declares = [weak self] (name, line) => self?.text?(line).map { SourceLine.declares(name, in: $0) } ?? false
         values.isArgument = [weak self] (line) => self?.text?(line).map { SourceLine.names(in: $0).contains("fn") } ?? false
         values.changed = [weak self] () => self?.marked?()
-        options.accepted = [weak self] () => {
-            if let debugger = self {
-                debugger.options.write(to: &debugger.settings)
-                debugger.keep()
-            }
-        }
+        schemes.read = [weak self] () => self?.takeKept()
     }
 
     var isLive: Bool => session != none
@@ -126,36 +122,26 @@ final class Debugger {
 
     // ---- What is kept ------------------------------------------------------------
 
-    // Makes a project the one debugged, with what was kept of it.
+    // Makes a project the one debugged.
     fn show(_ opened: Project) {
         project = opened
-        settings = DebugSettings()
-        if let file = kept, let text = try? File.read(file) {
-            settings = .read(text)
-        }
+        values.clear()
+    }
 
+    // Takes the breakpoints and watches kept with the project.
+    fn takeKept() {
+        let settings = schemes.settings
         breakpoints.take(settings.breakpoints, active: settings.areActive)
         values.watches = settings.watches
         values.clear()
         marked?()
     }
 
-    var kept: FilePath? => folder.map { $0.appending("debug").appending(DebugSettings.fileName(for: "\(project.root)")) }
-
     fn keep() {
-        settings.breakpoints = breakpoints.items.filter { !$0.isPassing }
-        settings.areActive = breakpoints.areActive
-        settings.watches = values.watches
-        guard let file = kept else {
-            return
-        }
-
-        do {
-            try Directory.create(file.parent!, recursive: true)
-            try File.write(file, settings.written)
-        } catch {
-            console.write("Could not keep the breakpoints in \(file): \(error)", kind: "warning")
-        }
+        schemes.settings.breakpoints = breakpoints.items.filter { !$0.isPassing }
+        schemes.settings.areActive = breakpoints.areActive
+        schemes.settings.watches = values.watches
+        schemes.keep()
     }
 
     // ---- Starting ------------------------------------------------------------------
@@ -167,31 +153,41 @@ final class Debugger {
             return
         }
 
-        builder.start(.Build, arguments: ["build", "--message-format", "json"], then: [weak self] { succeeded in
+        builder.start(.build(schemes.current.buildOptions), then: [weak self] { succeeded in
             if succeeded {
                 self?.launch(name)
             }
         })
     }
 
-    // The package's program that is run: the one chosen, or its first.
+    // The scheme's program, or the package's first.
     var program: String? {
         get {
             let programs = project.programs
-            return programs.contains(settings.program) ? settings.program : programs.first
+            let wanted = schemes.current.program
+            return programs.contains(wanted) ? wanted : programs.first
         }
     }
 
     // Where the toolchain puts a program it has built, which it does not say
     // (Rikarin/Sable#1176, SableLang/Den#35).
-    fn built(_ name: String) -> FilePath => project.root.appending("target").appending("dev").appending(name)
+    fn built(_ name: String) -> FilePath => project.root.appending("target").appending(schemes.current.outputFolder).appending(name)
+
+    // The folder the scheme's program starts in.
+    var startsIn: String {
+        get {
+            let wanted = schemes.current.folder
+            return wanted.isEmpty ? "\(project.root)" : "\(project.root.appending(wanted))"
+        }
+    }
 
     fn launch(_ name: String) {
+        let scheme = schemes.current
         let launch = DebugLaunch(
             program: "\(built(name))",
-            arguments: ShellWords.split(settings.arguments),
-            environment: ShellWords.split(settings.environment),
-            workingDirectory: settings.folder.isEmpty ? "\(project.root)" : "\(project.root.appending(settings.folder))"
+            arguments: ShellWords.split(scheme.arguments),
+            environment: ShellWords.split(scheme.environment),
+            workingDirectory: startsIn
         )
         begin(launch, called: name)
     }
@@ -203,7 +199,7 @@ final class Debugger {
         }
 
         let harness = "\(place.appending("debug").appending("tests"))"
-        builder.start(.Build, arguments: ["test", "-g", "--harness-out", harness], then: [weak self] { succeeded in
+        builder.start(ToolchainCommand("Build Tests", "Building the tests of", ["test", "--message-format", "json", "-g", "--harness-out", harness]), then: [weak self] { succeeded in
             if succeeded, let debugger = self {
                 debugger.begin(DebugLaunch(program: harness, arguments: ["--run-test", name], workingDirectory: "\(debugger.project.root)"), called: name)
             }
@@ -634,6 +630,11 @@ final class Debugger {
         entry.value = ""
         let wanted = line.trimmed()
         guard let current = session else {
+            if builder.runsProgram {
+                builder.write(input: line)
+                return
+            }
+
             if !wanted.isEmpty {
                 console.write("Nothing is being debugged, so there is nothing to evaluate \(wanted) in", kind: "warning")
             }
@@ -751,7 +752,7 @@ final class Debugger {
             return match state.value {
                 case "stopped" => "Evaluate in the frame chosen, or “lldb …”"
                 case "running" => "Send a line to the program's input"
-                case _         => "Nothing is being debugged"
+                case _         => "Evaluate where it stops, or type the program's input"
             }
         }
 

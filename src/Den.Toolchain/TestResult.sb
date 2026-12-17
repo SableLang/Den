@@ -1,0 +1,75 @@
+module Den.Toolchain
+
+/// How a test ended, as `sable test --json -` says it (`TestEvent.Finished`).
+@derive(Equatable, Debug)
+public struct TestResult: Sendable {
+    public var name: String
+
+    /// "passed", "failed" or "skipped".
+    public var outcome: String
+    public var seconds: F64 = 0
+
+    /// Where the test is: `file:line`.
+    public var location: String = ""
+
+    /// Why it was skipped.
+    public var reason: String = ""
+
+    /// What the runner says of a failure, what it wrote to its errors, and
+    /// what it printed, where it is shown.
+    public var message: String = ""
+    public var errors: String = ""
+    public var output: String = ""
+
+    public init(name: String, outcome: String) {
+        self.name = name
+        self.outcome = outcome
+    }
+
+    public var isFailed: Bool => outcome == "failed"
+
+    /// Why it failed, in a line: the fatal error's text.
+    ///
+    /// ```sable
+    /// var result = TestResult(name: "T.a", outcome: "failed")
+    /// result.errors = "fatal error: index out of range\n  at src/a.sb:3:9\n"
+    /// assert(result.failure == "index out of range")
+    /// result.errors = ""
+    /// result.message = "    timed out after 5 s"
+    /// assert(result.failure == "timed out after 5 s")
+    /// ```
+    public var failure: String {
+        get {
+            for line in (errors.isEmpty ? message : errors).lines() {
+                let text = line.trimmed()
+                if text.hasPrefix("fatal error: ") {
+                    return String(text.dropFirst("fatal error: ".count))
+                }
+
+                if !text.isEmpty && !text.hasPrefix("at ") {
+                    return text
+                }
+            }
+
+            return ""
+        }
+    }
+
+    /// Where it failed: the file, from the package's folder, its line and
+    /// its column; none where it does not say.
+    public var failedAt: (String, Int, Int)? {
+        get {
+            for line in (errors.isEmpty ? message : errors).lines() {
+                let text = line.trimmed()
+                if text.hasPrefix("at ") {
+                    let parts = String(text.dropFirst(3)).split(":")
+                    if parts.count >= 3, let row = try? Int.parse(parts[parts.count - 2]), let column = try? Int.parse(parts[parts.count - 1]) {
+                        return (parts[0..<(parts.count - 2)].toArray().joined(separator: ":"), row, column)
+                    }
+                }
+            }
+
+            return none
+        }
+    }
+}

@@ -41,18 +41,6 @@ extension DenApp {
         shownEditing.append(named)
     }
 
-    // A command of Product's that runs the toolchain, every file saved first.
-    fn product(_ id: String, _ title: String, _ action: ToolchainAction, _ chord: String) {
-        let app = self
-        command(id, title, "Product", chord) {
-            if app.documents?.saveAll() ?? true {
-                app.builder.start(action)
-            }
-        }
-
-        commands.command(id)!.enablement = { !app.builder.isRunning && !app.debugger.isLive }
-    }
-
     // The chord a command is run by, as its own or the editor's key map says.
     fn chord(for id: String) -> KeyChord => (shownChords[id] ?? keys.chord(for: id)).forPlatform(.current)
 
@@ -182,12 +170,7 @@ extension DenApp {
         shownEditing.append(CodeEditorCommands.quickFix)
         command("restartLanguageServer", "Restart Language Server", "Editor") { app.language?.start(app.project) }
 
-        command("run", "Run", "Product", "Ctrl+R") { app.runProgram() }
-        commands.command("run")!.enablement = { !app.builder.isRunning && !app.debugger.isLive }
-        product("test", "Test", .Test, "Ctrl+U")
-        product("analyze", "Analyze", .Analyze, "Ctrl+Shift+B")
-        product("build", "Build", .Build, "Ctrl+B")
-        product("clean", "Clean Build Folder", .Clean, "Ctrl+Shift+K")
+        registerToolchain()
         command("stop", "Stop", "Product", "Ctrl+Period") {
             app.debugger.stop()
             app.builder.stop()
@@ -312,7 +295,10 @@ extension DenApp {
             }
         }
 
-        palette.toggle(items, placeholder: "Quick Actions")
+        // And a `sable` command, as it is typed.
+        let palette = self.palette
+        let app = self
+        palette.toggle(items, placeholder: "Quick Actions — or type a sable command", search: { query in palette.add(app.typedCommand(query), for: query) })
     }
 
     // A handler per command, under its id: what a menu item's `on:click`

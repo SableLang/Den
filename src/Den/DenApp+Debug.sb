@@ -16,6 +16,7 @@ import Sable.IO
 extension DenApp {
     fn wireDebugger(dataFolder: FilePath) {
         debugger.folder = dataFolder
+        schemes.folder = dataFolder
         let app = self
         debugger.marked = { app.marksStale = true }
         debugger.stopped = { app.programStopped() }
@@ -50,7 +51,6 @@ extension DenApp {
         command("debug", "Debug", "Product", "Ctrl+Shift+R") { app.debugProgram() }
         commands.command("debug")!.enablement = isIdle
         debugging("debugTest", "Debug a Test…", when: isIdle) { app.chooseTest() }
-        command("launchOptions", "Edit Launch Options…", "Product", "Ctrl+Shift+Comma") { debugger.options.open(debugger.settings, of: app.project) }
 
         // Xcode's own keys, where Control and Command are both held.
         debugging("continue", "Continue or Pause", "Ctrl+Meta+Y", when: { debugger.isStopped || debugger.isRunning }) {
@@ -122,28 +122,6 @@ extension DenApp {
 
         debugging("disassembly", "Show Disassembly", when: isStopped) { app.showInstructions() }
         debugging("memory", "Show Memory of a Variable…", when: isStopped) { app.chooseMemory() }
-    }
-
-    // Runs the program as the launch options say. It starts in the project's
-    // folder whatever they say: `sable run` reads the package from there.
-    fn runProgram() {
-        if !(documents?.saveAll() ?? true) {
-            return
-        }
-
-        let settings = debugger.settings
-        var arguments = ToolchainAction.Run.arguments
-        if project.programs.contains(settings.program) {
-            arguments.append(contentsOf: ["--bin", settings.program])
-        }
-
-        let own = ShellWords.split(settings.arguments)
-        if !own.isEmpty {
-            arguments.append("--")
-            arguments.append(contentsOf: own)
-        }
-
-        builder.start(.Run, arguments: arguments, environment: ShellWords.split(settings.environment))
     }
 
     fn beginDebugging() {
@@ -456,6 +434,17 @@ extension DenApp {
             let why = session.stop?.reason ?? ""
             let end = TextPosition(line: frame.line - 1, column: view.buffer.lines[frame.line - 1].count)
             made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "stop-flag", inlay: "\(debugger.thread.peek()): \(why.isEmpty ? "step" : why)"))
+        }
+
+        // What the last run with coverage ran of the file, by the numbers.
+        if let covered = tests.coverage[shown.path] {
+            for (lines, kind) in [(covered.ran, "ran"), (covered.missed, "missed")] {
+                for line in lines {
+                    if line <= view.buffer.lineCount {
+                        made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line - 1, column: 0)), lineNumberClass: kind))
+                    }
+                }
+            }
         }
 
         set.set(made)

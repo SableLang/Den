@@ -46,7 +46,7 @@
     <nav-panel class="reports">
         <ScrollView class="grow min-h-0 py-1">
             @for (var report in build.reports) {
-                <ReportRow report="@report"/>
+                <ReportRow report="@report" on:chosen="@build.showReport"/>
             } @empty {
                 <Empty title="No Reports">What Product runs is listed here.</Empty>
             }
@@ -55,7 +55,22 @@
 
     <nav-panel class="source"><Empty title="Source Control">Not built yet.</Empty></nav-panel>
     <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
-    <nav-panel class="tests"><Empty title="Tests">Not built yet. Product ▸ Test runs them all.</Empty></nav-panel>
+    <nav-panel class="tests">
+        <test-summary class="shrink-0 px-3 pt-1.5 pb-1 text-[11px] text-muted">@tests.summary</test-summary>
+        <ScrollView class="grow min-h-0 py-1">
+            @for (var row in tests.rows) {
+                <TestItem row="@row" on:chosen="@tests.choose" on:ran="@tests.run"/>
+            } @empty {
+                <Empty title="No Tests">@tests.notice</Empty>
+            }
+        </ScrollView>
+        <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+            <SearchBox class="filter grow" placeholder="Filter by name or tag" bind:value="@tests.filter"/>
+            <tool-button class="small" on:click="@tests.runAll" use:help="Run all"><Icon name="play"/></tool-button>
+            <tool-button class="small" on:click="@tests.runFailed" use:help="Run those that failed"><Icon name="refresh"/></tool-button>
+            <tool-button class="small coverage @tests.measures" on:click="@tests.toggleCoverage" use:help="Measure coverage as they run"><Icon name="eye"/></tool-button>
+        </nav-filter>
+    </nav-panel>
 
     <nav-panel class="debug">
         @if (debug.isLive) {

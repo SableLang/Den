@@ -1,0 +1,59 @@
+module Den.Toolchain
+
+/// How Run starts a program it has built: under the system's `script`, which
+/// gives it a terminal, so that what it prints comes as it is printed, and
+/// apart from the toolchain's own lines. On a pipe a Sable program holds its
+/// output back until it ends, and its lines cannot be told from the
+/// toolchain's (Rikarin/Sable#1175, SableLang/Den#54). The terminal echoes
+/// nothing, so a line written to it is the program's input and no more.
+///
+/// ```sable
+/// let mac = ProgramLaunch.command("/p/target/dev/p", ["a b"], system: "macos")
+/// assert(mac.0 == "/usr/bin/script")
+/// assert(mac.1 == ["-q", "/dev/null", "/bin/sh", "-c", "stty -echo 2>/dev/null; exec \"$0\" \"$@\"", "/p/target/dev/p", "a b"])
+/// let linux = ProgramLaunch.command("/p/it's", ["-v"], system: "linux")
+/// assert(linux.0 == "script" && linux.1 == ["-qfec", "stty -echo 2>/dev/null; exec '/p/it'\\''s' '-v'", "/dev/null"])
+/// assert(ProgramLaunch.command("C:\\p.exe", ["x"], system: "windows") == ("C:\\p.exe", ["x"]))
+/// assert(ProgramLaunch.line("tick\r") == "tick")
+/// ```
+public enum ProgramLaunch {
+    /// The system Den runs on, as `command` takes it: "macos", "linux", or
+    /// "other".
+    public static var system: String {
+        get {
+            var named = "other"
+            #if os(macos)
+            named = "macos"
+            #endif
+            #if os(linux)
+            named = "linux"
+            #endif
+            return named
+        }
+    }
+
+    /// The program to run and its arguments, for a system as `system` names
+    /// it.
+    public static fn command(_ program: String, _ arguments: String[>..], system: String) -> (String, String[>..]) {
+        let quiet = "stty -echo 2>/dev/null; exec"
+        if system == "macos" {
+            var made = ["-q", "/dev/null", "/bin/sh", "-c", "\(quiet) \"$0\" \"$@\"", program] as String[>..]
+            made.append(contentsOf: arguments)
+            return ("/usr/bin/script", made)
+        }
+
+        if system == "linux" {
+            var words = [ProgramLaunch.quoted(program)] as String[>..]
+            words.append(contentsOf: arguments.map { ProgramLaunch.quoted($0) })
+            return ("script", ["-qfec", "\(quiet) \(words.joined(separator: " "))", "/dev/null"])
+        }
+
+        return (program, arguments)
+    }
+
+    /// A line as a terminal wrote it, without its carriage return.
+    public static fn line(_ written: String) -> String => written.hasSuffix("\r") ? String(written.dropLast(1)) : written
+
+    /// A word as a POSIX shell reads it back as itself.
+    static fn quoted(_ word: String) -> String => "'\(word.replacing("'", with: "'\\''"))'"
+}

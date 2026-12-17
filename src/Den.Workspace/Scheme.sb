@@ -1,0 +1,89 @@
+module Den.Workspace
+
+/// What Run, Debug and Test build and start, as Xcode's schemes are: which
+/// member and program, the profile and features it is built with, and what
+/// the program is started with. Chosen in the toolbar, edited in a sheet,
+/// kept with the project (`ProjectSettings`).
+///
+/// ```sable
+/// var scheme = Scheme(program: "den")
+/// scheme.profile = "release"
+/// scheme.features = "metal, gpu"
+/// assert(scheme.buildOptions == ["--release", "--features", "metal,gpu", "--bin", "den"])
+/// scheme.member = "app"
+/// scheme.profile = "fast"
+/// assert(scheme.buildOptions == ["--profile", "fast", "--features", "metal,gpu", "-p", "app", "--bin", "den"])
+/// assert(Scheme(program: "").buildOptions == [])
+/// ```
+@derive(Equatable, Debug)
+public struct Scheme: Sendable {
+    /// What the toolbar calls it: its program's name unless it was named.
+    public var name: String
+
+    /// The workspace's member it is of; empty in a package.
+    public var member: String = ""
+
+    /// The program; empty for the package's only one, or for none.
+    public var program: String
+
+    /// "dev", "release", or a profile of the manifest's own.
+    public var profile: String = "dev"
+
+    /// The package's features to turn on, with commas or spaces between.
+    public var features: String = ""
+
+    /// The program's arguments and its environment (`NAME=value`), as a
+    /// shell takes them (`ShellWords`), and the folder it starts in, from the
+    /// project's; empty for the project's own.
+    public var arguments: String = ""
+    public var environment: String = ""
+    public var folder: String = ""
+
+    public init(program: String, name: String? = none) {
+        self.program = program
+        self.name = name ?? program
+    }
+
+    /// What `sable build` and `sable run` are given for it.
+    public var buildOptions: String[>..] => options(building: true)
+
+    fn options(building: Bool) -> String[>..] {
+        var made: String[>..] = []
+        if building {
+            if profile == "release" {
+                made.append("--release")
+            } else if !profile.isEmpty && profile != "dev" {
+                made.append(contentsOf: ["--profile", profile])
+            }
+        }
+
+        let wanted = features.replacing(" ", with: ",").split(",").filter { !$0.isEmpty }
+        if !wanted.isEmpty {
+            made.append(contentsOf: ["--features", wanted.joined(separator: ",")])
+        }
+
+        if !member.isEmpty {
+            made.append(contentsOf: ["-p", member])
+        }
+
+        if building && !program.isEmpty {
+            made.append(contentsOf: ["--bin", program])
+        }
+
+        return made
+    }
+
+    /// What `sable check` is given for it: the features and the member,
+    /// which is all it takes.
+    ///
+    /// ```sable
+    /// var scheme = Scheme(program: "den")
+    /// scheme.profile = "release"
+    /// scheme.features = "gpu"
+    /// assert(scheme.checkOptions == ["--features", "gpu"])
+    /// ```
+    public var checkOptions: String[>..] => options(building: false)
+
+    /// The folder `target` puts what it built in for this profile.
+    public var outputFolder: String => profile.isEmpty ? "dev" : profile
+}

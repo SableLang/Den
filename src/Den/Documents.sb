@@ -43,6 +43,9 @@ final class Documents {
     // Told of a document closed.
     var closed: ((OpenDocument) -> Void)? = none
 
+    // Told of a document written to its file.
+    var saved: ((OpenDocument) -> Void)? = none
+
     // Where the caret is in the shown document, and told to put it in a
     // place there: the editor's, which the trail's places are for.
     var caret: (() -> TextPosition)? = none
@@ -315,6 +318,7 @@ final class Documents {
             document.dirty.value = false
             console.write("Saved \(document.path)")
             refresh()
+            saved?(document)
             return true
         } catch {
             console.write("Could not save \(document.path): \(error)", kind: "error")

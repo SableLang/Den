@@ -14,6 +14,14 @@ final class PaletteSource {
         let words = query.lowercased().splitWhitespace()
         var titled: PaletteItem[>..] = []
         var others: PaletteItem[>..] = []
+        // What was found for what is typed comes first: a command typed, or
+        // a name.
+        for item in found {
+            if titled.count < Palette.shown && PaletteSource.has(words, in: item.title.lowercased()) {
+                titled.append(item)
+            }
+        }
+
         for item in items {
             if titled.count == Palette.shown {
                 break
@@ -24,12 +32,6 @@ final class PaletteSource {
                 titled.append(item)
             } else if PaletteSource.has(words, in: "\(title) \(item.detail.lowercased())") {
                 others.append(item)
-            }
-        }
-
-        for item in found {
-            if titled.count < Palette.shown && PaletteSource.has(words, in: item.title.lowercased()) {
-                titled.append(item)
             }
         }
 

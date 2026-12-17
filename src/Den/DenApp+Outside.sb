@@ -26,11 +26,11 @@ extension DenApp {
             return
         }
 
-        // A manifest first: what follows reads the project.
+        // A manifest or the lock file: the toolchain is asked again what
+        // the project is, a member's manifest as well as the root's.
         let rescan = changes.contains(where: { $0.kind == .Rescan })
-        let manifests = ["package.sb", "workspace.sb"].map { "\(project.root.appending($0))" }
-        if rescan || changes.contains(where: { manifests.contains($0.path) }) {
-            reread()
+        if rescan || changes.contains(where: { $0.path.hasSuffix("/package.sb") || $0.path.hasSuffix("/workspace.sb") || $0.path.hasSuffix("/sable.lock") }) {
+            schemes.describe()
         }
 
         let branchNow = project.branch ?? "No repository"
@@ -48,17 +48,12 @@ extension DenApp {
         language?.follow(changes)
     }
 
-    // Reads the project's manifest again, the project staying open.
-    fn reread() {
-        let again = Project("\(project.root)")
-        project = again
-        openProject.value = again
-        builder.project = again
-        finder.project = again
-        debugger.project = again
-        title.value = again.name
-        navigator.rename(again)
-        language?.project = again
-        application?.window.title = showing.map { "\(again.name) — \($0.name)" } ?? again.name
+    // What the toolchain said of the project, shown: its name, and the
+    // schemes for its programs.
+    fn described() {
+        title.value = project.name
+        navigator.rename(project)
+        tests.list()
+        application?.window.title = showing.map { "\(project.name) — \($0.name)" } ?? project.name
     }
 }

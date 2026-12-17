@@ -1,0 +1,27 @@
+module Den.Workspace
+
+/// A package of the project, as `sable tree --json` lists it: the one
+/// package of a package's folder, or each member of a workspace.
+@derive(Equatable, Debug)
+public struct PackageMember: Sendable {
+    public var name: String
+    public var version: String = ""
+
+    /// Its folder and its `package.sb`.
+    public var directory: String = ""
+    public var manifest: String = ""
+    public var targets: PackageTarget[>..] = []
+    public var modules: String[>..] = []
+    public var dependencies: PackageDependency[>..] = []
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// The names of its programs, in order.
+    public var programs: String[>..] => targets.filter { $0.isProgram }.map { $0.name }
+
+    /// Whether it has tests of its own to run: a library with tests or doc
+    /// examples, or a folder of tests.
+    public var hasTests: Bool => targets.contains(where: { $0.kind == "tests" || $0.kind == "library" })
+}

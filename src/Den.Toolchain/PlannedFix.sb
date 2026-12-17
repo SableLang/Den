@@ -1,0 +1,48 @@
+module Den.Toolchain
+
+/// A fix `sable fix --check` says it would make, for Fix All to show before
+/// it changes anything.
+///
+/// ```sable
+/// let said = ["    Fixing tst v0.1.0 (.)", "src/lib.sb: 1 fix(es) to make", "  4: Prefix 'unused' with '_' (constant 'unused' is never read)", "  9: Remove the import"]
+/// let fixes = PlannedFix.read(said)
+/// assert(fixes.count == 2 && fixes[0].file == "src/lib.sb" && fixes[0].line == 4)
+/// assert(fixes[0].text == "Prefix 'unused' with '_' (constant 'unused' is never read)" && fixes[1].line == 9)
+/// assert(PlannedFix.read(["nothing to fix"]).isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct PlannedFix: Sendable {
+    /// The file, as the toolchain names it, and the line, from 1.
+    public var file: String
+    public var line: Int
+
+    /// What it does.
+    public var text: String
+
+    public init(file: String, line: Int, text: String) {
+        self.file = file
+        self.line = line
+        self.text = text
+    }
+
+    /// The fixes of what `sable fix --check` wrote: a line for each file, with
+    /// a line under it for each fix.
+    public static fn read(_ lines: String[:]) -> PlannedFix[>..] {
+        var found: PlannedFix[>..] = []
+        var file = ""
+        for line in lines {
+            if line.contains(": ") && line.hasSuffix(" to make") && !line.hasPrefix(" ") {
+                file = line.split(": ")[0]
+                continue
+            }
+
+            let text = line.trimmed()
+            let parts = text.split(": ")
+            if !file.isEmpty && line.hasPrefix("  ") && parts.count >= 2, let number = try? Int.parse(parts[0]) {
+                found.append(PlannedFix(file: file, line: number, text: String(text.dropFirst(parts[0].count + 2))))
+            }
+        }
+
+        return found
+    }
+}

@@ -3,34 +3,60 @@ module Den.Toolchain
 import Sable.Concurrency
 import Sable.Process
 
-/// A `sable` command running in a project's folder, its output read by tasks
-/// of its own and taken, an event at a time and without waiting, by whoever
-/// polls it (`next`): the window's frame loop.
+/// A `sable` command, or a program Run built, running in a project's folder,
+/// its output read by tasks of its own and taken, an event at a time and
+/// without waiting, by whoever polls it (`next`): the window's frame loop.
 ///
 /// The last event is `Ended` or `Refused`; after it there are none.
 public final class ToolchainRun {
-    public let action: ToolchainAction
+    /// The command; for a program, what the reports call running it.
+    public let command: ToolchainCommand
+
+    /// Whether it is a program Run started, whose lines are its own and
+    /// never the toolchain's, and which takes input (`write`).
+    public let isProgram: Bool
     let events: ConcurrentQueue<ToolchainEvent> = ConcurrentQueue()
+    let input: Channel<String> = Channel()
     var child: Child? = none
 
-    /// Starts the action in a folder, with `program` as the `sable` command,
-    /// and `environment` (`NAME=value` each) beside Den's own.
-    public init(_ action: ToolchainAction, in folder: String, program: String = "sable", arguments: String[>..]? = none, environment: String[>..] = []) {
-        self.action = action
+    /// Starts a `sable` command in a folder, with `environment` (`NAME=value`
+    /// each) beside Den's own; `program` is the `sable` command.
+    public init(_ command: ToolchainCommand, in folder: String, program: String = SableProgram.path(), environment: String[>..] = []) {
+        self.command = command
+        isProgram = false
+        start(program, command.arguments, in: folder, environment)
+    }
+
+    /// Starts a program: `name` is what the reports call it. Its lines go
+    /// through `ProgramLaunch.line`.
+    public init(program: String, arguments: String[>..], called name: String, in folder: String, environment: String[>..] = []) {
+        command = ToolchainCommand("Run", "Running \(name)", arguments)
+        isProgram = true
+        start(program, arguments, in: folder, environment)
+    }
+
+    fn start(_ program: String, _ arguments: String[>..], in folder: String, _ environment: String[>..]) {
         let events = self.events
-        var command = Command(program).arguments(arguments ?? action.arguments).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped)
+        let input = self.input
+        let isProgram = self.isProgram
+        var made = Command(program).arguments(arguments).workingDirectory(folder).stdin(isProgram ? .Piped : .Null).stdout(.Piped).stderr(.Piped)
         for each in environment {
             let name = each.split("=")[0]
-            command = command.environment(name, String(each.dropFirst(name.count + 1)))
+            made = made.environment(name, String(each.dropFirst(name.count + 1)))
         }
 
         do {
-            let started = try command.spawn()
+            let started = try made.spawn()
             child = started
+            if isProgram {
+                _ = Task.spawn { await LanguageServer.write(input, to: started.stdin) }
+            }
+
             _ = Task.spawn {
-                let errors = Task.spawn { await ToolchainRun.forward(started.stderr, to: events) }
-                await ToolchainRun.forward(started.stdout, to: events)
+                let errors = Task.spawn { await ToolchainRun.forward(started.stderr, to: events, isProgram) }
+                await ToolchainRun.forward(started.stdout, to: events, isProgram)
                 _ = await errors.value
+                input.close()
                 let status = try? await started.wait()
                 events.enqueue(.Ended(succeeded: status?.success ?? false))
             }
@@ -42,19 +68,24 @@ public final class ToolchainRun {
     /// The next thing it told, or none where nothing more has come yet.
     public fn next() -> ToolchainEvent? => events.dequeue()
 
+    /// Gives a program a line of input.
+    public fn write(_ line: String) {
+        input.trySend("\(line)\n")
+    }
+
     /// Ends it, and what it started.
     public fn stop() {
         child?.kill(tree: true)
     }
 
-    static async fn forward(_ output: ChildOutput?, to events: ConcurrentQueue<ToolchainEvent>) {
+    static async fn forward(_ output: ChildOutput?, to events: ConcurrentQueue<ToolchainEvent>, _ isProgram: Bool) {
         guard let source = output else {
             return
         }
 
         do {
             for try await line in source.lines() {
-                events.enqueue(.Said(message: .read(line)))
+                events.enqueue(.Said(message: isProgram ? .Output(text: ProgramLaunch.line(line)) : .read(line)))
             }
         } catch {
             events.enqueue(.Said(message: .Text(text: "Could not read the output: \(error)")))

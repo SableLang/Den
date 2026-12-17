@@ -1,0 +1,169 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The project as the toolchain describes it, and its schemes: what
+// `sable tree --json` says, asked again when a manifest or the lock file
+// changes, and the schemes kept with the project (`ProjectSettings`), one
+// chosen in the toolbar for Run, Debug and Test.
+final class Schemes {
+    let console: Console
+    var project: Project
+
+    // What is kept of the project, breakpoints and watches with the
+    // schemes, and the folder it is kept in.
+    var settings: ProjectSettings = ProjectSettings()
+    var folder: FilePath? = none
+
+    // The scheme chosen, by name, and the sheet one is edited in.
+    let chosen: Signal<String> = Signal("")
+    let editor: SchemeEditor = SchemeEditor()
+
+    // `sable tree` while it runs.
+    var asking: CommandOutput? = none
+
+    // Told when the toolchain has said what the project is; and what waits
+    // for it to have said, once.
+    var described: (() -> Void)? = none
+    var waiting: (() -> Void)[>..] = []
+
+    // Whether the toolchain is being asked.
+    var isAsking: Bool => asking != none
+
+    // Told when the settings are read again, for what else they keep.
+    var read: (() -> Void)? = none
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+        editor.accepted = [weak self] (scheme, was) => self?.accept(scheme, was)
+    }
+
+    // ---- The project ------------------------------------------------------------
+
+    // Makes a project the one shown, with what was kept of it, and asks the
+    // toolchain what it is.
+    fn show(_ opened: Project) {
+        project = opened
+        settings = ProjectSettings()
+        if let file = kept, let text = try? File.read(file) {
+            settings = .read(text)
+        }
+
+        chosen.value = current.name
+        read?()
+        describe()
+    }
+
+    // Asks `sable tree --json`, again.
+    fn describe() {
+        asking?.stop()
+        if !project.isPackage && !project.isWorkspace {
+            return
+        }
+
+        let asked = project
+        asking = CommandOutput([SableProgram.path(), "tree", "--json"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
+            guard let schemes = self, asked === schemes.project else {
+                return
+            }
+
+            schemes.asking = none
+            let first = lines.firstIndex(where: { $0.hasPrefix("{") }) ?? lines.count
+            if succeeded, let tree = PackageTree.read(lines[first...].toArray().joined(separator: "\n")) {
+                asked.tree = tree
+                schemes.chosen.value = schemes.current.name
+                schemes.described?()
+                let then = schemes.waiting
+                schemes.waiting = []
+                for each in then {
+                    each()
+                }
+            } else if !succeeded {
+                schemes.waiting = []
+                schemes.console.write("What the package is could not be asked of the toolchain: \(lines.last ?? SableProgram.advice)", kind: "error")
+            }
+        })
+    }
+
+    fn poll() {
+        asking?.poll()
+    }
+
+    // ---- The schemes ------------------------------------------------------------
+
+    // Every scheme there is: those kept, and one for each program none is of.
+    var all: Scheme[>..] => settings.schemes(for: project.programs)
+
+    // The one chosen, or the first.
+    var current: Scheme {
+        get {
+            let schemes = all
+            return schemes.first(where: { $0.name == chosen.peek() }) ?? schemes[0]
+        }
+    }
+
+    fn choose(_ name: String) {
+        chosen.value = name
+        settings.chosen = name
+        keep()
+    }
+
+    // Opens the sheet on the scheme chosen; with `copy`, on a new one like it.
+    fn edit(copy: Bool = false) {
+        var scheme = current
+        if copy {
+            var number = 2
+            while all.contains(where: { $0.name == "\(scheme.name) \(number)" }) {
+                number += 1
+            }
+
+            scheme.name = "\(scheme.name) \(number)"
+            editor.open(scheme, of: project)
+            editor.opened = ""
+        } else {
+            editor.open(scheme, of: project)
+        }
+    }
+
+    fn accept(_ scheme: Scheme, _ was: String) {
+        var schemes = all.filter { $0.name != was && $0.name != scheme.name }
+        let at = all.firstIndex(where: { $0.name == was }) ?? schemes.count
+        schemes.insert(scheme, at: at < schemes.count ? at : schemes.count)
+        settings.schemes = schemes
+        choose(scheme.name)
+    }
+
+    // Takes a scheme away; one made for a program comes back as it was.
+    fn remove(_ name: String) {
+        settings.schemes = settings.schemes.filter { $0.name != name }
+        choose(all[0].name)
+    }
+
+    // ---- Keeping ------------------------------------------------------------------
+
+    var kept: FilePath? => folder.map { $0.appending("debug").appending(ProjectSettings.fileName(for: "\(project.root)")) }
+
+    fn keep() {
+        guard let file = kept else {
+            return
+        }
+
+        do {
+            try Directory.create(file.parent!, recursive: true)
+            try File.write(file, settings.written)
+        } catch {
+            console.write("Could not keep the project's settings in \(file): \(error)", kind: "warning")
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("chosen", signal: chosen)
+        return scope
+    }
+}

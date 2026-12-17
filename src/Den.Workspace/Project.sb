@@ -11,38 +11,29 @@ public final class Project {
     /// The folder, absolute.
     public let root: FilePath
 
-    /// What its `package.sb` says, or an empty manifest where it has none.
-    public let manifest: ProjectManifest
+    /// What the toolchain says the project is (`sable tree --json`); none
+    /// until it has answered, and where it is no package.
+    public var tree: PackageTree? = none
 
     /// Opens a folder. One that is not there is an empty project.
     public init(_ path: String) {
         root = FilePath(path).absolute().lexicallyNormalized()
-        manifest = .read((try? File.read(root.appending("package.sb"))) ?? "")
     }
 
-    /// The package's name, or the folder's where it is no package.
-    public var name: String => manifest.name.isEmpty ? (root.fileName ?? "\(root)") : manifest.name
-
-    /// The programs it builds: those its manifest names, and the ones the
-    /// toolchain finds by itself, `src/main.sb` under the package's name and
-    /// each file of `src/bin` under its own.
-    public var programs: String[>..] {
+    /// The package's name, or the folder's for a workspace, for no package,
+    /// and until the toolchain has said.
+    public var name: String {
         get {
-            var found = manifest.programs
-            if found.isEmpty && File.exists(root.appending("src/main.sb")) {
-                found.append(name)
-            }
-
-            for entry in Project.entries(of: root.appending("src/bin")) {
-                let named = String(entry.name.dropLast(3))
-                if entry.name.hasSuffix(".sb") && !found.contains(named) {
-                    found.append(named)
-                }
-            }
-
-            return found
+            let named = tree?.name ?? ""
+            return named.isEmpty ? (root.fileName ?? "\(root)") : named
         }
     }
+
+    /// The programs it builds, as the toolchain has said.
+    public var programs: String[>..] => tree?.programs ?? []
+
+    /// Whether it is a workspace of several packages.
+    public var isWorkspace: Bool => File.exists(root.appending("workspace.sb"))
 
     /// Whether the toolchain can build it.
     public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
