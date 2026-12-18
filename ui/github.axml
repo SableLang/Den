@@ -1,84 +1,10 @@
-<!-- GitHub: the Checks window with the runs of the commit checked out, their
-     jobs, a job's steps and its log; the sheet that creates a pull request;
-     and the one a token is pasted into. -->
+<!-- GitHub: the Checks window (ChecksWindow), the sheet that creates a pull
+     request (PullRequestSheet), and the one a token is pasted into. -->
 <Dialog class="checks-dialog" title="Checks" bind:isOpen="@github.isOpen">
-    <checks-view class="flex flex-col w-[860px] h-[520px]">
-        <checks-head class="flex items-center gap-2 pb-2">
-            <checks-heading class="grow truncate text-[12px] text-fg">@github.heading</checks-heading>
-            <checks-account class="text-[11px] text-muted">@github.account</checks-account>
-        </checks-head>
-        @if (github.hasProblem) {
-            <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@github.problem</packages-problem>
-        }
-        <checks-body class="flex grow min-h-0 gap-3">
-            <ScrollView class="w-[300px] shrink-0 min-h-0">
-                <checks-rows class="flex flex-col w-[290px]">
-                    @for (var row in github.rows) {
-                        <CheckItem row="@row" on:chosen="@github.choose"/>
-                    } @empty {
-                        <Empty title="No Checks">No workflow ran for this commit, or none has been read yet.</Empty>
-                    }
-                </checks-rows>
-            </ScrollView>
-            <checks-job class="flex flex-col grow min-w-0 min-h-0">
-                <checks-steps class="flex flex-col pb-2">
-                    @for (var step in github.steps) {
-                        <CheckItem row="@step"/>
-                    }
-                </checks-steps>
-                <checks-log-bar class="flex items-center gap-2 pb-2">
-                    <checks-log-title class="grow truncate text-[11px] text-muted">@github.logTitle</checks-log-title>
-                    <TextBox class="w-40" placeholder="Search the log" bind:value="@github.search"/>
-                    <checks-found class="text-[11px] text-muted">@github.found</checks-found>
-                </checks-log-bar>
-                <ScrollView class="grow min-h-0 checks-log">
-                    <checks-lines class="flex flex-col">
-                        @for (var line in github.logRows) {
-                            <LogLine row="@line" on:toggled="@github.toggle"/>
-                        } @empty {
-                            <Empty title="No Log">Choose a job to read its log.</Empty>
-                        }
-                    </checks-lines>
-                </ScrollView>
-            </checks-job>
-        </checks-body>
-        <checks-bar class="flex items-center gap-2 pt-3">
-            <Button label="Run Failed Again" on:click="@github.rerunFailed"/>
-            <Button label="Run All Again" on:click="@github.rerun"/>
-            <Button label="Cancel Run" on:click="@github.cancel"/>
-            <checks-status class="grow truncate text-[11px] text-muted">@github.status</checks-status>
-            <Button label="Refresh" on:click="@github.refresh"/>
-            <Button label="Open on GitHub" on:click="@github.openChosen"/>
-        </checks-bar>
-    </checks-view>
+    <ChecksWindow github="@github.model" on:chosen="@github.choose" on:rerunFailed="@github.rerunFailed" on:rerun="@github.rerun" on:cancelled="@github.cancel" on:refreshed="@github.refresh" on:opened="@github.openChosen"/>
 </Dialog>
 <Dialog class="pull-dialog" title="Create Pull Request" bind:isOpen="@github.isCreating">
-    <pull-view class="flex flex-col gap-2 w-[560px]">
-        <pull-note class="text-[11px] text-muted">@github.prNote</pull-note>
-        @if (github.hasPrProblem) {
-            <packages-problem class="px-4 py-2 rounded-md text-[11px]">@github.prProblem</packages-problem>
-        }
-        <TextBox placeholder="Title" bind:value="@github.prTitle"/>
-        <TextArea class="h-[180px]" placeholder="What it changes and why" bind:value="@github.prBody"/>
-        <pull-row class="flex items-center gap-2">
-            <pull-label class="w-20 text-[12px] text-muted">Into</pull-label>
-            <TextBox class="grow" placeholder="The base branch" bind:value="@github.prBase"/>
-        </pull-row>
-        <pull-row class="flex items-center gap-2">
-            <pull-label class="w-20 text-[12px] text-muted">Reviewers</pull-label>
-            <TextBox class="grow" placeholder="Their logins: ada, linus" bind:value="@github.prReviewers"/>
-        </pull-row>
-        <pull-row class="flex items-center gap-2">
-            <pull-label class="w-20 text-[12px] text-muted">Labels</pull-label>
-            <TextBox class="grow" placeholder="bug, enhancement" bind:value="@github.prLabels"/>
-        </pull-row>
-        <pull-bar class="flex items-center gap-2 pt-2">
-            <CheckBox label="Draft" bind:isChecked="@github.prDraft"/>
-            <pull-space class="grow"/>
-            <Button label="Cancel" on:click="@github.closeCreate"/>
-            <Button class="primary" label="Create Pull Request" on:click="@github.create"/>
-        </pull-bar>
-    </pull-view>
+    <PullRequestSheet github="@github.model" bind:pullTitle="@github.prTitle" bind:pullBody="@github.prBody" bind:pullBase="@github.prBase" bind:pullReviewers="@github.prReviewers" bind:pullLabels="@github.prLabels" bind:isDraft="@github.prDraft" on:cancelled="@github.closeCreate" on:created="@github.create"/>
 </Dialog>
 <Dialog class="token-dialog" title="Paste a GitHub Token" bind:isOpen="@github.isPasting">
     <token-view class="flex flex-col gap-3 w-[440px]">

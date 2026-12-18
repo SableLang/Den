@@ -1,6 +1,7 @@
 module Den
 
 import Den.SourceControl
+import Sable.IO
 
 // A row of the Source Control navigator's Changes, or of a commit's files:
 // a section's title, or a file with what was done to it.
@@ -25,4 +26,12 @@ struct ChangeRow {
     // The letter shown, and the class it is coloured by.
     var shownLetter: String => section == "conflicts" ? "!" : letter
     var letterClass: String => GitChange.className(shownLetter)
+
+    // A file's row: in a section, or of a commit's files ("commit"), from
+    // the repository's root.
+    static fn of(_ section: String, _ relative: String, letter: String, from: String, root: String) -> ChangeRow {
+        let path = FilePath(relative)
+        let folder = path.parent.map { "\($0)" } ?? ""
+        return ChangeRow(kind: "file", section: section, title: path.fileName ?? relative, folder: folder == "." ? "" : folder, path: "\(root)/\(relative)", relative: relative, letter: letter, from: from)
+    }
 }

@@ -1,0 +1,73 @@
+module Den.GitHub
+
+/// How a branch's pull request and the runs of its commit stand together,
+/// as the toolbar says it: one state for all, its badge and its help.
+///
+/// ```sable
+/// var passed = WorkflowRun()
+/// passed.state = .Passed
+/// var running = WorkflowRun()
+/// running.state = .Running
+/// var pull = PullRequest()
+/// pull.number = 12
+/// pull.title = "Fix it"
+/// pull.state = "OPEN"
+/// let both = ChecksSummary(pull: pull, runs: [passed, running])
+/// assert(both.overall == .Running && both.badge(signedIn: true) == "#12 · checks running")
+/// assert(both.help(branch: "fix") == "#12 Fix it; checks running")
+/// assert(ChecksSummary(pull: none, runs: [passed, passed]).badge(signedIn: true) == "2/2 passed")
+/// pull.checks = .Failed
+/// assert(ChecksSummary(pull: pull, runs: []).overall == .Failed)
+/// let nothing = ChecksSummary(pull: none, runs: [])
+/// assert(nothing.overall == .Unknown && nothing.badge(signedIn: false) == "GitHub" && nothing.badge(signedIn: true) == "No pull request")
+/// assert(nothing.help(branch: "fix") == "No pull request for fix")
+/// ```
+public struct ChecksSummary: Sendable {
+    public var pull: PullRequest?
+    public var runs: WorkflowRun[>..]
+
+    public init(pull: PullRequest?, runs: WorkflowRun[>..]) {
+        self.pull = pull
+        self.runs = runs
+    }
+
+    /// The runs' state, else the pull request's checks'.
+    public var overall: CheckState {
+        get {
+            let states = runs.map { $0.state }
+            let all = CheckState.all(states)
+            if all == .Unknown, let rolled = pull?.checks {
+                return rolled
+            }
+
+            return all
+        }
+    }
+
+    /// The pull request's badge and how many runs passed; where there is
+    /// neither, whether it is signed in.
+    public fn badge(signedIn: Bool) -> String {
+        var said: String[>..] = []
+        if let request = pull {
+            said.append(request.badge)
+        }
+
+        if !runs.isEmpty {
+            let passed = runs.filter { $0.state == .Passed || $0.state == .Skipped }.count
+            said.append(overall == .Running ? "checks running" : "\(passed)/\(runs.count) passed")
+        }
+
+        return said.isEmpty ? (signedIn ? "No pull request" : "GitHub") : said.joined(separator: " · ")
+    }
+
+    /// The pull request's number, title and what holds it up, and how the
+    /// checks went.
+    public fn help(branch: String) -> String {
+        var told = pull.map { "#\($0.number) \($0.title)\($0.held.isEmpty ? "" : " — \($0.held)")" } ?? "No pull request for \(branch)"
+        if !runs.isEmpty {
+            told += "; checks \(overall.word)"
+        }
+
+        return told
+    }
+}
