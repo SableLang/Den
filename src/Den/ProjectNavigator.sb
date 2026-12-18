@@ -10,8 +10,10 @@ import Sable.IO
 
 // The project navigator: the project open, as a tree of `FileNode`s in the
 // `TreeView` its markup names (`ref="@tree"`), the project itself at the
-// top, as Xcode has it. With a filter typed, the files whose names have it,
-// in a list.
+// top, as Xcode has it. A workspace's top lists its members, each with its
+// version and kind or what is wrong with it, then the files beside them; the
+// folders as they are on the disk are a switch away. With a filter typed,
+// the files whose names have it, in a list.
 final class ProjectNavigator {
     var project: Project
     let icons: IconSet
@@ -26,6 +28,17 @@ final class ProjectNavigator {
     var dotted: [String: Bool] = [:]
     var ignored: String[>..] = []
 
+    // A workspace's members by their folders, what is wrong with those that
+    // are not what the toolchain lists, and whether its folders are shown
+    // instead.
+    var members: [String: PackageMember] = [:]
+    var problems: [String: String] = [:]
+    let byFolder: Signal<Bool> = Signal(false)
+    let isWorkspace: Signal<Bool> = Signal(false)
+
+    // Whether no member is selected, for the menu's Remove from Workspace.
+    let noMember: Signal<Bool> = Signal(true)
+
     init(project: Project, icons: IconSet) {
         self.project = project
         self.icons = icons
@@ -33,8 +46,70 @@ final class ProjectNavigator {
 
     fn show(_ opened: Project) {
         project = opened
+        learn()
         fill()
     }
+
+    // What the toolchain has said of the members.
+    fn learn() {
+        members = [:]
+        problems = [:]
+        for member in project.tree?.members ?? [] {
+            if member.directory != "\(project.root)" {
+                members[member.directory] = member
+            }
+        }
+
+        for problem in project.problems {
+            problems[problem.folder] = problem.reason
+        }
+
+        isWorkspace.value = project.isWorkspace
+    }
+
+    var showsMembers: Bool => project.isWorkspace && !byFolder.peek()
+
+    // A workspace's top: its members, those with a problem too, then what
+    // else is in its folder, but for the folders that hold members.
+    fn topEntries() -> ProjectEntry[>..] {
+        var listed: ProjectEntry[>..] = []
+        var folders: String[>..] = []
+        for member in project.tree?.members ?? [] {
+            if members[member.directory] != none && problems[member.directory] == none {
+                listed.append(ProjectEntry(name: member.name, path: member.directory, kind: .Folder))
+                folders.append(member.directory)
+            }
+        }
+
+        for problem in project.problems {
+            if problem.folder != "\(project.root)" {
+                listed.append(ProjectEntry(name: project.shortened(problem.folder), path: problem.folder, kind: .Folder))
+                folders.append(problem.folder)
+            }
+        }
+
+        for entry in Project.entries(of: project.root) {
+            if !entry.isFolder || !folders.contains(where: { $0 == entry.path || $0.hasPrefix("\(entry.path)/") }) {
+                listed.append(entry)
+            }
+        }
+
+        return listed
+    }
+
+    // The members or the folders, as the switch says.
+    fn switchView() {
+        byFolder.value = !byFolder.peek()
+        fill()
+    }
+
+    fn restate() {
+        let current = tree?.current as? FileNode
+        noMember.value = !showsMembers || (current.map { members[$0.entry.path] == none && problems[$0.entry.path] == none } ?? true)
+    }
+
+    // The member a row is, if it is one.
+    fn member(at path: String) -> PackageMember? => showsMembers ? members[path] : none
 
     fn attach(_ view: TreeView) {
         tree = view
@@ -109,11 +184,72 @@ final class ProjectNavigator {
             status.addClass(GitChange.className(letter))
         }
 
+        member(row, file)
         let isIgnored = ignored.contains(where: { path == $0 || "\(path)/" == $0 || path.hasPrefix($0) })
         if isIgnored {
             row.addClass("git-ignored")
         } else {
             row.removeClass("git-ignored")
+        }
+    }
+
+    // A member's row: its icon, and its version and kind, or what is wrong
+    // with it, after its name.
+    fn member(_ row: TreeRow, _ file: FileNode) {
+        var found: TextBlock? = none
+        var icon: Icon? = none
+        for child in row.content.children {
+            if let text = child as? TextBlock, text.hasClass("member-detail") {
+                found = text
+            } else if let shown = child as? Icon {
+                icon = shown
+            }
+        }
+
+        let path = file.entry.path
+        let problem = showsMembers ? problems[path] : none
+        let known = member(at: path)
+        var detail = ""
+        if let reason = problem {
+            detail = reason
+        } else if let member = known {
+            let kinds = member.targets.map { $0.isProgram ? "program" : $0.kind }.filter { $0 == "program" || $0 == "library" }
+            var unique: String[>..] = [member.version]
+            for kind in kinds {
+                if !unique.contains(kind) {
+                    unique.append(kind)
+                }
+            }
+
+            detail = unique.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+
+        if detail.isEmpty && found == none {
+            row.removeClass("member")
+            row.removeClass("member-problem")
+            return
+        }
+
+        let text = found ?? TextBlock("", classes: ["member-detail"])
+        if found == none {
+            // After the name, before git's letter.
+            row.content.insert(text, at: row.content.children.count < 3 ? row.content.children.count : 3)
+        }
+
+        text.text = detail
+        if known != none || problem != none {
+            row.addClass("member")
+            icon?.name = "package"
+            icon?.removeClass("kind-folder")
+            icon?.addClass("kind-manifest")
+        } else {
+            row.removeClass("member")
+        }
+
+        if problem != none {
+            row.addClass("member-problem")
+        } else {
+            row.removeClass("member-problem")
         }
     }
 
@@ -157,6 +293,11 @@ final class ProjectNavigator {
         if wanted.isEmpty {
             let top = FileNode(ProjectEntry(name: project.name, path: "\(project.root)", kind: .Folder))
             top.isProject = true
+            if showsMembers {
+                let navigator = self
+                top.lister = { _ in navigator.topEntries() }
+            }
+
             view.root.append(top)
             view.refresh()
             view.expand(top)
@@ -172,13 +313,22 @@ final class ProjectNavigator {
         view.refresh()
     }
 
-    // The same project, its manifest read again.
+    // The same project, its manifest read again: its name, and a
+    // workspace's members.
     fn rename(_ opened: Project) {
         project = opened
+        let wasMembers = members
+        let wasProblems = problems
+        learn()
         if let view = tree {
             for child in view.root.children {
                 if let top = child as? FileNode, top.isProject {
                     top.text = opened.name
+                    if showsMembers && (top.lister == none || wasMembers != members || wasProblems != problems) {
+                        let navigator = self
+                        top.lister = { _ in navigator.topEntries() }
+                        top.relist()
+                    }
                 }
             }
 
@@ -309,6 +459,11 @@ final class ProjectNavigator {
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         scope.set("filter", signal: filter)
+        scope.set("isWorkspace", signal: isWorkspace)
+        scope.set("byFolder", signal: byFolder)
+        scope.set("noMember", signal: noMember)
+        let navigator = self
+        scope.on("switchView") { navigator.switchView() }
         return scope
     }
 }

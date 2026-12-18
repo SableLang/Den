@@ -20,7 +20,7 @@ can be written, run and debugged; what is missing is in the table.
 | Part | Works | Not built yet |
 |---|---|---|
 | Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project, its branch (pressed, the branches) and how far it is from its upstream, the activity view, issue counts | choosing a destination |
-| Navigators | Project (tree, filter, follows the file shown, files made, renamed, moved, copied and deleted: see [below](#files)), Find (in the project or a folder), Issues, Tests (by module and case, filtered by name, tag or failed, run one or the failed, results as they come, listed again when a file with tests is saved), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies and a workspace's members; for files, see [below](#files) |
+| Navigators | Project (tree, filter, follows the file shown, a workspace's members with their versions and kinds or what is wrong with them, or its folders, files made, renamed, moved, copied and deleted: see [below](#files)), Find (in the project or a folder), Issues, Tests (by module and case, filtered by name, tag or failed, run one or the failed, results as they come, listed again when a file with tests is saved), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies; for files, see [below](#files) |
 | Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition (the name under the pointer shown as a link while ⌘ is held), uses, rename, format a file or a selection, format on save (by Settings or for a project: the lines that differ replaced, one Undo, nothing typed meanwhile lost, a file that does not parse saved as it is), code actions, Quick Help on hover, a call's parameters as it is typed, a chosen call's arguments as placeholders Tab goes round, back and forward by the mouse's side buttons, git's changes by the line numbers and who last changed the caret's line, a comparison with the last commit, a mark in each test's line number, coloured as it last went, that runs it; a failed test's message at the line that failed; coverage by the line numbers (ran, not run, a branch taken one way only, said at the line's end), hidden on a file changed since and by Editor ▸ Show Code Coverage | split editors, a press on a change's bar |
 | Debug area | variables, watches, the console with a filter, and the debugger's bar | a terminal for the program |
 | Debugger | see [below](#debugging); seen on macOS only | stopping where an error is thrown, async callers, breakpoints for one thread, Linux and Windows |
@@ -45,7 +45,13 @@ is come back to.
 
 What Den knows of the package — its members, programs, tests and
 dependencies — is what `sable tree --json` says, asked again when a manifest
-or `sable.lock` changes. A scheme is a program with its profile, features,
+or `sable.lock` changes.
+
+A workspace (`workspace.sb`) opens as one project:
+- **The navigator** lists its members at the top, each with its version and kind. A member whose folder is not there, or whose manifest has an error, is shown in its place with the reason, and the others are kept as the toolchain last said ([Rikarin/Sable#1204](https://github.com/Rikarin/Sable/issues/1204), [#1205](https://github.com/Rikarin/Sable/issues/1205)). The switch beside the filter shows the folders instead. The top row opens `workspace.sb`, and saving it reads the project again.
+- **Members:** File ▸ New Package in Workspace (`sable new`, which adds it), Add Package to Workspace, and Remove from Workspace, which leaves the folder alone. File ▸ New Workspace makes one in a folder, and Make a Workspace of This Package makes one around the package open (`members: ["."]`). Den edits `workspace.sb`'s list itself, as no command does ([Rikarin/Sable#1206](https://github.com/Rikarin/Sable/issues/1206), [#107](https://github.com/SableLang/Den/issues/107)).
+- **Schemes:** a program's scheme is of its member (`-p`); Product ▸ Build All Members builds every one. Opening a member's folder offers its workspace.
+- **The language server** is started at the workspace's root, where it sees every member. A scheme is a program with its profile, features,
 arguments, environment and folder; they are kept for each project, outside
 it, with the breakpoints. Den finds `sable` in `SABLE`, else in
 `~/.sable/bin`, else on the path, and says how to install it where none is.

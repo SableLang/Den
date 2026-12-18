@@ -76,6 +76,7 @@ final class Schemes {
             let first = lines.firstIndex(where: { $0.hasPrefix("{") }) ?? lines.count
             if succeeded, let tree = PackageTree.read(lines[first...].toArray().joined(separator: "\n")) {
                 asked.tree = tree
+                asked.problems = asked.missing
                 schemes.chosen.value = schemes.current.name
                 schemes.described?()
                 let then = schemes.waiting
@@ -83,6 +84,17 @@ final class Schemes {
                 for each in then {
                     each()
                 }
+            } else if !succeeded, let broken = MemberProblem.of(failure: lines) {
+                // One member's manifest has an error, and the toolchain
+                // says nothing of the others: they are kept as they were
+                // (Rikarin/Sable#1204; a workaround,
+                // SableLang/Den#107).
+                var problems = asked.missing
+                problems.append(broken)
+                asked.problems = problems
+                schemes.waiting = []
+                schemes.described?()
+                schemes.console.write("\(broken.folder)/package.sb has an error, so the toolchain cannot say what the project is: \(broken.reason)", kind: "error")
             } else if !succeeded {
                 schemes.waiting = []
                 schemes.console.write("What the package is could not be asked of the toolchain: \(lines.last ?? SableProgram.advice)", kind: "error")
@@ -97,7 +109,21 @@ final class Schemes {
     // ---- The schemes ------------------------------------------------------------
 
     // Every scheme there is: those kept, and one for each program none is of.
-    var all: Scheme[>..] => settings.schemes(for: project.programs)
+    // In a workspace, a program's scheme is of the member it is in.
+    var all: Scheme[>..] {
+        get {
+            var made = settings.schemes(for: project.programs)
+            if let tree = project.tree, tree.isWorkspace {
+                for at in 0..<made.count {
+                    if made[at].member.isEmpty && !made[at].program.isEmpty {
+                        made[at].member = tree.member(of: made[at].program)?.name ?? ""
+                    }
+                }
+            }
+
+            return made
+        }
+    }
 
     // The one chosen, or the first.
     var current: Scheme {

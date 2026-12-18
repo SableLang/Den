@@ -23,6 +23,13 @@
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
             <tool-button class="small" on:click="@cmd.newSableFile" use:help="New Sable file here"><Icon name="plus"/></tool-button>
             <SearchBox class="filter grow" placeholder="Filter" bind:value="@project.filter"/>
+            @if (project.isWorkspace) {
+                @if (project.byFolder) {
+                    <tool-button class="small" on:click="@project.switchView" use:help="Show the workspace's members"><Icon name="package"/></tool-button>
+                } else {
+                    <tool-button class="small" on:click="@project.switchView" use:help="Show the folders as they are on the disk"><Icon name="folder-fill"/></tool-button>
+                }
+            }
         </nav-filter>
     </nav-panel>
 
@@ -205,6 +212,12 @@
             <MenuItem label="Empty File…" on:click="@cmd.newEmptyFile"/>
         </Menu>
         <MenuItem label="New Folder" on:click="@cmd.newFolder"><shortcut>@keys.newFolder</shortcut></MenuItem>
+        @if (project.isWorkspace) {
+            <Separator/>
+            <MenuItem label="New Package in Workspace…" on:click="@cmd.newMember"/>
+            <MenuItem label="Add Package to Workspace…" on:click="@cmd.addMember"/>
+            <MenuItem label="Remove from Workspace…" isDisabled="@project.noMember" on:click="@cmd.removeMember"/>
+        }
         <Separator/>
         <MenuItem label="Open" on:click="@cmd.openSelected"/>
         <Separator/>

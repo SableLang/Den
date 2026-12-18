@@ -15,6 +15,10 @@ public final class Project {
     /// until it has answered, and where it is no package.
     public var tree: PackageTree? = none
 
+    /// The members of a workspace that are not what the toolchain lists:
+    /// not there, or with an error in their manifest.
+    public var problems: MemberProblem[>..] = []
+
     /// Opens a folder. One that is not there is an empty project.
     public init(_ path: String) {
         root = FilePath(path).absolute().lexicallyNormalized()
@@ -34,6 +38,48 @@ public final class Project {
 
     /// Whether it is a workspace of several packages.
     public var isWorkspace: Bool => File.exists(root.appending("workspace.sb"))
+
+    /// Its `workspace.sb`, or else its `package.sb`; none where it has
+    /// neither.
+    public var manifest: FilePath? {
+        get {
+            for name in ["workspace.sb", "package.sb"] {
+                if File.exists(root.appending(name)) {
+                    return root.appending(name)
+                }
+            }
+
+            return none
+        }
+    }
+
+    /// The members its `workspace.sb` names that have no package there.
+    public var missing: MemberProblem[>..] {
+        get {
+            guard isWorkspace, let text = try? File.read(root.appending("workspace.sb")) else {
+                return []
+            }
+
+            return MemberProblem.missing(of: WorkspaceManifest(text), in: "\(root)", where: { File.exists(FilePath($0)) })
+        }
+    }
+
+    /// The workspace a package's folder is a member of: the nearest folder
+    /// above it with a `workspace.sb` that lists it.
+    public static fn workspace(holding folder: FilePath) -> FilePath? {
+        var parent = folder.parent
+        while let above = parent {
+            let file = above.appending("workspace.sb")
+            if File.exists(file), let text = try? File.read(file) {
+                let inside = String("\(folder)".dropFirst("\(above)/".count))
+                return WorkspaceManifest(text).lists(inside) ? above : none
+            }
+
+            parent = above.parent
+        }
+
+        return none
+    }
 
     /// Whether the toolchain can build it.
     public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
@@ -94,6 +140,13 @@ public final class Project {
             }
         }
     }
+
+    /// Whether a path is a folder's or in it.
+    ///
+    /// ```sable
+    /// assert(Project.isInside("/w/a", "/w") && Project.isInside("/w", "/w") && !Project.isInside("/wa", "/w"))
+    /// ```
+    public static fn isInside(_ path: String, _ folder: String) -> Bool => path == folder || path.hasPrefix("\(folder)/")
 
     /// A path as it is shown: from the project's folder, where it is in it.
     public fn shortened(_ path: String) -> String {

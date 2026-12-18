@@ -1,0 +1,297 @@
+module Den.Workspace
+
+/// A workspace's `workspace.sb`, as far as Den reads and writes it: the
+/// list of its members. The toolchain reads the rest, as a manifest is a
+/// program; but no command of `sable` adds a folder to the list or takes
+/// one out (`sable new` adds the package it makes), so Den edits the list
+/// itself, and writes the file of a new workspace: a workaround until
+/// `sable` can (Rikarin/Sable#1206, SableLang/Den#107).
+///
+/// ```sable
+/// let manifest = WorkspaceManifest("""
+///     import Sable.Build
+///
+///     let workspace = Workspace {
+///         members: ["core", "packages/*"],
+///     }
+///     """)
+/// assert(manifest.members == ["core", "packages/*"])
+/// assert(manifest.lists("core") && manifest.lists("packages/ui") && !manifest.lists("packages/ui/x"))
+/// assert(manifest.adding("app")!.members == ["core", "packages/*", "app"])
+/// assert(manifest.adding("core")!.text == manifest.text)
+/// assert(manifest.removing("core")!.text.contains("members: [\"packages/*\"],"))
+/// assert(WorkspaceManifest("let x = 1").members == [] && WorkspaceManifest("let x = 1").adding("a") == none)
+/// assert(WorkspaceManifest(WorkspaceManifest.made(members: ["."])).members == ["."])
+/// ```
+@derive(Equatable, Debug)
+public struct WorkspaceManifest: Sendable {
+    /// The file's text.
+    public var text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    /// The file of a new workspace, of these members.
+    public static fn made(members: String[>..]) -> String {
+        let listed = members.map { "\"\($0)\"" }.joined(separator: ", ")
+        return "import Sable.Build\n\nlet workspace = Workspace {\n    members: [\(listed)],\n}\n"
+    }
+
+    /// The members as the file lists them: folders from the workspace's,
+    /// where `*` stands for any name of one folder.
+    public var members: String[>..] => list?.members ?? []
+
+    /// Whether a folder, from the workspace's, is one of its members.
+    public fn lists(_ folder: String) -> Bool => members.contains(where: { WorkspaceManifest.matches(pattern: $0, folder) })
+
+    /// The members that name one folder, not a pattern: those that can be
+    /// missing.
+    public var named: String[>..] => members.filter { !$0.contains("*") }
+
+    /// The file with a member added at the end; itself where it is listed
+    /// already, and none where it has no list of members.
+    public fn adding(_ folder: String) -> WorkspaceManifest? {
+        guard let found = list else {
+            return none
+        }
+
+        if found.members.contains(folder) {
+            return self
+        }
+
+        var members = found.members
+        members.append(folder)
+        return replaced(found, with: members)
+    }
+
+    /// The file with a member taken out of the list; itself where it is not
+    /// listed, and none where it has no list. A pattern that matches it is
+    /// left: the folder is to be moved out of its folder instead.
+    public fn removing(_ folder: String) -> WorkspaceManifest? {
+        guard let found = list else {
+            return none
+        }
+
+        return replaced(found, with: found.members.filter { $0 != folder })
+    }
+
+    // ---- Reading ------------------------------------------------------------------
+
+    // The list of members: where its brackets are, in characters, the
+    // strings in it, whether it was written over several lines, and the
+    // indent of its line.
+    struct MemberList: Sendable {
+        var open: Int = 0
+        var close: Int = 0
+        var members: String[>..] = []
+        var isMultiline: Bool = false
+        var indent: String = ""
+    }
+
+    var characters: Char[>..] {
+        get {
+            var all: Char[>..] = []
+            for each in text {
+                all.append(each)
+            }
+
+            return all
+        }
+    }
+
+    var list: MemberList? {
+        get {
+            let all = characters
+            let key: Char[>..] = ['m', 'e', 'm', 'b', 'e', 'r', 's']
+            var at = 0
+            while at + key.count <= all.count {
+                var isKey = true
+                for (offset, wanted) in key.enumerated() {
+                    if all[at + offset] != wanted {
+                        isKey = false
+                        break
+                    }
+                }
+
+                let before = at == 0 ? ' ' : all[at - 1]
+                if isKey && !before.isLetter && before != '_' && before != '"' {
+                    if let found = WorkspaceManifest.list(in: all, after: at + key.count) {
+                        var line = at
+                        while line > 0 && all[line - 1] != '\n' {
+                            line -= 1
+                        }
+
+                        var indented = found
+                        var indent = ""
+                        var column = line
+                        while column < all.count && (all[column] == ' ' || all[column] == '\t') {
+                            indent += "\(all[column])"
+                            column += 1
+                        }
+
+                        indented.indent = indent
+                        return indented
+                    }
+                }
+
+                at += 1
+            }
+
+            return none
+        }
+    }
+
+    // `: [ "a", "b" ]` from a place, the brackets found and the strings read.
+    static fn list(in all: Char[>..], after start: Int) -> MemberList? {
+        var at = start
+        while at < all.count && (all[at] == ' ' || all[at] == '\t') {
+            at += 1
+        }
+
+        if at >= all.count || all[at] != ':' {
+            return none
+        }
+
+        at += 1
+        while at < all.count && (all[at] == ' ' || all[at] == '\t' || all[at] == '\n') {
+            at += 1
+        }
+
+        if at >= all.count || all[at] != '[' {
+            return none
+        }
+
+        var found = MemberList()
+        found.open = at
+        at += 1
+        while at < all.count && all[at] != ']' {
+            if all[at] == '\n' {
+                found.isMultiline = true
+            }
+
+            if all[at] == '"' {
+                var word = ""
+                at += 1
+                while at < all.count && all[at] != '"' {
+                    if all[at] == '\\' && at + 1 < all.count {
+                        at += 1
+                    }
+
+                    word += "\(all[at])"
+                    at += 1
+                }
+
+                found.members.append(word)
+            } else if all[at] == '/' && at + 1 < all.count && all[at + 1] == '/' {
+                // A comment, to the line's end.
+                while at < all.count && all[at] != '\n' {
+                    at += 1
+                }
+
+                found.isMultiline = true
+                continue
+            }
+
+            at += 1
+        }
+
+        if at >= all.count {
+            return none
+        }
+
+        found.close = at
+        return found
+    }
+
+    // The text with the list written again, as it was written: on one line,
+    // or one member a line. A comment in the list is lost.
+    fn replaced(_ found: MemberList, with members: String[>..]) -> WorkspaceManifest {
+        let all = characters
+        var made = ""
+        for at in 0..<found.open {
+            made += "\(all[at])"
+        }
+
+        if found.isMultiline && !members.isEmpty {
+            made += "[\n"
+            for member in members {
+                made += "\(found.indent)    \"\(member)\",\n"
+            }
+
+            made += "\(found.indent)]"
+        } else {
+            made += "[\(members.map { "\"\($0)\"" }.joined(separator: ", "))]"
+        }
+
+        for at in (found.close + 1)..<all.count {
+            made += "\(all[at])"
+        }
+
+        return WorkspaceManifest(made)
+    }
+
+    // ---- Patterns -----------------------------------------------------------------
+
+    /// Whether a folder, from the workspace's, is one a member names: the
+    /// same folders, `*` standing for any name of one.
+    ///
+    /// ```sable
+    /// assert(WorkspaceManifest.matches(pattern: "packages/*", "packages/ui"))
+    /// assert(WorkspaceManifest.matches(pattern: "./core", "core"))
+    /// assert(WorkspaceManifest.matches(pattern: "a/*-ui", "a/web-ui") && !WorkspaceManifest.matches(pattern: "a/*-ui", "a/web"))
+    /// assert(!WorkspaceManifest.matches(pattern: "*", "a/b"))
+    /// ```
+    public static fn matches(pattern: String, _ folder: String) -> Bool {
+        let wanted = parts(pattern)
+        let given = parts(folder)
+        if wanted.count != given.count {
+            return false
+        }
+
+        for (at, part) in wanted.enumerated() {
+            if !wildcard(part, given[at]) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    static fn parts(_ path: String) -> String[>..] => path.split("/").map { String($0) }.filter { !$0.isEmpty && $0 != "." }
+
+    static fn wildcard(_ pattern: String, _ name: String) -> Bool {
+        var wanted: Char[>..] = []
+        for each in pattern {
+            wanted.append(each)
+        }
+
+        var given: Char[>..] = []
+        for each in name {
+            given.append(each)
+        }
+
+        return wildcard(wanted, 0, given, 0)
+    }
+
+    static fn wildcard(_ wanted: Char[>..], _ at: Int, _ given: Char[>..], _ from: Int) -> Bool {
+        if at == wanted.count {
+            return from == given.count
+        }
+
+        if wanted[at] == '*' {
+            var next = from
+            while next <= given.count {
+                if wildcard(wanted, at + 1, given, next) {
+                    return true
+                }
+
+                next += 1
+            }
+
+            return false
+        }
+
+        return from < given.count && wanted[at] == given[from] && wildcard(wanted, at + 1, given, from + 1)
+    }
+}

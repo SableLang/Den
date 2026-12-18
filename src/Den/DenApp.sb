@@ -29,6 +29,9 @@ public final class DenApp {
     // (`doNext`): `--do debug,stepOver`.
     var todo: String[>..] = []
 
+    // The members whose workspace has been offered in this run.
+    var offered: String[>..] = []
+
     var project: Project
 
     // Whether the editor is marked as having all of its file in view.
@@ -484,7 +487,11 @@ public final class DenApp {
         let documents = self.documents!
         scope.on("openNode", taking: RoutedEvent<NodeActivatedEvent>.self) { event in
             if let file = event.args.node as? FileNode {
-                if file.entry.kind.isText {
+                if file.isProject, let manifest = navigator.project.manifest {
+                    // The project's top opens its manifest, as Xcode's opens
+                    // the project's settings.
+                    documents.open("\(manifest)")
+                } else if file.entry.kind.isText {
                     documents.open(file.entry.path)
                 } else if file.hasChildren {
                     // A folder opens and closes by a double click, as by its
@@ -511,6 +518,7 @@ public final class DenApp {
         // several are.
         scope.on("selectNode", taking: RoutedEvent<SelectionChangedEvent>.self) { event in
             actions.restate()
+            navigator.restate()
             if let tree = event.source as? TreeView, tree.selection.count == 1 {
                 if let file = tree.current as? FileNode, !file.entry.path.hasSuffix("/") {
                     if file.entry.kind.isText && documents.active?.path != file.entry.path {
@@ -635,6 +643,7 @@ public final class DenApp {
         repository.show(opened)
         application?.window.title = opened.name
         leaveWelcome()
+        offerWorkspace(opened)
     }
 
     // Puts a file in the editor, as it was left, coloured and edited as its

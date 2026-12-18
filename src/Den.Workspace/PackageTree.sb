@@ -22,6 +22,26 @@ import Sable.Serialize.Json
 /// assert(!tree.isWorkspace && tree.name == "p")
 /// assert(PackageTree.read("no JSON") == none)
 /// ```
+///
+/// A workspace of two members, as `sable tree --json` wrote it:
+///
+/// ```sable
+/// let workspace = PackageTree.read("""
+///     {"root": "/w", "lock": "/w/sable.lock", "members": [
+///       {"name": "core", "version": "0.1.0", "directory": "/w/core", "manifest": "/w/core/package.sb",
+///        "targets": [{"kind": "library", "name": "core", "path": "/w/core/src/lib.sb"}],
+///        "modules": ["Core"], "dependencies": []},
+///       {"name": "app", "version": "0.2.0", "directory": "/w/app", "manifest": "/w/app/package.sb",
+///        "targets": [{"kind": "binary", "name": "app", "path": "/w/app/src/main.sb"}],
+///        "modules": ["App"],
+///        "dependencies": [{"name": "core", "kind": "normal", "requirement": null, "version": "0.1.0",
+///                          "source": "member", "directory": "/w/core"}]}],
+///      "packages": []}
+///     """)!
+/// assert(workspace.isWorkspace && workspace.name == "" && workspace.programs == ["app"])
+/// assert(workspace.member(of: "app")!.name == "app" && workspace.member(holding: "/w/core/src/lib.sb")!.name == "core")
+/// assert(workspace.members[1].dependencies[0].source == "member" && workspace.members[1].version == "0.2.0")
+/// ```
 @derive(Equatable, Debug)
 public struct PackageTree: Sendable {
     /// The folder the toolchain took for the project's.

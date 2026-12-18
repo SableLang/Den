@@ -1,0 +1,210 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Den.Workspace
+import Platform
+import Platform.Ui
+import Sable.IO
+
+// A workspace's members made, added and taken out, and a workspace made.
+// `sable new` adds what it makes to the members itself; nothing in `sable`
+// adds a folder or takes one out, or makes a workspace, so Den edits
+// `workspace.sb` (`WorkspaceManifest`), and the toolchain is asked again: a
+// workaround until it can (Rikarin/Sable#1206, SableLang/Den#107).
+extension DenApp {
+    fn registerWorkspace() {
+        let app = self
+        command("newMember", "New Package in Workspace…", "File") { app.newMember() }
+        command("addMember", "Add Package to Workspace…", "File") { app.addMember() }
+        command("removeMember", "Remove from Workspace…", "File") { app.removeMember() }
+        command("newWorkspace", "New Workspace…", "File") { app.newWorkspace() }
+        command("makeWorkspace", "Make a Workspace of This Package", "File") { app.makeWorkspace() }
+        command("buildAll", "Build All Members", "Product") {
+            if app.documents?.saveAll() ?? true {
+                app.builder.start(.build([]))
+            }
+        }
+
+        for id in ["newMember", "addMember", "buildAll"] {
+            commands.command(id)!.enablement = { app.hasProject && app.project.isWorkspace && !app.builder.isRunning }
+        }
+
+        commands.command("removeMember")!.enablement = { app.hasProject && !app.navigator.noMember.peek() }
+        commands.command("makeWorkspace")!.enablement = { app.hasProject && File.exists(app.project.root.appending("package.sb")) && !app.project.isWorkspace }
+    }
+
+    // ---- Members ------------------------------------------------------------------
+
+    // A package made by `sable new`: in the folder selected in the
+    // navigator where it is no member, else at the workspace's top.
+    fn newMember() {
+        var parent = "\(project.root)"
+        if let selected = navigator.tree?.current as? FileNode, selected.entry.isFolder, !selected.isProject,
+            navigator.members[selected.entry.path] == none, Project.isInside(selected.entry.path, "\(project.root)") {
+            parent = selected.entry.path
+        }
+
+        namePackage(in: parent)
+    }
+
+    // A folder with a package in it, inside the workspace's, added to the
+    // members.
+    fn addMember() {
+        let app = self
+        var options = FileDialogOptions()
+        options.title = "A package's folder, in \(project.name)"
+        dialogs?.openFolder(options) { chosen in
+            if let folder = chosen {
+                app.add(member: folder)
+            }
+        }
+    }
+
+    fn add(member folder: String) {
+        let root = "\(project.root)"
+        guard Project.isInside(folder, root) else {
+            console.write("\(folder) is not in \(root): a member is a folder of the workspace's", kind: "error")
+            return
+        }
+
+        guard File.exists(FilePath(folder).appending("package.sb")) else {
+            console.write("\(folder) has no package.sb: File ▸ New Package Here makes one in a project of its own", kind: "error")
+            return
+        }
+
+        let inside = project.shortened(folder)
+        edit(saying: "\(inside) is a member of \(project.name)") { $0.lists(inside) ? $0 : $0.adding(inside) }
+    }
+
+    // The member selected taken out of the list, its folder left as it is.
+    fn removeMember() {
+        guard let selected = navigator.tree?.current as? FileNode else {
+            return
+        }
+
+        let inside = project.shortened(selected.entry.path)
+        guard let text = try? File.read(project.root.appending("workspace.sb")) else {
+            return
+        }
+
+        if !WorkspaceManifest(text).members.contains(inside) && !WorkspaceManifest(text).members.contains("./\(inside)") {
+            console.write("\(inside) is a member by a pattern in workspace.sb (\(WorkspaceManifest(text).members.joined(separator: ", "))): move its folder out, or edit the pattern", kind: "warning")
+            return
+        }
+
+        let app = self
+        var options = MessageBoxOptions()
+        options.title = "Remove from Workspace"
+        options.message = "\(inside) is taken out of workspace.sb's members. Its folder and its files stay where they are."
+        options.buttons = .OkCancel
+        dialogs?.message(options) { answer in
+            if answer == .Ok {
+                app.edit(saying: "\(inside) is no longer a member of \(app.project.name)") { manifest in
+                    manifest.removing(inside).flatMap { $0.text == manifest.text ? $0.removing("./\(inside)") : $0 }
+                }
+            }
+        }
+    }
+
+    // `workspace.sb` written again, as a change makes it, and the toolchain
+    // asked what the project is now.
+    fn edit(saying done: String, _ change: (WorkspaceManifest) -> WorkspaceManifest?) {
+        let file = project.root.appending("workspace.sb")
+        guard let text = try? File.read(file) else {
+            console.write("\(project.root) has no workspace.sb to read", kind: "error")
+            return
+        }
+
+        guard let changed = change(WorkspaceManifest(text)) else {
+            console.write("workspace.sb has no list of members Den can read (members: [\"…\"]): edit it by hand", kind: "error")
+            return
+        }
+
+        if changed.text == text {
+            console.write(done, kind: "info")
+            return
+        }
+
+        if documents?.items.contains(where: { $0.path == "\(file)" && $0.dirty.peek() }) ?? false {
+            console.write("workspace.sb has changes that are not saved: save them first", kind: "error")
+            return
+        }
+
+        do {
+            try File.write(file, changed.text)
+            console.write(done, kind: "info")
+            schemes.describe()
+        } catch {
+            console.write("workspace.sb could not be written: \(error)", kind: "error")
+        }
+    }
+
+    // ---- A workspace made ---------------------------------------------------------
+
+    // A workspace in a folder chosen: of the package there if it has one,
+    // else of none yet; then opened.
+    fn newWorkspace() {
+        let app = self
+        var options = FileDialogOptions()
+        options.title = "The folder of the new workspace"
+        dialogs?.openFolder(options) { chosen in
+            if let folder = chosen {
+                app.makeWorkspace(in: FilePath(folder))
+            }
+        }
+    }
+
+    // The package open made the first member of a workspace in its folder,
+    // which more can join.
+    fn makeWorkspace() {
+        makeWorkspace(in: project.root)
+    }
+
+    fn makeWorkspace(in folder: FilePath) {
+        let file = folder.appending("workspace.sb")
+        if File.exists(file) {
+            console.write("\(folder) is a workspace already", kind: "warning")
+            switchTo(Project("\(folder)"))
+            return
+        }
+
+        let members: String[>..] = File.exists(folder.appending("package.sb")) ? ["."] : []
+        do {
+            try File.write(file, WorkspaceManifest.made(members: members))
+        } catch {
+            console.write("workspace.sb could not be written in \(folder): \(error)", kind: "error")
+            return
+        }
+
+        console.write("\(folder.fileName ?? "\(folder)") is a workspace: File ▸ New Package in Workspace adds a package to it", kind: "info")
+        if hasProject && "\(folder)" == "\(project.root)" {
+            show(Project("\(folder)"))
+        } else {
+            switchTo(Project("\(folder)"))
+        }
+    }
+
+    // ---- Opening a member ---------------------------------------------------------
+
+    // A package that is a member of a workspace: the workspace is offered
+    // instead, once a folder in each run.
+    fn offerWorkspace(_ opened: Project) {
+        let root = "\(opened.root)"
+        guard !opened.isWorkspace, !offered.contains(root), let workspace = Project.workspace(holding: opened.root) else {
+            return
+        }
+
+        offered.append(root)
+        let app = self
+        var options = MessageBoxOptions()
+        options.title = "Open the Workspace?"
+        options.message = "\(opened.root.fileName ?? root) is a member of the workspace \(workspace.fileName ?? "\(workspace)"). Open the workspace, with every member, instead?"
+        options.buttons = .YesNo
+        dialogs?.message(options) { answer in
+            if answer == .Yes {
+                app.switchTo(Project("\(workspace)"))
+            }
+        }
+    }
+}

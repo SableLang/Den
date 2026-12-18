@@ -15,6 +15,12 @@ final class FileNode: TreeNode {
     // Whether what is in it has been read.
     var isListed: Bool = false
 
+    // What is in it, where it is not its folder's files: the top of a
+    // workspace lists its members.
+    var lister: ((FileNode) -> ProjectEntry[>..])? = none
+
+    var entries: ProjectEntry[>..] => lister.map { $0(self) } ?? Project.entries(of: FilePath(entry.path))
+
     init(_ entry: ProjectEntry) {
         self.entry = entry
         super.init(FileType.shown(entry.name))
@@ -32,7 +38,7 @@ final class FileNode: TreeNode {
 
     fn list() {
         isListed = true
-        for child in Project.entries(of: FilePath(entry.path)) {
+        for child in entries {
             append(FileNode(child))
         }
     }
@@ -44,17 +50,31 @@ final class FileNode: TreeNode {
             return
         }
 
-        let now = Project.entries(of: FilePath(entry.path))
+        let now = entries
         for child in children {
             if let file = child as? FileNode, !now.contains(file.entry) {
                 remove(file)
             }
         }
 
+        // In the order now: a node still there is moved, keeping what is
+        // open in it, and the rest made.
         var at = 0
         while at < now.count {
             if at >= children.count || (children[at] as? FileNode)?.entry != now[at] {
-                insert(FileNode(now[at]), at: at)
+                var moved: FileNode? = none
+                for child in children {
+                    if let file = child as? FileNode, file.entry == now[at] {
+                        moved = file
+                    }
+                }
+
+                if let node = moved {
+                    remove(node)
+                    insert(node, at: at)
+                } else {
+                    insert(FileNode(now[at]), at: at)
+                }
             }
 
             at += 1
