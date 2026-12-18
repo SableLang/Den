@@ -1,0 +1,130 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Vim
+
+// The code editor as Vim's keys see it: the text of the file it shows, its
+// caret and selection, its undo, its view; and what only the application
+// does (save, close, format, the next tab), asked of `VimKeys`.
+final class EditorVimText: VimText {
+    let view: CodeEditor
+    unowned let keys: VimKeys
+
+    init(_ view: CodeEditor, keys: VimKeys) {
+        self.view = view
+        self.keys = keys
+    }
+
+    static fn position(_ place: VimPlace) -> TextPosition => TextPosition(line: place.line, column: place.column)
+
+    var lineCount: Int => view.buffer.lineCount
+    fn line(_ index: Int) -> String => view.buffer.line(index)
+
+    var caret: VimPlace {
+        get {
+            let place = view.caret
+            return VimPlace(place.line, place.column)
+        }
+    }
+
+    fn place(_ caret: VimPlace) {
+        view.move(to: EditorVimText.position(caret))
+    }
+
+    // Vim's selection has the character under the caret in it; the editor's
+    // ends before its caret, which `caretInsideSelection` draws on the last
+    // character in it.
+    fn select(from anchor: VimPlace, to caret: VimPlace, lines: Bool) {
+        if lines {
+            let down = anchor.line <= caret.line
+            let start = down ? VimPlace(anchor.line, 0) : VimPlace(anchor.line, view.buffer.length(of: anchor.line))
+            let end = down ? VimPlace(caret.line, view.buffer.length(of: caret.line)) : VimPlace(caret.line, 0)
+            view.move(to: EditorVimText.position(start))
+            view.move(to: EditorVimText.position(end), extending: true)
+            return
+        }
+
+        if caret.isBefore(anchor) {
+            view.move(to: EditorVimText.position(VimPlace(anchor.line, anchor.column + 1)))
+            view.move(to: EditorVimText.position(caret), extending: true)
+        } else {
+            view.move(to: EditorVimText.position(anchor))
+            view.move(to: EditorVimText.position(VimPlace(caret.line, caret.column + 1)), extending: true)
+        }
+    }
+
+    fn replace(from start: VimPlace, to end: VimPlace, with text: String) {
+        view.move(to: EditorVimText.position(start))
+        view.move(to: EditorVimText.position(end), extending: true)
+        view.insert(text)
+    }
+
+    fn beginChange() {
+        view.beginUndoGroup()
+    }
+
+    fn endChange() {
+        view.endUndoGroup()
+    }
+
+    fn undo() -> Bool => view.undo()
+    fn redo() -> Bool => view.redo()
+
+    var isReadOnly: Bool => view.isReadOnly
+
+    // The lines at the view's top and bottom, as `H` and `L` go to them.
+    var shownLines: (Int, Int) {
+        get {
+            let was = view.caret
+            view.moveCarets(.ViewTop, extending: false)
+            let top = view.caret.line
+            view.moveCarets(.ViewBottom, extending: false)
+            let bottom = view.caret.line
+            view.move(to: was)
+            return (top, bottom < top ? top : bottom)
+        }
+    }
+
+    fn scroll(toTop line: Int) {
+        view.scroll(toTop: line)
+    }
+
+    var clipboard: String {
+        get { return view.document?.clipboard?.read() ?? "" }
+        set { view.document?.clipboard?.write(newValue) }
+    }
+
+    var indentUnit: String {
+        get {
+            if !view.insertSpaces {
+                return "\t"
+            }
+
+            var made = ""
+            for _ in 0..<(view.tabSize < 1 ? 4 : view.tabSize) {
+                made += " "
+            }
+
+            return made
+        }
+    }
+
+    // The lines selected, for the editor's own command on them.
+    fn onLines(_ first: Int, _ last: Int, _ command: String) -> Bool {
+        let was = view.caret
+        view.move(to: TextPosition(line: first, column: 0))
+        view.move(to: TextPosition(line: last, column: view.buffer.length(of: last)), extending: true)
+        let done = view.execute(command)
+        view.move(to: view.buffer.clamp(was))
+        return done
+    }
+
+    fn format(from first: Int, to last: Int) -> Bool => onLines(first, last, CodeEditorCommands.formatSelection)
+    fn comment(from first: Int, to last: Int) -> Bool => onLines(first, last, CodeEditorCommands.toggleLineComment)
+
+    fn highlight(_ pattern: String?) {
+        keys.highlight(pattern)
+    }
+
+    fn command(_ name: String, _ argument: String, bang: Bool) -> Bool => keys.command?(name, argument, bang) ?? false
+}

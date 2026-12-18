@@ -1,0 +1,479 @@
+module Den.Vim
+
+// The motions, with their counts: by characters, words, lines, paragraphs,
+// a character found, a bracket's match, the view's lines and a search.
+extension VimEngine {
+    // A place's character, or "" at a line's end, which the word motions
+    // take as a blank.
+    fn at(_ place: VimPlace) -> String => place.column < length(place.line) ? cell(place) : ""
+
+    // The place after or before one, a line's end being one too; none
+    // past the text's ends.
+    fn step(_ place: VimPlace, forward: Bool) -> VimPlace? {
+        if forward {
+            if place.column < length(place.line) {
+                return VimPlace(place.line, place.column + 1)
+            }
+
+            return place.line < lastLine ? VimPlace(place.line + 1, 0) : none
+        }
+
+        if place.column > 0 {
+            return VimPlace(place.line, place.column - 1)
+        }
+
+        return place.line > 0 ? VimPlace(place.line - 1, length(place.line - 1)) : none
+    }
+
+    var textEnd: VimPlace => VimPlace(lastLine, length(lastLine))
+
+    fn isEmpty(_ line: Int) -> Bool => length(line) == 0
+
+    // `w`: to the next word's start; an empty line is a word.
+    fn wordStart(after from: VimPlace, big: Bool) -> VimPlace {
+        var place = from
+        var moved = false
+        let started = VimEngine.kind(at(place), big: big)
+        if started != 0 {
+            while VimEngine.kind(at(place), big: big) == started {
+                guard let next = step(place, forward: true) else {
+                    return textEnd
+                }
+
+                place = next
+                moved = true
+            }
+        }
+
+        while VimEngine.kind(at(place), big: big) == 0 {
+            if moved && place.column == 0 && isEmpty(place.line) {
+                return place
+            }
+
+            guard let next = step(place, forward: true) else {
+                return textEnd
+            }
+
+            place = next
+            moved = true
+        }
+
+        return place
+    }
+
+    // `e`: to the end of this word, or of the next.
+    fn wordEnd(after from: VimPlace, big: Bool) -> VimPlace {
+        guard var place = step(from, forward: true) else {
+            return from
+        }
+
+        while VimEngine.kind(at(place), big: big) == 0 {
+            guard let next = step(place, forward: true) else {
+                return from
+            }
+
+            place = next
+        }
+
+        let kind = VimEngine.kind(at(place), big: big)
+        while let next = step(place, forward: true), VimEngine.kind(at(next), big: big) == kind {
+            place = next
+        }
+
+        return place
+    }
+
+    // `b`: to this word's start, or the one before.
+    fn wordStart(before from: VimPlace, big: Bool) -> VimPlace {
+        guard var place = step(from, forward: false) else {
+            return from
+        }
+
+        while VimEngine.kind(at(place), big: big) == 0 {
+            if place.column == 0 && isEmpty(place.line) {
+                return place
+            }
+
+            guard let next = step(place, forward: false) else {
+                return place
+            }
+
+            place = next
+        }
+
+        let kind = VimEngine.kind(at(place), big: big)
+        while let next = step(place, forward: false), VimEngine.kind(at(next), big: big) == kind {
+            place = next
+        }
+
+        return place
+    }
+
+    // `ge`: to the end of the word before.
+    fn wordEnd(before from: VimPlace, big: Bool) -> VimPlace {
+        var place = from
+        let kind = VimEngine.kind(at(place), big: big)
+        if kind != 0 {
+            while let next = step(place, forward: false), VimEngine.kind(at(next), big: big) == kind {
+                place = next
+            }
+        }
+
+        guard var back = step(place, forward: false) else {
+            return VimPlace(0, 0)
+        }
+
+        while VimEngine.kind(at(back), big: big) == 0 {
+            if back.column == 0 && isEmpty(back.line) {
+                return back
+            }
+
+            guard let next = step(back, forward: false) else {
+                return back
+            }
+
+            back = next
+        }
+
+        return back
+    }
+
+    // `}` and `{`: to the next empty line, or the text's end.
+    fn paragraph(from: VimPlace, forward: Bool) -> VimPlace {
+        var line = from.line
+        if forward {
+            while line < lastLine && isEmpty(line) {
+                line += 1
+            }
+
+            while line < lastLine && !isEmpty(line) {
+                line += 1
+            }
+
+            return line == lastLine && !isEmpty(line) ? textEnd : VimPlace(line, 0)
+        }
+
+        while line > 0 && isEmpty(line) {
+            line -= 1
+        }
+
+        while line > 0 && !isEmpty(line) {
+            line -= 1
+        }
+
+        return VimPlace(line, 0)
+    }
+
+    // `f`, `F`, `t`, `T`: the count-th character found on the line.
+    fn find(_ kind: String, _ wanted: String, count: Int, from: VimPlace, again: Bool) -> VimPlace? {
+        let all = cells(from.line)
+        let forward = kind == "f" || kind == "t"
+        let before = kind == "t" || kind == "T"
+        var column = from.column
+        var left = count
+        // `;` after a `t` does not stay on the character beside it.
+        if again && before {
+            column += forward ? 1 : -1
+        }
+
+        while left > 0 {
+            column += forward ? 1 : -1
+            if column < 0 || column >= all.count {
+                return none
+            }
+
+            if all[column] == wanted {
+                left -= 1
+            }
+        }
+
+        return VimPlace(from.line, before ? column + (forward ? -1 : 1) : column)
+    }
+
+    // `%`: the bracket matching the one at, or next after, the caret on
+    // its line.
+    fn matching(from: VimPlace) -> VimPlace? {
+        let opens = ["(", "[", "{"] as String[>..]
+        let closes = [")", "]", "}"] as String[>..]
+        let all = cells(from.line)
+        var column = from.column
+        while column < all.count && !opens.contains(all[column]) && !closes.contains(all[column]) {
+            column += 1
+        }
+
+        if column >= all.count {
+            return none
+        }
+
+        let mark = all[column]
+        if let which = opens.firstIndex(of: mark) {
+            return scan(from: VimPlace(from.line, column), open: mark, close: closes[which], forward: true)
+        }
+
+        let which = closes.firstIndex(of: mark)!
+        return scan(from: VimPlace(from.line, column), open: opens[which], close: mark, forward: false)
+    }
+
+    // The bracket closing (or opening) the one at a place, over lines.
+    fn scan(from: VimPlace, open: String, close: String, forward: Bool) -> VimPlace? {
+        var depth = 0
+        var place = from
+        while true {
+            let here = at(place)
+            if here == (forward ? open : close) {
+                depth += 1
+            } else if here == (forward ? close : open) {
+                depth -= 1
+                if depth == 0 {
+                    return place
+                }
+            }
+
+            guard let next = step(place, forward: forward) else {
+                return none
+            }
+
+            place = next
+        }
+    }
+
+    // A line `j`, `k`, `G` or the like goes to, the column kept.
+    fn toLine(_ wanted: Int) -> VimPlace {
+        let line = wanted < 0 ? 0 : (wanted > lastLine ? lastLine : wanted)
+        return VimPlace(line, want)
+    }
+
+    // A motion by its keys (`gg`, `f` with its character read), from a
+    // place; none for keys that are no motion.
+    fn motion(_ reader: inout VimReader, _ key: String, count: Int?, from: VimPlace, operating: Bool) -> VimMotion? {
+        let times = count ?? 1
+        var made = VimMotion(from)
+        match key {
+            case "h", "<Left>", "<BS>" => made.place = VimPlace(from.line, from.column - times < 0 ? 0 : from.column - times)
+            case "l", "<Right>", " " => {
+                let most = operating ? length(from.line) : length(from.line) - 1
+                let to = from.column + times
+                made.place = VimPlace(from.line, to > most ? (most < 0 ? 0 : most) : to)
+            }
+            case "j", "<Down>", "<C-n>", "gj" => {
+                made.place = toLine(from.line + times)
+                made.lines = true
+                made.keepsColumn = true
+            }
+            case "k", "<Up>", "<C-p>", "gk" => {
+                made.place = toLine(from.line - times)
+                made.lines = true
+                made.keepsColumn = true
+            }
+            case "+", "<CR>" => {
+                let line = from.line + times > lastLine ? lastLine : from.line + times
+                made.place = VimPlace(line, firstNonBlank(line))
+                made.lines = true
+            }
+            case "-" => {
+                let line = from.line - times < 0 ? 0 : from.line - times
+                made.place = VimPlace(line, firstNonBlank(line))
+                made.lines = true
+            }
+            case "_" => {
+                let line = from.line + times - 1 > lastLine ? lastLine : from.line + times - 1
+                made.place = VimPlace(line, firstNonBlank(line))
+                made.lines = true
+            }
+            case "0", "<Home>" => made.place = VimPlace(from.line, 0)
+            case "^"           => made.place = VimPlace(from.line, firstNonBlank(from.line))
+            case "$", "<End>" => {
+                let line = from.line + times - 1 > lastLine ? lastLine : from.line + times - 1
+                made.place = VimPlace(line, operating ? length(line) : (length(line) > 0 ? length(line) - 1 : 0))
+                made.inclusive = !operating
+                want = .max
+            }
+            case "g_" => {
+                let line = from.line + times - 1 > lastLine ? lastLine : from.line + times - 1
+                var column = length(line) - 1
+                let all = cells(line)
+                while column > 0 && VimEngine.isBlank(all[column]) {
+                    column -= 1
+                }
+
+                made.place = VimPlace(line, column < 0 ? 0 : column)
+                made.inclusive = true
+            }
+            case "gg", "G" => {
+                let line = count.map { $0 - 1 } ?? (key == "gg" ? 0 : lastLine)
+                let to = line < 0 ? 0 : (line > lastLine ? lastLine : line)
+                made.place = VimPlace(to, firstNonBlank(to))
+                made.lines = true
+            }
+            case "w", "W" => {
+                var place = from
+                for _ in 0..<times {
+                    place = wordStart(after: place, big: key == "W")
+                }
+
+                // An operator's `w` stops at the line's end (`dw` on a
+                // line's last word keeps the line), and `cw` is `ce`.
+                if operating && place.line > from.line {
+                    place = VimPlace(from.line, length(from.line))
+                }
+
+                made.place = place
+            }
+            case "e", "E" => {
+                var place = from
+                for _ in 0..<times {
+                    place = wordEnd(after: place, big: key == "E")
+                }
+
+                made.place = place
+                made.inclusive = true
+            }
+            case "b", "B" => {
+                var place = from
+                for _ in 0..<times {
+                    place = wordStart(before: place, big: key == "B")
+                }
+
+                made.place = place
+            }
+            case "ge", "gE" => {
+                var place = from
+                for _ in 0..<times {
+                    place = wordEnd(before: place, big: key == "gE")
+                }
+
+                made.place = place
+                made.inclusive = true
+            }
+            case "}", "{" => {
+                var place = from
+                for _ in 0..<times {
+                    place = paragraph(from: place, forward: key == "}")
+                }
+
+                made.place = place
+            }
+            case "%" => {
+                // A count is a percentage of the lines.
+                if let percent = count {
+                    let line = (percent * text.lineCount + 99) / 100 - 1
+                    let to = line < 0 ? 0 : (line > lastLine ? lastLine : line)
+                    made.place = VimPlace(to, firstNonBlank(to))
+                    made.lines = true
+                } else if let found = matching(from: from) {
+                    made.place = found
+                    made.inclusive = true
+                } else {
+                    made.failed = true
+                }
+            }
+            case "f", "F", "t", "T" => {
+                guard let wanted = reader.next() else {
+                    made.isShort = true
+                    return made
+                }
+
+                if wanted == "<Esc>" {
+                    made.failed = true
+                    return made
+                }
+
+                shared.find = key
+                shared.found = wanted
+                if let found = find(key, wanted, count: times, from: from, again: false) {
+                    made.place = found
+                    made.inclusive = key == "f" || key == "t"
+                } else {
+                    made.failed = true
+                }
+            }
+            case ";", "," => {
+                if shared.find.isEmpty {
+                    made.failed = true
+                    return made
+                }
+
+                var kind = shared.find
+                if key == "," {
+                    kind = ["f": "F", "F": "f", "t": "T", "T": "t"][kind] ?? kind
+                }
+
+                if let found = find(kind, shared.found, count: times, from: from, again: true) {
+                    made.place = found
+                    made.inclusive = kind == "f" || kind == "t"
+                } else {
+                    made.failed = true
+                }
+            }
+            case "H", "M", "L" => {
+                let (first, last) = text.shownLines
+                var line = key == "H" ? first + times - 1 : (key == "L" ? last - times + 1 : (first + last) / 2)
+                line = line < first ? first : (line > last ? last : line)
+                line = line > lastLine ? lastLine : line
+                made.place = VimPlace(line, firstNonBlank(line))
+                made.lines = true
+            }
+            case "n", "N", "*", "#" => {
+                if key == "*" || key == "#" {
+                    let word = wordUnder(from)
+                    if word.isEmpty {
+                        message = "No word under the caret"
+                        made.failed = true
+                        return made
+                    }
+
+                    shared.search = "\\<\(word)\\>"
+                    shared.searchesForward = key == "*"
+                    text.highlight(shared.search)
+                }
+
+                if shared.search.isEmpty {
+                    message = "Nothing was searched for"
+                    made.failed = true
+                    return made
+                }
+
+                let forward = key == "N" || key == "#" ? !shared.searchesForward : shared.searchesForward
+                var place = from
+                for _ in 0..<times {
+                    guard let found = search(shared.search, from: place, forward: key == "*" ? true : (key == "#" ? false : forward)) else {
+                        message = "Not found: \(VimEngine.shown(shared.search))"
+                        made.failed = true
+                        return made
+                    }
+
+                    place = found
+                }
+
+                made.place = place
+            }
+            case _ => return none
+        }
+
+        return made
+    }
+
+    // The word the caret is on, or the next on its line.
+    fn wordUnder(_ place: VimPlace) -> String {
+        let all = cells(place.line)
+        var start = place.column
+        while start < all.count && !VimEngine.isWord(all[start]) {
+            start += 1
+        }
+
+        if start >= all.count {
+            return ""
+        }
+
+        while start > 0 && VimEngine.isWord(all[start - 1]) {
+            start -= 1
+        }
+
+        var end = start
+        while end < all.count && VimEngine.isWord(all[end]) {
+            end += 1
+        }
+
+        return all[start..<end].toArray().joined(separator: "")
+    }
+}

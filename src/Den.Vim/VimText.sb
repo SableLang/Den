@@ -1,0 +1,59 @@
+module Den.Vim
+
+/// What Vim's keys act on, as the editor's side fills it in: its lines,
+/// its caret and selection, its edits and undo, the view, the clipboard,
+/// and what only the application can do (save, format, comment). A test
+/// fills it in with lines of text.
+public protocol VimText: AnyObject {
+    /// How many lines there are; never fewer than one.
+    var lineCount: Int { get }
+
+    /// A line's text, without its end.
+    fn line(_ index: Int) -> String
+
+    /// Where the caret is.
+    var caret: VimPlace { get }
+
+    /// The caret put somewhere, nothing selected.
+    fn place(_ caret: VimPlace)
+
+    /// A selection shown, from an anchor to the character under the caret
+    /// (both in), or of whole lines.
+    fn select(from anchor: VimPlace, to caret: VimPlace, lines: Bool)
+
+    /// Text replaced: from a place to one after it.
+    fn replace(from start: VimPlace, to end: VimPlace, with text: String)
+
+    /// The edits between these are one step of undo.
+    fn beginChange()
+    fn endChange()
+
+    /// One step taken back or done again; whether there was one.
+    fn undo() -> Bool
+    fn redo() -> Bool
+
+    /// Whether nothing may be changed.
+    var isReadOnly: Bool { get }
+
+    /// The first and the last line shown; a line put at the top.
+    var shownLines: (Int, Int) { get }
+    fn scroll(toTop line: Int)
+
+    /// The system's clipboard.
+    var clipboard: String { get set }
+
+    /// One level of indentation: a tab, or so many spaces.
+    var indentUnit: String { get }
+
+    /// Lines formatted (`=`) or their comment switched (`gc`); whether it
+    /// could be.
+    fn format(from first: Int, to last: Int) -> Bool
+    fn comment(from first: Int, to last: Int) -> Bool
+
+    /// What is searched for, shown in the text; none to show nothing.
+    fn highlight(_ pattern: String?)
+
+    /// A command of the application's (`:w`, `:q`, `:e name`, `:bn`):
+    /// whether it is one it knows.
+    fn command(_ name: String, _ argument: String, bang: Bool) -> Bool
+}

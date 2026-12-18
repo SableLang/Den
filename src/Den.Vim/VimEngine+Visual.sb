@@ -1,0 +1,225 @@
+module Den.Vim
+
+// Visual mode: motions and text objects move the caret's end; an operator
+// acts on what is selected, and the mode ends.
+extension VimEngine {
+    fn showVisual() {
+        text.select(from: anchor, to: head, lines: mode == .VisualLine)
+    }
+
+    fn endVisual(at place: VimPlace) {
+        let first = anchor.line < head.line ? anchor.line : head.line
+        let last = anchor.line < head.line ? head.line : anchor.line
+        visualLines = (first, last)
+        mode = .Normal
+        put(clamp(place))
+    }
+
+    // What is selected, as an operator takes it.
+    var selected: VimRange {
+        get {
+            let start = head.isBefore(anchor) ? head : anchor
+            let last = head.isBefore(anchor) ? anchor : head
+            if mode == .VisualLine {
+                return VimRange(VimPlace(start.line, 0), VimPlace(last.line, 0), lines: true)
+            }
+
+            var end = VimPlace(last.line, last.column + 1)
+            if last.column >= length(last.line) {
+                end = last.line < lastLine ? VimPlace(last.line + 1, 0) : VimPlace(last.line, length(last.line))
+            }
+
+            return VimRange(start, end)
+        }
+    }
+
+    fn visual(_ given: String[>..]) -> VimRun {
+        var reader = VimReader(given)
+        if given.count == 1 {
+            message = ""
+        }
+
+        var register = ""
+        if reader.peek() == "\"" {
+            _ = reader.next()
+            guard let name = reader.next() else {
+                return .More
+            }
+
+            register = name
+        }
+
+        let count = reader.count()
+        guard var key = reader.next() else {
+            return .More
+        }
+
+        if ["g", "z", "[", "]"].contains(key) {
+            guard let second = reader.next() else {
+                return .More
+            }
+
+            key += second
+        }
+
+        match key {
+            case "<Esc>", "<C-[>", "<C-c>" => {
+                endVisual(at: head)
+                return .Done
+            }
+            case "v", "V" => {
+                let wanted: VimMode = key == "v" ? .Visual : .VisualLine
+                if mode == wanted {
+                    endVisual(at: head)
+                } else {
+                    mode = wanted
+                    showVisual()
+                }
+
+                return .Done
+            }
+            case "o", "O" => {
+                let was = anchor
+                anchor = head
+                head = was
+                showVisual()
+                return .Done
+            }
+            case "i", "a" => {
+                guard let what = reader.next() else {
+                    return .More
+                }
+
+                guard let found = object(key == "i", what, count: count ?? 1, from: head) else {
+                    return .Done
+                }
+
+                if found.lines {
+                    mode = .VisualLine
+                    anchor = found.start
+                    head = found.end
+                } else {
+                    anchor = found.start
+                    head = found.end.column > 0 ? VimPlace(found.end.line, found.end.column - 1) : found.end
+                }
+
+                showVisual()
+                return .Done
+            }
+            case ":" => {
+                endVisual(at: head)
+                beginCommand(":")
+                commandLine = "'<,'>"
+                return .Done
+            }
+            case _ => { }
+        }
+
+        if let moved = motion(&reader, key, count: count, from: head, operating: false) {
+            if moved.isShort {
+                return .More
+            }
+
+            if !moved.failed {
+                head = clamp(moved.place)
+                if !moved.keepsColumn && key != "$" {
+                    want = head.column
+                }
+
+                showVisual()
+            }
+
+            return .Done
+        }
+
+        if key == "r" {
+            guard let with = reader.next() else {
+                return .More
+            }
+
+            if with == "<Esc>" || !mayChange() {
+                endVisual(at: head)
+                return .Done
+            }
+
+            let range = selected
+            let start = range.lines ? VimPlace(range.start.line, 0) : range.start
+            let end = range.lines ? VimPlace(range.end.line, length(range.end.line)) : range.end
+            var made = ""
+            for character in slice(start, end) {
+                let one = String([character])
+                made += one == "\n" ? one : with
+            }
+
+            text.beginChange()
+            text.replace(from: start, to: end, with: made)
+            text.endChange()
+            endVisual(at: start)
+            return .Done
+        }
+
+        let range = selected
+        let ops = ["d": "d", "x": "d", "<Del>": "d", "y": "y", "c": "c", "s": "c", ">": ">", "<": "<", "=": "=", "~": "g~", "g~": "g~", "u": "gu", "gu": "gu", "U": "gU", "gU": "gU", "gc": "gc"]
+        let lineOps = ["X": "d", "D": "d", "Y": "y", "C": "c", "S": "c", "R": "c"]
+        if let op = ops[key] ?? lineOps[key] {
+            let taken = lineOps[key] != none ? VimRange(VimPlace(range.start.line, 0), VimPlace(range.end.line - (range.lines || range.end.column > 0 || range.end.line == range.start.line ? 0 : 1), 0), lines: true) : range
+            endVisual(at: taken.start)
+            // `>` and `<` take a count: so many levels.
+            for _ in 0..<(op == ">" || op == "<" ? (count ?? 1) : 1) {
+                _ = apply(op, taken, register: register, from: taken.start)
+            }
+
+            return .Done
+        }
+
+        match key {
+            case "J", "gJ" => {
+                if !mayChange() {
+                    endVisual(at: head)
+                    return .Done
+                }
+
+                let first = range.start.line
+                let last = range.end.line - (range.lines || range.end.column > 0 || range.end.line == first ? 0 : 1)
+                endVisual(at: VimPlace(first, 0))
+                join(last - first < 1 ? 1 : last - first, spaces: key == "J")
+                return .Done
+            }
+            case "p", "P" => {
+                if !mayChange() {
+                    endVisual(at: head)
+                    return .Done
+                }
+
+                guard let held = read(register) else {
+                    endVisual(at: head)
+                    return .Done
+                }
+
+                endVisual(at: range.start)
+                text.beginChange()
+                // `p` leaves what was selected in the unnamed register; `P`
+                // keeps what it put.
+                if key == "p" {
+                    yank(range, register: "", deleting: true)
+                }
+
+                if range.lines {
+                    let first = range.start.line
+                    let last = range.end.line
+                    let body = held.isLines && held.text.hasSuffix("\n") ? String(held.text.dropLast(1)) : held.text
+                    text.replace(from: VimPlace(first, 0), to: VimPlace(last, length(last)), with: body)
+                    put(VimPlace(first, firstNonBlank(first)))
+                } else {
+                    let put = held.isLines ? "\n\(held.text)" : held.text
+                    text.replace(from: range.start, to: range.end, with: put)
+                    self.put(clamp(VimEngine.end(of: put, at: VimPlace(range.start.line, range.start.column - 1))))
+                }
+
+                text.endChange()
+                return .Done
+            }
+            case _ => return .Unknown
+        }
+    }
+}

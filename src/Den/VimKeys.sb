@@ -1,0 +1,253 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Reactive
+import Anbu.Text
+import Den.Vim
+
+// Vim's keys in the code editor (#28), while the `editor.vim` setting is on.
+// Each open file has its own engine (`OpenDocument.vim`); the registers, the
+// last search and `.` are shared. The keys are read before the editor's, on
+// their way down to it: in insert mode they go on to it, noted for `.`.
+// ⌘ stays Den's; Control is Vim's, on a Mac too.
+final class VimKeys {
+    let view: CodeEditor
+    let shared: VimShared = VimShared()
+    let matches: CodeDecorationSet
+
+    // What the bar under the editor says: the mode, a message or the line
+    // typed; and the keys of a command not yet whole.
+    let said: Signal<String>
+    let pending: Signal<String>
+
+    // The file shown, and the application's part of Ex (`:w`, `:q`, `:e`).
+    var active: (() -> OpenDocument?)? = none
+    var command: ((String, String, Bool) -> Bool)? = none
+
+    var isOn: Bool = false
+    var shown: OpenDocument? = none
+
+    init(_ view: CodeEditor, said: Signal<String>, pending: Signal<String>) {
+        self.view = view
+        self.said = said
+        self.pending = pending
+        matches = view.createDecorations()
+        let host = view.parent ?? view
+        EventRouter.addHandler(KeyEvent.self, on: host, strategy: .Tunnel, [weak self] (_, event) => {
+            self?.keyed(event)
+        })
+
+        EventRouter.addHandler(TextInputEvent.self, on: host, strategy: .Tunnel, [weak self] (_, event) => {
+            self?.typed(event)
+        })
+    }
+
+    // Switched on or off: off, the editor is as it is without it.
+    fn use(_ on: Bool) {
+        if on == isOn {
+            return
+        }
+
+        if !on, let engine = shown?.vim, engine.mode != .Normal {
+            engine.feed("<Esc>")
+            engine.feed("<Esc>")
+        }
+
+        isOn = on
+        shown = none
+        if !on {
+            view.wantsTextInput = true
+            view.modeCursorStyle = none
+            view.caretInsideSelection = false
+            said.value = ""
+            pending.value = ""
+            highlight(none)
+            return
+        }
+
+        poll()
+    }
+
+    // The engine of the file shown, made the first time it is asked for.
+    fn engine() -> VimEngine? {
+        guard let document = active?() else {
+            return none
+        }
+
+        if let made = document.vim {
+            return made
+        }
+
+        let made = VimEngine(EditorVimText(view, keys: self), shared: shared)
+        document.vim = made
+        return made
+    }
+
+    // Once a frame: another file shown shows its own mode.
+    fn poll() {
+        if !isOn {
+            return
+        }
+
+        let now = active?()
+        if now === shown {
+            return
+        }
+
+        shown = now
+        show()
+    }
+
+    // The editor as the mode wants it, and the bar.
+    fn show() {
+        guard let engine = engine() else {
+            said.value = ""
+            pending.value = ""
+            return
+        }
+
+        let mode = engine.mode
+        view.wantsTextInput = mode == .Insert
+        view.modeCursorStyle = mode == .Insert ? none : (mode == .Replace ? .Underline : .Block)
+        view.caretInsideSelection = mode == .Visual || mode == .VisualLine
+        said.value = engine.status
+        pending.value = engine.pending
+    }
+
+    // Whether the keys are the editor's: it has the focus, not a field.
+    fn isOurs(_ source: Element) -> Bool {
+        var at: Element? = source
+        while let element = at {
+            if element === view {
+                return true
+            }
+
+            at = element.parent
+        }
+
+        return false
+    }
+
+    // A key's name as Vim writes it, for keys that type nothing; none for
+    // the rest, which come as text.
+    static fn name(_ key: KeyCode, _ modifiers: KeyModifiers) -> String? {
+        let control = modifiers.contains(.Control)
+        if control {
+            // Control's letters by the key's place: they type nothing.
+            let letters: [KeyCode: String] = [.A: "a", .B: "b", .C: "c", .D: "d", .E: "e", .F: "f", .G: "g", .H: "h", .I: "i", .J: "j", .K: "k", .L: "l", .M: "m", .N: "n", .O: "o", .P: "p", .Q: "q", .R: "r", .S: "s", .T: "t", .U: "u", .V: "v", .W: "w", .X: "x", .Y: "y", .Z: "z", .LeftBracket: "["]
+            if let letter = letters[key] {
+                return "<C-\(letter)>"
+            }
+        }
+
+        match key {
+            case .Escape              => return "<Esc>"
+            case .Enter, .KeypadEnter => return "<CR>"
+            case .Backspace           => return "<BS>"
+            case .Tab                 => return modifiers.contains(.Shift) ? none : "<Tab>"
+            case .Delete              => return "<Del>"
+            case .Left                => return "<Left>"
+            case .Right               => return "<Right>"
+            case .Up                  => return "<Up>"
+            case .Down                => return "<Down>"
+            case .Home                => return "<Home>"
+            case .End                 => return "<End>"
+            case .PageUp              => return "<C-b>"
+            case .PageDown            => return "<C-f>"
+            case _                    => return none
+        }
+    }
+
+    fn keyed(_ event: RoutedEvent<KeyEvent>) {
+        if !isOn || event.args.phase != .Down || !isOurs(event.source) {
+            return
+        }
+
+        let modifiers = event.args.modifiers
+        if modifiers.contains(.Meta) || modifiers.contains(.Alt) {
+            return
+        }
+
+        guard let name = VimKeys.name(event.args.key, modifiers), let engine = engine() else {
+            return
+        }
+
+        // Escape closes the completion list first, then leaves insert mode.
+        if engine.mode == .Insert && name == "<Esc>" && (!view.completions.isEmpty || view.isAwaitingCompletion) {
+            return
+        }
+
+        // In insert mode a selection's arrows are the editor's.
+        if engine.mode == .Insert && modifiers.contains(.Shift) {
+            return
+        }
+
+        if engine.feed(name) {
+            event.handled = true
+        }
+
+        show()
+    }
+
+    fn typed(_ event: RoutedEvent<TextInputEvent>) {
+        if !isOn || !isOurs(event.source) {
+            return
+        }
+
+        guard let engine = engine() else {
+            return
+        }
+
+        var took = false
+        for character in event.args.text {
+            let one = String([character])
+            // Control's characters are its keys', read as keys.
+            if one < " " || one == "\u{7f}" {
+                continue
+            }
+
+            if engine.feed(one) {
+                took = true
+            }
+        }
+
+        if took {
+            event.handled = true
+        }
+
+        show()
+    }
+
+    // What was searched for, lit in the text, every place it is.
+    fn highlight(_ wanted: String?) {
+        guard let given = wanted else {
+            matches.clear()
+            return
+        }
+
+        let found = VimPattern(given)
+        if found.isEmpty {
+            matches.clear()
+            return
+        }
+
+        var made: CodeDecoration[>..] = []
+        let buffer = view.buffer
+        var line = 0
+        while line < buffer.lineCount && made.count < 5000 {
+            let cells = buffer.line(line).toArray().map { String([$0]) }
+            var column = 0
+            while let hit = found.find(in: cells, from: column) {
+                let range = TextRange(start: TextPosition(line: line, column: hit.0), end: TextPosition(line: line, column: hit.0 + hit.1))
+                made.append(CodeDecoration(range: range, inlineClass: "vim-match"))
+                column = hit.0 + (hit.1 > 0 ? hit.1 : 1)
+            }
+
+            line += 1
+        }
+
+        matches.set(made)
+    }
+}

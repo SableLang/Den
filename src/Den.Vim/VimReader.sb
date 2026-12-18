@@ -1,0 +1,34 @@
+module Den.Vim
+
+// The keys of a command being read, and what comes next: none where they
+// ran out before it was whole, so that more are waited for.
+struct VimReader {
+    var keys: String[>..]
+    var at: Int = 0
+
+    init(_ keys: String[>..]) {
+        self.keys = keys
+    }
+
+    mutating fn next() -> String? {
+        if at < keys.count {
+            at += 1
+            return keys[at - 1]
+        }
+
+        return none
+    }
+
+    fn peek() -> String? => at < keys.count ? keys[at] : none
+
+    // A count typed: digits, the first not 0; none where there is none.
+    mutating fn count() -> Int? {
+        var digits = ""
+        while let key = peek(), "0123456789".contains(key) && key.count == 1 && !(digits.isEmpty && key == "0") {
+            digits += key
+            at += 1
+        }
+
+        return digits.isEmpty ? none : (try? Int.parse(digits))
+    }
+}

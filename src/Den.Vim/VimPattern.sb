@@ -1,0 +1,110 @@
+module Den.Vim
+
+/// What `/`, `?`, `*` and `:s` search for: text as typed, with `\<` and `\>`
+/// for a word's ends and `\c` (or `\C`) to ignore case (or not). Vim's
+/// other pattern items are not known: they are searched for as they are.
+///
+/// ```sable
+/// let word = VimPattern("\\<cat\\>")
+/// assert(word.find(in: ["a", " ", "c", "a", "t", "s", " ", "c", "a", "t"], from: 0)?.0 == 7)
+/// assert(VimPattern("A\\c").find(in: ["b", "a"], from: 0)?.0 == 1)
+/// ```
+public struct VimPattern {
+    // The characters, and where a word must begin (`\<`) or end (`\>`):
+    // before which character.
+    var cells: String[>..] = []
+    var starts: Int[>..] = []
+    var ends: Int[>..] = []
+    var ignoresCase: Bool = false
+
+    public init(_ pattern: String) {
+        let all = pattern.toArray().map { String([$0]) }
+        var at = 0
+        while at < all.count {
+            if all[at] == "\\" && at + 1 < all.count {
+                let next = all[at + 1]
+                at += 2
+                match next {
+                    case "<" => starts.append(cells.count)
+                    case ">" => ends.append(cells.count)
+                    case "c" => ignoresCase = true
+                    case "C" => ignoresCase = false
+                    case "t" => cells.append("\t")
+                    case _   => cells.append(next)
+                }
+
+                continue
+            }
+
+            cells.append(all[at])
+            at += 1
+        }
+    }
+
+    /// Whether it finds nothing, being empty.
+    public var isEmpty: Bool => cells.isEmpty
+
+    fn same(_ one: String, _ other: String) -> Bool => one == other || (ignoresCase && one.lowercased() == other.lowercased())
+
+    /// Whether it is found at a column of a line's characters.
+    public fn matches(_ line: String[>..], at column: Int) -> Bool {
+        if cells.isEmpty || column + cells.count > line.count {
+            return false
+        }
+
+        var index = 0
+        while index < cells.count {
+            if !same(cells[index], line[column + index]) {
+                return false
+            }
+
+            index += 1
+        }
+
+        for start in starts {
+            let place = column + start
+            let before = place > 0 && VimEngine.isWord(line[place - 1])
+            if before || place >= line.count || !VimEngine.isWord(line[place]) {
+                return false
+            }
+        }
+
+        for end in ends {
+            let place = column + end
+            let after = place < line.count && VimEngine.isWord(line[place])
+            if after || place == 0 || !VimEngine.isWord(line[place - 1]) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    /// The first place it is found at or after a column, and how long.
+    public fn find(in line: String[>..], from column: Int) -> (Int, Int)? {
+        var at = column < 0 ? 0 : column
+        while at + cells.count <= line.count {
+            if matches(line, at: at) {
+                return (at, cells.count)
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+
+    /// The last place it is found before a column.
+    public fn findLast(in line: String[>..], before column: Int) -> Int? {
+        var at = (column > line.count ? line.count : column) - 1
+        while at >= 0 {
+            if matches(line, at: at) {
+                return at
+            }
+
+            at -= 1
+        }
+
+        return none
+    }
+}

@@ -1,0 +1,262 @@
+module Den.Vim
+
+/// Vim's keys over one file's text: keys in, and out of them motions, edits,
+/// selections, a mode and what to say, through `VimText`, which the editor's
+/// side fills in. One engine for each open file's view; the registers, the
+/// last search and `.` are shared (`VimShared`).
+///
+/// In insert mode the editor is as it is without Vim: `feed` takes none of
+/// its keys but Escape, and only notes what was typed, for `.` and a count.
+///
+/// ```sable
+/// let keys = VimEngine.keys("d2w<Esc>:w<CR>")
+/// assert(keys == ["d", "2", "w", "<Esc>", ":", "w", "<CR>"])
+/// ```
+public final class VimEngine {
+    public let text: any VimText
+    public let shared: VimShared
+
+    /// The mode the keys are in, and what was said last: a key not known,
+    /// a search not found. Cleared by the next command.
+    public var mode: VimMode = .Normal
+    public var message: String = ""
+
+    /// The line typed after `:`, `/` or `?`, and which it was.
+    public var commandLine: String = ""
+    public var commandKind: String = ""
+
+    // The keys of a normal-mode command not yet whole.
+    var keys: String[>..] = []
+
+    // Visual mode's two ends, the caret's and the other; the lines it was
+    // over last (`'<` and `'>`); the column `j` and `k` keep.
+    var anchor: VimPlace = VimPlace(0, 0)
+    var head: VimPlace = VimPlace(0, 0)
+    var visualLines: (Int, Int) = (0, 0)
+    var want: Int = 0
+
+    // An insert: what was typed, how many times it is to be, where it
+    // ended last (`gi`), and the keys of the command that began it.
+    var typed: String[>..] = []
+    var insertCount: Int = 1
+    var insertedAt: VimPlace? = none
+    var changeKeys: String[>..] = []
+    var isRepeating: Bool = false
+    var isChanging: Bool = false
+
+    // Replace mode: what each character typed was written over ("" where
+    // it was added at the line's end).
+    var overwritten: String[>..] = []
+
+    // Where a search began, to go back to where it is given up.
+    var searchFrom: VimPlace = VimPlace(0, 0)
+
+    public init(_ text: any VimText, shared: VimShared) {
+        self.text = text
+        self.shared = shared
+    }
+
+    /// The keys of a command not yet whole, as typed.
+    public var pending: String => keys.joined(separator: "")
+
+    /// What the bar under the editor says: the line being typed, else
+    /// what was said, else the mode.
+    public var status: String {
+        get {
+            if mode == .Command {
+                return "\(commandKind)\(commandLine)"
+            }
+
+            return message.isEmpty ? mode.said : message
+        }
+    }
+
+    /// Text as keys: a character each, and `<Esc>`, `<CR>`, `<BS>`,
+    /// `<Tab>`, `<C-d>`, `<Left>`… whole.
+    public static fn keys(_ typed: String) -> String[>..] {
+        var made: String[>..] = []
+        let all = typed.toArray().map { String([$0]) }
+        var at = 0
+        while at < all.count {
+            if all[at] == "<" {
+                var end = at + 1
+                while end < all.count && all[end] != ">" && all[end] != "<" {
+                    end += 1
+                }
+
+                if end < all.count && all[end] == ">" && end > at + 1 {
+                    made.append(all[at...end].toArray().joined(separator: ""))
+                    at = end + 1
+                    continue
+                }
+            }
+
+            made.append(all[at])
+            at += 1
+        }
+
+        return made
+    }
+
+    // ---- Keys in -------------------------------------------------------------------
+
+    /// A key: a character typed, or one of the named (`<Esc>`, `<C-r>`).
+    /// Whether Vim took it; a key it did not take is the editor's.
+    @discardable
+    public fn feed(_ key: String) -> Bool {
+        match mode {
+            case .Insert  => return inserting(key)
+            case .Replace => return replacing(key)
+            case .Command => return commanding(key)
+            case _        => { }
+        }
+
+        if key == "<Esc>" && !keys.isEmpty {
+            keys = []
+            return true
+        }
+
+        keys.append(key)
+        let given = keys
+        match mode == .Visual || mode == .VisualLine ? visual(given) : normal(given) {
+            case .More => { }
+            case .Done => keys = []
+            case .Unknown => {
+                message = "Not a Vim command: \(given.joined(separator: ""))"
+                keys = []
+            }
+        }
+
+        return true
+    }
+
+    /// Keys one after another.
+    public fn feed(keys typed: String) {
+        for key in VimEngine.keys(typed) {
+            feed(key)
+        }
+    }
+
+    // ---- Text ---------------------------------------------------------------------
+
+    // A line's characters, one string each.
+    fn cells(_ line: Int) -> String[>..] => text.line(line).toArray().map { String([$0]) }
+
+    fn length(_ line: Int) -> Int => text.line(line).count
+
+    var lastLine: Int => text.lineCount - 1
+
+    fn cell(_ place: VimPlace) -> String {
+        let all = cells(place.line)
+        return place.column >= 0 && place.column < all.count ? all[place.column] : ""
+    }
+
+    fn firstNonBlank(_ line: Int) -> Int {
+        let all = cells(line)
+        var at = 0
+        while at < all.count && VimEngine.isBlank(all[at]) {
+            at += 1
+        }
+
+        return at < all.count ? at : (all.isEmpty ? 0 : all.count - 1)
+    }
+
+    static fn isBlank(_ cell: String) -> Bool => cell == " " || cell == "\t"
+
+    static fn isWord(_ cell: String) -> Bool {
+        guard let first = cell.toArray().first else {
+            return false
+        }
+
+        return first.isLetter || "0123456789_".contains(cell)
+    }
+
+    // What a character is to the word motions: 0 blank (or a line's end),
+    // 1 punctuation, 2 a word's; with `big`, all but blanks are 2.
+    static fn kind(_ cell: String, big: Bool) -> Int {
+        if cell.isEmpty || VimEngine.isBlank(cell) {
+            return 0
+        }
+
+        return big || VimEngine.isWord(cell) ? 2 : 1
+    }
+
+    // A place in normal mode: on a character, never past the last.
+    fn clamp(_ place: VimPlace) -> VimPlace {
+        let line = place.line < 0 ? 0 : (place.line > lastLine ? lastLine : place.line)
+        let most = length(line) - 1
+        let column = place.column > most ? most : place.column
+        return VimPlace(line, column < 0 ? 0 : column)
+    }
+
+    // The text from one place up to another, lines ended by "\n".
+    fn slice(_ start: VimPlace, _ end: VimPlace) -> String {
+        if start.line == end.line {
+            let all = cells(start.line)
+            let to = end.column > all.count ? all.count : end.column
+            return start.column >= to ? "" : all[start.column..<to].toArray().joined(separator: "")
+        }
+
+        var made = cells(start.line).dropFirst(start.column).toArray().joined(separator: "") + "\n"
+        var line = start.line + 1
+        while line < end.line {
+            made += text.line(line) + "\n"
+            line += 1
+        }
+
+        let last = cells(end.line)
+        made += last.prefix(end.column).toArray().joined(separator: "")
+        return made
+    }
+
+    // Lines, each ended by "\n", as a register holds them.
+    fn linesText(_ first: Int, _ last: Int) -> String {
+        var made = ""
+        var line = first
+        while line <= last {
+            made += text.line(line) + "\n"
+            line += 1
+        }
+
+        return made
+    }
+
+    // Where a text put at a place ends.
+    static fn end(of inserted: String, at place: VimPlace) -> VimPlace {
+        let parts = VimEngine.lines(of: inserted)
+        if parts.count == 1 {
+            return VimPlace(place.line, place.column + inserted.count)
+        }
+
+        return VimPlace(place.line + parts.count - 1, parts[parts.count - 1].count)
+    }
+
+    // A text's lines, an empty one after a last "\n".
+    static fn lines(of inserted: String) -> String[>..] {
+        var made: String[>..] = [""]
+        for character in inserted {
+            let one = String([character])
+            if one == "\n" {
+                made.append("")
+            } else {
+                made[made.count - 1] = made[made.count - 1] + one
+            }
+        }
+
+        return made
+    }
+
+    // Whether a change may be made; if not, it is said.
+    fn mayChange() -> Bool {
+        if text.isReadOnly {
+            message = "The file is read-only"
+            return false
+        }
+
+        return true
+    }
+
+    fn put(_ place: VimPlace) {
+        text.place(place)
+    }
+}

@@ -1,0 +1,26 @@
+module Den.Vim
+
+/// Which of Vim's modes the keys are in. `Command` is the line under the
+/// editor a `:`, `/` or `?` is typed into.
+@derive(Equatable, Debug)
+public enum VimMode: Sendable {
+    Normal
+    Insert
+    Replace
+    Visual
+    VisualLine
+    Command
+
+    /// What the bar under the editor says of it; nothing for Normal.
+    public var said: String => match self {
+        case .Normal     => ""
+        case .Insert     => "-- INSERT --"
+        case .Replace    => "-- REPLACE --"
+        case .Visual     => "-- VISUAL --"
+        case .VisualLine => "-- VISUAL LINE --"
+        case .Command    => ""
+    }
+
+    /// Whether its keys are the editor's own (typing).
+    public var types: Bool => self == .Insert
+}

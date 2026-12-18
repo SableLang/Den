@@ -117,6 +117,9 @@ public final class DenApp {
     var documents: Documents? = none
     var language: LanguageSupport? = none
     var editor: CodeEditor? = none
+    var vim: VimKeys? = none
+    let vimSaid: Signal<String> = Signal("")
+    let vimPending: Signal<String> = Signal("")
     var caretMarks: CaretMarks? = none
     var completionLook: CompletionLook? = none
 
@@ -575,6 +578,8 @@ public final class DenApp {
         window.set("editorClass", signal: Computed { comparing.value ? "hidden" : "" })
         window.set("diffClass", signal: Computed { comparing.value ? "" : "hidden" })
         window.set("language", signal: language!.status)
+        window.set("vimSaid", signal: vimSaid)
+        window.set("vimPending", signal: vimPending)
         scope.set("window", window)
         let documents = self.documents!
         scope.on("openNode", taking: RoutedEvent<NodeActivatedEvent>.self) { event in
@@ -647,6 +652,7 @@ public final class DenApp {
             caretMarks = CaretMarks(in: view)
             completionLook = CompletionLook(of: view, icons: icons)
             view.keepsPlaceholders = true
+            wireVim(view)
 
             let app = self
             EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
@@ -1000,6 +1006,7 @@ public final class DenApp {
         debugger.poll()
         schemes.poll()
         tests.poll()
+        vim?.poll()
         sable.poll()
         compiled.poll()
         repository.poll()

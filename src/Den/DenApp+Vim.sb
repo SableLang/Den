@@ -1,0 +1,84 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Vim
+import Sable.IO
+
+// Vim's keys (#28): made with the editor, on while `editor.vim` is, and Ex's
+// commands that are the application's: `:w`, `:q`, `:wq` and `:x`, `:wa`,
+// `:qa`, `:e file`, `:bn` and `:bp`.
+extension DenApp {
+    fn wireVim(_ view: CodeEditor) {
+        let keys = VimKeys(view, said: vimSaid, pending: vimPending)
+        let app = self
+        keys.active = { () in app.documents?.active }
+        keys.command = { name, argument, bang in app.vimCommand(name, argument, bang: bang) }
+        vim = keys
+        keys.shared.usesClipboard = settings.isOn("editor.vimClipboard")
+        keys.use(settings.isOn("editor.vim"))
+    }
+
+    fn vimCommand(_ name: String, _ argument: String, bang: Bool) -> Bool {
+        guard let documents = self.documents else {
+            return false
+        }
+
+        let closing = { (document: OpenDocument) in
+            if bang {
+                documents.remove(document)
+            } else {
+                documents.close(documents.index(of: document))
+            }
+        }
+
+        match name {
+            case "w" => {
+                if let shown = documents.active {
+                    documents.save(shown)
+                }
+            }
+            case "q" => {
+                if let shown = documents.active {
+                    closing(shown)
+                }
+            }
+            case "wq", "x" => {
+                if let shown = documents.active {
+                    // `:x` writes only what has changed.
+                    if name == "x" && !shown.dirty.peek() {
+                        documents.remove(shown)
+                    } else {
+                        documents.save(shown) { saved in
+                            if saved {
+                                documents.remove(shown)
+                            }
+                        }
+                    }
+                }
+            }
+            case "wa" => _ = documents.saveAll()
+            case "qa", "wqa", "xa" => {
+                if name != "qa" {
+                    _ = documents.saveAll()
+                }
+
+                for shown in documents.items {
+                    closing(shown)
+                }
+            }
+            case "e" => {
+                if argument.isEmpty {
+                    return true
+                }
+
+                let path = argument.hasPrefix("/") ? argument : "\(project.root.appending(argument))"
+                open(path, line: 1, column: 1)
+            }
+            case "bn" => documents.selectNext(1)
+            case "bp" => documents.selectNext(-1)
+            case _    => return false
+        }
+
+        return true
+    }
+}

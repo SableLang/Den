@@ -1,0 +1,366 @@
+module Den.Vim
+
+// The operators (`d c y > < = g~ gu gU gc`) over a motion, a text object or
+// their own line doubled, and what they share with other commands: the
+// registers, putting, joining and shifting lines.
+extension VimEngine {
+    fn operate(_ op: String, _ reader: inout VimReader, count: Int?, register: String, from: VimPlace) -> VimRun {
+        let second = reader.count()
+        let times = count == none && second == none ? none : (count ?? 1) * (second ?? 1)
+        guard var key = reader.next() else {
+            return .More
+        }
+
+        if key == "<Esc>" {
+            return .Done
+        }
+
+        let last = op.toArray().map { String([$0]) }.last!
+        var doubled = key == op || (op.count == 2 && key == last)
+        if !doubled && key == "g" && op.count == 2 {
+            guard let next = reader.next() else {
+                return .More
+            }
+
+            doubled = next == last
+            key = "g\(next)"
+        } else if !doubled && (key == "g" || key == "z" || key == "[" || key == "]") {
+            guard let next = reader.next() else {
+                return .More
+            }
+
+            key += next
+        }
+
+        let range: VimRange
+        if doubled {
+            let end = from.line + (times ?? 1) - 1
+            range = VimRange(VimPlace(from.line, 0), VimPlace(end > lastLine ? lastLine : end, 0), lines: true)
+        } else if key == "i" || key == "a" {
+            guard let what = reader.next() else {
+                return .More
+            }
+
+            guard let found = object(key == "i", what, count: times ?? 1, from: from) else {
+                message = "No \(key)\(what) here"
+                return .Done
+            }
+
+            range = found
+        } else {
+            // `cw` on a word changes to its end, as `ce`, and on its last
+            // character that character alone.
+            if op == "c" && (key == "w" || key == "W") && VimEngine.kind(at(from), big: key == "W") != 0 {
+                let next = step(from, forward: true).map { at($0) } ?? ""
+                if VimEngine.kind(next, big: key == "W") != VimEngine.kind(at(from), big: key == "W") && (times ?? 1) == 1 {
+                    return apply(op, VimRange(from, VimPlace(from.line, from.column + 1)), register: register, from: from)
+                }
+
+                key = key == "w" ? "e" : "E"
+            }
+
+            guard let moved = motion(&reader, key, count: times, from: from, operating: true) else {
+                return .Unknown
+            }
+
+            if moved.isShort {
+                return .More
+            }
+
+            if moved.failed {
+                return .Done
+            }
+
+            if moved.lines {
+                let first = moved.place.line < from.line ? moved.place.line : from.line
+                let end = moved.place.line < from.line ? from.line : moved.place.line
+                range = VimRange(VimPlace(first, 0), VimPlace(end, 0), lines: true)
+            } else {
+                var start = moved.place.isBefore(from) ? moved.place : from
+                var end = moved.place.isBefore(from) ? from : moved.place
+                if moved.inclusive {
+                    end = VimPlace(end.line, end.column + 1 > length(end.line) ? length(end.line) : end.column + 1)
+                }
+
+                if start.column > length(start.line) {
+                    start = VimPlace(start.line, length(start.line))
+                }
+
+                range = VimRange(start, end)
+            }
+        }
+
+        return apply(op, range, register: register, from: from)
+    }
+
+    fn apply(_ op: String, _ range: VimRange, register: String, from: VimPlace) -> VimRun {
+        if op != "y" && !mayChange() {
+            return .Done
+        }
+
+        let first = range.start.line
+        let last = range.end.line
+        match op {
+            case "y" => {
+                yank(range, register: register, deleting: false)
+                if !range.lines {
+                    put(clamp(range.start))
+                } else if from.line != first {
+                    put(clamp(VimPlace(first, from.column)))
+                }
+            }
+            case "d" => {
+                yank(range, register: register, deleting: true)
+                text.beginChange()
+                remove(range)
+                text.endChange()
+                if range.lines {
+                    let line = first > lastLine ? lastLine : first
+                    put(VimPlace(line, firstNonBlank(line)))
+                } else {
+                    put(clamp(range.start))
+                }
+            }
+            case "c" => {
+                yank(range, register: register, deleting: true)
+                text.beginChange()
+                if range.lines {
+                    let indent = cells(first).prefix(firstNonBlankOrEnd(first)).toArray().joined(separator: "")
+                    text.replace(from: VimPlace(first, 0), to: VimPlace(last, length(last)), with: indent)
+                    beginInsert(at: VimPlace(first, indent.count), count: 1, changing: true)
+                } else {
+                    remove(range)
+                    beginInsert(at: range.start, count: 1, changing: true)
+                }
+            }
+            case ">", "<" => {
+                text.beginChange()
+                shift(first, last, right: op == ">")
+                text.endChange()
+                put(VimPlace(first, firstNonBlank(first)))
+            }
+            case "=" => {
+                if !text.format(from: first, to: last) {
+                    message = "The file cannot be formatted"
+                }
+
+                put(VimPlace(first, firstNonBlank(first > lastLine ? lastLine : first)))
+            }
+            case "gc" => {
+                if !text.comment(from: first, to: last) {
+                    message = "This file's language has no comments"
+                }
+
+                put(clamp(VimPlace(first, from.column)))
+            }
+            case _ => {
+                let start = range.lines ? VimPlace(first, 0) : range.start
+                let end = range.lines ? VimPlace(last, length(last)) : range.end
+                text.beginChange()
+                text.replace(from: start, to: end, with: VimEngine.cased(slice(start, end), op))
+                text.endChange()
+                put(clamp(start))
+            }
+        }
+
+        return .Done
+    }
+
+    // A text with its letters' case changed: `gu` lower, `gU` upper,
+    // `g~` each the other way.
+    static fn cased(_ given: String, _ op: String) -> String {
+        if op == "gu" {
+            return given.lowercased()
+        }
+
+        if op == "gU" {
+            return given.uppercased()
+        }
+
+        var made = ""
+        for character in given {
+            let one = String([character])
+            let upper = one.uppercased()
+            made += upper == one ? one.lowercased() : upper
+        }
+
+        return made
+    }
+
+    // Takes a range out: whole lines with their ends, or the characters.
+    fn remove(_ range: VimRange) {
+        if !range.lines {
+            text.replace(from: range.start, to: range.end, with: "")
+            return
+        }
+
+        let first = range.start.line
+        let last = range.end.line
+        if last < lastLine {
+            text.replace(from: VimPlace(first, 0), to: VimPlace(last + 1, 0), with: "")
+        } else if first > 0 {
+            text.replace(from: VimPlace(first - 1, length(first - 1)), to: VimPlace(last, length(last)), with: "")
+        } else {
+            text.replace(from: VimPlace(0, 0), to: VimPlace(last, length(last)), with: "")
+        }
+    }
+
+    // ---- Registers ----------------------------------------------------------------
+
+    fn yank(_ range: VimRange, register: String, deleting: Bool) {
+        let held = range.lines ? linesText(range.start.line, range.end.line) : slice(range.start, range.end)
+        keep(VimRegister(held, isLines: range.lines), in: register, deleting: deleting)
+    }
+
+    // Kept as Vim keeps it: `_` is thrown away; a capital adds to its
+    // letter; the unnamed register is set too, with `0` for a yank, the
+    // deletes of lines numbered from `1` and a small delete in `-`.
+    fn keep(_ held: VimRegister, in register: String, deleting: Bool) {
+        if register == "_" {
+            return
+        }
+
+        if register == "+" || register == "*" {
+            text.clipboard = held.text
+        } else if !register.isEmpty && register != "\"" {
+            let lower = register.lowercased()
+            if lower != register, let before = shared.registers[lower] {
+                let joined = before.isLines && !held.isLines ? before.text + held.text + "\n" : (!before.isLines && held.isLines ? before.text + "\n" + held.text : before.text + held.text)
+                shared.registers[lower] = VimRegister(joined, isLines: before.isLines || held.isLines)
+            } else {
+                shared.registers[lower] = held
+            }
+        } else if deleting {
+            if held.isLines || held.text.contains("\n") {
+                var number = 9
+                while number > 1 {
+                    if let moved = shared.registers["\(number - 1)"] {
+                        shared.registers["\(number)"] = moved
+                    }
+
+                    number -= 1
+                }
+
+                shared.registers["1"] = held
+            } else {
+                shared.registers["-"] = held
+            }
+        } else {
+            shared.registers["0"] = held
+        }
+
+        shared.registers["\""] = held
+        if shared.usesClipboard && (register.isEmpty || register == "\"") {
+            text.clipboard = held.text
+        }
+    }
+
+    // What a register holds; the clipboard's for `+`, and for the unnamed
+    // one where yanks go to the clipboard.
+    fn read(_ register: String) -> VimRegister? {
+        if register == "+" || register == "*" || (shared.usesClipboard && (register.isEmpty || register == "\"")) {
+            let held = text.clipboard
+            return held.isEmpty ? none : VimRegister(held, isLines: held.hasSuffix("\n"))
+        }
+
+        return shared.registers[register.isEmpty ? "\"" : register.lowercased()]
+    }
+
+    // `p` and `P`: lines below or above the caret's, or text after or at
+    // the caret, so many times.
+    fn paste(_ held: VimRegister, after: Bool, count: Int) {
+        var many = ""
+        for _ in 0..<(count > 10000 ? 10000 : count) {
+            many += held.text
+        }
+
+        let from = text.caret
+        if held.isLines {
+            if after && from.line == lastLine {
+                let body = many.hasSuffix("\n") ? String(many.dropLast(1)) : many
+                text.replace(from: VimPlace(from.line, length(from.line)), to: VimPlace(from.line, length(from.line)), with: "\n\(body)")
+            } else {
+                let line = after ? from.line + 1 : from.line
+                text.replace(from: VimPlace(line, 0), to: VimPlace(line, 0), with: many)
+            }
+
+            let line = after ? from.line + 1 : from.line
+            put(VimPlace(line, firstNonBlank(line)))
+            return
+        }
+
+        let place = after && length(from.line) > 0 ? VimPlace(from.line, from.column + 1) : from
+        text.replace(from: place, to: place, with: many)
+        if many.contains("\n") {
+            put(place)
+        } else {
+            put(clamp(VimPlace(place.line, place.column + many.count - 1)))
+        }
+    }
+
+    // `J`: lines joined to the caret's, with a space between where `J`
+    // puts one (not before a `)`, not after a blank).
+    fn join(_ joins: Int, spaces: Bool) {
+        let from = text.caret
+        if from.line >= lastLine {
+            return
+        }
+
+        text.beginChange()
+        var end = 0
+        for _ in 0..<(joins > 100000 ? 100000 : joins) {
+            if from.line >= lastLine {
+                break
+            }
+
+            let left = text.line(from.line)
+            let right = cells(from.line + 1)
+            var blanks = 0
+            if spaces {
+                while blanks < right.count && VimEngine.isBlank(right[blanks]) {
+                    blanks += 1
+                }
+            }
+
+            let rest = right.dropFirst(blanks).toArray().joined(separator: "")
+            let leftCells = cells(from.line)
+            let endsBlank = leftCells.last.map { VimEngine.isBlank($0) } ?? true
+            let between = !spaces || left.isEmpty || endsBlank || rest.isEmpty || rest.hasPrefix(")") ? "" : " "
+            end = left.count
+            text.replace(from: VimPlace(from.line, left.count), to: VimPlace(from.line + 1, blanks), with: between)
+        }
+
+        text.endChange()
+        put(clamp(VimPlace(from.line, end)))
+    }
+
+    // `>` and `<`: lines moved in or out by one indentation; empty lines
+    // are left.
+    fn shift(_ first: Int, _ last: Int, right: Bool) {
+        let unit = text.indentUnit
+        var line = first
+        while line <= last {
+            if length(line) > 0 {
+                if right {
+                    text.replace(from: VimPlace(line, 0), to: VimPlace(line, 0), with: unit)
+                } else {
+                    let all = cells(line)
+                    var taken = 0
+                    if !all.isEmpty && all[0] == "\t" {
+                        taken = 1
+                    } else {
+                        while taken < all.count && taken < unit.count && all[taken] == " " {
+                            taken += 1
+                        }
+                    }
+
+                    if taken > 0 {
+                        text.replace(from: VimPlace(line, 0), to: VimPlace(line, taken), with: "")
+                    }
+                }
+            }
+
+            line += 1
+        }
+    }
+}

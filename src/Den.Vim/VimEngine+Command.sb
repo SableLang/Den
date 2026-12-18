@@ -1,0 +1,422 @@
+module Den.Vim
+
+// The line under the editor: a search (`/`, `?`), found as it is typed, or
+// an Ex command (`:`), run when Return is pressed.
+extension VimEngine {
+    fn beginCommand(_ kind: String) {
+        commandKind = kind
+        commandLine = ""
+        searchFrom = text.caret
+        message = ""
+        mode = .Command
+    }
+
+    fn commanding(_ key: String) -> Bool {
+        match key {
+            case "<Esc>", "<C-[>", "<C-c>" => {
+                mode = .Normal
+                if commandKind != ":" {
+                    put(searchFrom)
+                    text.highlight(shared.search.isEmpty ? none : shared.search)
+                }
+            }
+            case "<CR>" => {
+                mode = .Normal
+                let line = commandLine
+                if commandKind == ":" {
+                    ex(line)
+                } else {
+                    endSearch(line)
+                }
+            }
+            case "<BS>", "<C-h>" => {
+                if commandLine.isEmpty {
+                    return commanding("<Esc>")
+                }
+
+                commandLine = String(commandLine.dropLast(1))
+                searchTyped()
+            }
+            case "<C-u>" => {
+                commandLine = ""
+                searchTyped()
+            }
+            case "<C-w>" => {
+                var all = commandLine.toArray().map { String([$0]) }
+                while let last = all.last, VimEngine.isBlank(last) {
+                    all.removeLast()
+                }
+
+                while let last = all.last, !VimEngine.isBlank(last) {
+                    all.removeLast()
+                }
+
+                commandLine = all.joined(separator: "")
+                searchTyped()
+            }
+            case _ => {
+                let written = key == "<Tab>" ? "\t" : key
+                if written.count == 1 {
+                    commandLine += written
+                    searchTyped()
+                }
+            }
+        }
+
+        return true
+    }
+
+    // A search found as it is typed: the caret goes to it, from where the
+    // search began.
+    fn searchTyped() {
+        if commandKind == ":" {
+            return
+        }
+
+        if commandLine.isEmpty {
+            put(searchFrom)
+            text.highlight(none)
+            return
+        }
+
+        text.highlight(commandLine)
+        if let found = search(commandLine, from: searchFrom, forward: commandKind == "/") {
+            put(found)
+        } else {
+            put(searchFrom)
+        }
+    }
+
+    fn endSearch(_ line: String) {
+        let pattern = line.isEmpty ? shared.search : line
+        if pattern.isEmpty {
+            put(searchFrom)
+            return
+        }
+
+        shared.search = pattern
+        shared.searchesForward = commandKind == "/"
+        text.highlight(pattern)
+        if let found = search(pattern, from: searchFrom, forward: shared.searchesForward) {
+            put(found)
+            want = found.column
+        } else {
+            message = "Not found: \(VimEngine.shown(pattern))"
+            put(searchFrom)
+        }
+    }
+
+    /// A pattern as said in a message: without the word's ends marked.
+    static fn shown(_ pattern: String) -> String => pattern.replacing("\\<", with: "").replacing("\\>", with: "")
+
+    // The next place a pattern is, after (or before) a place, round the
+    // text's end; none where it is nowhere.
+    fn search(_ pattern: String, from: VimPlace, forward: Bool) -> VimPlace? {
+        let wanted = VimPattern(pattern)
+        if wanted.isEmpty {
+            return none
+        }
+
+        let count = text.lineCount
+        if forward {
+            var index = 0
+            while index <= count {
+                let line = (from.line + index) % count
+                let start = index == 0 ? from.column + 1 : 0
+                if let found = wanted.find(in: cells(line), from: start) {
+                    if index == count && found.0 > from.column {
+                        return none
+                    }
+
+                    if index > 0 && line <= from.line {
+                        message = "Search hit the end; went on from the top"
+                    }
+
+                    return VimPlace(line, found.0)
+                }
+
+                index += 1
+            }
+
+            return none
+        }
+
+        var index = 0
+        while index <= count {
+            let line = ((from.line - index) % count + count) % count
+            let all = cells(line)
+            let before = index == 0 ? from.column : all.count
+            if let found = wanted.findLast(in: all, before: before) {
+                if index > 0 && line >= from.line {
+                    message = "Search hit the top; went on from the end"
+                }
+
+                return VimPlace(line, found)
+            }
+
+            index += 1
+        }
+
+        return none
+    }
+
+    // ---- Ex -----------------------------------------------------------------------
+
+    // A line number of a range: `.`, `$`, a number, `'<`, `'>`, each
+    // with `+n` or `-n` after it. Zero-based; none where there is none.
+    fn address(_ all: String[>..], _ at: inout Int) -> Int? {
+        var line: Int? = none
+        if at < all.count {
+            let key = all[at]
+            if key == "." {
+                line = text.caret.line
+                at += 1
+            } else if key == "$" {
+                line = lastLine
+                at += 1
+            } else if key == "'" && at + 1 < all.count && (all[at + 1] == "<" || all[at + 1] == ">") {
+                line = all[at + 1] == "<" ? visualLines.0 : visualLines.1
+                at += 2
+            } else if "0123456789".contains(key) {
+                var digits = ""
+                while at < all.count && all[at].count == 1 && "0123456789".contains(all[at]) {
+                    digits += all[at]
+                    at += 1
+                }
+
+                line = ((try? Int.parse(digits)) ?? 1) - 1
+            }
+        }
+
+        while at < all.count && (all[at] == "+" || all[at] == "-") {
+            let sign = all[at] == "+" ? 1 : -1
+            at += 1
+            var digits = ""
+            while at < all.count && all[at].count == 1 && "0123456789".contains(all[at]) {
+                digits += all[at]
+                at += 1
+            }
+
+            line = (line ?? text.caret.line) + sign * (digits.isEmpty ? 1 : ((try? Int.parse(digits)) ?? 1))
+        }
+
+        return line
+    }
+
+    fn ex(_ given: String) {
+        let all = given.toArray().map { String([$0]) }
+        var at = 0
+        while at < all.count && (VimEngine.isBlank(all[at]) || all[at] == ":") {
+            at += 1
+        }
+
+        var first: Int? = none
+        var last: Int? = none
+        if at < all.count && all[at] == "%" {
+            first = 0
+            last = lastLine
+            at += 1
+        } else {
+            first = address(all, &at)
+            if at < all.count && (all[at] == "," || all[at] == ";") {
+                at += 1
+                last = address(all, &at) ?? text.caret.line
+                if first == none {
+                    first = text.caret.line
+                }
+            }
+        }
+
+        var name = ""
+        while at < all.count && all[at].count == 1 && all[at].toArray()[0].isLetter {
+            name += all[at]
+            at += 1
+        }
+
+        // `:s` and `:&` take their delimiter at once, as any character.
+        if name.isEmpty && at < all.count && (all[at] == "&" || all[at] == "~") {
+            name = all[at]
+            at += 1
+        } else if name.hasPrefix("s") && name.count > 1 && !["set", "substitute", "sil", "silent", "sort"].contains(name) && !"substitute".hasPrefix(name) {
+            // `:sg` and the like are `:s` with flags; none are known.
+            message = "Not an editor command: \(given)"
+            return
+        }
+
+        var bang = false
+        if at < all.count && all[at] == "!" {
+            bang = true
+            at += 1
+        }
+
+        let rest = all.dropFirst(at).toArray().joined(separator: "")
+        let argument = rest.trimmed()
+        let low = first.map { $0 < 0 ? 0 : ($0 > lastLine ? lastLine : $0) } ?? text.caret.line
+        var high = last.map { $0 < 0 ? 0 : ($0 > lastLine ? lastLine : $0) } ?? low
+        if high < low {
+            high = low
+        }
+
+        if name.isEmpty {
+            if first != none {
+                // `:42` goes to line 42.
+                let line = last != none ? high : low
+                put(VimPlace(line, firstNonBlank(line)))
+            }
+
+            return
+        }
+
+        match name {
+            case "s", "su", "sub", "substitute" => substitute(rest, low, high)
+            case "noh", "nohl", "nohlsearch"    => text.highlight(none)
+            case "d", "de", "del", "delete" => {
+                if mayChange() {
+                    yank(VimRange(VimPlace(low, 0), VimPlace(high, 0), lines: true), register: argument, deleting: true)
+                    text.beginChange()
+                    remove(VimRange(VimPlace(low, 0), VimPlace(high, 0), lines: true))
+                    text.endChange()
+                    let line = low > lastLine ? lastLine : low
+                    put(VimPlace(line, firstNonBlank(line)))
+                }
+            }
+            case "y", "ya", "yank" => yank(VimRange(VimPlace(low, 0), VimPlace(high, 0), lines: true), register: argument, deleting: false)
+            case "j", "join" => {
+                if mayChange() {
+                    put(VimPlace(low, 0))
+                    join(high > low ? high - low : 1, spaces: !bang)
+                }
+            }
+            case "w", "write", "q", "quit", "wq", "x", "xi", "xit", "exi", "exit", "wa", "wall", "qa", "qall", "quita", "quitall", "wqa", "wqall", "xa", "xall", "e", "edit", "bn", "bnext", "bp", "bprevious", "bprev", "bN", "bNext", "up", "update" => {
+                let short = ["write": "w", "quit": "q", "xi": "x", "xit": "x", "exi": "x", "exit": "x", "wall": "wa", "qall": "qa", "quita": "qa", "quitall": "qa", "wqall": "wqa", "xall": "xa", "edit": "e", "bnext": "bn", "bprevious": "bp", "bprev": "bp", "bN": "bp", "bNext": "bp", "up": "w", "update": "w"]
+                if !text.command(short[name] ?? name, argument, bang: bang) {
+                    message = "Not an editor command: \(given)"
+                }
+            }
+            case _ => message = "Not an editor command: \(given)"
+        }
+    }
+
+    // `:s/pattern/replacement/flags`: `g` every one on a line, `i` any
+    // case, `I` this case; `&` in the replacement is what was found. With
+    // no pattern, the last search's. `c` (ask for each) is not done.
+    fn substitute(_ rest: String, _ low: Int, _ high: Int) {
+        if !mayChange() {
+            return
+        }
+
+        let all = rest.toArray().map { String([$0]) }
+        if all.isEmpty {
+            message = "Give :s a pattern: :s/this/that/"
+            return
+        }
+
+        let delimiter = all[0]
+        var parts: String[>..] = [""]
+        var at = 1
+        while at < all.count {
+            if all[at] == "\\" && at + 1 < all.count {
+                // An escaped delimiter is the character; other escapes are
+                // the pattern's or the replacement's.
+                parts[parts.count - 1] = parts[parts.count - 1] + (all[at + 1] == delimiter ? delimiter : "\\" + all[at + 1])
+                at += 2
+                continue
+            }
+
+            if all[at] == delimiter && parts.count < 3 {
+                parts.append("")
+            } else {
+                parts[parts.count - 1] = parts[parts.count - 1] + all[at]
+            }
+
+            at += 1
+        }
+
+        let flags = parts.count > 2 ? parts[2].trimmed() : ""
+        if flags.contains("c") {
+            message = ":s with c (ask for each) is not done yet"
+            return
+        }
+
+        var pattern = parts[0].isEmpty ? shared.search : parts[0]
+        if pattern.isEmpty {
+            message = "Nothing was searched for"
+            return
+        }
+
+        shared.search = pattern
+        if flags.contains("i") {
+            pattern += "\\c"
+        } else if flags.contains("I") {
+            pattern += "\\C"
+        }
+
+        let replacement = parts.count > 1 ? parts[1] : ""
+        let wanted = VimPattern(pattern)
+        let every = flags.contains("g")
+        var made = 0
+        var lines = 0
+        var lastChanged = -1
+        text.beginChange()
+        var line = low
+        while line <= high {
+            let cells = self.cells(line)
+            var column = 0
+            var written = ""
+            var changed = false
+            while let found = wanted.find(in: cells, from: column) {
+                written += cells[column..<found.0].toArray().joined(separator: "")
+                let matched = cells[found.0..<(found.0 + found.1)].toArray().joined(separator: "")
+                written += VimEngine.replaced(replacement, matched)
+                column = found.0 + (found.1 > 0 ? found.1 : 1)
+                made += 1
+                changed = true
+                if !every {
+                    break
+                }
+            }
+
+            if changed {
+                written += cells.dropFirst(column).toArray().joined(separator: "")
+                text.replace(from: VimPlace(line, 0), to: VimPlace(line, cells.count), with: written)
+                lines += 1
+                lastChanged = line
+            }
+
+            line += 1
+        }
+
+        text.endChange()
+        text.highlight(shared.search)
+        if made == 0 {
+            message = "Not found: \(VimEngine.shown(parts[0].isEmpty ? shared.search : parts[0]))"
+            return
+        }
+
+        put(VimPlace(lastChanged, firstNonBlank(lastChanged)))
+        if lines > 1 {
+            message = "\(made) substitutions on \(lines) lines"
+        }
+    }
+
+    // A replacement written out: `&` is what was found, `\&` an ampersand,
+    // `\n` (or `\r`) a line's end, `\t` a tab.
+    static fn replaced(_ replacement: String, _ matched: String) -> String {
+        let all = replacement.toArray().map { String([$0]) }
+        var made = ""
+        var at = 0
+        while at < all.count {
+            if all[at] == "\\" && at + 1 < all.count {
+                let next = all[at + 1]
+                made += next == "n" || next == "r" ? "\n" : (next == "t" ? "\t" : next)
+                at += 2
+                continue
+            }
+
+            made += all[at] == "&" ? matched : all[at]
+            at += 1
+        }
+
+        return made
+    }
+}
