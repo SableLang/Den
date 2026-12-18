@@ -108,7 +108,10 @@ public final class DenApp {
     let comparisonTitle: Signal<String> = Signal("")
     var cloning: GitRun? = none
     var clonedInto: String = ""
-    let cursor: Signal<String> = Signal("Line: 1  Col: 1")
+
+    // Where the caret is in the editor, which the bar under it (EditorFoot)
+    // says.
+    let caret: Signal<TextPosition> = Signal(TextPosition(line: 0, column: 0))
 
     // Made once the window is open (`start`); the last two only on a Mac.
     var application: UiApplication? = none
@@ -571,7 +574,7 @@ public final class DenApp {
         window.set("title", signal: title)
         window.set("project", signal: openProject)
         window.set("branch", signal: repository.branch)
-        window.set("cursor", signal: cursor)
+        window.set("caret", signal: caret)
         window.set("comparing", signal: comparing)
         window.set("comparisonTitle", signal: comparisonTitle)
         let comparing = self.comparing
@@ -626,16 +629,13 @@ public final class DenApp {
             }
         }
 
-        let cursor = self.cursor
+        let caret = self.caret
         scope.on("caretMoved", taking: RoutedEvent<CaretMovedEvent>.self) { event in
-            cursor.value = DenApp.place(event.args.caret)
+            caret.value = event.args.caret
         }
 
         return scope
     }
-
-    // A caret's place, as the bar under the editor says it.
-    static fn place(_ caret: TextPosition) -> String => "Line: \(caret.line + 1)  Col: \(caret.column + 1)"
 
     // What the markup handed back by `ref`, given what only code can give it.
     fn wire(_ scope: MarkupScope, _ document: Document) {

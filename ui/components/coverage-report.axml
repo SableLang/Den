@@ -1,0 +1,41 @@
+@component CoverageReport
+@tag coverage-view
+@param tests: TestNavigator
+@event chosen: CoverageRow
+<!-- The coverage report: what the last run with coverage ran, all, by
+     folder and by file, the folders and files missing the most first. A
+     file changed since says so: it is read again as the report opens. -->
+<style>
+    :host { @apply flex flex-col w-[760px] h-[480px] gap-2; }
+</style>
+<coverage-columns class="flex gap-3 px-4 text-[11px] text-muted">
+    <coverage-heading class="grow">File</coverage-heading>
+    <coverage-heading class="w-28">Ran</coverage-heading>
+    <coverage-heading class="w-20 text-right">Lines</coverage-heading>
+    <coverage-heading class="w-20 text-right">Branches</coverage-heading>
+    <coverage-heading class="w-24 text-right">Missing</coverage-heading>
+</coverage-columns>
+<ScrollView class="grow min-h-0">
+    <coverage-rows class="flex flex-col w-[740px]">
+        @for (var row in rows) {
+            <CoverageItem row="@row" on:chosen="@choose"/>
+        }
+    </coverage-rows>
+</ScrollView>
+
+@code {
+    var rows: (any Any)[>..] {
+        get {
+            _ = tests.coverage.value
+            if !tests.reportOpen.value {
+                return []
+            }
+
+            return Rows.boxed(tests.report())
+        }
+    }
+
+    fn choose(_ row: CoverageRow) {
+        chosen(row)
+    }
+}

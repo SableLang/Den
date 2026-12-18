@@ -7,7 +7,8 @@ import Anbu.Reactive
 
 // The bar over the window that Open Quickly and Quick Actions are: a list of
 // items filtered by what is typed (each word must be in the title or the
-// detail), chosen with the arrows and Enter, or by a click.
+// detail), chosen with the arrows and Enter, or by a click. Its list
+// (PaletteList) filters the items as the query is typed.
 final class Palette {
     // How many items it shows: past them, more is typed.
     static let shown: Int = 12
@@ -15,11 +16,13 @@ final class Palette {
     let isOpen: Signal<Bool> = Signal(false)
     let query: Signal<String> = Signal("")
     let placeholder: Signal<String> = Signal("")
+
+    // The row chosen, which the arrows move and Enter runs: the box's keys
+    // and the list both read it.
     let selected: Signal<Int> = Signal(0)
-    let matches: Computed<(any Any)[>..]>
 
     // What there is to choose from, and what of it is shown.
-    let source: PaletteSource
+    let source: PaletteSource = PaletteSource()
 
     // Counts what was found since it opened, for the rows to be made again;
     // and told the query as it changes, to find more.
@@ -29,22 +32,7 @@ final class Palette {
     // Told to put the focus in the palette's box once it is shown.
     var focus: (() -> Void)? = none
 
-    init() {
-        let query = self.query
-        let isOpen = self.isOpen
-        let finds = self.finds
-        let source = PaletteSource()
-        self.source = source
-        matches = Computed(in: .shared, equals: (a, b) => false) {
-            if !isOpen.value {
-                return []
-            }
-
-            _ = finds.value
-            source.filter(query.value)
-            return Rows.boxed(source.matches)
-        }
-    }
+    init() { }
 
     // Opens over a list of items; on the same list, closes.
     fn toggle(_ items: PaletteItem[>..], placeholder text: String, search: ((String) -> Void)? = none) {
@@ -128,11 +116,10 @@ final class Palette {
             }
         }
 
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
         scope.set("query", signal: query)
         scope.set("placeholder", signal: placeholder)
-        scope.set("matches", signal: matches)
-        scope.set("selected", signal: selected)
         let palette = self
         scope.on("close") { palette.close() }
         scope.on("key", taking: RoutedEvent<KeyEvent>.self) { event in palette.key(event) }

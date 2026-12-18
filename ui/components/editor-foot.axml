@@ -1,0 +1,28 @@
+@component EditorFoot
+@tag editor-foot
+@param caret: TextPosition
+@param language: String
+@param vimSaid: String
+@param vimPending: String
+@event debugAreaToggled
+<!-- The bar under the editor: the debug area's button, Vim's mode or what it
+     said and the keys of a command not yet whole (empty while Vim's keys are
+     off), what the language server is doing, and where the caret is. -->
+<style>
+    :host { @apply flex items-center shrink-0 h-[24px] px-3 gap-3 border-t border-line text-[11px] text-muted; }
+    foot-text.vim-said { @apply text-fg; }
+</style>
+<foot-item on:click="@toggleDebugArea" use:help="Show or hide the debug area"><Icon name="panel"/></foot-item>
+<foot-text class="vim-said">@vimSaid</foot-text>
+<foot-space class="grow"/>
+<foot-text>@vimPending</foot-text>
+<foot-text>@language</foot-text>
+<foot-text>@place</foot-text>
+
+@code {
+    var place: String => "Line: \(caret.line + 1)  Col: \(caret.column + 1)"
+
+    fn toggleDebugArea() {
+        debugAreaToggled()
+    }
+}

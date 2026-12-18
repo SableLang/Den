@@ -18,9 +18,7 @@
 
     <nav-panel class="project">
         <TreeView ref="@tree" class="file-tree grow min-h-0" on:activate="@openNode" on:selectionchanged="@selectNode" on:noderenamed="@renameNode"/>
-        @if (files.hasHint) {
-            <name-hint class="shrink-0 px-3 py-1.5 text-[11px] border-t border-line">@files.hint</name-hint>
-        }
+        <NameHint files="@files.model"/>
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
             <tool-button class="small" on:click="@cmd.newSableFile" use:help="New Sable file here"><Icon name="plus"/></tool-button>
             <SearchBox class="filter grow" placeholder="Filter" bind:value="@project.filter"/>
@@ -37,13 +35,7 @@
     <nav-panel class="find">
         <find-bar class="flex flex-col shrink-0 gap-1.5 p-2 border-b border-line">
             <SearchBox class="w-full" ref="@findBox" placeholder="Find in project, then Enter" bind:value="@find.query" on:submit="@find.search"/>
-            @if (find.isScoped) {
-                <find-scope class="flex items-center gap-1 px-1 text-[11px] text-muted">
-                    <scope-name class="grow truncate">@find.scoped</scope-name>
-                    <tool-button class="small" on:click="@find.wholeProject" use:help="Find in the whole project"><Icon name="close"/></tool-button>
-                </find-scope>
-            }
-            <find-summary class="px-1 text-[11px] text-muted">@find.summary</find-summary>
+            <FindStatus find="@find.model" on:wholeProject="@find.wholeProject"/>
         </find-bar>
         <ScrollView class="grow min-h-0">
             <MatchFiles matches="@find.matches" project="@window.project" on:opened="@find.open"/>
@@ -51,37 +43,18 @@
     </nav-panel>
 
     <nav-panel class="todos">
-        <todo-summary class="shrink-0 px-3 py-1.5 text-[11px] text-muted border-b border-line">@todos.summary</todo-summary>
-        <ScrollView class="grow min-h-0">
-            @if (todos.hasNotes) {
-                <MatchFiles matches="@todos.matches" project="@window.project" on:opened="@todos.open"/>
-            } else {
-                <Empty title="No Notes">No TODO, FIXME, HACK or MARK in the project's comments; Settings ▸ Editor names the words looked for.</Empty>
-            }
-        </ScrollView>
-        <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
-            <SearchBox class="filter grow" placeholder="Filter" bind:value="@todos.filter"/>
-            <tool-button class="small" on:click="@todos.refresh" use:help="Read the project again"><Icon name="refresh"/></tool-button>
-        </nav-filter>
+        <TodoList todos="@todos.model" project="@window.project" on:opened="@todos.open" on:refreshed="@todos.refresh"/>
     </nav-panel>
 
     <nav-panel class="issues">
         <ScrollView class="grow min-h-0">
-            @if (issues.hasIssues) {
-                <IssueFiles issues="@issues.all" on:opened="@issues.open" on:formatted="@issues.format"/>
-            } else {
-                <Empty title="No Issues">Build or analyze the project to look for some.</Empty>
-            }
+            <IssueFiles issues="@issues.all" on:opened="@issues.open" on:formatted="@issues.format"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="reports">
         <ScrollView class="grow min-h-0">
-            @for (var report in build.reports) {
-                <ReportRow report="@report" on:chosen="@build.showReport"/>
-            } @empty {
-                <Empty title="No Reports">What Product runs is listed here.</Empty>
-            }
+            <ReportList build="@build.model" on:chosen="@build.showReport"/>
         </ScrollView>
     </nav-panel>
 
@@ -90,22 +63,7 @@
     </nav-panel>
     <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
     <nav-panel class="tests">
-        <test-summary class="shrink-0 px-3 pt-1.5 pb-1 text-[11px] text-muted">@tests.summary</test-summary>
-        <ScrollView class="grow min-h-0 py-1">
-            @for (var row in tests.rows) {
-                <TestItem row="@row" on:chosen="@tests.choose" on:ran="@tests.run"/>
-            } @empty {
-                <Empty title="No Tests">@tests.notice</Empty>
-            }
-        </ScrollView>
-        <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
-            <SearchBox class="filter grow" placeholder="Filter by name or tag" bind:value="@tests.filter"/>
-            <tool-button class="small" on:click="@tests.runAll" use:help="Run all"><Icon name="play"/></tool-button>
-            <tool-button class="small" on:click="@tests.runFailed" use:help="Run those that failed"><Icon name="refresh"/></tool-button>
-            <tool-button class="small failed-only @tests.onlyFailed" on:click="@tests.toggleFailed" use:help="Show only those that failed"><Icon name="error"/></tool-button>
-            <tool-button class="small" on:click="@tests.openReport" use:help="Code coverage"><Icon name="coverage"/></tool-button>
-            <tool-button class="small coverage @tests.measures" on:click="@tests.toggleCoverage" use:help="Measure coverage as they run"><Icon name="eye"/></tool-button>
-        </nav-filter>
+        <TestList tests="@tests.model" on:chosen="@tests.choose" on:ran="@tests.run" on:allRun="@tests.runAll" on:failedRun="@tests.runFailed" on:reportOpened="@tests.openReport" on:coverageToggled="@tests.toggleCoverage"/>
     </nav-panel>
 
     <nav-panel class="debug">

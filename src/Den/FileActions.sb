@@ -18,11 +18,12 @@ final class FileActions {
     let navigator: ProjectNavigator
     var project: Project
 
-    // Why the name typed will not do, under the tree while it is typed.
+    // Why the name typed will not do, under the tree while it is typed
+    // (NameHint); empty where it will.
     let hint: Signal<String> = Signal("")
-    let hasHint: Signal<Bool> = Signal(false)
 
-    // What the context menu offers, by what is selected.
+    // What the context menu offers, by what is selected: the commands'
+    // enablement reads these too.
     let canRename: Signal<Bool> = Signal(false)
     let canDelete: Signal<Bool> = Signal(false)
     let canPaste: Signal<Bool> = Signal(false)
@@ -136,7 +137,6 @@ final class FileActions {
         }
 
         hint.value = ""
-        hasHint.value = false
     }
 
     // The name typed for a new one: the file or folder made, with the
@@ -642,9 +642,8 @@ final class FileActions {
         }
 
         guard let field = editing, let file = node as? FileNode else {
-            if hasHint.peek() {
+            if !hint.peek().isEmpty {
                 hint.value = ""
-                hasHint.value = false
             }
 
             return
@@ -657,7 +656,6 @@ final class FileActions {
         let said = problem ?? ""
         if hint.peek() != said {
             hint.value = said
-            hasHint.value = !said.isEmpty
             if said.isEmpty {
                 field.removeClass("invalid")
             } else {
@@ -668,11 +666,9 @@ final class FileActions {
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("hint", signal: hint)
-        scope.set("hasHint", signal: hasHint)
-        scope.set("canRename", signal: canRename)
-        scope.set("canDelete", signal: canDelete)
-        scope.set("canPaste", signal: canPaste)
+        scope.set("model", self)
+        // The context menu's items, disabled by what is selected: the menu
+        // is the navigator's own, with a ref the code opens it by.
         let cantRename = canRename
         let cantDelete = canDelete
         let cantPaste = canPaste

@@ -1,0 +1,24 @@
+@component QuickHelp
+@tag quick-help
+@param sable: SableCommands
+<!-- Quick Help: what `sable explain` says of a diagnostic's code, a block
+     each; where none was asked for, what shows here. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+@if (isExplained) {
+    <ScrollView class="grow min-h-0">
+        <explanation class="flex flex-col gap-2 p-3">
+            @for (var block in blocks) {
+                <ExplanationBlockView block="@block"/>
+            }
+        </explanation>
+    </ScrollView>
+} else {
+    <Empty title="No Quick Help">Editor ▸ Explain Issue says here what an issue's code means. What a name is shows as the pointer rests on it.</Empty>
+}
+
+@code {
+    var isExplained: Bool => !sable.code.value.isEmpty
+    var blocks: (any Any)[>..] => Rows.boxed(sable.explanation.value)
+}

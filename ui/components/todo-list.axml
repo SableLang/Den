@@ -1,0 +1,72 @@
+@component TodoList
+@tag todo-view
+@param todos: TodoNavigator
+@param project: Project?
+@event opened: TextMatch
+@event refreshed
+<!-- The TODO navigator: the notes in the project's comments by file, as the
+     filter under them has them, and how many of each word there are. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<todo-summary class="shrink-0 px-3 py-1.5 text-[11px] text-muted border-b border-line">@summary</todo-summary>
+<ScrollView class="grow min-h-0 py-1">
+    @if (hasNotes) {
+        <MatchFiles matches="@matches" project="@project" on:opened="@open"/>
+    } else {
+        <Empty title="No Notes">No TODO, FIXME, HACK or MARK in the project's comments; Settings ▸ Editor names the words looked for.</Empty>
+    }
+</ScrollView>
+<nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+    <SearchBox class="filter grow" placeholder="Filter" bind:value="@filter"/>
+    <tool-button class="small" on:click="@refresh" use:help="Read the project again"><Icon name="refresh"/></tool-button>
+</nav-filter>
+
+@code {
+    // What is typed in the filter: a note shows where its word and text, or
+    // its file's path, have it.
+    var filter = ""
+
+    var shown: TodoNote[>..] {
+        get {
+            let wanted = filter.lowercased()
+            let all = todos.listed.value
+            return wanted.isEmpty ? all : all.filter { "\($0.word) \($0.text)".lowercased().contains(wanted) || $0.path.lowercased().contains(wanted) }
+        }
+    }
+
+    var matches: TextMatch[>..] => shown.map { $0.found }
+    var hasNotes: Bool => !shown.isEmpty
+
+    var summary: String {
+        get {
+            let notes = shown
+            if notes.isEmpty {
+                return ""
+            }
+
+            var files: String[>..] = []
+            for note in notes where !files.contains(note.path) {
+                files.append(note.path)
+            }
+
+            var counts: String[>..] = []
+            for word in todos.words {
+                let count = notes.filter { $0.word == word }.count
+                if count > 0 {
+                    counts.append("\(count) \(word)")
+                }
+            }
+
+            return "\(counts.joined(separator: ", ")) in \(files.count) \(files.count == 1 ? "file" : "files")"
+        }
+    }
+
+    fn open(_ found: TextMatch) {
+        opened(found)
+    }
+
+    fn refresh() {
+        refreshed()
+    }
+}

@@ -1,0 +1,49 @@
+@component FindStatus
+@tag find-status
+@param find: FindNavigator
+@event wholeProject
+<!-- Under the find box: the folder looked in, where Find in Folder chose
+     one, and how much was found in how many files. -->
+<style>
+    :host { @apply flex flex-col gap-1.5; }
+</style>
+@if (isScoped) {
+    <find-scope class="flex items-center gap-1 px-1 text-[11px] text-muted">
+        <scope-name class="grow truncate">@scoped</scope-name>
+        <tool-button class="small" on:click="@lookEverywhere" use:help="Find in the whole project"><Icon name="close"/></tool-button>
+    </find-scope>
+}
+<find-summary class="px-1 text-[11px] text-muted">@summary</find-summary>
+
+@code {
+    var folder: String => find.folder.value
+    var isScoped: Bool => !folder.isEmpty
+    var scoped: String => folder.isEmpty ? "" : "In \(String(folder.dropFirst("\(find.project.root)".count + 1)))"
+
+    var summary: String {
+        get {
+            let found = find.matches.value
+            let name = find.usesOf.value
+            let searched = find.searched.value
+            if name.isEmpty && searched.isEmpty {
+                return ""
+            }
+
+            var files: String[>..] = []
+            for hit in found where !files.contains(hit.path) {
+                files.append(hit.path)
+            }
+
+            let inFiles = "in \(files.count) \(files.count == 1 ? "file" : "files")"
+            if !name.isEmpty {
+                return "\(found.count) uses of \(name) \(inFiles)"
+            }
+
+            return "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results \(inFiles)"
+        }
+    }
+
+    fn lookEverywhere() {
+        wholeProject()
+    }
+}

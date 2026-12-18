@@ -8,39 +8,37 @@ import Sable.IO
 
 // The tests navigator: the package's tests as `sable test --list` lists
 // them, by module, a test with arguments by case, with how each went the
-// last time it ran; and the coverage the last run measured.
+// last time it ran; and the coverage the last run measured. Its view
+// (TestList) works out the rows, filtered as typed, and what it says of the
+// run; the report's (CoverageReport) its rows.
 final class TestNavigator {
     let console: Console
     var project: Project
 
-    var cases: TestCase[>..] = []
-    var results: [String: TestResult] = [:]
-    var current: String = ""
-    var isRunning: Bool = false
+    // The tests listed, how each last ended, the one running, and how far
+    // the run has got.
+    let listed: Signal<TestCase[>..]> = Signal([])
+    let results: Signal<[String: TestResult]> = Signal([:])
+    let current: Signal<String> = Signal("")
+    let progress: Signal<TestProgress> = Signal(TestProgress())
     var listing: CommandOutput? = none
 
     // What the tests ran of each file, by its whole path, and the file's
     // text then: coverage is not shown on a file changed since.
-    var coverage: [String: FileCoverage] = [:]
+    let coverage: Signal<[String: FileCoverage]> = Signal([:])
     var coveredText: [String: String] = [:]
 
     // Whether coverage is shown in the editor (Editor ▸ Show Code Coverage).
     let showsCoverage: Signal<Bool> = Signal(true)
 
-    // The navigator shows only the tests that failed.
-    let onlyFailed: Signal<Bool> = Signal(false)
-    var wasOnlyFailed: Bool = false
-
-    // The coverage report.
+    // Whether the coverage report is open.
     let reportOpen: Signal<Bool> = Signal(false)
-    let reportRows: Signal<(any Any)[>..]> = Rows.values()
 
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let filter: Signal<String> = Signal("")
-    let summary: Signal<String> = Signal("")
+    // What the listing said, where there are no tests to show.
     let notice: Signal<String> = Signal("Listing the tests…")
+
+    // Whether a run measures coverage: Product ▸ Test reads it too.
     let measures: Signal<Bool> = Signal(false)
-    var filtered: String = ""
 
     // Told to open a file at a line, and to run tests.
     var open: ((String, Int) -> Void)? = none
@@ -49,9 +47,9 @@ final class TestNavigator {
     // The benchmarks, under a heading of their own, each with its last
     // median and how it compared; told to run some (as `sable bench`
     // selects them), and to open one, from the member's folder.
-    var benches: BenchCase[>..] = []
-    var benchTimes: [String: String] = [:]
-    var benchStatus: [String: String] = [:]
+    let benches: Signal<BenchCase[>..]> = Signal([])
+    let benchTimes: Signal<[String: String]> = Signal([:])
+    let benchStatus: Signal<[String: String]> = Signal([:])
     var runsBenches: ((String[>..]) -> Void)? = none
     var opensBench: ((String, Int) -> Void)? = none
 
@@ -65,12 +63,12 @@ final class TestNavigator {
 
     fn show(_ opened: Project) {
         project = opened
-        cases = []
-        results = [:]
-        coverage = [:]
+        listed.value = []
+        results.value = [:]
+        progress.value = TestProgress()
+        coverage.value = [:]
         coveredText = [:]
         notice.value = opened.isPackage || opened.isWorkspace ? "Listing the tests…" : "No package, so no tests."
-        publish()
     }
 
     // Ends the listing, telling nobody: as its project closes, or Den stops.
@@ -90,39 +88,40 @@ final class TestNavigator {
 
             navigator.listing = none
             if succeeded {
-                navigator.cases = lines.compactMap { TestCase.read($0) }
+                navigator.listed.value = lines.compactMap { TestCase.read($0) }
                 navigator.notice.value = "The package has no tests."
             } else {
                 navigator.notice.value = "The tests could not be listed: \(lines.last ?? "sable test failed")"
             }
-
-            navigator.publish()
         })
     }
 
     fn poll() {
         listing?.poll()
-        if filter.peek() != filtered || onlyFailed.peek() != wasOnlyFailed {
-            publish()
-        }
     }
 
     // ---- A run ------------------------------------------------------------------
 
     fn began(_ command: ToolchainCommand) {
-        isRunning = true
         measures.value = command.measuresCoverage
-        summary.value = "Testing…"
-        publish()
+        var now = progress.peek()
+        now.began()
+        progress.value = now
     }
 
     fn hear(_ event: TestEvent) {
         match event {
-            case .Run(let count)    => summary.value = "Running \(count) tests…"
-            case .Started(let name) => current = name
+            case .Run(let count) => {
+                var now = progress.peek()
+                now.running(count)
+                progress.value = now
+            }
+            case .Started(let name) => current.value = name
             case .Finished(let result) => {
-                results[result.name] = result
-                current = ""
+                var all = results.peek()
+                all[result.name] = result
+                results.value = all
+                current.value = ""
                 if result.isFailed, let (file, line, column) = result.failedAt {
                     failed?(Issue(.Error, code: Issue.testFailed, message: "\(result.name) failed: \(result.failure)", file: file, line: line, column: column))
                 }
@@ -133,56 +132,66 @@ final class TestNavigator {
                     found.file = place[0]
                     found.line = place.count > 1 ? ((try? Int.parse(place[1])) ?? 0) : 0
                     found.suite = result.name.split(".")[0]
-                    cases.append(found)
+                    var known = cases
+                    known.append(found)
+                    listed.value = known
                 }
             }
             case .Ended(let passed, let failed, let skipped) => {
-                summary.value = "\(passed) passed, \(failed) failed\(skipped > 0 ? ", \(skipped) skipped" : "")"
+                var now = progress.peek()
+                now.ended(passed: passed, failed: failed, skipped: skipped)
+                progress.value = now
             }
         }
-
-        publish()
     }
+
+    // The tests listed, as they are now.
+    var cases: TestCase[>..] => listed.peek()
 
     // Told when the coverage shown changes.
     var covered: (() -> Void)? = none
 
     fn ended() {
-        isRunning = false
-        current = ""
+        current.value = ""
         if measures.peek() {
             readCoverage()
         }
 
+        // A run that ran no test says again how many there are.
+        if results.peek().isEmpty {
+            progress.value = TestProgress()
+        }
+
         covered?()
-        publish()
     }
 
     fn readCoverage() {
-        coverage = [:]
+        coverage.value = [:]
         coveredText = [:]
         guard let text = try? File.read(project.root.appending("target").appending("coverage").appending("lcov.info")) else {
             console.write("The run measured no coverage: target/coverage/lcov.info is not there", kind: "warning")
             return
         }
 
+        var read: [String: FileCoverage] = [:]
         for file in FileCoverage.read(text) {
             let whole = file.path.hasPrefix("/") ? file.path : "\(project.root.appending(file.path))"
-            coverage[whole] = file
+            read[whole] = file
             coveredText[whole] = (try? File.read(FilePath(whole))) ?? ""
         }
 
-        publishReport()
-
+        coverage.value = read
         var ran = 0
         var all = 0
-        for (_, file) in coverage {
+        for (_, file) in read {
             ran += file.ran.count
             all += file.ran.count + file.missed.count
         }
 
         if all > 0 {
-            summary.value = "\(summary.peek()) · \(ran * 100 / all)% of lines ran"
+            var now = progress.peek()
+            now.covered = ran * 100 / all
+            progress.value = now
         }
     }
 
@@ -193,23 +202,24 @@ final class TestNavigator {
             return none
         }
 
-        return coverage[path]
+        return coverage.peek()[path]
     }
 
     // ---- The coverage report -----------------------------------------------------
 
     var openFile: ((String) -> String?)? = none
 
-    fn publishReport() {
+    // The report's rows: all, by folder and by file, a file changed since
+    // the run said to be.
+    fn report() -> CoverageRow[>..] {
         var files: FileCoverage[>..] = []
-        for (_, file) in coverage {
+        for (_, file) in coverage.peek() {
             files.append(file)
         }
 
-        var made: (any Any)[>..] = []
+        var made: CoverageRow[>..] = []
         if files.isEmpty {
-            reportRows.value = made
-            return
+            return made
         }
 
         let relative = files.map { file in
@@ -219,26 +229,25 @@ final class TestNavigator {
             return named
         }
 
-        made.append(CoverageRow.of(.of("All files", relative), kind: "all"))
+        made.append(.of(.of("All files", relative), kind: "all"))
         for folder in CoverageTotal.byFolder(relative) {
-            made.append(CoverageRow.of(folder, kind: "folder"))
+            made.append(.of(folder, kind: "folder"))
             for file in folder.files {
                 let path = whole(file.path)
                 let now = openFile?(path) ?? ((try? File.read(FilePath(path))) ?? "")
-                made.append(CoverageRow.of(file, path: path, isStale: coveredText[path] != now))
+                made.append(.of(file, path: path, isStale: coveredText[path] != now))
             }
         }
 
-        reportRows.value = made
+        return made
     }
 
     fn openReport() {
-        if coverage.isEmpty {
+        if coverage.peek().isEmpty {
             console.write("No coverage yet: Test with Coverage measures it", kind: "info")
             return
         }
 
-        publishReport()
         reportOpen.value = true
     }
 
@@ -283,7 +292,7 @@ final class TestNavigator {
     fn runFailed() {
         var failed: String[>..] = []
         for test in cases {
-            if results[test.name]?.isFailed ?? false {
+            if results.peek()[test.name]?.isFailed ?? false {
                 failed.append(test.name)
             }
         }
@@ -307,12 +316,12 @@ final class TestNavigator {
             return "test-skipped"
         }
 
-        let said = status(test.name)
+        let said = TestRow.status(test.name, results: results.peek(), current: current.peek())
         return said == "none" ? "test-none" : "test-\(said)"
     }
 
     // What changes the marks, to know when to draw them again.
-    var marksKey: String => "\(cases.count) \(results.count) \(current)"
+    var marksKey: String => "\(cases.count) \(results.peek().count) \(current.peek())"
 
     fn run(test: TestCase) {
         runs?(.test(["--exact", test.name], coverage: measures.peek()))
@@ -348,7 +357,7 @@ final class TestNavigator {
             return
         }
 
-        if let result = results[row.name], result.isFailed, let (file, line, _) = result.failedAt {
+        if let result = results.peek()[row.name], result.isFailed, let (file, line, _) = result.failedAt {
             open?(whole(file), line)
         } else if !row.file.isEmpty {
             open?(whole(row.file), row.line)
@@ -357,137 +366,30 @@ final class TestNavigator {
 
     fn whole(_ file: String) -> String => file.hasPrefix("/") ? file : "\(project.root.appending(file))"
 
-    // ---- The rows ---------------------------------------------------------------
+    // ---- The benchmarks ---------------------------------------------------------
 
-    fn status(_ name: String) -> String {
-        if name == current {
-            return "running"
-        }
-
-        return results[name]?.outcome ?? "none"
+    fn list(benches found: BenchCase[>..]) {
+        benches.value = found
     }
 
-    // How a group went: failed where one failed, passed where all passed.
-    fn status(of group: TestCase[>..]) -> String {
-        let all = group.map { status($0.name) }
-        if all.contains("running") {
-            return "running"
+    // Their last times, and how they compared.
+    fn measured(_ ran: BenchResult[>..]) {
+        var times = benchTimes.peek()
+        var statuses = benchStatus.peek()
+        for result in ran {
+            times[result.name] = result.isCompared ? "\(result.time) \(result.change)" : result.time
+            statuses[result.name] = result.isSlower ? "slower" : (result.isFaster ? "faster" : "measured")
         }
 
-        if all.contains("failed") {
-            return "failed"
-        }
-
-        return all.allSatisfy({ $0 == "passed" || $0 == "skipped" }) && all.contains("passed") ? "passed" : "none"
-    }
-
-    fn detail(_ test: TestCase) -> String {
-        if !test.skip.isEmpty {
-            return "skipped: \(test.skip)"
-        }
-
-        guard let result = results[test.name] else {
-            return test.tags.joined(separator: " ")
-        }
-
-        if result.isFailed {
-            return result.failure
-        }
-
-        return result.outcome == "skipped" ? result.reason : "\(Int(result.seconds * 1000)) ms"
-    }
-
-    fn publish() {
-        filtered = filter.peek()
-        wasOnlyFailed = onlyFailed.peek()
-        let failedOnly = wasOnlyFailed
-        let wanted = filtered.lowercased()
-        var made: (any Any)[>..] = []
-        var suites: String[>..] = []
-        for test in cases {
-            if !suites.contains(test.suite) {
-                suites.append(test.suite)
-            }
-        }
-
-        for suite in suites {
-            let inSuite = cases.filter { $0.suite == suite && (!failedOnly || status($0.name) == "failed") && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
-            if inSuite.isEmpty {
-                continue
-            }
-
-            let passed = inSuite.filter { status($0.name) == "passed" }.count
-            made.append(TestRow(kind: "suite", title: suite, name: suite, depth: 0, status: status(of: inSuite), detail: "\(passed)/\(inSuite.count)", file: inSuite[0].file, line: 1))
-            var functions: String[>..] = []
-            for test in inSuite {
-                if functions.contains(test.function) {
-                    continue
-                }
-
-                functions.append(test.function)
-                let title = String(test.function.dropFirst(suite.count + 1))
-                if test.caseName.isEmpty {
-                    made.append(TestRow(kind: "test", title: title, name: test.name, depth: 1, status: test.skip.isEmpty ? status(test.name) : "skipped", detail: detail(test), file: test.file, line: test.line))
-                    continue
-                }
-
-                let group = inSuite.filter { $0.function == test.function }
-                made.append(TestRow(kind: "cases", title: title, name: test.function, depth: 1, status: status(of: group), detail: "\(group.count) cases", file: test.file, line: test.line))
-                for one in group {
-                    made.append(TestRow(kind: "case", title: "(\(one.caseName))", name: one.name, depth: 2, status: status(one.name), detail: detail(one), file: one.file, line: one.line))
-                }
-            }
-        }
-
-        if summary.peek().isEmpty || (!isRunning && results.isEmpty) {
-            summary.value = cases.isEmpty ? "" : "\(cases.count) tests"
-        }
-
-        appendBenches(to: &made, wanted: wanted, failedOnly: failedOnly)
-        rows.value = made
-    }
-
-    // The benchmarks after the tests, as the filter has them; none when
-    // only the failed are shown.
-    fn appendBenches(to made: inout (any Any)[>..], wanted: String, failedOnly: Bool) {
-        let shown = benches.filter { wanted.isEmpty || $0.name.lowercased().contains(wanted) }
-        if failedOnly || shown.isEmpty {
-            return
-        }
-
-        made.append(TestRow(kind: "benches", title: "Benchmarks", name: "", depth: 0, status: "none", detail: "\(shown.count)", file: "", line: 0))
-        var functions: String[>..] = []
-        for bench in shown {
-            if functions.contains(bench.function) {
-                continue
-            }
-
-            functions.append(bench.function)
-            let group = shown.filter { $0.function == bench.function }
-            if bench.caseName.isEmpty {
-                made.append(TestRow(kind: "bench", title: bench.function, name: bench.name, depth: 1, status: benchStatus[bench.name] ?? "none", detail: benchTimes[bench.name] ?? "", file: bench.file, line: bench.line))
-                continue
-            }
-
-            made.append(TestRow(kind: "benchcases", title: bench.function, name: bench.function, depth: 1, status: "none", detail: "\(group.count) cases", file: bench.file, line: bench.line))
-            for one in group {
-                made.append(TestRow(kind: "benchcase", title: "(\(one.caseName))", name: one.name, depth: 2, status: benchStatus[one.name] ?? "none", detail: benchTimes[one.name] ?? "", file: one.file, line: one.line))
-            }
-        }
+        benchTimes.value = times
+        benchStatus.value = statuses
     }
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("rows", signal: rows)
-        scope.set("filter", signal: filter)
-        scope.set("summary", signal: summary)
-        scope.set("notice", signal: notice)
-        scope.set("measures", signal: measures)
-        scope.set("onlyFailed", signal: onlyFailed)
+        scope.set("model", self)
         scope.set("reportOpen", signal: reportOpen)
-        scope.set("reportRows", signal: reportRows)
         let navigator = self
-        scope.on("toggleFailed") { navigator.onlyFailed.value = !navigator.onlyFailed.peek() }
         scope.on("openReport") { navigator.openReport() }
         scope.on("chooseCovered", taking: CoverageRow.self) { row in
             if !row.path.isEmpty {
@@ -501,7 +403,7 @@ final class TestNavigator {
         scope.on("toggleCoverage") {
             navigator.measures.value = !navigator.measures.peek()
             if !navigator.measures.peek() {
-                navigator.coverage = [:]
+                navigator.coverage.value = [:]
                 navigator.coveredText = [:]
                 navigator.covered?()
             }
