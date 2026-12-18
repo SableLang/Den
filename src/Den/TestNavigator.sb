@@ -19,8 +19,24 @@ final class TestNavigator {
     var isRunning: Bool = false
     var listing: CommandOutput? = none
 
-    // What the tests ran of each file, by its whole path.
+    // What the tests ran of each file, by its whole path, and the file's
+    // text then: coverage is not shown on a file changed since.
     var coverage: [String: FileCoverage] = [:]
+    var coveredText: [String: String] = [:]
+
+    // Whether coverage is shown in the editor (Editor ▸ Show Code Coverage).
+    let showsCoverage: Signal<Bool> = Signal(true)
+
+    // The navigator shows only the tests that failed.
+    let onlyFailed: Signal<Bool> = Signal(false)
+    var wasOnlyFailed: Bool = false
+
+    // The last run, for Test Again.
+    var last: ToolchainCommand? = none
+
+    // The coverage report.
+    let reportOpen: Signal<Bool> = Signal(false)
+    let reportRows: Signal<(any Any)[>..]> = Rows.values()
 
     let rows: Signal<(any Any)[>..]> = Rows.values()
     let filter: Signal<String> = Signal("")
@@ -33,6 +49,9 @@ final class TestNavigator {
     var open: ((String, Int) -> Void)? = none
     var runs: ((ToolchainCommand) -> Void)? = none
 
+    // Told of a test that failed where it says, as an issue at that line.
+    var failed: ((Issue) -> Void)? = none
+
     init(project: Project, console: Console) {
         self.project = project
         self.console = console
@@ -43,6 +62,8 @@ final class TestNavigator {
         cases = []
         results = [:]
         coverage = [:]
+        coveredText = [:]
+        last = none
         notice.value = opened.isPackage || opened.isWorkspace ? "Listing the tests…" : "No package, so no tests."
         publish()
     }
@@ -70,7 +91,7 @@ final class TestNavigator {
 
     fn poll() {
         listing?.poll()
-        if filter.peek() != filtered {
+        if filter.peek() != filtered || onlyFailed.peek() != wasOnlyFailed {
             publish()
         }
     }
@@ -79,6 +100,7 @@ final class TestNavigator {
 
     fn began(_ command: ToolchainCommand) {
         isRunning = true
+        last = command
         measures.value = command.measuresCoverage
         summary.value = "Testing…"
         publish()
@@ -91,6 +113,10 @@ final class TestNavigator {
             case .Finished(let result) => {
                 results[result.name] = result
                 current = ""
+                if result.isFailed, let (file, line, column) = result.failedAt {
+                    failed?(Issue(.Error, code: Issue.testFailed, message: "\(result.name) failed: \(result.failure)", file: file, line: line, column: column))
+                }
+
                 if !cases.contains(where: { $0.name == result.name }) {
                     var found = TestCase(name: result.name)
                     let place = result.location.split(":")
@@ -124,6 +150,7 @@ final class TestNavigator {
 
     fn readCoverage() {
         coverage = [:]
+        coveredText = [:]
         guard let text = try? File.read(project.root.appending("target").appending("coverage").appending("lcov.info")) else {
             console.write("The run measured no coverage: target/coverage/lcov.info is not there", kind: "warning")
             return
@@ -132,7 +159,10 @@ final class TestNavigator {
         for file in FileCoverage.read(text) {
             let whole = file.path.hasPrefix("/") ? file.path : "\(project.root.appending(file.path))"
             coverage[whole] = file
+            coveredText[whole] = (try? File.read(FilePath(whole))) ?? ""
         }
+
+        publishReport()
 
         var ran = 0
         var all = 0
@@ -146,7 +176,103 @@ final class TestNavigator {
         }
     }
 
+    // What the last run measured of a file whose text is now `text`: none
+    // where coverage is not shown, or the file changed since.
+    fn coverage(of path: String, now text: String) -> FileCoverage? {
+        if !showsCoverage.peek() || coveredText[path] != text {
+            return none
+        }
+
+        return coverage[path]
+    }
+
+    // ---- The coverage report -----------------------------------------------------
+
+    var openFile: ((String) -> String?)? = none
+
+    fn publishReport() {
+        var files: FileCoverage[>..] = []
+        for (_, file) in coverage {
+            files.append(file)
+        }
+
+        var made: (any Any)[>..] = []
+        if files.isEmpty {
+            reportRows.value = made
+            return
+        }
+
+        let relative = files.map { file in
+            var named = file
+            let root = "\(project.root)/"
+            named.path = file.path.hasPrefix(root) ? String(file.path.dropFirst(root.count)) : file.path
+            return named
+        }
+
+        made.append(CoverageRow.of(.of("All files", relative), kind: "all"))
+        for folder in CoverageTotal.byFolder(relative) {
+            made.append(CoverageRow.of(folder, kind: "folder"))
+            for file in folder.files {
+                let path = whole(file.path)
+                let now = openFile?(path) ?? ((try? File.read(FilePath(path))) ?? "")
+                made.append(CoverageRow.of(file, path: path, isStale: coveredText[path] != now))
+            }
+        }
+
+        reportRows.value = made
+    }
+
+    fn openReport() {
+        if coverage.isEmpty {
+            console.write("No coverage yet: Test with Coverage measures it", kind: "info")
+            return
+        }
+
+        publishReport()
+        reportOpen.value = true
+    }
+
     // ---- What to run ------------------------------------------------------------
+
+    fn runAgain() {
+        if let command = last {
+            runs?(command)
+        } else {
+            runAll()
+        }
+    }
+
+    // The tests declared in a file.
+    fn run(file path: String) {
+        let root = "\(project.root)/"
+        let relative = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path
+        runs?(.test(["--filter", "file:\(relative)"], coverage: measures.peek()))
+    }
+
+    // The test the caret is in: the last declared at or above its line.
+    fn run(at path: String, line: Int) {
+        let above = cases(in: path).filter { $0.line <= line }.sorted(by: { a, b in a.line > b.line })
+        guard let test = above.first else {
+            console.write("No test is declared at or above line \(line)", kind: "info")
+            return
+        }
+
+        if !test.caseName.isEmpty {
+            runs?(.test(["--filter", "name:\(test.function)(*"], coverage: measures.peek()))
+        } else {
+            run(test: test)
+        }
+    }
+
+    // Only what a change since the last commit can reach.
+    fn runChanged() {
+        runs?(.test(["--affected", "HEAD"], coverage: measures.peek()))
+    }
+
+    // Snapshots written again from what the tests give now.
+    fn bless() {
+        runs?(.test(["--bless"]))
+    }
 
     fn runAll() {
         runs?(.test(coverage: measures.peek()))
@@ -253,6 +379,8 @@ final class TestNavigator {
 
     fn publish() {
         filtered = filter.peek()
+        wasOnlyFailed = onlyFailed.peek()
+        let failedOnly = wasOnlyFailed
         let wanted = filtered.lowercased()
         var made: (any Any)[>..] = []
         var suites: String[>..] = []
@@ -263,7 +391,7 @@ final class TestNavigator {
         }
 
         for suite in suites {
-            let inSuite = cases.filter { $0.suite == suite && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
+            let inSuite = cases.filter { $0.suite == suite && (!failedOnly || status($0.name) == "failed") && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
             if inSuite.isEmpty {
                 continue
             }
@@ -305,13 +433,26 @@ final class TestNavigator {
         scope.set("summary", signal: summary)
         scope.set("notice", signal: notice)
         scope.set("measures", signal: measures)
+        scope.set("onlyFailed", signal: onlyFailed)
+        scope.set("reportOpen", signal: reportOpen)
+        scope.set("reportRows", signal: reportRows)
         let navigator = self
+        scope.on("toggleFailed") { navigator.onlyFailed.value = !navigator.onlyFailed.peek() }
+        scope.on("openReport") { navigator.openReport() }
+        scope.on("chooseCovered", taking: CoverageRow.self) { row in
+            if !row.path.isEmpty {
+                navigator.reportOpen.value = false
+                navigator.open?(row.path, row.line)
+            }
+        }
+
         scope.on("runAll") { navigator.runAll() }
         scope.on("runFailed") { navigator.runFailed() }
         scope.on("toggleCoverage") {
             navigator.measures.value = !navigator.measures.peek()
             if !navigator.measures.peek() {
                 navigator.coverage = [:]
+                navigator.coveredText = [:]
                 navigator.covered?()
             }
         }

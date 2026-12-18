@@ -1,0 +1,32 @@
+module Den
+
+import Den.Toolchain
+
+// A row of the coverage report: all, a folder, or a file in it, with its
+// lines and branches, and where a file's first line not run is.
+@derive(Debug)
+struct CoverageRow {
+    // "all", "folder" or "file".
+    let kind: String
+    let title: String
+    let detail: String
+    let percent: Int
+    let lines: String
+    let branches: String
+    let missing: String
+
+    // A file's whole path and its first line not run, to open it there.
+    let path: String
+    let line: Int
+    let isStale: Bool
+
+    static fn of(_ total: CoverageTotal, kind: String) -> CoverageRow {
+        return CoverageRow(kind: kind, title: total.name, detail: "", percent: total.percent, lines: "\(total.ran)/\(total.lines)", branches: total.branchWays == 0 ? "" : "\(total.branchesTaken)/\(total.branchWays)", missing: total.missing == 0 ? "" : "\(total.missing) not run", path: "", line: 0, isStale: false)
+    }
+
+    static fn of(_ file: FileCoverage, path: String, isStale: Bool) -> CoverageRow {
+        let all = file.ran.count + file.missed.count
+        let name = file.path.split("/").last ?? file.path
+        return CoverageRow(kind: "file", title: name, detail: isStale ? "changed since" : "", percent: file.percent, lines: "\(file.ran.count)/\(all)", branches: file.branchWays == 0 ? "" : "\(file.branchesTaken)/\(file.branchWays)", missing: file.missed.isEmpty ? "" : "\(file.missed.count) not run", path: path, line: file.missed.first ?? 1, isStale: isStale)
+    }
+}

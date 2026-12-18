@@ -1,0 +1,71 @@
+module Den.Toolchain
+
+/// The lines and the ways out of branches a group of files has, and how
+/// many of them the tests ran: a folder's in the coverage report, or all.
+///
+/// ```sable
+/// let files = FileCoverage.read("SF:src/a.sb\nDA:1,1\nDA:2,0\nend_of_record\nSF:src/b/c.sb\nDA:1,0\nDA:2,0\nDA:3,1\nend_of_record\nSF:src/b/d.sb\nDA:1,1\nend_of_record\n")
+/// let folders = CoverageTotal.byFolder(files)
+/// assert(folders.map { $0.name } == ["src/b", "src"])
+/// assert(folders[0].files.map { $0.path } == ["src/b/c.sb", "src/b/d.sb"])
+/// assert(folders[0].ran == 2 && folders[0].lines == 4 && folders[0].missing == 2 && folders[0].percent == 50)
+/// let all = CoverageTotal.of("All", files)
+/// assert(all.ran == 3 && all.lines == 6 && all.percent == 50)
+/// ```
+@derive(Equatable, Debug)
+public struct CoverageTotal: Sendable {
+    public var name: String
+    public var files: FileCoverage[>..] = []
+    public var ran: Int = 0
+    public var lines: Int = 0
+    public var branchesTaken: Int = 0
+    public var branchWays: Int = 0
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// The lines that did not run.
+    public var missing: Int => lines - ran
+
+    /// How much ran, in whole hundredths.
+    public var percent: Int => lines == 0 ? 0 : ran * 100 / lines
+
+    /// The totals of some files, under a name; the files kept by what they
+    /// miss, most first.
+    public static fn of(_ name: String, _ files: FileCoverage[>..]) -> CoverageTotal {
+        var total = CoverageTotal(name: name)
+        for file in files {
+            total.ran += file.ran.count
+            total.lines += file.ran.count + file.missed.count
+            total.branchesTaken += file.branchesTaken
+            total.branchWays += file.branchWays
+        }
+
+        total.files = files.sorted(by: { a, b in a.missed.count != b.missed.count ? a.missed.count > b.missed.count : a.path < b.path })
+        return total
+    }
+
+    /// The files by the folder each is in, the folders kept by what they
+    /// miss, most first.
+    public static fn byFolder(_ files: FileCoverage[>..]) -> CoverageTotal[>..] {
+        var names: String[>..] = []
+        for file in files {
+            let name = CoverageTotal.folder(of: file.path)
+            if !names.contains(name) {
+                names.append(name)
+            }
+        }
+
+        let made = names.map { name in
+            CoverageTotal.of(name, files.filter { CoverageTotal.folder(of: $0.path) == name })
+        }
+
+        return made.sorted(by: { a, b in a.missing != b.missing ? a.missing > b.missing : a.name < b.name })
+    }
+
+    static fn folder(of path: String) -> String {
+        let parts = path.split("/")
+        return parts.count > 1 ? parts[0..<(parts.count - 1)].toArray().joined(separator: "/") : "."
+    }
+}

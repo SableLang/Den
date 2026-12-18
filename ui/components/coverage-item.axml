@@ -1,0 +1,40 @@
+@component CoverageItem
+@tag coverage-item
+@param row: CoverageRow
+@event chosen: CoverageRow
+<!-- A row of the coverage report: all, a folder, or a file, with a bar of
+     how much ran; a file opens at its first line not run. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-1 border-b border-line text-[12px]; }
+    :host(.all), :host(.folder) { @apply font-semibold; }
+    :host(.file) { @apply pl-8; }
+    coverage-name { @apply grow min-w-0 flex items-center gap-2; }
+    coverage-title { @apply truncate text-fg; }
+    coverage-stale { @apply shrink-0 text-[11px]; color: var(--den-partial); }
+    progress-bar.ran { @apply w-28 shrink-0; }
+    coverage-number { @apply w-20 shrink-0 text-right text-muted font-mono text-[11px]; }
+    coverage-number.missing { @apply w-24; }
+</style>
+<coverage-name on:click="@open">
+    <Icon name="@icon"/>
+    <coverage-title>@title</coverage-title>
+    <coverage-stale>@detail</coverage-stale>
+</coverage-name>
+<ProgressBar class="ran" maximum="100" value="@ran"/>
+<coverage-number>@lines</coverage-number>
+<coverage-number>@branches</coverage-number>
+<coverage-number class="missing">@missing</coverage-number>
+
+@code {
+    var title: String => row.kind == "file" ? row.title : "\(row.title) · \(row.percent)%"
+    var detail: String => row.detail
+    var icon: String => row.kind == "file" ? "sable" : (row.kind == "all" ? "coverage" : "folder")
+    var lines: String => row.lines
+    var branches: String => row.branches
+    var missing: String => row.missing
+    var ran: F32 => F32(row.percent)
+
+    fn open() {
+        chosen(row)
+    }
+}

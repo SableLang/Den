@@ -461,13 +461,23 @@ extension DenApp {
             }
         }
 
-        // What the last run with coverage ran of the file, by the numbers.
-        if let covered = tests.coverage[shown.path] {
+        // What the last run with coverage ran of the file, by the numbers,
+        // and a branch that went one way only, said at the line's end; none
+        // on a file changed since, whose lines may have moved.
+        if let covered = tests.coverage(of: shown.path, now: view.buffer.text) {
+            let partial = covered.partial
             for (lines, kind) in [(covered.ran, "ran"), (covered.missed, "missed")] {
                 for line in lines {
                     if line <= view.buffer.lineCount {
-                        made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line - 1, column: 0)), lineNumberClass: kind))
+                        made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line - 1, column: 0)), lineNumberClass: partial.contains(line) ? "partial" : kind))
                     }
+                }
+            }
+
+            for branch in covered.branches {
+                if branch.isPartial && branch.line <= view.buffer.lineCount {
+                    let end = TextPosition(line: branch.line - 1, column: view.buffer.lines[branch.line - 1].count)
+                    made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "branch-note", inlay: "   \(branch.said)"))
                 }
             }
         }

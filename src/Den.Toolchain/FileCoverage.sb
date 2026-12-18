@@ -9,6 +9,11 @@ module Den.Toolchain
 /// assert(files[0].ran == [4, 7] && files[0].missed == [5] && files[0].percent == 66)
 /// assert(files[1].percent == 0)
 /// assert(FileCoverage.read("").isEmpty)
+///
+/// let branched = FileCoverage.read("SF:src/lib.sb\nDA:24,1\nDA:25,0\nBRDA:24,0,0,0\nBRDA:24,0,1,1\nBRF:2\nBRH:1\nend_of_record\n")[0]
+/// assert(branched.branches.count == 1 && branched.branches[0].line == 24 && branched.branches[0].ways == 2 && branched.branches[0].taken == [1])
+/// assert(branched.branchesTaken == 1 && branched.branchWays == 2 && branched.partial == [24])
+/// assert(FileCoverage.read("SF:a.sb\nBRDA:3,0,0,-\nBRDA:3,0,1,-\nend_of_record\n")[0].branches[0].taken.isEmpty)
 /// ```
 @derive(Equatable, Debug)
 public struct FileCoverage: Sendable {
@@ -18,6 +23,9 @@ public struct FileCoverage: Sendable {
     /// The lines, from 1, that ran and that did not.
     public var ran: Int[>..] = []
     public var missed: Int[>..] = []
+
+    /// The lines that branch, by line.
+    public var branches: BranchCoverage[>..] = []
 
     public init(path: String) {
         self.path = path
@@ -30,6 +38,13 @@ public struct FileCoverage: Sendable {
             return all == 0 ? 0 : ran.count * 100 / all
         }
     }
+
+    /// The ways out of its branches, all and taken.
+    public var branchWays: Int => branches.reduce(0) { $0 + $1.ways }
+    public var branchesTaken: Int => branches.reduce(0) { $0 + $1.taken.count }
+
+    /// The lines that ran but went one way only.
+    public var partial: Int[>..] => branches.filter { $0.isPartial }.map { $0.line }
 
     /// The files of an LCOV report.
     public static fn read(_ report: String) -> FileCoverage[>..] {
@@ -45,6 +60,24 @@ public struct FileCoverage: Sendable {
                         file.ran.append(number)
                     } else {
                         file.missed.append(number)
+                    }
+
+                    current = file
+                }
+            } else if line.hasPrefix("BRDA:"), var file = current {
+                // line, block, branch, taken (a count, or - where never reached)
+                let parts = String(line.dropFirst(5)).split(",")
+                if parts.count >= 4, let number = try? Int.parse(parts[0]) {
+                    var index = file.branches.firstIndex(where: { $0.line == number }) ?? -1
+                    if index < 0 {
+                        file.branches.append(BranchCoverage(line: number))
+                        index = file.branches.count - 1
+                    }
+
+                    let way = file.branches[index].ways
+                    file.branches[index].ways += 1
+                    if let hits = try? Int.parse(parts[3]), hits > 0 {
+                        file.branches[index].taken.append(way)
                     }
 
                     current = file

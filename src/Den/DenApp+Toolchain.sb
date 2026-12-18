@@ -19,6 +19,46 @@ extension DenApp {
         commands.command("run")!.enablement = isIdle
         product("test", "Test", "Ctrl+U") { .test(coverage: app.tests.measures.peek()) }
         product("testCoverage", "Test with Coverage", "") { .test(coverage: true) }
+        command("testAgain", "Test Again", "Product", "Ctrl+Alt+G") { app.tests.runAgain() }
+        command("testFailed", "Test Failed", "Product") { app.tests.runFailed() }
+        command("testFile", "Test This File", "Product") {
+            if let shown = app.showing {
+                app.tests.run(file: shown.path)
+            }
+        }
+
+        command("testCaret", "Test Under the Caret", "Product", "Ctrl+Alt+U") {
+            if let view = app.editor, let shown = app.showing {
+                app.tests.run(at: shown.path, line: view.caret.line + 1)
+            }
+        }
+
+        command("testChanged", "Test What Changed", "Product") { app.tests.runChanged() }
+        command("updateSnapshots", "Update Snapshots…", "Product") {
+            var options = MessageBoxOptions()
+            options.title = "Update Snapshots"
+            options.message = "Every snapshot test's expected output is written again from what it gives now. Look at the changes in Source Control after."
+            options.buttons = .OkCancel
+            options.severity = .Warning
+            app.dialogs?.message(options) { answer in
+                if answer == .Ok {
+                    app.tests.bless()
+                }
+            }
+        }
+
+        command("coverageReport", "Code Coverage…", "Product") { app.tests.openReport() }
+        commands.command("coverageReport")!.enablement = { !app.tests.coverage.isEmpty }
+        command("showCoverage", "Show Code Coverage", "Editor") {
+            app.tests.showsCoverage.value = !app.tests.showsCoverage.peek()
+            app.marksStale = true
+            app.console.write(app.tests.showsCoverage.peek() ? "Coverage is shown in the editor" : "Coverage is hidden in the editor", kind: "info")
+        }
+
+        for id in ["testAgain", "testFailed", "testFile", "testCaret", "testChanged", "updateSnapshots"] {
+            commands.command(id)!.enablement = { app.hasProject && isIdle() }
+        }
+
         product("analyze", "Analyze", "Ctrl+Shift+B") { .analyze(schemes.current.checkOptions) }
         product("build", "Build", "Ctrl+B") { .build(schemes.current.buildOptions) }
         product("clean", "Clean Build Folder", "Ctrl+Shift+K") { .clean() }
@@ -271,6 +311,11 @@ extension DenApp {
     // file was typed in since, or would not parse, or was closed.
     fn saved(_ document: OpenDocument) {
         let sent = document.onDisk
+        // A file that declares tests: the navigator lists them again.
+        if document.path.hasSuffix(".sb") && sent.contains("@test") {
+            tests.list()
+        }
+
         if !formatsOnSave || !Formatting.formats(document.path, in: "\(project.root)") || sable.formatted[document.path] == sent {
             return
         }

@@ -1,0 +1,49 @@
+module Den.Toolchain
+
+/// The ways out of a line that branches, and which of them the tests took,
+/// as an LCOV report's `BRDA` records give them.
+///
+/// ```sable
+/// var branch = BranchCoverage(line: 24)
+/// branch.ways = 2
+/// branch.taken = [1]
+/// assert(branch.isPartial && branch.untaken == [0])
+/// assert(branch.said == "never true")
+/// branch.taken = [0]
+/// assert(branch.said == "never false")
+/// branch.ways = 3
+/// assert(branch.said == "2 of 3 ways never taken: the second, third")
+/// ```
+@derive(Equatable, Debug)
+public struct BranchCoverage: Sendable {
+    /// The line, from 1.
+    public var line: Int
+
+    /// How many ways there are, and the ways taken, from 0.
+    public var ways: Int = 0
+    public var taken: Int[>..] = []
+
+    public init(line: Int) {
+        self.line = line
+    }
+
+    /// The ways never taken.
+    public var untaken: Int[>..] => (0..<ways).filter { !taken.contains($0) }.toArray()
+
+    /// Whether some ways were taken and some not.
+    public var isPartial: Bool => !taken.isEmpty && taken.count < ways
+
+    /// What is said of it beside the line: of two ways, as `sable test`
+    /// says it, the first being where the condition holds.
+    public var said: String {
+        get {
+            if ways == 2 && untaken.count == 1 {
+                return untaken[0] == 0 ? "never true" : "never false"
+            }
+
+            let names = ["first", "second", "third", "fourth"]
+            let missing = untaken.map { $0 < names.count ? names[$0] : "\($0 + 1)th" }
+            return "\(untaken.count) of \(ways) ways never taken: the \(missing.joined(separator: ", "))"
+        }
+    }
+}
