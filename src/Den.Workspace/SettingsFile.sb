@@ -1,0 +1,110 @@
+module Den.Workspace
+
+/// The settings file: text a person can edit, one `name = value` a line,
+/// with `#` comments. Only what differs from the default is written; the
+/// comments, the order and names Den does not know are kept as they are. A
+/// line that cannot be read is left in the file and said in `problems`, and
+/// its setting has its default.
+///
+/// ```sable
+/// var file = SettingsFile("# Mine\neditor.fontSize = 15\nfuture.thing = 3\neditor.minimap = maybe\n")
+/// assert(file.value("editor.fontSize") == "15" && file.value("editor.tabSize") == "4")
+/// assert(file.value("editor.minimap") == "true" && file.problems == ["Line 4: maybe will not do for editor.minimap"])
+/// file.set("editor.tabSize", "2")
+/// file.set("editor.fontSize", "13")
+/// assert(file.text == "# Mine\nfuture.thing = 3\neditor.minimap = maybe\neditor.tabSize = 2\n")
+/// assert(file.differs("editor.tabSize") && !file.differs("editor.fontSize"))
+/// assert(SettingsFile("a = \"two words\"\n").value("a") == "two words")
+/// ```
+public struct SettingsFile: Sendable {
+    /// The file's text as it is to be written.
+    public private(set) var text: String
+    public private(set) var problems: String[>..] = []
+    var values: Dictionary<String, String> = Dictionary()
+
+    public init(_ text: String = "") {
+        self.text = text
+        read()
+    }
+
+    mutating fn read() {
+        values = Dictionary()
+        problems = []
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            guard let (key, value) = SettingsFile.parse(line) else {
+                if !line.trimmed().isEmpty && !line.trimmed().hasPrefix("#") {
+                    problems.append("Line \(number): no name = value")
+                }
+
+                continue
+            }
+
+            if let setting = SettingCatalog.setting(key), !setting.accepts(value) {
+                problems.append("Line \(number): \(value) will not do for \(key)")
+                continue
+            }
+
+            values[key] = value
+        }
+    }
+
+    // A line's name and value, its quotes taken off.
+    static fn parse(_ line: String) -> (String, String)? {
+        let trimmed = line.trimmed()
+        if trimmed.isEmpty || trimmed.hasPrefix("#") {
+            return none
+        }
+
+        guard let (name, rest) = trimmed.splitOnce("=") else {
+            return none
+        }
+
+        let key = name.trimmed()
+        var value = rest.trimmed()
+        if key.isEmpty {
+            return none
+        }
+
+        if value.count >= 2 && value.hasPrefix("\"") && value.hasSuffix("\"") {
+            value = String(value.dropFirst(1).dropLast(1))
+        }
+
+        return (key, value)
+    }
+
+    /// A setting's value: the file's, or its default.
+    public fn value(_ key: String) -> String => values[key] ?? SettingCatalog.setting(key)?.byDefault ?? ""
+
+    /// Whether the file gives it a value of its own.
+    public fn differs(_ key: String) -> Bool => values[key] != none
+
+    /// Gives a setting a value: its line changed where it has one, added at
+    /// the end where not, taken away where it is the default.
+    public mutating fn set(_ key: String, _ value: String) {
+        let isDefault = SettingCatalog.setting(key)?.byDefault == value
+        let written = value.contains(" ") || value.contains("#") || value.isEmpty ? "\"\(value)\"" : value
+        var lines: String[>..] = []
+        var found = false
+        for line in text.lines() {
+            if let (name, _) = SettingsFile.parse(line), name == key {
+                if !found && !isDefault {
+                    lines.append("\(key) = \(written)")
+                }
+
+                found = true
+                continue
+            }
+
+            lines.append(line)
+        }
+
+        if !found && !isDefault {
+            lines.append("\(key) = \(written)")
+        }
+
+        text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+        read()
+    }
+}

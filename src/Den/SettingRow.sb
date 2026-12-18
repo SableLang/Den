@@ -1,0 +1,38 @@
+module Den
+
+import Den.Workspace
+
+// A setting as the Settings window shows it.
+@derive(Equatable, Debug)
+struct SettingRow {
+    var key: String
+    var title: String
+    var help: String
+    var page: String
+
+    // "switch", "number", "choice" or "text".
+    var kind: String
+    var value: String
+    var choices: String[>..] = []
+
+    // Whether the file gives it a value other than its default.
+    var differs: Bool
+
+    init(_ setting: Setting, _ file: SettingsFile) {
+        key = setting.key
+        title = setting.title
+        help = setting.help
+        page = setting.page
+        value = file.value(setting.key)
+        differs = file.differs(setting.key)
+        match setting.kind {
+            case .Switch       => kind = "switch"
+            case .Number(_, _) => kind = "number"
+            case .Choice(let words) => {
+                kind = "choice"
+                choices = words
+            }
+            case _ => kind = "text"
+        }
+    }
+}

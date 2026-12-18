@@ -1,0 +1,67 @@
+module Den.Workspace
+
+/// One setting, described once: the window, the search, the file and Quick
+/// Actions all come from this.
+///
+/// ```sable
+/// let size = Setting("editor.fontSize", "Font Size", page: "Editor", kind: .Number(least: 8, most: 32), byDefault: "13", help: "The editor's text, in points", words: ["zoom"])
+/// assert(size.accepts("14") && !size.accepts("40") && !size.accepts("big"))
+/// assert(size.matches("ZOOM") && size.matches("font") && !size.matches("theme"))
+/// assert(Setting("a.b", "B", page: "P", kind: .Choice(words: ["on", "off"]), byDefault: "on").accepts("off"))
+/// ```
+@derive(Equatable, Debug)
+public struct Setting: Sendable {
+    /// Its name in the file: `page.name`.
+    public let key: String
+    public let title: String
+    public let page: String
+    public let kind: SettingKind
+    public let byDefault: String
+    public let help: String
+
+    /// Other words it is found by.
+    public let words: String[>..]
+
+    public init(_ key: String, _ title: String, page: String, kind: SettingKind, byDefault: String, help: String = "", words: String[>..] = []) {
+        self.key = key
+        self.title = title
+        self.page = page
+        self.kind = kind
+        self.byDefault = byDefault
+        self.help = help
+        self.words = words
+    }
+
+    /// Whether a value will do for it.
+    public fn accepts(_ value: String) -> Bool {
+        match kind {
+            case .Switch => return value == "true" || value == "false"
+            case .Number(let least, let most) => {
+                guard let number = try? Int.parse(value) else {
+                    return false
+                }
+
+                return number >= least && number <= most
+            }
+            case .Choice(let words) => return words.contains(value)
+            case .Text              => return !value.contains("\n")
+        }
+    }
+
+    /// Whether what is typed in the search finds it: in its title, its
+    /// page, its help, its key or its other words, case aside.
+    public fn matches(_ query: String) -> Bool {
+        let wanted = query.trimmed().lowercased()
+        if wanted.isEmpty {
+            return true
+        }
+
+        for text in [title, page, help, key] {
+            if text.lowercased().contains(wanted) {
+                return true
+            }
+        }
+
+        return words.contains(where: { $0.lowercased().contains(wanted) })
+    }
+}

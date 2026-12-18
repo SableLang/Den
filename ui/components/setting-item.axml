@@ -1,0 +1,86 @@
+@component SettingItem
+@tag setting-item
+@param row: SettingRow
+@event changed: SettingRow
+@event reset: SettingRow
+<!-- One setting: its title and what it does, and its control: a switch, a
+     list of words, or a field Enter keeps. One that differs from its default
+     is marked, with Reset beside it. -->
+<style>
+    :host { @apply flex items-center gap-4 px-4 py-2.5 border-b border-line; }
+    setting-text { @apply flex flex-col grow shrink min-w-0 gap-0.5; flex-basis: 0px; }
+    setting-title { @apply flex items-center gap-1.5 text-[13px] text-fg; }
+    setting-help { @apply text-[11px] text-muted; white-space: normal; overflow-wrap: break-word; }
+    setting-mark { @apply w-1.5 h-1.5 rounded-full bg-accent; }
+    setting-reset { @apply text-[11px] text-accent; }
+    setting-control { @apply flex items-center shrink-0 gap-2; }
+</style>
+<setting-text>
+    <setting-title>
+        @if (differs) {
+            <setting-mark use:help="Not its default"/>
+        }
+        @title
+    </setting-title>
+    <setting-help>@help</setting-help>
+</setting-text>
+<setting-control>
+    @if (differs) {
+        <setting-reset on:click="@resetIt" use:help="Back to its default">Reset</setting-reset>
+    }
+    @if (isSwitch) {
+        <Switch isChecked="@isOn" on:toggled="@toggle"/>
+    }
+    @if (isChoice) {
+        <Select class="w-40" value="@value" on:chosen="@choose">
+            @for (var word in choices) {
+                <Option value="@word" label="@word"/>
+            }
+        </Select>
+    }
+    @if (isField) {
+        <TextBox class="w-40" bind:value="@typed" on:submit="@keep" on:blur="@keep"/>
+    }
+</setting-control>
+
+@code {
+    var typed = ""
+    var isSwitch: Bool => row.kind == "switch"
+    var isChoice: Bool => row.kind == "choice"
+    var isField: Bool => row.kind == "number" || row.kind == "text"
+    var isOn: Bool => row.value == "true"
+    var differs: Bool => row.differs
+    var title: String => row.title
+    var help: String => row.help
+    var value: String => row.value
+    var choices: (any Any)[>..] => Rows.boxed(row.choices)
+
+    fn appeared(_ link: MarkupCodeLink) {
+        typed = row.value
+        link.refresh()
+    }
+
+    fn give(_ value: String) {
+        if value != row.value {
+            var made = row
+            made.value = value
+            changed(made)
+        }
+    }
+
+    fn toggle(_ event: RoutedEvent<ValueChangedEvent<Bool>>) {
+        give(event.args.value ? "true" : "false")
+    }
+
+    fn choose(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        give(event.args.value)
+    }
+
+    fn keep() {
+        give(typed.trimmed())
+    }
+
+    fn resetIt() {
+        reset(row)
+    }
+}

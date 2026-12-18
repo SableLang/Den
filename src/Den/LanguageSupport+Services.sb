@@ -51,15 +51,14 @@ extension LanguageSupport {
             }
         }
 
-        let options = member("options", object([member("tabSize", integer(4)), member("insertSpaces", boolean(true))]))
         services.formatDocument = { buffer, query, reply in
-            support.ask("textDocument/formatting", buffer, reply, [options], otherwise: []) { answer, document in
+            support.ask("textDocument/formatting", buffer, reply, [member("options", object([member("tabSize", integer(support.tabSize)), member("insertSpaces", boolean(support.insertSpaces))]))], otherwise: []) { answer, document in
                 support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
             }
         }
 
         services.formatRange = { buffer, query, reply in
-            support.ask("textDocument/rangeFormatting", buffer, reply, [member("range", support.json(query.range, in: buffer)), options], otherwise: []) { answer, document in
+            support.ask("textDocument/rangeFormatting", buffer, reply, [member("range", support.json(query.range, in: buffer)), member("options", object([member("tabSize", integer(support.tabSize)), member("insertSpaces", boolean(support.insertSpaces))]))], otherwise: []) { answer, document in
                 support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
             }
         }

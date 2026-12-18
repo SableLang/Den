@@ -1,0 +1,183 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+import Sable.IO
+
+// The user's settings: ~/.den/settings, read at the start and again when it
+// changes on the disk, written whole as one changes. The Settings window's
+// state is here too: it is shown, the page, the search.
+final class UserSettings {
+    var file: SettingsFile = SettingsFile()
+    let path: FilePath?
+    var written: String = ""
+    var frames: Int = 0
+
+    let isOpen: Signal<Bool> = Signal(false)
+    let page: Signal<String> = Signal("General")
+    let query: Signal<String> = Signal("")
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let pages: Signal<(any Any)[>..]> = Rows.values()
+    let isKeys: Signal<Bool> = Signal(false)
+    let problems: Signal<String> = Signal("")
+
+    // Told of a setting changed, by its key; of all of them with "".
+    var changed: ((String) -> Void)? = none
+    var log: ((String, String) -> Void)? = none
+    var openText: ((String) -> Void)? = none
+
+    init() {
+        let home = Environment.variable("HOME") ?? Environment.variable("USERPROFILE")
+        path = home.map { FilePath($0).appending(".den/settings") }
+        load()
+    }
+
+    fn load() {
+        let text = path.flatMap { try? File.read($0) } ?? ""
+        written = text
+        file = SettingsFile(text)
+        problems.value = file.problems.joined(separator: "\n")
+        show()
+    }
+
+    fn value(_ key: String) -> String => file.value(key)
+    fn isOn(_ key: String) -> Bool => file.value(key) == "true"
+    fn number(_ key: String) -> Int => (try? Int.parse(file.value(key))) ?? 0
+
+    // A setting given a value: the file read again first, for another Den's
+    // changes to stay, and written whole.
+    fn set(_ key: String, _ value: String) {
+        guard let setting = SettingCatalog.setting(key), setting.accepts(value) else {
+            log?("\(value) will not do for \(key)", "warning")
+            show()
+            return
+        }
+
+        let disk = path.flatMap { try? File.read($0) } ?? written
+        var next = SettingsFile(disk)
+        next.set(key, value)
+        if write(next.text) {
+            file = next
+            problems.value = file.problems.joined(separator: "\n")
+        }
+
+        show()
+        changed?(key)
+    }
+
+    fn reset(_ key: String) {
+        if let setting = SettingCatalog.setting(key) {
+            set(key, setting.byDefault)
+        }
+    }
+
+    // Whole or not at all: to a file beside it, then put in its place.
+    fn write(_ text: String) -> Bool {
+        guard let target = path else {
+            return false
+        }
+
+        do {
+            if let folder = target.parent, !Directory.exists(folder) {
+                try Directory.create(folder, recursive: true)
+            }
+
+            let between = FilePath("\(target).writing")
+            try File.write(between, text)
+            try File.rename(from: between, to: target, overwrite: true)
+            written = text
+            return true
+        } catch {
+            log?("The settings could not be written to \(target): \(error)", "error")
+            return false
+        }
+    }
+
+    // Once a frame: the file changed by hand, or by another Den, is read
+    // again about once a second.
+    fn poll() {
+        frames += 1
+        if frames % 60 != 0 {
+            return
+        }
+
+        let disk = path.flatMap { try? File.read($0) } ?? ""
+        if disk != written {
+            load()
+            for problem in file.problems {
+                log?("Settings: \(problem); its default is used", "warning")
+            }
+
+            changed?("")
+        }
+    }
+
+    fn openAsText() {
+        guard let target = path else {
+            return
+        }
+
+        if !File.exists(target) {
+            _ = write("# Den's settings: name = value, one a line. Only what differs from the default is here.\n")
+        }
+
+        isOpen.value = false
+        openText?("\(target)")
+    }
+
+    // ---- The window -------------------------------------------------------------
+
+    fn show() {
+        let wanted = query.peek().trimmed()
+        let chosen = page.peek()
+        var shown: SettingRow[>..] = []
+        for setting in SettingCatalog.all {
+            if wanted.isEmpty ? setting.page == chosen : setting.matches(wanted) {
+                shown.append(SettingRow(setting, file))
+            }
+        }
+
+        rows.value = Rows.boxed(shown)
+        pages.value = Rows.boxed(SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) })
+        isKeys.value = wanted.isEmpty && chosen == "Key Bindings"
+    }
+
+    fn open(page wanted: String = "") {
+        if !wanted.isEmpty {
+            page.value = wanted
+        }
+
+        query.value = ""
+        show()
+        isOpen.value = true
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let settings = self
+        scope.set("isOpen", signal: isOpen)
+        scope.set("query", signal: query)
+        scope.set("rows", signal: rows)
+        scope.set("pages", signal: pages)
+        scope.set("isKeys", signal: isKeys)
+        scope.set("problems", signal: problems)
+        let problems = self.problems
+        scope.set("hasProblems", signal: Computed { !problems.value.isEmpty })
+        let isKeys = self.isKeys
+        scope.set("isList", signal: Computed { !isKeys.value })
+        scope.set("keysClass", signal: Computed { isKeys.value ? "flex" : "hidden" })
+        scope.on("search") { settings.show() }
+        scope.on("close") { settings.isOpen.value = false }
+        scope.on("openAsText") { settings.openAsText() }
+        scope.on("choosePage", taking: String.self) { name in
+            settings.query.value = ""
+            settings.page.value = name
+            settings.show()
+        }
+
+        scope.on("change", taking: SettingRow.self) { row in settings.set(row.key, row.value) }
+        scope.on("reset", taking: SettingRow.self) { row in settings.reset(row.key) }
+        return scope
+    }
+}

@@ -1,0 +1,40 @@
+module Den.Workspace
+
+/// Every setting Den has, by page, in the order the window shows them. A
+/// setting is here only where something follows it.
+///
+/// ```sable
+/// assert(SettingCatalog.setting("editor.fontSize")?.byDefault == "13")
+/// assert(SettingCatalog.pages.first == "General")
+/// for one in SettingCatalog.all {
+///     assert(one.accepts(one.byDefault), "\(one.key)'s default will not do")
+///     assert(SettingCatalog.pages.contains(one.page))
+/// }
+/// ```
+public enum SettingCatalog {
+    public static let pages: String[>..] = ["General", "Appearance", "Editor", "Saving", "Key Bindings"]
+
+    public static let all: Setting[>..] = [
+        Setting("general.reopenFiles", "Reopen a project's files", page: "General", kind: .Switch, byDefault: "true", help: "The tabs a project had open come back when it is opened", words: ["restore", "tabs", "session"]),
+        Setting("general.startWith", "At start", page: "General", kind: .Choice(words: ["last project", "welcome"]), byDefault: "last project", help: "With no folder named, Den opens the last project, or the welcome window", words: ["launch", "open", "recent"]),
+        Setting("appearance.theme", "Appearance", page: "Appearance", kind: .Choice(words: ["dark", "light", "system"]), byDefault: "dark", help: "Dark, light, or as the system is", words: ["theme", "colour", "color", "mode"]),
+        Setting("editor.fontSize", "Font size", page: "Editor", kind: .Number(least: 8, most: 32), byDefault: "13", help: "The editor's text, in points; ⌘+ and ⌘− change it", words: ["zoom", "text", "size"]),
+        Setting("editor.tabSize", "Tab width", page: "Editor", kind: .Number(least: 1, most: 16), byDefault: "4", help: "The columns of one level of indentation", words: ["indent", "indentation", "spaces"]),
+        Setting("editor.insertSpaces", "Indent with spaces", page: "Editor", kind: .Switch, byDefault: "true", help: "Tab puts spaces in, not a tab", words: ["indent", "indentation", "tabs"]),
+        Setting("editor.wordWrap", "Wrap lines", page: "Editor", kind: .Switch, byDefault: "false", help: "A long line goes on under itself", words: ["wrap", "soft wrap"]),
+        Setting("editor.lineNumbers", "Line numbers", page: "Editor", kind: .Choice(words: ["on", "off", "relative"]), byDefault: "on", help: "Beside each line: its number, none, or how far it is from the caret's", words: ["gutter"]),
+        Setting("editor.minimap", "Minimap", page: "Editor", kind: .Switch, byDefault: "true", help: "A small picture of the file at its right", words: ["overview"]),
+        Setting("editor.stickyScroll", "Sticky scroll", page: "Editor", kind: .Switch, byDefault: "false", help: "The lines that open the scopes the view is in stay at its top", words: ["scope", "header"]),
+        Setting("editor.whitespace", "Show whitespace", page: "Editor", kind: .Choice(words: ["none", "selection", "trailing", "boundary", "all"]), byDefault: "selection", help: "Where spaces and tabs are drawn", words: ["spaces", "tabs", "invisibles"]),
+        Setting("editor.indentGuides", "Indent guides", page: "Editor", kind: .Switch, byDefault: "false", help: "A line down each level of indentation", words: ["guides", "indentation"]),
+        Setting("editor.bracketColors", "Coloured brackets", page: "Editor", kind: .Switch, byDefault: "false", help: "Each pair of brackets in the colour of its depth", words: ["brackets", "pairs", "colour", "color"]),
+        Setting("editor.cursorStyle", "Caret", page: "Editor", kind: .Choice(words: ["line", "block", "underline"]), byDefault: "line", help: "How the caret is drawn", words: ["cursor"]),
+        Setting("editor.rulers", "Rulers", page: "Editor", kind: .Text, byDefault: "", help: "Lines down the editor at these columns: 80, 100", words: ["column", "margin", "guide"]),
+        Setting("editor.smoothScrolling", "Smooth scrolling", page: "Editor", kind: .Switch, byDefault: "false", help: "The view glides to where it scrolls", words: ["scroll", "animation"]),
+        Setting("saving.trimTrailingSpaces", "Trim trailing spaces", page: "Saving", kind: .Switch, byDefault: "false", help: "Spaces and tabs at the ends of lines are taken off as a file is saved", words: ["whitespace", "trailing"]),
+        Setting("saving.finalNewline", "End with a newline", page: "Saving", kind: .Switch, byDefault: "true", help: "A file saved ends with one line break", words: ["newline", "eol", "end of file"]),
+    ]
+
+    /// The setting of a name.
+    public static fn setting(_ key: String) -> Setting? => all.first(where: { $0.key == key })
+}

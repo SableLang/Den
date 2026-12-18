@@ -28,6 +28,7 @@ can be written, run and debugged; what is missing is in the table.
 | Product | Build, Run, Debug, Test (with coverage), Analyze, Clean, Stop, Fix All, Format Project, under the scheme chosen, through the `sable` command; New Package and New Package Here | adding and updating dependencies, searching the registry, toolchains |
 | Open Quickly, Quick Actions | files and symbols by name; every command; any `sable …` typed, run in the console | |
 | Projects | Open Recent Project (⌥⌘P) switches in place; each reopens the files it had open (kept in `~/.den/recents.json`) | more than one window |
+| Settings | the window (⌘,): General, Appearance, Editor, Saving and Key Bindings, a search across them, Reset, Open as Text; kept in `~/.den/settings` and `~/.den/keys.yaml`, read again when changed by hand; ⌘+ and ⌘− for the editor's font | a project's own settings, `.editorconfig`, themes, the other pages of [#29](https://github.com/SableLang/Den/issues/29) |
 
 What the editor knows of Sable comes from the toolchain's own language server,
 `sable lsp`, which Den starts with a package and tells of every edit. It checks
@@ -162,7 +163,7 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 - `<folder>`: the project to open (the working directory by default).
 - `--open <file>`: a file to open, at a place where one follows it
   (`src/lib.sb:3:12`).
-- `--theme dark|light|system`: the appearance (dark by default).
+- `--theme dark|light|system`: the appearance for this run, over the setting (Appearance in Settings, dark by default).
 - `--navigator <name>`: the navigator to open on (`project`, `find`, `issues`, …).
 - `--do <commands>`: what to do once the window is open, with commas between,
   each as soon as it can be: a command by its id in
@@ -180,7 +181,7 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 | Module | Tier | What it is |
 |---|---|---|
 | `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
-| `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, the trash |
+| `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, naming and moving files; the settings and their file |
 | `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, a change made into a patch |
 | `Den` | extension | the application: the stores and the window's wiring |
 

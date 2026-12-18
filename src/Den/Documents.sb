@@ -309,9 +309,20 @@ final class Documents {
         done(write(document))
     }
 
+    // What a file's text becomes as it is saved, by the settings.
+    var tidy: ((String) -> String)? = none
+
     fn write(_ document: OpenDocument) -> Bool {
         do {
-            let text = document.buffer.text
+            var text = document.buffer.text
+            if let change = tidy {
+                let tidied = change(text)
+                if tidied != text {
+                    document.take(tidied)
+                    text = document.buffer.text
+                }
+            }
+
             try File.write(FilePath(document.path), text)
             document.onDisk = text
             document.isGone = false

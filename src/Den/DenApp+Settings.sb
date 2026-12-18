@@ -1,0 +1,204 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Den.Workspace
+import Sable.IO
+
+// The settings: the commands that open the window and change them, and what
+// each changes. The window and the file are UserSettings'.
+extension DenApp {
+    fn registerSettings() {
+        let app = self
+        command("settings", "Settings…", "Den", "Ctrl+Comma") { app.settings.open() }
+        command("keyBindings", "Key Bindings…", "Den") { app.settings.open(page: "Key Bindings") }
+        command("openSettingsText", "Open Settings as Text", "Den") { app.settings.openAsText() }
+        command("increaseFontSize", "Increase Font Size", "Editor", "Ctrl+Equals") { app.grow(1) }
+        command("decreaseFontSize", "Decrease Font Size", "Editor", "Ctrl+Minus") { app.grow(-1) }
+    }
+
+    fn wireSettings() {
+        let app = self
+        settings.log = { text, kind in app.console.write(text, kind: kind) }
+        settings.openText = { path in app.documents?.open(path) }
+        settings.changed = { key in app.apply(key) }
+        for problem in settings.file.problems {
+            console.write("Settings: \(problem); its default is used", kind: "warning")
+        }
+
+        documents?.tidy = { text in app.tidy(text) }
+        readKeys()
+        apply("")
+    }
+
+    // A switch turned over, by a command.
+    fn flip(_ key: String) {
+        settings.set(key, settings.isOn(key) ? "false" : "true")
+    }
+
+    fn grow(_ by: Int) {
+        let size = settings.number("editor.fontSize") + by
+        if size >= 8 && size <= 32 {
+            settings.set("editor.fontSize", "\(size)")
+        }
+    }
+
+    // What a setting changes, or every one with "".
+    fn apply(_ key: String) {
+        let all = key.isEmpty
+        if (all || key == "appearance.theme") && !themeGiven {
+            layout.theme.value = settings.value("appearance.theme")
+        }
+
+        if all || key == "editor.minimap" {
+            layout.minimap.value = settings.isOn("editor.minimap")
+        }
+
+        if all || key == "editor.wordWrap" {
+            layout.wordWrap.value = settings.isOn("editor.wordWrap") ? .On : .Off
+        }
+
+        if all || key == "editor.stickyScroll" {
+            layout.stickyScroll.value = settings.isOn("editor.stickyScroll")
+        }
+
+        if all || key.hasPrefix("editor.tabSize") || key == "editor.insertSpaces" {
+            language?.tabSize = settings.number("editor.tabSize")
+            language?.insertSpaces = settings.isOn("editor.insertSpaces")
+        }
+
+        guard let view = editor else {
+            return
+        }
+
+        if all || key == "editor.fontSize" {
+            let size = settings.number("editor.fontSize")
+            view.setStyle("font-size", "\(size)px")
+            view.setStyle("--row-height", "\(size + 6)px")
+        }
+
+        if all || key == "editor.tabSize" {
+            view.tabSize = settings.number("editor.tabSize")
+        }
+
+        if all || key == "editor.insertSpaces" {
+            view.insertSpaces = settings.isOn("editor.insertSpaces")
+        }
+
+        if all || key == "editor.lineNumbers" {
+            view.lineNumbers = match settings.value("editor.lineNumbers") {
+                case "off"      => .Off
+                case "relative" => .Relative
+                case _          => .On
+            }
+        }
+
+        if all || key == "editor.whitespace" {
+            view.renderWhitespace = match settings.value("editor.whitespace") {
+                case "none"     => .None
+                case "trailing" => .Trailing
+                case "boundary" => .Boundary
+                case "all"      => .All
+                case _          => .Selection
+            }
+        }
+
+        if all || key == "editor.indentGuides" {
+            view.indentGuides = settings.isOn("editor.indentGuides")
+        }
+
+        if all || key == "editor.bracketColors" {
+            view.bracketPairColors = settings.isOn("editor.bracketColors")
+        }
+
+        if all || key == "editor.cursorStyle" {
+            view.cursorStyle = match settings.value("editor.cursorStyle") {
+                case "block"     => .Block
+                case "underline" => .Underline
+                case _           => .Line
+            }
+        }
+
+        if all || key == "editor.rulers" {
+            var columns: Int[>..] = []
+            for part in settings.value("editor.rulers").split(",") {
+                if let column = try? Int.parse(part.trimmed()) {
+                    columns.append(column)
+                }
+            }
+
+            view.rulers = columns
+        }
+
+        if all || key == "editor.smoothScrolling" {
+            view.smoothScrolling = settings.isOn("editor.smoothScrolling")
+        }
+    }
+
+    // A file's text as it is saved: trailing spaces off, one newline at its
+    // end, as the settings say.
+    fn tidy(_ text: String) -> String {
+        var made = text
+        if settings.isOn("saving.trimTrailingSpaces") {
+            made = made.split("\n").map { line in
+                var kept = line
+                while kept.hasSuffix(" ") || kept.hasSuffix("\t") {
+                    kept = String(kept.dropLast(1))
+                }
+
+                return kept
+            }.joined(separator: "\n")
+        }
+
+        if settings.isOn("saving.finalNewline") && !made.isEmpty && !made.hasSuffix("\n") {
+            made += "\n"
+        }
+
+        return made
+    }
+
+    // ---- Key bindings ---------------------------------------------------------
+
+    var keysFile: FilePath? {
+        get {
+            let home = Environment.variable("HOME") ?? Environment.variable("USERPROFILE")
+            return home.map { FilePath($0).appending(".den/keys.yaml") }
+        }
+    }
+
+    // The user's bindings, read at the start and written as one changes.
+    fn readKeys() {
+        if let file = keysFile, let text = try? File.read(file) {
+            KeyMapYaml.read(text, into: keys)
+        }
+
+        let app = self
+        keys.observe { map in app.writeKeys(map) }
+    }
+
+    fn writeKeys(_ map: KeyMap) {
+        guard let file = keysFile, let text = try? KeyMapYaml.write(map) else {
+            return
+        }
+
+        if (try? File.read(file)) == text {
+            return
+        }
+
+        do {
+            if let folder = file.parent, !Directory.exists(folder) {
+                try Directory.create(folder, recursive: true)
+            }
+
+            try File.write(file, text)
+        } catch {
+            console.write("The key bindings could not be written to \(file): \(error)", kind: "error")
+        }
+    }
+
+    fn wireKeyBindings(_ view: KeyBindingsView) {
+        view.show(commands, keys)
+    }
+}

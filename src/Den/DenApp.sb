@@ -43,6 +43,10 @@ public final class DenApp {
     let layout: WindowLayout = WindowLayout()
     let console: Console = Console()
     let memory: ProjectMemory = ProjectMemory()
+    let settings: UserSettings = UserSettings()
+
+    // Whether --theme chose the theme for this run, over the settings.
+    var themeGiven: Bool = false
     let issues: IssueList = IssueList()
     let palette: Palette = Palette()
     let commands: CommandRegistry = CommandRegistry()
@@ -129,9 +133,12 @@ public final class DenApp {
             let argument = arguments[index]
             let next = index + 1 < arguments.count ? arguments[index + 1] : ""
             match argument {
-                case "--ui"        => uiRoot = FilePath(next)
-                case "--open"      => firstFile = next
-                case "--theme"     => layout.theme.value = next
+                case "--ui"   => uiRoot = FilePath(next)
+                case "--open" => firstFile = next
+                case "--theme" => {
+                    layout.theme.value = next
+                    themeGiven = true
+                }
                 case "--navigator" => layout.navigator.value = next
                 case "--do"        => todo = next.split(",")
                 case _ => {
@@ -218,7 +225,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -295,11 +302,12 @@ public final class DenApp {
         tests.covered = { app.marksStale = true }
         wireSourceControl()
         wireFiles()
+        wireSettings()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         show(project)
         memory.opened(project)
-        if firstFile.isEmpty {
+        if firstFile.isEmpty && settings.isOn("general.reopenFiles") {
             memory.restore(project, in: documents)
         } else {
             // With a place in it, as the toolchain writes one: file:3:12.
@@ -387,6 +395,8 @@ public final class DenApp {
         types.register(event: "caret", CaretMovedEvent.self)
         types.register(event: "activate", NodeActivatedEvent.self)
         types.register(event: "noderenamed", NodeRenamedEvent.self)
+        types.register(event: "toggled", ValueChangedEvent<Bool>.self)
+        types.register(event: "chosen", ValueChangedEvent<String>.self)
         types.register(event: "nodemoved", NodeMovedEvent.self)
         types.register(code: Views.markupCode())
         return types
@@ -408,6 +418,7 @@ public final class DenApp {
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
         scope.set("files", fileActions.scope())
+        scope.set("settings", settings.scope())
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
@@ -512,6 +523,10 @@ public final class DenApp {
         if let diff = scope.element(named: "diffEditor") as? CodeDiffEditor {
             diffEditor = diff
             diff.hideUnchangedRegions = true
+        }
+
+        if let view = scope.element(named: "keyBindings") as? KeyBindingsView {
+            wireKeyBindings(view)
         }
 
         if let tree = scope.element(named: "tree") as? TreeView {
@@ -832,6 +847,7 @@ public final class DenApp {
         dialogs?.poll()
         files?.poll()
         navigator.poll()
+        settings.poll()
         fileActions.poll()
         builder.poll()
         debugger.poll()

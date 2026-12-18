@@ -1,0 +1,32 @@
+<!-- The Settings window: the pages and a search on the left, the page on
+     the right. A change applies at once. -->
+<Dialog class="settings-dialog" title="Settings" bind:isOpen="@settings.isOpen">
+    <settings-view class="flex w-[820px] h-[520px] -mx-1">
+        <settings-pages class="flex flex-col shrink-0 w-48 gap-0.5 pr-3 border-r border-line">
+            <SearchBox class="w-full mb-2" placeholder="Search" bind:value="@settings.query" on:submit="@settings.search"/>
+            @for (var one in settings.pages) {
+                <PageItem page="@one" on:chosen="@settings.choosePage"/>
+            }
+            <tool-space class="grow"/>
+            <settings-text class="text-[11px] text-accent px-2 py-1" on:click="@settings.openAsText">Open as Text</settings-text>
+        </settings-pages>
+        <settings-page class="flex flex-col grow min-w-0 pl-3">
+            @if (settings.hasProblems) {
+                <settings-problems class="px-4 py-2 mb-2 rounded-md text-[11px]">@settings.problems</settings-problems>
+            }
+            @if (settings.isList) {
+                <ScrollView class="grow min-h-0">
+                    <settings-rows class="flex flex-col w-[600px]">
+                        @for (var row in settings.rows) {
+                            <SettingItem row="@row" on:changed="@settings.change" on:reset="@settings.reset"/>
+                        }
+                    </settings-rows>
+                </ScrollView>
+            }
+            <KeyBindingsView ref="@keyBindings" class="grow min-h-0 @settings.keysClass"/>
+        </settings-page>
+    </settings-view>
+    <form-buttons class="flex justify-end gap-2 pt-3">
+        <Button label="Done" variant="Primary" on:click="@settings.close"/>
+    </form-buttons>
+</Dialog>

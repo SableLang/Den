@@ -132,12 +132,12 @@ extension DenApp {
         command("toggleNavigator", "Show or Hide Navigator", "View", "Ctrl+Number0") { layout.navigatorShown.value = !layout.navigatorShown.peek() }
         command("toggleInspectors", "Show or Hide Inspectors", "View", "Ctrl+Alt+Number0") { layout.inspectorsShown.value = !layout.inspectorsShown.peek() }
         command("toggleDebugArea", "Show or Hide Debug Area", "View", "Ctrl+Shift+Y") { layout.debugAreaShown.value = !layout.debugAreaShown.peek() }
-        command("minimap", "Minimap", "View") { layout.minimap.value = !layout.minimap.peek() }
-        command("wordWrap", "Wrap Lines", "View") { layout.wordWrap.value = layout.wordWrap.peek() == .Off ? .On : .Off }
-        command("stickyScroll", "Sticky Scroll", "View") { layout.stickyScroll.value = !layout.stickyScroll.peek() }
-        command("themeDark", "Appearance: Dark", "View") { layout.theme.value = "dark" }
-        command("themeLight", "Appearance: Light", "View") { layout.theme.value = "light" }
-        command("themeSystem", "Appearance: Follow the System", "View") { layout.theme.value = "system" }
+        command("minimap", "Minimap", "View") { app.flip("editor.minimap") }
+        command("wordWrap", "Wrap Lines", "View") { app.flip("editor.wordWrap") }
+        command("stickyScroll", "Sticky Scroll", "View") { app.flip("editor.stickyScroll") }
+        command("themeDark", "Appearance: Dark", "View") { app.settings.set("appearance.theme", "dark") }
+        command("themeLight", "Appearance: Light", "View") { app.settings.set("appearance.theme", "light") }
+        command("themeSystem", "Appearance: Follow the System", "View") { app.settings.set("appearance.theme", "system") }
 
         var number = 1
         for (name, title) in [("project", "Project"), ("source", "Source Control"), ("bookmarks", "Bookmarks"), ("find", "Find"), ("issues", "Issues"), ("tests", "Tests"), ("debug", "Debug"), ("breakpoints", "Breakpoints"), ("reports", "Reports")] {
@@ -187,6 +187,7 @@ extension DenApp {
         registerToolchain()
         registerSourceControl()
         registerFiles()
+        registerSettings()
         command("stop", "Stop", "Product", "Ctrl+Period") {
             app.debugger.stop()
             app.builder.stop()
@@ -271,7 +272,9 @@ extension DenApp {
 
         show(opened)
         memory.opened(opened)
-        memory.restore(opened, in: documents)
+        if settings.isOn("general.reopenFiles") {
+            memory.restore(opened, in: documents)
+        }
     }
 
     // What the file shown declares, to go to one.
