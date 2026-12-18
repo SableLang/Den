@@ -1,12 +1,18 @@
 @component BenchItem
 @tag bench-item
 @param result: BenchResult
+@param selected: String
 @event chosen: BenchResult
+@event opened: BenchResult
 <!-- A benchmark's result: its median, margin and allocations, and the
      change from what it was compared with, marked slower or faster as
      `sable bench` judged it. It opens at its declaration. -->
 <style>
-    :host { @apply flex items-center gap-3 px-4 py-1 border-b border-line text-[12px]; }
+    :host { @apply flex flex-col; }
+    bench-line { @apply flex items-center gap-3 px-4 py-1 border-b border-line text-[12px]; }
+    bench-line.chosen { @apply bg-row; }
+    bench-open { @apply shrink-0 px-1 rounded text-muted; }
+    bench-open:hover { @apply bg-hover text-fg; }
     bench-name { @apply grow min-w-0 flex items-center gap-2; }
     bench-title { @apply truncate text-fg; }
     bench-job { @apply shrink-0 text-[11px] text-muted; }
@@ -18,18 +24,21 @@
     bench-change.faster { color: var(--den-added); }
     bench-verdict { @apply font-sans; }
 </style>
-<bench-name on:click="@open">
-    <Icon name="clock"/>
-    <bench-title>@title</bench-title>
-    <bench-job>@job</bench-job>
-</bench-name>
-<bench-number>@time</bench-number>
-<bench-number class="margin">@margin</bench-number>
-<bench-number class="allocated">@allocated</bench-number>
-<bench-change class="@changeClass">
-    <bench-percent>@change</bench-percent>
-    <bench-verdict>@verdict</bench-verdict>
-</bench-change>
+<bench-line class="@lineClass">
+    <bench-name on:click="@choose">
+        <Icon name="clock"/>
+        <bench-title>@title</bench-title>
+        <bench-job>@job</bench-job>
+        <bench-open on:click="@open" use:help="Open where it is declared"><Icon name="arrow-right"/></bench-open>
+    </bench-name>
+    <bench-number>@time</bench-number>
+    <bench-number class="margin">@margin</bench-number>
+    <bench-number class="allocated">@allocated</bench-number>
+    <bench-change class="@changeClass">
+        <bench-percent>@change</bench-percent>
+        <bench-verdict>@verdict</bench-verdict>
+    </bench-change>
+</bench-line>
 
 @code {
     var title: String => result.name
@@ -40,8 +49,14 @@
     var change: String => result.change
     var changeClass: String => result.isSlower ? "slower" : (result.isFaster ? "faster" : "")
     var verdict: String => result.isSlower ? "slower" : (result.isFaster ? "faster" : result.verdict)
+    var lineClass: String => selected == result.name ? "chosen" : ""
 
-    fn open() {
+    fn choose() {
         chosen(result)
+    }
+
+    fn open(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        opened(result)
     }
 }

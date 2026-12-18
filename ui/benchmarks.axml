@@ -1,9 +1,10 @@
 <!-- The Benchmarks window: the last run's results, each with its median
      time, margin and allocations, and the change from what it was compared
-     with, as `sable bench` judged it; the baselines kept, each to compare
-     with or remove. A benchmark opens at its declaration. -->
+     with, as `sable bench` judged it. The one chosen has its samples and
+     its medians over runs drawn. Under them, how a run measures, and the
+     baselines kept, each to compare with, rename or remove. -->
 <Dialog class="bench-dialog" title="Benchmarks" bind:isOpen="@bench.isOpen">
-    <bench-view class="flex flex-col w-[820px] h-[500px] gap-2">
+    <bench-view class="flex flex-col w-[860px] h-[640px] gap-2">
         <bench-header class="flex items-center gap-3 px-4">
             <bench-summary class="text-[12px] font-semibold">@bench.summary</bench-summary>
             <bench-compared class="grow truncate text-[11px] text-muted">@bench.compared</bench-compared>
@@ -11,6 +12,9 @@
             <Button label="Keep as Baseline…" on:click="@cmd.keepBaseline"/>
             <Button label="Compare with…" on:click="@cmd.benchmarkCompare"/>
         </bench-header>
+        @if (bench.isPoor) {
+            <bench-poorly class="flex items-center gap-1.5 px-4 text-[11px] text-warning"><Icon name="warning"/>@bench.poorly</bench-poorly>
+        }
         <bench-columns class="flex gap-3 px-4 text-[11px] text-muted">
             <bench-heading class="grow">Benchmark</bench-heading>
             <bench-heading class="w-24 text-right">Median</bench-heading>
@@ -19,18 +23,47 @@
             <bench-heading class="w-40 text-right">Change</bench-heading>
         </bench-columns>
         <ScrollView class="grow min-h-0">
-            <bench-rows class="flex flex-col w-[800px]">
+            <bench-rows class="flex flex-col w-[840px]">
                 @for (var result in bench.rows) {
-                    <BenchItem result="@result" on:chosen="@bench.chosen"/>
+                    <BenchItem result="@result" selected="@bench.selected" on:chosen="@bench.chosen" on:opened="@bench.opened"/>
                 } @empty {
                     <Empty title="No Results">Product ▸ Benchmark runs the package's benchmarks, the functions marked bench under benches/.</Empty>
                 }
             </bench-rows>
         </ScrollView>
+        @if (bench.hasSelected) {
+            <bench-charts class="flex shrink-0 gap-3 px-4 h-[170px]">
+                <bench-chart class="flex flex-col grow basis-0 min-w-0 gap-1">
+                    <bench-chart-title class="text-[11px] text-muted">Samples · @bench.samplesSaid</bench-chart-title>
+                    <Chart class="grow min-h-0">
+                        <XAxis type="category"/>
+                        <YAxis/>
+                        <Series kind="bar" id="samples" name="ns an operation" data="@bench.samples"/>
+                    </Chart>
+                </bench-chart>
+                <bench-chart class="flex flex-col grow basis-0 min-w-0 gap-1">
+                    <bench-chart-title class="text-[11px] text-muted">Median over runs · @bench.historySaid</bench-chart-title>
+                    <Chart class="grow min-h-0">
+                        <XAxis type="category"/>
+                        <YAxis/>
+                        <Series kind="line" id="history" name="ns an operation" data="@bench.history"/>
+                    </Chart>
+                </bench-chart>
+            </bench-charts>
+            <bench-chart-note class="px-4 text-[11px] text-muted">The series are not drawn yet: Anbu's charts draw their axes but no series in Den (SableLang/Anbu#597).</bench-chart-note>
+        }
+        <bench-settings class="flex items-center flex-wrap gap-3 px-4 py-2 border-t border-line text-[11px]">
+            <bench-label class="text-muted">Each run</bench-label>
+            <bench-field class="flex items-center gap-1">Samples <TextBox class="w-16" placeholder="auto" bind:value="@bench.sampleCount"/></bench-field>
+            <bench-field class="flex items-center gap-1">Regression over <TextBox class="w-12" placeholder="5" bind:value="@bench.threshold"/> %</bench-field>
+            <CheckBox label="Processor time" bind:isChecked="@bench.processorTime"/>
+            <CheckBox label="Counters" bind:isChecked="@bench.counters"/>
+            <bench-field class="flex items-center gap-1 grow">Jobs <TextBox class="grow" placeholder="o0=-O0, o3=-O3" bind:value="@bench.jobs"/></bench-field>
+        </bench-settings>
         <bench-baselines class="flex items-center flex-wrap gap-2 px-4 py-2 border-t border-line text-[11px]">
             <bench-label class="text-muted">Baselines</bench-label>
             @for (var name in bench.baselines) {
-                <BaselineItem name="@name" on:compared="@bench.compareBaseline" on:removed="@bench.removeBaseline"/>
+                <BaselineItem name="@name" on:compared="@bench.compareBaseline" on:renamed="@bench.renameBaseline" on:removed="@bench.removeBaseline"/>
             } @empty {
                 <bench-none class="text-muted">none kept in target/bench</bench-none>
             }

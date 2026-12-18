@@ -49,6 +49,15 @@ final class TestNavigator {
     var open: ((String, Int) -> Void)? = none
     var runs: ((ToolchainCommand) -> Void)? = none
 
+    // The benchmarks, under a heading of their own, each with its last
+    // median and how it compared; told to run some (as `sable bench`
+    // selects them), and to open one, from the member's folder.
+    var benches: BenchCase[>..] = []
+    var benchTimes: [String: String] = [:]
+    var benchStatus: [String: String] = [:]
+    var runsBenches: ((String[>..]) -> Void)? = none
+    var opensBench: ((String, Int) -> Void)? = none
+
     // Told of a test that failed where it says, as an issue at that line.
     var failed: ((Issue) -> Void)? = none
 
@@ -323,6 +332,16 @@ final class TestNavigator {
     }
 
     fn run(_ row: TestRow) {
+        if row.kind == "benches" {
+            runsBenches?([])
+            return
+        }
+
+        if row.kind == "bench" || row.kind == "benchcases" {
+            runsBenches?(row.kind == "bench" ? ["--exact", row.name] : [row.name])
+            return
+        }
+
         let selection: String[>..] = match row.kind {
             case "suite" => ["--filter", "name:\(row.name).*"]
             case "cases" => ["--filter", "name:\(row.name)(*"]
@@ -334,6 +353,14 @@ final class TestNavigator {
 
     // Opens a row where it is: a failure where it failed.
     fn choose(_ row: TestRow) {
+        if row.kind.hasPrefix("bench") {
+            if !row.file.isEmpty {
+                opensBench?(row.file, row.line)
+            }
+
+            return
+        }
+
         if let result = results[row.name], result.isFailed, let (file, line, _) = result.failedAt {
             open?(whole(file), line)
         } else if !row.file.isEmpty {
@@ -429,7 +456,37 @@ final class TestNavigator {
             summary.value = cases.isEmpty ? "" : "\(cases.count) tests"
         }
 
+        appendBenches(to: &made, wanted: wanted, failedOnly: failedOnly)
         rows.value = made
+    }
+
+    // The benchmarks after the tests, as the filter has them; none when
+    // only the failed are shown.
+    fn appendBenches(to made: inout (any Any)[>..], wanted: String, failedOnly: Bool) {
+        let shown = benches.filter { wanted.isEmpty || $0.name.lowercased().contains(wanted) }
+        if failedOnly || shown.isEmpty {
+            return
+        }
+
+        made.append(TestRow(kind: "benches", title: "Benchmarks", name: "", depth: 0, status: "none", detail: "\(shown.count)", file: "", line: 0))
+        var functions: String[>..] = []
+        for bench in shown {
+            if functions.contains(bench.function) {
+                continue
+            }
+
+            functions.append(bench.function)
+            let group = shown.filter { $0.function == bench.function }
+            if bench.caseName.isEmpty {
+                made.append(TestRow(kind: "bench", title: bench.function, name: bench.name, depth: 1, status: benchStatus[bench.name] ?? "none", detail: benchTimes[bench.name] ?? "", file: bench.file, line: bench.line))
+                continue
+            }
+
+            made.append(TestRow(kind: "benchcases", title: bench.function, name: bench.function, depth: 1, status: "none", detail: "\(group.count) cases", file: bench.file, line: bench.line))
+            for one in group {
+                made.append(TestRow(kind: "benchcase", title: "(\(one.caseName))", name: one.name, depth: 2, status: benchStatus[one.name] ?? "none", detail: benchTimes[one.name] ?? "", file: one.file, line: one.line))
+            }
+        }
     }
 
     fn scope() -> MarkupScope {

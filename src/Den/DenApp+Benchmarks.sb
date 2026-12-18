@@ -41,6 +41,17 @@ extension DenApp {
         }
 
         command("benchmarkResults", "Benchmark Results…", "Product") { benchmarks.openWindow() }
+        for (kind, title) in [("sil", "Show SIL of the Benchmark"), ("asm", "Show Assembly of the Benchmark")] {
+            let id = kind == "sil" ? "benchmarkSil" : "benchmarkAssembly"
+            command(id, title, "Product") {
+                if let (_, line) = app.caretLine, let view = app.editor {
+                    benchmarks.emit(kind, at: line, in: view.buffer.lines)
+                }
+            }
+
+            commands.command(id)!.enablement = { app.hasProject && app.caretLine != none }
+        }
+
         for id in ["benchmark", "benchmarkFile", "benchmarkCaret", "benchmarkAgain", "benchmarkQuick", "benchmarkCompare", "keepBaseline"] {
             commands.command(id)!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) && !app.builder.isRunning && !app.debugger.isLive }
         }
@@ -60,6 +71,55 @@ extension DenApp {
         }
 
         benchmarks.open = { path, line in app.open(path, line: line, column: 1) }
+        benchmarks.conditions = {
+            guard let power = app.application?.platform.power else {
+                return ""
+            }
+
+            var said: String[>..] = []
+            if power.source == .Battery {
+                said.append("on battery")
+            }
+
+            if power.isLowPowerMode {
+                said.append("in Low Power Mode")
+            }
+
+            if power.thermal == .Serious || power.thermal == .Critical {
+                said.append("hot enough to be slowed")
+            }
+
+            return said.isEmpty ? "" : "Measured \(said.joined(separator: ", ")): the numbers may be slower and noisier than they are"
+        }
+
+        benchmarks.commit = { app.repository.git?.status.commit ?? "" }
+        benchmarks.showText = { text, title in app.documents?.show(generated: text, called: title) }
+        benchmarks.sable = { arguments, then in app.sable.run(arguments, then: then) }
+        benchmarks.askName = { question, now, then in
+            app.ask(question, { name in
+                name.contains("/") || name.contains(" ") || name == now ? none : ("Call it \(name)", "target/bench/\(name).txt")
+            }, then)
+        }
+
+        // The Tests navigator lists them, with their last times.
+        let tests = self.tests
+        benchmarks.listed = { cases in
+            tests.benches = cases
+            tests.publish()
+        }
+
+        benchmarks.measured = {
+            for result in benchmarks.current {
+                tests.benchTimes[result.name] = result.isCompared ? "\(result.time) \(result.change)" : result.time
+                tests.benchStatus[result.name] = result.isSlower ? "slower" : (result.isFaster ? "faster" : "measured")
+            }
+
+            tests.publish()
+            app.marksStale = true
+        }
+
+        tests.runsBenches = { selection in benchmarks.run(selection, called: selection.isEmpty ? "Benchmark" : "Benchmark \(selection.last ?? "")") }
+        tests.opensBench = { file, line in app.open(benchmarks.whole(file), line: line, column: 1) }
         benchmarks.member = { app.benchmarkedMember }
         benchmarks.confirm = { question, then in
             var options = MessageBoxOptions()

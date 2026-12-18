@@ -1,0 +1,67 @@
+module Den.Toolchain
+
+/// Each benchmark's median over runs, as Den keeps it in
+/// `target/bench/den-history.tsv`: a line a benchmark a run, with the run's
+/// date and commit and the median in nanoseconds.
+///
+/// `sable bench --history` keeps such a file, but in milliseconds with six
+/// digits after the point, so that a benchmark under a microsecond is
+/// written as 0 (Rikarin/Sable#1214, SableLang/Den#114).
+///
+/// ```sable
+/// var history = BenchHistory()
+/// history.add(run: "2026-12-18 14:00", commit: "abc1234", [("T.a", 4.25), ("T.b", 1200.0)])
+/// history.add(run: "2026-12-18 15:00", commit: "", [("T.a", 3.5)])
+/// let read = BenchHistory.read(history.written)
+/// assert(read.of("T.a").map { $0.median } == [4.25, 3.5] && read.of("T.b").count == 1)
+/// assert(read.of("T.a")[0].commit == "abc1234" && read.of("T.a")[1].run == "2026-12-18 15:00")
+/// assert(BenchHistory.read("nonsense\n").entries.isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct BenchHistory: Sendable {
+    public var entries: BenchHistoryEntry[>..] = []
+
+    public init() { }
+
+    public static let header: String = "run\tcommit\tbenchmark\tmedian-ns"
+
+    public static fn read(_ text: String) -> BenchHistory {
+        var made = BenchHistory()
+        for line in text.split("\n") {
+            let fields = String(line).split("\t").map { String($0) }
+            if fields.count != 4 || fields[0] == "run" {
+                continue
+            }
+
+            guard let median = try? F64.parse(fields[3]) else {
+                continue
+            }
+
+            made.entries.append(BenchHistoryEntry(run: fields[0], commit: fields[1] == "-" ? "" : fields[1], name: fields[2], median: median))
+        }
+
+        return made
+    }
+
+    /// A run's medians, by benchmark.
+    public mutating fn add(run: String, commit: String, _ medians: (String, F64)[>..]) {
+        for (name, median) in medians {
+            entries.append(BenchHistoryEntry(run: run, commit: commit, name: name, median: median))
+        }
+    }
+
+    /// One benchmark's, oldest first.
+    public fn of(_ name: String) -> BenchHistoryEntry[>..] => entries.filter { $0.name == name }
+
+    /// The file's text.
+    public var written: String {
+        get {
+            var lines: String[>..] = [BenchHistory.header]
+            for each in entries {
+                lines.append("\(each.run)\t\(each.commit.isEmpty ? "-" : each.commit)\t\(each.name)\t\(each.median)")
+            }
+
+            return lines.joined(separator: "\n") + "\n"
+        }
+    }
+}

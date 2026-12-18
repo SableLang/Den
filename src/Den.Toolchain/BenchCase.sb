@@ -1,0 +1,56 @@
+module Den.Toolchain
+
+/// A benchmark as `sable bench --list` names it:
+/// `SpeedBench.sums("10"): bench (benches/SpeedBench.sb:12)`.
+///
+/// ```sable
+/// let one = BenchCase.read("SpeedBench.sums(\"10\"): bench (benches/SpeedBench.sb:12)")!
+/// assert(one.name == "SpeedBench.sums(\"10\")" && one.file == "benches/SpeedBench.sb" && one.line == 12)
+/// assert(one.function == "SpeedBench.sums" && one.moduleName == "SpeedBench" && one.caseName == "\"10\"")
+/// assert(BenchCase.read("3 benchmarks") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct BenchCase: Sendable {
+    public var name: String
+    public var file: String = ""
+    public var line: Int = 0
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// A line of `--list`; none for another.
+    public static fn read(_ text: String) -> BenchCase? {
+        let marker = ": bench ("
+        let parts = text.split(marker).map { String($0) }
+        guard parts.count == 2, parts[1].hasSuffix(")") else {
+            return none
+        }
+
+        var made = BenchCase(name: parts[0])
+        let place = String(parts[1].dropLast(1))
+        let pieces = place.split(":").map { String($0) }
+        if pieces.count >= 2, let number = try? Int.parse(pieces[pieces.count - 1]) {
+            made.line = number
+            made.file = pieces[0..<(pieces.count - 1)].toArray().joined(separator: ":")
+        } else {
+            made.file = place
+        }
+
+        return made
+    }
+
+    /// The function, without its case's arguments.
+    public var function: String => name.split("(").first.map { String($0) } ?? name
+
+    /// Its module: what is before the function's name.
+    public var moduleName: String {
+        get {
+            let parts = function.split(".").map { String($0) }
+            return parts.count > 1 ? parts[0..<(parts.count - 1)].toArray().joined(separator: ".") : ""
+        }
+    }
+
+    /// The arguments of its case; empty for a benchmark with none.
+    public var caseName: String => name.count > function.count + 2 ? String(name.dropFirst(function.count + 1).dropLast(1)) : ""
+}

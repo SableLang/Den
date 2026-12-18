@@ -5,32 +5,76 @@ import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
 import Sable.IO
+import Sable.Time
 
-// The package's benchmarks: run by `sable bench` through the builder, so
-// that nothing else starts while they measure, their results read from the
-// JSON it writes, and shown in the Benchmarks window with what they were
-// compared with. Baselines are kept by `sable` in `target/bench`.
+// The package's benchmarks: listed for the Tests navigator, run by
+// `sable bench` through the builder, so that nothing else starts while they
+// measure, their results read from the JSON it writes, and shown in the
+// Benchmarks window with what they were compared with, one with its samples
+// and its history drawn. Baselines are kept by `sable` in `target/bench`,
+// and the history by Den (`BenchHistory`).
 final class Benchmarks {
     let console: Console
     var project: Project
 
     // The last results, what they were compared with, and the baselines
     // kept.
+    var results: BenchResult[>..] = []
     let rows: Signal<(any Any)[>..]> = Rows.values()
     let summary: Signal<String> = Signal("")
     let compared: Signal<String> = Signal("")
+
+    // Why the last run's numbers may be poor, as the computer was when it
+    // started: on battery, saving power or hot. Empty where nothing said so.
+    let poorly: Signal<String> = Signal("")
+    let isPoor: Signal<Bool> = Signal(false)
+    var conditions: () -> String = { "" }
     let baselines: Signal<(any Any)[>..]> = Rows.values()
     let hasBaselines: Signal<Bool> = Signal(false)
     let isOpen: Signal<Bool> = Signal(false)
 
+    // The one chosen in the window: its samples and its medians over runs.
+    let selected: Signal<String> = Signal("")
+    let hasSelected: Signal<Bool> = Signal(false)
+    let samples: Signal<F64[>..]> = Signal([])
+    let history: Signal<F64[>..]> = Signal([])
+    let samplesSaid: Signal<String> = Signal("")
+    let historySaid: Signal<String> = Signal("")
+
+    // How a run measures, as the window's settings say: samples, processor
+    // time over the clock's, the threshold of a regression in percent,
+    // the counters, and jobs side by side (`name=how`, with commas between).
+    let sampleCount: Signal<String> = Signal("")
+    let processorTime: Signal<Bool> = Signal(false)
+    let threshold: Signal<String> = Signal("")
+    let counters: Signal<Bool> = Signal(false)
+    let jobs: Signal<String> = Signal("")
+
+    // The benchmarks there are, as `sable bench --list` says, and the
+    // listing while it runs.
+    var cases: BenchCase[>..] = []
+    var listing: CommandOutput? = none
+
+    // Each file's text when its benchmarks last ran, for the times shown in
+    // the editor until it is edited.
+    var measuredText: [String: String] = [:]
+
     // Told to run a command, and when it ends; to open a file at a line; to
-    // ask before something is removed.
+    // ask before something is removed, and for a name; that the benchmarks
+    // were listed; to show text read-only; to run `sable` for its output.
     var runs: ((ToolchainCommand, @escaping (Bool) -> Void) -> Void)? = none
     var open: ((String, Int) -> Void)? = none
     var confirm: ((String, @escaping () -> Void) -> Void)? = none
+    var askName: ((String, String, @escaping (String) -> Void) -> Void)? = none
+    var listed: ((BenchCase[>..]) -> Void)? = none
+    var measured: (() -> Void)? = none
+    var showText: ((String, String) -> Void)? = none
+    var sable: ((String[>..], @escaping (Bool, String[>..]) -> Void) -> Void)? = none
 
-    // The member a workspace's benchmarks are of: `sable bench` wants one.
+    // The member a workspace's benchmarks are of: `sable bench` wants one;
+    // and the commit the project is at.
     var member: () -> String = { "" }
+    var commit: () -> String = { "" }
 
     // The last run's options, to run it again.
     var last: (String[>..], String, String)? = none
@@ -40,23 +84,97 @@ final class Benchmarks {
         self.console = console
     }
 
+    // The results of the code as it is: with `--compare`, each benchmark is
+    // there twice, as built at the reference (its job) and as it is
+    // ("this"), which alone is compared; a `--job` of another name is a
+    // way of building it, not the benchmark as it is.
+    var current: BenchResult[>..] => results.filter { $0.job.isEmpty || $0.job == "this" }
+
     fn show(_ opened: Project) {
         project = opened
+        results = []
         rows.value = []
         summary.value = ""
         compared.value = ""
+        measuredText = [:]
+        select("")
         listBaselines()
     }
 
     var folder: FilePath => project.root.appending("target").appending("bench")
     var written: FilePath => folder.appending("den-results.json")
+    var historyFile: FilePath => folder.appending("den-history.tsv")
+
+    // ---- Listing ------------------------------------------------------------------
+
+    // Asks `sable bench --list` for the benchmarks, again.
+    fn list() {
+        listing?.stop()
+        if !project.isPackage && !project.isWorkspace {
+            return
+        }
+
+        var arguments = [SableProgram.path(), "bench", "--list"] as String[>..]
+        let of = member()
+        if !of.isEmpty {
+            arguments.append(contentsOf: ["-p", of])
+        }
+
+        let asked = project
+        listing = CommandOutput(arguments, in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
+            guard let benchmarks = self, asked === benchmarks.project else {
+                return
+            }
+
+            benchmarks.listing = none
+            benchmarks.cases = succeeded ? lines.compactMap { BenchCase.read($0) } : []
+            benchmarks.listed?(benchmarks.cases)
+        })
+    }
+
+    fn poll() {
+        listing?.poll()
+    }
 
     // ---- Running ------------------------------------------------------------------
+
+    // What the settings add to a run.
+    var settingOptions: String[>..] {
+        get {
+            var made: String[>..] = []
+            if let count = try? Int.parse(sampleCount.peek().trimmed()), count > 0 {
+                made.append(contentsOf: ["--samples", "\(count)"])
+            }
+
+            if processorTime.peek() {
+                made.append(contentsOf: ["--metric", "processor"])
+            }
+
+            if let percent = try? F64.parse(threshold.peek().trimmed()), percent > 0 {
+                made.append(contentsOf: ["--threshold", threshold.peek().trimmed()])
+            }
+
+            if counters.peek() {
+                made.append("--counters")
+            }
+
+            for job in jobs.peek().split(",") {
+                let named = String(job).trimmed()
+                if !named.isEmpty {
+                    made.append(contentsOf: ["--job", named])
+                }
+            }
+
+            return made
+        }
+    }
 
     // Runs the benchmarks a selection picks, as `sable bench` takes it,
     // `against` saying what they are compared with.
     fn run(_ selection: String[>..], called name: String = "Benchmark", against: String = "") {
         last = (selection, name, against)
+        poorly.value = conditions()
+        isPoor.value = !poorly.peek().isEmpty
         _ = try? Directory.create(folder, recursive: true)
         _ = try? File.remove(written)
         var options = ["--json", "\(written)"] as String[>..]
@@ -65,6 +183,7 @@ final class Benchmarks {
             options.append(contentsOf: ["-p", of])
         }
 
+        options.append(contentsOf: settingOptions)
         options.append(contentsOf: selection)
         let benchmarks = self
         runs?(.bench(options, called: name)) { succeeded in
@@ -81,9 +200,13 @@ final class Benchmarks {
     }
 
     fn run(file path: String) {
+        run(["--filter", "file:\(inside(path))"], called: "Benchmark This File")
+    }
+
+    // A file's path as `sable bench` names it: from the member's folder.
+    fn inside(_ path: String) -> String {
         let base = self.base
-        let inside = path.hasPrefix("\(base)/") ? String(path.dropFirst(base.count + 1)) : project.shortened(path)
-        run(["--filter", "file:\(inside)"], called: "Benchmark This File")
+        return path.hasPrefix("\(base)/") ? String(path.dropFirst(base.count + 1)) : project.shortened(path)
     }
 
     // The benchmark declared at a line of a file, or above it.
@@ -123,6 +246,7 @@ final class Benchmarks {
             return
         }
 
+        results = read
         rows.value = Rows.boxed(read)
         let compared = read.contains(where: { $0.isCompared })
         let slower = read.filter { $0.isSlower }.count
@@ -136,8 +260,107 @@ final class Benchmarks {
         // With no comparison asked for, `sable` compares with a baseline
         // called default where one is kept.
         self.compared.value = !compared ? "Compared with nothing: Keep as Baseline keeps these" : (against.isEmpty ? "Compared with baseline default" : "Compared with \(against)")
+        record(read)
+        for result in read {
+            let path = whole(result.file)
+            measuredText[path] = (try? File.read(FilePath(path))) ?? ""
+        }
+
+        measured?()
         if !read.isEmpty {
+            select(read.first(where: { $0.name == selected.peek() })?.name ?? read[0].name)
             isOpen.value = true
+        }
+    }
+
+    // ---- History ------------------------------------------------------------------
+
+    // The run's medians added to the history; a job's are left out, as
+    // they are not the benchmark as it is.
+    fn record(_ read: BenchResult[>..]) {
+        var history = BenchHistory.read((try? File.read(historyFile)) ?? "")
+        let when = LocalDateTime.now().format(pattern: "yyyy-MM-dd HH:mm")
+        let at = commit()
+        history.add(run: when, commit: at.count > 7 ? String(at.prefix(7)) : at, read.filter { $0.job.isEmpty || $0.job == "this" }.map { ($0.name, $0.median) })
+        do {
+            try File.write(historyFile, history.written)
+        } catch {
+            console.write("The benchmarks' history could not be kept in \(historyFile): \(error)", kind: "warning")
+        }
+    }
+
+    // A benchmark chosen in the window: its samples and history drawn.
+    fn select(_ name: String) {
+        selected.value = name
+        guard let result = current.first(where: { $0.name == name }) ?? results.first(where: { $0.name == name }) else {
+            hasSelected.value = false
+            samples.value = []
+            history.value = []
+            return
+        }
+
+        hasSelected.value = true
+        samples.value = result.samples
+        samplesSaid.value = "\(result.samples.count) samples, \(result.outliers) outlier\(result.outliers == 1 ? "" : "s") left out: from \(BenchResult.duration(result.minimum)) to \(BenchResult.duration(result.maximum))"
+        let past = BenchHistory.read((try? File.read(historyFile)) ?? "").of(name)
+        history.value = past.map { $0.median }
+        historySaid.value = past.isEmpty ? "No runs kept" : "\(past.count) run\(past.count == 1 ? "" : "s") since \(past[0].run)"
+    }
+
+    // ---- In the editor ------------------------------------------------------------
+
+    // The times to show by a file's benchmarks, by their lines: none where
+    // the file has changed since they ran, as its lines may have moved.
+    fn notes(of path: String, now text: String) -> [Int: String] {
+        guard let then = measuredText[path], then == text else {
+            return [:]
+        }
+
+        var said: [Int: String] = [:]
+        for result in current {
+            if whole(result.file) != path || result.line == 0 {
+                continue
+            }
+
+            let name = result.name.count > result.function.count ? String(result.name.dropFirst(result.function.count)) : ""
+            var part = name.isEmpty ? result.time : "\(name) \(result.time)"
+            if result.isCompared {
+                part += " (\(result.change))"
+            }
+
+            said[result.line] = said[result.line].map { "\($0) · \(part)" } ?? part
+        }
+
+        return said
+    }
+
+    // A path `sable bench` wrote, whole.
+    fn whole(_ file: String) -> String => file.hasPrefix("/") ? file : "\(base)/\(file)"
+
+    // ---- What was compiled --------------------------------------------------------
+
+    // The SIL or the assembly of the benchmark at a line, opened read-only.
+    fn emit(_ kind: String, at line: Int, in lines: String[>..]) {
+        guard let name = BenchResult.declared(in: lines, at: line) else {
+            console.write("No benchmark (@bench) is declared at or above line \(line)", kind: "info")
+            return
+        }
+
+        var arguments = ["bench", "--emit", kind] as String[>..]
+        let of = member()
+        if !of.isEmpty {
+            arguments.append(contentsOf: ["-p", of])
+        }
+
+        arguments.append(name)
+        console.write("Compiling \(name) for its \(kind == "sil" ? "SIL" : "assembly")…", kind: "info")
+        let benchmarks = self
+        sable?(arguments) { succeeded, lines in
+            if succeeded {
+                benchmarks.showText?(lines.joined(separator: "\n"), "\(name).\(kind == "sil" ? "sil" : "s")")
+            } else {
+                benchmarks.console.write("sable bench --emit \(kind) failed: \(lines.last ?? "")", kind: "error")
+            }
         }
     }
 
@@ -170,6 +393,25 @@ final class Benchmarks {
         }
     }
 
+    fn rename(baseline name: String) {
+        let benchmarks = self
+        askName?("Rename the baseline \(name)", name) { wanted in
+            let to = benchmarks.folder.appending("\(wanted).txt")
+            if File.exists(to) {
+                benchmarks.console.write("A baseline called \(wanted) is kept already", kind: "error")
+                return
+            }
+
+            do {
+                try File.rename(from: benchmarks.folder.appending("\(name).txt"), to: to, overwrite: false)
+            } catch {
+                benchmarks.console.write("The baseline \(name) could not be renamed: \(error)", kind: "error")
+            }
+
+            benchmarks.listBaselines()
+        }
+    }
+
     // The folder its files are named from: the member's in a workspace.
     var base: String {
         get {
@@ -188,19 +430,34 @@ final class Benchmarks {
         scope.set("rows", signal: rows)
         scope.set("summary", signal: summary)
         scope.set("compared", signal: compared)
+        scope.set("poorly", signal: poorly)
+        scope.set("isPoor", signal: isPoor)
         scope.set("baselines", signal: baselines)
         scope.set("hasBaselines", signal: hasBaselines)
         scope.set("isOpen", signal: isOpen)
+        scope.set("selected", signal: selected)
+        scope.set("hasSelected", signal: hasSelected)
+        scope.set("samples", signal: samples)
+        scope.set("history", signal: history)
+        scope.set("samplesSaid", signal: samplesSaid)
+        scope.set("historySaid", signal: historySaid)
+        scope.set("sampleCount", signal: sampleCount)
+        scope.set("processorTime", signal: processorTime)
+        scope.set("threshold", signal: threshold)
+        scope.set("counters", signal: counters)
+        scope.set("jobs", signal: jobs)
         let benchmarks = self
-        scope.on("chosen", taking: BenchResult.self) { result in
+        scope.on("chosen", taking: BenchResult.self) { result in benchmarks.select(result.name) }
+        scope.on("opened", taking: BenchResult.self) { result in
             if !result.file.isEmpty {
                 benchmarks.isOpen.value = false
-                benchmarks.open?(result.file.hasPrefix("/") ? result.file : "\(benchmarks.base)/\(result.file)", result.line)
+                benchmarks.open?(benchmarks.whole(result.file), result.line)
             }
         }
 
         scope.on("compareBaseline", taking: String.self) { name in benchmarks.compare(baseline: name) }
         scope.on("removeBaseline", taking: String.self) { name in benchmarks.remove(baseline: name) }
+        scope.on("renameBaseline", taking: String.self) { name in benchmarks.rename(baseline: name) }
         scope.on("runAgain") { benchmarks.runAgain() }
         return scope
     }

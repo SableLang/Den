@@ -14,7 +14,7 @@
     <row-title>@title</row-title>
     <row-detail>@detail</row-detail>
     <test-space class="grow"/>
-    <test-run on:click="@runIt" use:help="Run"><Icon name="play"/></test-run>
+    <test-run on:click="@runIt" use:help="@runHelp"><Icon name="play"/></test-run>
     <Icon class="status" name="@statusIcon"/>
 </nav-row>
 
@@ -23,12 +23,24 @@
     var detail: String => row.detail
     var classes: String => "test \(row.kind) \(row.status)"
     var indent: String => "depth-\(row.depth)"
-    var kindIcon: String => row.kind == "suite" ? "package" : (row.kind == "case" ? "symbol-constant" : "test")
+    var runHelp: String => row.kind.hasPrefix("bench") ? "Benchmark" : "Run"
+    var kindIcon: String => match row.kind {
+        case "suite"     => "package"
+        case "benches"   => "clock"
+        case "case"      => "symbol-constant"
+        case "benchcase" => "symbol-constant"
+        case "bench"     => "clock"
+        case "benchcases" => "clock"
+        case _           => "test"
+    }
     var statusIcon: String => match row.status {
         case "passed"  => "check"
         case "failed"  => "error"
         case "skipped" => "dash"
         case "running" => "clock"
+        case "slower"  => "warning"
+        case "faster"  => "check"
+        case "measured" => "dash"
         case _         => "circle"
     }
 

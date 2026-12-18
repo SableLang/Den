@@ -482,6 +482,15 @@ extension DenApp {
             }
         }
 
+        // The last times of the file's benchmarks, at their declarations'
+        // ends; none once it is edited.
+        for (line, said) in benchmarks.notes(of: shown.path, now: view.buffer.text) {
+            if line <= view.buffer.lineCount {
+                let end = TextPosition(line: line - 1, column: view.buffer.lines[line - 1].count)
+                made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "bench-note", inlay: "   \(said)"))
+            }
+        }
+
         // What git says of the lines.
         made.append(contentsOf: changeMarks.decorations(view.buffer))
         set.set(made)
