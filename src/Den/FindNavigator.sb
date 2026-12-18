@@ -12,6 +12,10 @@ final class FindNavigator {
     let summary: Signal<String> = Signal("")
     let matches: Signal<TextMatch[>..]> = Signal([])
 
+    // The folder looked in, by Find in Folder; empty for the whole project.
+    let folder: Signal<String> = Signal("")
+    let scoped: Signal<String> = Signal("")
+
     // Told to show a place in a file: its path, line and column, from 1.
     var open: ((String, Int, Int) -> Void)? = none
 
@@ -20,9 +24,19 @@ final class FindNavigator {
     }
 
     fn search() {
-        let found = TextSearch.matches(of: query.peek(), in: project)
+        let found = TextSearch.matches(of: query.peek(), in: project, under: folder.peek())
         let files = show(found)
         summary.value = query.peek().isEmpty ? "" : "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results in \(files) \(files == 1 ? "file" : "files")"
+    }
+
+    // Looks in one folder alone, or the whole project again.
+    fn look(in wanted: String) {
+        let root = "\(project.root)"
+        folder.value = wanted == root ? "" : wanted
+        scoped.value = folder.peek().isEmpty ? "" : "In \(String(folder.peek().dropFirst(root.count + 1)))"
+        if !query.peek().isEmpty {
+            search()
+        }
     }
 
     // Lists the uses of a name, which the language server found.
@@ -49,6 +63,11 @@ final class FindNavigator {
         let scope = MarkupScope()
         scope.set("query", signal: query)
         scope.set("summary", signal: summary)
+        scope.set("scoped", signal: scoped)
+        let scoped = self.scoped
+        scope.set("isScoped", signal: Computed { !scoped.value.isEmpty })
+        let finder = self
+        scope.on("wholeProject") { finder.look(in: "\(finder.project.root)") }
         scope.set("matches", signal: matches)
         let navigator = self
         scope.on("search") { navigator.search() }

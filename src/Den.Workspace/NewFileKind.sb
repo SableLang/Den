@@ -1,0 +1,105 @@
+module Den.Workspace
+
+/// What New File makes: its extension and its first lines.
+@derive(Equatable, Debug)
+public enum NewFileKind: Sendable {
+    SableFile
+    Type
+    Test
+    Markup
+    Component
+    Stylesheet
+    Markdown
+    Empty
+
+    /// Each, as the menu lists them.
+    public static let all: NewFileKind[>..] = [.SableFile, .Type, .Test, .Markup, .Component, .Stylesheet, .Markdown, .Empty]
+
+    /// As the menu names it.
+    public var title: String => match self {
+        case .SableFile  => "Sable File"
+        case .Type       => "Type"
+        case .Test       => "Test"
+        case .Markup     => "Anbu Markup"
+        case .Component  => "Component"
+        case .Stylesheet => "Stylesheet"
+        case .Markdown   => "Markdown"
+        case .Empty      => "Empty File"
+    }
+
+    /// The name the command that makes it goes by.
+    public var id: String => match self {
+        case .SableFile  => "newSableFile"
+        case .Type       => "newType"
+        case .Test       => "newTest"
+        case .Markup     => "newMarkup"
+        case .Component  => "newComponent"
+        case .Stylesheet => "newStylesheet"
+        case .Markdown   => "newMarkdown"
+        case .Empty      => "newEmptyFile"
+    }
+
+    /// The extension a name is given where it has none; empty for none.
+    public var pathExtension: String => match self {
+        case .SableFile, .Type, .Test => "sb"
+        case .Markup, .Component      => "axml"
+        case .Stylesheet              => "acss"
+        case .Markdown                => "md"
+        case .Empty                   => ""
+    }
+
+    /// The name typed, with the extension where it has none.
+    ///
+    /// ```sable
+    /// assert(NewFileKind.Type.named("Shape") == "Shape.sb" && NewFileKind.Type.named("Shape.sb") == "Shape.sb")
+    /// assert(NewFileKind.Empty.named("notes") == "notes" && NewFileKind.Component.named("ui/row") == "ui/row.axml")
+    /// ```
+    public fn named(_ typed: String) -> String {
+        let last = typed.split("/").last ?? typed
+        if pathExtension.isEmpty || last.contains(".") {
+            return typed
+        }
+
+        return "\(typed).\(pathExtension)"
+    }
+
+    /// Its first lines, for a file of a name (without its folders or its
+    /// extension) in a module.
+    ///
+    /// ```sable
+    /// assert(NewFileKind.SableFile.text(name: "util", in: "Shapes") == "module Shapes\n")
+    /// assert(NewFileKind.Type.text(name: "Circle", in: "Shapes") == "module Shapes\n\npublic struct Circle {\n}\n")
+    /// assert(NewFileKind.Test.text(name: "CircleTests", in: "Shapes").hasPrefix("module ShapesTests\n\nimport Sable.Testing\nimport Shapes\n"))
+    /// assert(NewFileKind.Component.text(name: "shape-row", in: "Shapes").hasPrefix("@component ShapeRow\n@tag shape-row\n"))
+    /// assert(NewFileKind.Empty.text(name: "x", in: "M").isEmpty)
+    /// ```
+    public fn text(name: String, in unit: String) -> String {
+        match self {
+            case .SableFile => return "module \(unit)\n"
+            case .Type      => return "module \(unit)\n\npublic struct \(name) {\n}\n"
+            case .Test => {
+                let tested = unit.hasSuffix("Tests") ? String(unit.dropLast(5)) : unit
+                return "module \(tested)Tests\n\nimport Sable.Testing\nimport \(tested)\n\n@test\nfn \(NewFileKind.lowerFirst(name.hasSuffix("Tests") ? String(name.dropLast(5)) : name))Works() {\n    expect(true)\n}\n"
+            }
+            case .Markup     => return "<!-- \(name) -->\n"
+            case .Component  => return "@component \(NewFileKind.typeName(name))\n@tag \(name.lowercased())\n<!-- What it shows. -->\n<\(name.lowercased())-body/>\n"
+            case .Stylesheet => return "/* \(name) */\n"
+            case .Markdown   => return "# \(name)\n"
+            case .Empty      => return ""
+        }
+    }
+
+    // `shape-row` as a type is named: `ShapeRow`.
+    static fn typeName(_ tag: String) -> String {
+        var made = ""
+        for part in tag.split("-") {
+            made += NewFileKind.upperFirst(part)
+        }
+
+        return made
+    }
+
+    static fn lowerFirst(_ name: String) -> String => String(name.prefix(1)).lowercased() + String(name.dropFirst(1))
+
+    static fn upperFirst(_ name: String) -> String => String(name.prefix(1)).uppercased() + String(name.dropFirst(1))
+}

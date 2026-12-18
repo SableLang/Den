@@ -1,0 +1,150 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Markup.Core
+import Den.Workspace
+import Platform
+
+// The project navigator's files: the commands of its context menu, and the
+// keys and presses of its tree. FileActions does them.
+extension DenApp {
+    fn registerFiles() {
+        let app = self
+        let actions = self.fileActions
+        for kind in NewFileKind.all {
+            command(kind.id, "New \(kind.title)\(kind == .Empty ? "…" : "")", "File") {
+                app.layout.show(navigator: "project");
+                actions.make(kind)
+            }
+        }
+
+        command("newFolder", "New Folder", "File", "Ctrl+Alt+N") {
+            app.layout.show(navigator: "project");
+            actions.make(none)
+        }
+
+        command("openSelected", "Open", "File") {
+            for path in actions.paths {
+                app.documents?.open(path)
+            }
+        }
+
+        command("renameFile", "Rename", "File") { actions.rename() }
+        command("deleteFile", "Delete", "File") { actions.delete() }
+        command("cutFile", "Cut", "File") { actions.copy(cut: true) }
+        command("copyFile", "Copy", "File") { actions.copy(cut: false) }
+        command("pasteFile", "Paste", "File") { actions.paste() }
+        command("duplicateFile", "Duplicate", "File", "Ctrl+D") { actions.duplicate() }
+        command("undoFile", "Undo File Change", "File") { actions.undo() }
+        command("copyPath", "Copy Path", "File", "Ctrl+Alt+C") { actions.copyPath(relative: false) }
+        command("copyRelativePath", "Copy Relative Path", "File", "Ctrl+Alt+Shift+C") { actions.copyPath(relative: true) }
+        command("showInFinder", "Show in Finder", "File") { actions.reveal() }
+        command("findInFolder", "Find in Folder…", "Find") { actions.findInFolder() }
+        command("collapseAll", "Collapse All", "Navigate") { actions.collapseAll() }
+        for id in ["renameFile"] {
+            commands.command(id)!.enablement = { actions.canRename.peek() }
+        }
+
+        for id in ["deleteFile", "cutFile", "copyFile", "duplicateFile"] {
+            commands.command(id)!.enablement = { actions.canDelete.peek() }
+        }
+    }
+
+    // What the actions ask of the window.
+    fn wireFiles() {
+        let app = self
+        let actions = self.fileActions
+        actions.documents = documents
+        actions.platform = application?.platform
+        actions.trash = application?.platform.trash
+        repository.trash = application?.platform.trash
+        actions.log = { text, kind in app.console.write(text, kind: kind == "info" ? "tool" : kind) }
+        actions.confirm = { (title: String, message: String, yes: String, then: @escaping () -> Void) in app.confirm(title, message, yes, then) }
+        actions.choose = { title, items in app.palette.toggle(items, placeholder: title) }
+        actions.clipboard = { app.application?.document.clipboard }
+        actions.findIn = { folder in
+            app.layout.show(navigator: "find")
+            app.finder.look(in: folder)
+        }
+
+        actions.told = { path in
+            if !path.hasSuffix(".sb") {
+                for document in app.documents?.items ?? [] {
+                    if document.path == path {
+                        app.language?.forget(document)
+                    }
+                }
+            }
+        }
+    }
+
+    // The tree's keys and presses, before the tree's own: a secondary press
+    // selects what it is on, for the menu to act on it; F2, and Enter on a
+    // Mac, rename; Delete puts in the trash; the editing keys act on files.
+    // A workaround until the tree serves a tree of files
+    // (SableLang/Anbu#551, SableLang/Den#73).
+    fn wireTree(_ tree: TreeView) {
+        let actions = self.fileActions
+        let isMac = EditingKeymap.current == .MacOs
+        EventRouter.addHandler(PointerEvent.self, on: tree, strategy: .Tunnel) { _, event in
+            if event.args.phase == .Down && event.args.button == .Secondary {
+                if let node = tree.node(atX: event.args.x, y: event.args.y) {
+                    if !tree.selection.contains(where: { $0 === node }) {
+                        tree.select(node)
+                    }
+                }
+
+                actions.restate()
+            }
+        }
+
+        EventRouter.addHandler(KeyEvent.self, on: tree, strategy: .Tunnel) { _, event in
+            let args = event.args
+            if args.phase != .Down || !(event.source === tree) {
+                return
+            }
+
+            let command = args.modifiers.contains(isMac ? .Meta : .Control)
+            match args.key {
+                case .F2 => actions.rename()
+                case .Enter, .KeypadEnter => {
+                    if !isMac || command {
+                        return
+                    }
+
+                    actions.rename()
+                }
+                case .Backspace => {
+                    if !command {
+                        return
+                    }
+
+                    actions.delete()
+                }
+                case .Delete          => actions.delete()
+                case .C where command => actions.copy(cut: false)
+                case .X where command => actions.copy(cut: true)
+                case .V where command => actions.paste()
+                case .Z where command => actions.undo()
+                case _                => return
+            }
+
+            event.handled = true
+        }
+    }
+
+    // Whether the focus is in the project's tree, for the editing commands
+    // to act on files there.
+    var inTree: Bool {
+        get {
+            guard let tree = navigator.tree, let focused = application?.document.focused else {
+                return false
+            }
+
+            return focused === tree || tree.contains(focused)
+        }
+    }
+}

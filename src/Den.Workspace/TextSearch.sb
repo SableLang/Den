@@ -37,13 +37,17 @@ public enum TextSearch {
 
     /// The matches in every text file of a project, in the navigator's
     /// order, up to `matchesAtMost`.
-    public static fn matches(of query: String, in project: Project) -> TextMatch[>..] {
+    public static fn matches(of query: String, in project: Project, under folder: String = "") -> TextMatch[>..] {
         var all: TextMatch[>..] = []
         if query.isEmpty {
             return all
         }
 
         for file in project.files() {
+            if !folder.isEmpty && !file.path.hasPrefix("\(folder)/") {
+                continue
+            }
+
             let size = (try? File.metadata(FilePath(file.path)).size) ?? 0
             if !file.kind.isText || size > largestFile {
                 continue

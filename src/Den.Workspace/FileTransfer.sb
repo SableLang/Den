@@ -1,0 +1,57 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// What moving or copying files into a folder comes to, before anything is
+/// touched: for each, where it goes, and whether something is there already;
+/// what cannot go, and why. What is inside another one given goes with it,
+/// once.
+///
+/// ```sable
+/// let there = (path: String) => path == "/p/src/a.sb"
+/// let plan = FileTransfer.plan(["/p/a.sb", "/p/lib", "/p/lib/x.sb", "/p/src"], into: "/p/src", copying: false, exists: there)
+/// assert(plan.items.count == 2 && plan.items[0].to == "/p/src/a.sb" && plan.items[0].collides)
+/// assert(plan.items[1].from == "/p/lib" && plan.items[1].to == "/p/src/lib" && !plan.items[1].collides)
+/// assert(plan.refused == ["src cannot go into itself"])
+/// let same = FileTransfer.plan(["/p/src/a.sb"], into: "/p/src", copying: false, exists: there)
+/// assert(same.items.isEmpty && same.refused.isEmpty)
+/// let copied = FileTransfer.plan(["/p/src/a.sb"], into: "/p/src", copying: true, exists: there)
+/// assert(copied.items.count == 1 && copied.items[0].to == "/p/src/a copy.sb" && !copied.items[0].collides)
+/// ```
+public struct FileTransfer {
+    public var items: FileTransferItem[>..] = []
+    public var refused: String[>..] = []
+
+    public init() { }
+
+    public static fn plan(_ sources: String[:], into folder: String, copying: Bool, exists: (String) -> Bool) -> FileTransfer {
+        var plan = FileTransfer()
+        for source in sources {
+            // Inside another one given: it goes with that one.
+            if sources.contains(where: { $0 != source && source.hasPrefix("\($0)/") }) {
+                continue
+            }
+
+            let name = FilePath(source).fileName ?? source
+            if folder == source || folder.hasPrefix("\(source)/") {
+                plan.refused.append("\(name) cannot go into itself")
+                continue
+            }
+
+            let parent = FilePath(source).parent.map { "\($0)" } ?? ""
+            if parent == folder {
+                // Moved where it is: nothing to do. Copied there: a copy.
+                if copying {
+                    plan.items.append(FileTransferItem(from: source, to: FileNaming.copy(of: name, in: folder, exists: exists), collides: false))
+                }
+
+                continue
+            }
+
+            let to = "\(folder)/\(name)"
+            plan.items.append(FileTransferItem(from: source, to: to, collides: exists(to)))
+        }
+
+        return plan
+    }
+}

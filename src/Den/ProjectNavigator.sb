@@ -38,8 +38,8 @@ final class ProjectNavigator {
 
     fn attach(_ view: TreeView) {
         tree = view
-        view.multiSelect = false
-        view.allowDrag = false
+        view.multiSelect = true
+        view.allowDrag = true
         let icons = self.icons
         let navigator = self
         view.rowBound = { row, node in
@@ -219,6 +219,52 @@ final class ProjectNavigator {
                 relist(folder, after: changes)
             }
         }
+    }
+
+    // The node of a file or folder, where it has been read into the tree.
+    fn node(of path: String) -> FileNode? {
+        guard let view = tree else {
+            return none
+        }
+
+        var level = view.root.children
+        while true {
+            var next: FileNode? = none
+            for child in level {
+                if let node = child as? FileNode {
+                    if node.entry.path == path {
+                        return node
+                    }
+
+                    if node.entry.isFolder && path.hasPrefix("\(node.entry.path)/") {
+                        next = node
+                    }
+                }
+            }
+
+            guard let folder = next else {
+                return none
+            }
+
+            if !folder.isListed {
+                folder.list()
+            }
+
+            level = folder.children
+        }
+    }
+
+    // Folders read again from the disk at once, after Den changed them,
+    // rather than when the watcher tells of it.
+    fn sync(_ folders: String[:]) {
+        var changes: ProjectChange[>..] = []
+        for folder in folders {
+            if !folder.isEmpty {
+                changes.append(ProjectChange("\(folder)/\u{1}", .Created))
+            }
+        }
+
+        follow(changes)
     }
 
     // Once a frame: follows the filter as it is typed.

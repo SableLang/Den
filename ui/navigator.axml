@@ -16,9 +16,12 @@
     </navigator-tabs>
 
     <nav-panel class="project">
-        <TreeView ref="@tree" class="file-tree grow min-h-0" use:context-menu="@projectMenu" on:activate="@openNode" on:selectionchanged="@selectNode"/>
+        <TreeView ref="@tree" class="file-tree grow min-h-0" use:context-menu="@projectMenu" on:activate="@openNode" on:selectionchanged="@selectNode" on:noderenamed="@renameNode" on:nodemoved="@moveNode"/>
+        @if (files.hasHint) {
+            <name-hint class="shrink-0 px-3 py-1.5 text-[11px] border-t border-line">@files.hint</name-hint>
+        }
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
-            <tool-button class="small" on:click="@cmd.newFile" use:help="New file"><Icon name="plus"/></tool-button>
+            <tool-button class="small" on:click="@cmd.newSableFile" use:help="New Sable file here"><Icon name="plus"/></tool-button>
             <SearchBox class="filter grow" placeholder="Filter" bind:value="@project.filter"/>
         </nav-filter>
     </nav-panel>
@@ -26,6 +29,12 @@
     <nav-panel class="find">
         <find-bar class="flex flex-col shrink-0 gap-1.5 p-2 border-b border-line">
             <SearchBox class="w-full" placeholder="Find in project, then Enter" bind:value="@find.query" on:submit="@find.search"/>
+            @if (find.isScoped) {
+                <find-scope class="flex items-center gap-1 px-1 text-[11px] text-muted">
+                    <scope-name class="grow truncate">@find.scoped</scope-name>
+                    <tool-button class="small" on:click="@find.wholeProject" use:help="Find in the whole project"><Icon name="close"/></tool-button>
+                </find-scope>
+            }
             <find-summary class="px-1 text-[11px] text-muted">@find.summary</find-summary>
         </find-bar>
         <ScrollView class="grow min-h-0">
@@ -181,8 +190,37 @@
     </nav-panel>
 
     <ContextMenu ref="@projectMenu">
-        <MenuItem label="New File" on:click="@cmd.newFile"/>
-        <MenuItem label="Open…" on:click="@cmd.openProject"/>
-        <MenuItem label="Find in Project…" on:click="@cmd.findInProject"/>
+        <Menu label="New File">
+            <MenuItem label="Sable File" on:click="@cmd.newSableFile"/>
+            <MenuItem label="Type" on:click="@cmd.newType"/>
+            <MenuItem label="Test" on:click="@cmd.newTest"/>
+            <Separator/>
+            <MenuItem label="Anbu Markup" on:click="@cmd.newMarkup"/>
+            <MenuItem label="Component" on:click="@cmd.newComponent"/>
+            <MenuItem label="Stylesheet" on:click="@cmd.newStylesheet"/>
+            <Separator/>
+            <MenuItem label="Markdown" on:click="@cmd.newMarkdown"/>
+            <MenuItem label="Empty File…" on:click="@cmd.newEmptyFile"/>
+        </Menu>
+        <MenuItem label="New Folder" on:click="@cmd.newFolder"><shortcut>@keys.newFolder</shortcut></MenuItem>
+        <Separator/>
+        <MenuItem label="Open" on:click="@cmd.openSelected"/>
+        <Separator/>
+        <MenuItem label="Cut" isDisabled="@files.noDelete" on:click="@cmd.cutFile"/>
+        <MenuItem label="Copy" isDisabled="@files.noDelete" on:click="@cmd.copyFile"/>
+        <MenuItem label="Paste" isDisabled="@files.noPaste" on:click="@cmd.pasteFile"/>
+        <MenuItem label="Duplicate" isDisabled="@files.noDelete" on:click="@cmd.duplicateFile"><shortcut>@keys.duplicateFile</shortcut></MenuItem>
+        <Separator/>
+        <MenuItem label="Copy Path" on:click="@cmd.copyPath"><shortcut>@keys.copyPath</shortcut></MenuItem>
+        <MenuItem label="Copy Relative Path" on:click="@cmd.copyRelativePath"><shortcut>@keys.copyRelativePath</shortcut></MenuItem>
+        <Separator/>
+        <MenuItem label="Rename" isDisabled="@files.noRename" on:click="@cmd.renameFile"/>
+        <MenuItem label="Delete" isDisabled="@files.noDelete" on:click="@cmd.deleteFile"/>
+        <Separator/>
+        <MenuItem label="Show in Finder" on:click="@cmd.showInFinder"/>
+        <MenuItem label="Open in Terminal" isDisabled="true" use:help="Den has no terminal yet (#13)"/>
+        <MenuItem label="Find in Folder…" on:click="@cmd.findInFolder"/>
+        <Separator/>
+        <MenuItem label="Collapse All" on:click="@cmd.collapseAll"/>
     </ContextMenu>
 </navigator-view>

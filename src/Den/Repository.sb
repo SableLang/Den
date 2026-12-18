@@ -4,6 +4,7 @@ import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.SourceControl
 import Den.Workspace
+import Platform
 import Sable.IO
 import Sable.Time
 
@@ -63,6 +64,9 @@ final class Repository {
     var log: ((String, String) -> Void)? = none
     var confirm: ((String, String, String, @escaping () -> Void) -> Void)? = none
     var saveAll: (() -> Bool)? = none
+
+    // The system's trash, where it has one.
+    var trash: (any Trash)? = none
     var changed: (() -> Void)? = none
 
     init(branch: Signal<String>) {
@@ -263,9 +267,14 @@ final class Repository {
         let store = self
         confirm?("Discard the changes to \(named)?", how, "Discard") {
             for file in untracked {
+                guard let bin = store.trash else {
+                    store.log?("\(file.path) is left: there is no trash to put it in", "warning")
+                    continue
+                }
+
                 do {
-                    let went = try Trash.move(repository.whole(file.path))
-                    store.log?("\(file.path) moved to \(went)", "output")
+                    try bin.move(FilePath(repository.whole(file.path)))
+                    store.log?("\(file.path) moved to the trash", "output")
                 } catch {
                     store.log?("\(file.path) could not be moved to the trash: \(error)", "error")
                 }
