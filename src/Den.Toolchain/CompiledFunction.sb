@@ -1,0 +1,221 @@
+module Den.Toolchain
+
+/// One function as the compiler made it: its name as SIL and LLVM IR call
+/// it (`Module.Type.name`), found from the line of source it is declared at
+/// or in, the `sable` command that prints its code, and its part of what
+/// that prints.
+///
+/// What sable 0.20.0 prints of one function: of a file that is a program
+/// of its own, its SIL (`sable dump sil <file> --function <name>`) or the
+/// file's LLVM IR (`sable build <file> --emit llvm-ir`); of a package,
+/// the test harness's LLVM IR (`sable test --harness-out <path> --emit
+/// llvm-ir`), in which a function is only where a test reaches it. A
+/// package's SIL, and any function's assembly, it prints only for a
+/// benchmark (`sable bench --emit sil|asm`).
+@derive(Equatable)
+public struct CompiledFunction {
+    /// Its name as SIL and LLVM IR call it, `Module.Type.name`.
+    public let name: String
+
+    /// The file it is declared in.
+    public let file: String
+
+    /// The line it is declared at, from 1.
+    public let line: Int
+
+    /// A function.
+    public init(name: String, file: String, line: Int) {
+        self.name = name
+        self.file = file
+        self.line = line
+    }
+
+    // ---- Which function -----------------------------------------------------------
+
+    /// The function (`fn`, `init`, or a test, which is a function) declared
+    /// at the line, or the nearest above it, with the types it is declared
+    /// in, named as the compiler names it: `Module.Type.name`, the module
+    /// `Main` where the file says none. None where there is none above.
+    ///
+    /// ```sable
+    /// let lines = ["module Shapes", "", "struct Box {", "    var side: Int", "", "    public mutating fn grow(by n: Int) {", "        side += n", "    }", "}"]
+    /// let found = CompiledFunction.at(7, in: lines, file: "Box.sb")!
+    /// assert(found.name == "Shapes.Box.grow" && found.line == 6)
+    /// assert(CompiledFunction.at(3, in: lines, file: "Box.sb") == none)
+    /// assert(CompiledFunction.at(2, in: ["@test fn adds() {", "}"], file: "t.sb")!.name == "Main.adds")
+    /// ```
+    public static fn at(_ line: Int, in lines: String[>..], file: String) -> CompiledFunction? {
+        var named = "Main"
+        for each in lines {
+            let trimmed = each.trimmed()
+            if trimmed.hasPrefix("module ") {
+                named = String(trimmed.dropFirst(7)).trimmed()
+                break
+            }
+        }
+
+        var at = (line < lines.count ? line : lines.count) - 1
+        while at >= 0 {
+            if let name = declared(lines[at], kinds: ["fn", "init"]) {
+                // The types around it: each declaration above it that is
+                // indented less than what it holds.
+                var path = [name] as String[>..]
+                var indent = indentation(of: lines[at])
+                var above = at - 1
+                while above >= 0 && indent > 0 {
+                    let text = lines[above]
+                    if !text.trimmed().isEmpty && indentation(of: text) < indent {
+                        indent = indentation(of: text)
+                        if let type = declared(text, kinds: ["struct", "class", "enum", "union", "actor", "extension", "protocol"]) {
+                            path.insert(type, at: 0)
+                        }
+                    }
+
+                    above -= 1
+                }
+
+                return CompiledFunction(name: "\(named).\(path.joined(separator: "."))", file: file, line: at + 1)
+            }
+
+            at -= 1
+        }
+
+        return none
+    }
+
+    // The name a line declares, where it declares one of these kinds: past
+    // its attributes and modifiers, the word after the kind (`init` its own
+    // name), up to its generic parameters or its brackets.
+    static fn declared(_ text: String, kinds: String[>..]) -> String? {
+        let modifiers = ["public", "private", "internal", "fileprivate", "package", "static", "final", "open", "override", "mutating", "nonmutating", "nonisolated", "required", "convenience", "unsafe", "async", "indirect", "sealed", "abstract"]
+        let words = text.trimmed().split(" ").map { String($0) }.filter { !$0.isEmpty }
+        var first = 0
+        while first < words.count && (words[first].hasPrefix("@") || modifiers.contains(words[first])) {
+            first += 1
+        }
+
+        guard first < words.count else {
+            return none
+        }
+
+        let kind = words[first]
+
+        if kind == "init" || kind.hasPrefix("init(") || kind.hasPrefix("init<") {
+            return kinds.contains("init") ? "init" : none
+        }
+
+        guard kinds.contains(kind) && first + 1 < words.count else {
+            return none
+        }
+
+        var name = ""
+        for character in words[first + 1] {
+            if character == '(' || character == '<' || character == ':' || character == '{' {
+                break
+            }
+
+            name += "\(character)"
+        }
+
+        return name.isEmpty ? none : name
+    }
+
+    static fn indentation(of text: String) -> Int {
+        var count = 0
+        for character in text {
+            if character == ' ' {
+                count += 1
+            } else if character == '\t' {
+                count += 4
+            } else {
+                break
+            }
+        }
+
+        return count
+    }
+
+    // ---- The commands -------------------------------------------------------------
+
+    /// What prints its SIL, of a file that is a program of its own: as
+    /// built (`-O2`), or unoptimised, where it was inlined away.
+    ///
+    /// ```sable
+    /// let square = CompiledFunction(name: "Main.square", file: "/p/main.sb", line: 3)
+    /// assert(square.silArguments(optimised: false) == ["dump", "sil", "/p/main.sb", "-O0", "--function", "Main.square"])
+    /// ```
+    public fn silArguments(optimised: Bool) -> String[>..] => ["dump", "sil", file, optimised ? "-O2" : "-O0", "--function", name]
+
+    /// What prints the LLVM IR its part is taken from: the file's, built
+    /// alone, or in a package, the test harness's, written to `harness`.
+    ///
+    /// ```sable
+    /// let added = CompiledFunction(name: "Q.add", file: "/q/src/Q/Add.sb", line: 3)
+    /// assert(added.irArguments(inPackage: true, harness: "/q/target/den/harness.ll") == ["test", "--harness-out", "/q/target/den/harness.ll", "--emit", "llvm-ir"])
+    /// assert(added.irArguments(inPackage: false, harness: "") == ["build", "/q/src/Q/Add.sb", "--emit", "llvm-ir"])
+    /// ```
+    public fn irArguments(inPackage: Bool, harness: String) -> String[>..] {
+        return inPackage ? ["test", "--harness-out", harness, "--emit", "llvm-ir"] : ["build", file, "--emit", "llvm-ir"]
+    }
+
+    /// Its last name, for a tab's title: `grow` of `Shapes.Box.grow`.
+    public var shortName: String => name.split(".").last.map { String($0) } ?? name
+
+    // ---- Its part of what was printed --------------------------------------------
+
+    /// Its SIL among what `sable dump sil` printed: its body and those of
+    /// its closures and specialisations (`name$…`), the types the program
+    /// declares left out. Empty where it is not there.
+    ///
+    /// ```sable
+    /// let printed = ["sil_struct Main.Box { side: $Int }", "", "sil @Main.square : $(Int) -> Int {", "bb0(%0 : $Int):", "  return %0", "}", "", "sil @Main.squares : $() -> () {", "}"]
+    /// let found = CompiledFunction(name: "Main.square", file: "main.sb", line: 1).sil(in: printed)
+    /// assert(found.count == 4 && found[0].hasPrefix("sil @Main.square :"))
+    /// ```
+    public fn sil(in lines: String[>..]) -> String[>..] {
+        return CompiledFunction.bodies(in: lines) { line in
+            line.hasPrefix("sil @\(name) ") || line.hasPrefix("sil @\(name)$")
+        }
+    }
+
+    /// Its LLVM IR among a program's: each `define` of it, its closures'
+    /// and specialisations' (`sable.name$…`), to its closing brace. Empty
+    /// where it is not there: inlined into each caller, or in a test
+    /// harness, reached by no test.
+    ///
+    /// ```sable
+    /// let printed = ["declare void @abort()", "define internal i64 @\"sable.Q.add\"(i64 %p0) nounwind {", "bb0:", "  ret i64 %p0", "}", "define internal i64 @\"sable.Q.adds\"() {", "}"]
+    /// let found = CompiledFunction(name: "Q.add", file: "Add.sb", line: 1).ir(in: printed)
+    /// assert(found.count == 4 && found[3] == "}")
+    /// ```
+    public fn ir(in lines: String[>..]) -> String[>..] {
+        return CompiledFunction.bodies(in: lines) { line in
+            line.hasPrefix("define ") && (line.contains("@\"sable.\(name)\"(") || line.contains("@\"sable.\(name)$"))
+        }
+    }
+
+    // Each body whose first line `starts` says is one, to the `}` that
+    // closes it, a blank line between them.
+    static fn bodies(in lines: String[>..], _ starts: (String) -> Bool) -> String[>..] {
+        var found: String[>..] = []
+        var inside = false
+        for line in lines {
+            if !inside && starts(line) {
+                if !found.isEmpty {
+                    found.append("")
+                }
+
+                inside = true
+            }
+
+            if inside {
+                found.append(line)
+                if line == "}" {
+                    inside = false
+                }
+            }
+        }
+
+        return found
+    }
+}

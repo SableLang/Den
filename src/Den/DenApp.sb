@@ -87,6 +87,7 @@ public final class DenApp {
     let repl: Repl
     let scratches: Scratches
     let benchmarks: Benchmarks
+    let compiled: CompiledCode
     let profiler: Memory = Memory()
 
     // What the toolbar and the bar under the editor say.
@@ -202,6 +203,7 @@ public final class DenApp {
         repl = Repl(project: opened)
         scratches = Scratches(project: opened, console: console)
         benchmarks = Benchmarks(project: opened, console: console)
+        compiled = CompiledCode(project: opened, console: console)
     }
 
     // Where Den's own view is: the `ui` folder beside the program or above
@@ -408,6 +410,7 @@ public final class DenApp {
         wireSettings()
         wirePackages()
         wireBenchmarks()
+        wireCompiled()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         wireWelcome(document)
@@ -717,6 +720,7 @@ public final class DenApp {
         scratches.project = opened
         profiler.folder = "\(opened.root)"
         benchmarks.show(opened)
+        compiled.project = opened
         language?.start(opened)
         navigator.show(opened)
         watch(opened)
@@ -985,6 +989,7 @@ public final class DenApp {
         schemes.poll()
         tests.poll()
         sable.poll()
+        compiled.poll()
         repository.poll()
         pollClone()
         if isLeaving && !debugger.isLive && !closing {

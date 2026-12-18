@@ -32,6 +32,12 @@ struct Language {
         indentsInBrackets: true
     )
 
+    static let compiled: CodeLanguageConfiguration = CodeLanguageConfiguration(
+        brackets: [('{', '}'), ('(', ')'), ('[', ']')],
+        autoClosingPairs: [],
+        indentsInBrackets: false
+    )
+
     static fn of(_ path: String) -> Language {
         let name = path.lowercased()
         if name.hasSuffix(".sb") {
@@ -56,6 +62,19 @@ struct Language {
 
         if name.hasSuffix(".rvn") {
             return Language(name: "Raven", tokenizer: CodeGrammar.raven, rules: .cStyle)
+        }
+
+        // What the compiler prints (`CompiledGrammar`).
+        if name.hasSuffix(".sil") {
+            return Language(name: "SIL", tokenizer: CompiledGrammar.sil, rules: compiled)
+        }
+
+        if name.hasSuffix(".ll") {
+            return Language(name: "LLVM IR", tokenizer: CompiledGrammar.ir, rules: compiled)
+        }
+
+        if name.hasSuffix(".s") || name.hasSuffix(".asm") {
+            return Language(name: "Assembly", tokenizer: CompiledGrammar.assembly, rules: compiled)
         }
 
         return name.hasSuffix(".md") ? Language(name: "Markdown", tokenizer: PlainTokenizer(), rules: .plain) : plain

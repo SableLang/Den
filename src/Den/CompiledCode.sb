@@ -1,0 +1,128 @@
+module Den
+
+import Sable.Concurrency
+import Sable.IO
+import Den.Toolchain
+import Den.Workspace
+
+// Product ▸ Show SIL / LLVM IR of the Function: the function the caret is
+// in, compiled by `sable` (`CompiledFunction` says which command), its part
+// of what is printed opened read-only. The command runs as Den's other
+// `sable` commands do (`SableCommands`); a test harness's IR, which may be
+// large, is read and cut in a task, and what it gives polled.
+//
+// Workaround: a package's function is shown as the test harness's LLVM IR,
+// since sable 0.20.0 prints a package's SIL and assembly only for a
+// benchmark (Rikarin/Sable#1221); undone with SableLang/Den#130.
+final class CompiledCode {
+    let console: Console
+    var project: Project
+
+    // Runs `sable` with these arguments, then says whether it went well and
+    // what it printed.
+    var sable: ((String[>..], @escaping (Bool, String[>..]) -> Void) -> Void)? = none
+
+    // Opens text Den wrote, read-only, under a title.
+    var opens: ((String, String) -> Void)? = none
+
+    // The functions whose harness is being cut, by name.
+    var pending: [String: CompiledFunction] = [:]
+
+    // A function's part of a harness's IR, cut in a task: its name, and
+    // its lines, or none where the file could not be read.
+    let cut: ConcurrentQueue<(String, String[>..]?)> = ConcurrentQueue()
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+    }
+
+    // Its SIL, of a file that is a program of its own: as built, or, where
+    // optimising took it away, unoptimised.
+    fn sil(of function: CompiledFunction) {
+        if project.isPackage {
+            console.write("sable 0.20.0 prints a package's SIL only for a benchmark (sable bench --emit sil): Show LLVM IR of the Function shows \(function.name) as the tests build it", kind: "info")
+            return
+        }
+
+        console.write("Compiling \(function.name) for its SIL…", kind: "info")
+        let code = self
+        sable?(function.silArguments(optimised: true)) { succeeded, lines in
+            if succeeded {
+                code.show(function.sil(in: lines), of: function, as: "sil", note: "")
+                return
+            }
+
+            // Inlined into each caller, or never called: unoptimised, it is there.
+            code.sable?(function.silArguments(optimised: false)) { again, unoptimised in
+                if again {
+                    code.show(function.sil(in: unoptimised), of: function, as: "sil", note: " (-O0: optimised, it is inlined into its callers or not kept)")
+                } else {
+                    code.console.write("sable dump sil failed: \(unoptimised.last ?? "")", kind: "error")
+                }
+            }
+        }
+    }
+
+    // Its LLVM IR: the file's, built alone, or in a package the test
+    // harness's, written under target/den and cut in a task.
+    fn ir(of function: CompiledFunction) {
+        let inPackage = project.isPackage
+        let folder = project.root.appending("target").appending("den")
+        let harness = "\(folder.appending("harness.ll"))"
+        if inPackage {
+            _ = try? Directory.create(folder, recursive: true)
+        }
+
+        console.write(inPackage ? "Building the tests for the LLVM IR of \(function.name)…" : "Compiling \(function.name) for its LLVM IR…", kind: "info")
+        let code = self
+        sable?(function.irArguments(inPackage: inPackage, harness: harness)) { succeeded, lines in
+            if !succeeded {
+                code.console.write("sable \(inPackage ? "test --emit llvm-ir" : "build --emit llvm-ir") failed: \(lines.last ?? "")", kind: "error")
+                return
+            }
+
+            if !inPackage {
+                code.show(function.ir(in: lines), of: function, as: "ll", note: "")
+                return
+            }
+
+            code.pending[function.name] = function
+            let cut = code.cut
+            _ = Task.spawn {
+                guard let text = try? File.read(FilePath(harness)) else {
+                    cut.enqueue((function.name, none))
+                    return
+                }
+
+                cut.enqueue((function.name, function.ir(in: text.split("\n").map { String($0) })))
+            }
+        }
+    }
+
+    fn poll() {
+        while let (name, lines) = cut.dequeue() {
+            guard let function = pending[name] else {
+                continue
+            }
+
+            pending[name] = none
+            if let found = lines {
+                show(found, of: function, as: "ll", note: "", inHarness: true)
+            } else {
+                console.write("The test harness's LLVM IR could not be read from target/den/harness.ll", kind: "error")
+            }
+        }
+    }
+
+    fn show(_ lines: String[>..], of function: CompiledFunction, as kind: String, note: String, inHarness: Bool = false) {
+        if lines.isEmpty {
+            let why = inHarness ? "no test reaches it, or it is inlined into each caller" : "it is inlined into each caller, or never called"
+            console.write("\(function.name) is not in what sable printed: \(why)", kind: "info")
+            return
+        }
+
+        console.write("\(function.name)\(note)", kind: "info")
+        opens?(lines.joined(separator: "\n"), "\(function.shortName).\(kind)")
+    }
+}

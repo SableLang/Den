@@ -1,0 +1,76 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Den.Toolchain
+
+// Product ▸ Compiled Code, and the editor's context menu on a function or a
+// test: its SIL or its LLVM IR (`CompiledCode`), opened read-only.
+extension DenApp {
+    fn registerCompiled() {
+        let app = self
+        let compiled = self.compiled
+        command("functionSil", "Show SIL of the Function", "Product") {
+            if let function = app.caretFunction {
+                compiled.sil(of: function)
+            }
+        }
+
+        command("functionIr", "Show LLVM IR of the Function", "Product") {
+            if let function = app.caretFunction {
+                compiled.ir(of: function)
+            }
+        }
+
+        commands.command("functionSil")!.enablement = { app.hasProject && !app.project.isPackage && app.caretFunction != none }
+        commands.command("functionIr")!.enablement = { app.hasProject && app.caretFunction != none }
+    }
+
+    fn wireCompiled() {
+        let app = self
+        compiled.sable = { arguments, then in app.sable.run(arguments, then: then) }
+        compiled.opens = { text, title in app.documents?.show(generated: text, called: title) }
+    }
+
+    // The function the caret is in, in a Sable file: a test is one.
+    var caretFunction: CompiledFunction? {
+        get {
+            guard let (path, line) = caretLine, let view = editor else {
+                return none
+            }
+
+            return CompiledFunction.at(line, in: view.buffer.lines, file: path)
+        }
+    }
+
+    // The editor's context menu on a function: what it was compiled to, by
+    // its name, and what sable cannot print of it, said greyed.
+    fn addCompiledItems(to menu: ContextMenu) {
+        guard let function = caretFunction else {
+            return
+        }
+
+        let registry = commands
+        let inPackage = project.isPackage
+        menu.addSeparator()
+        let name = function.shortName
+        // Workaround: sable 0.20.0 prints a package's SIL, and any
+        // assembly, only for a benchmark (Rikarin/Sable#1221); greyed here
+        // meanwhile (SableLang/Den#130).
+        let sil = MenuItem(label: inPackage ? "Show SIL of \(name) (benchmarks only)" : "Show SIL of \(name)")
+        if inPackage {
+            sil.isDisabled = true
+        } else {
+            EventRouter.addHandler(ClickEvent.self, on: sil) { _, _ in _ = registry.execute("functionSil") }
+        }
+
+        menu.append(sil)
+        let ir = MenuItem(label: "Show LLVM IR of \(name)")
+        EventRouter.addHandler(ClickEvent.self, on: ir) { _, _ in _ = registry.execute("functionIr") }
+        menu.append(ir)
+        let assembly = MenuItem(label: "Show Assembly of \(name) (benchmarks only)")
+        assembly.isDisabled = true
+        menu.append(assembly)
+        menu.addSeparator()
+    }
+}

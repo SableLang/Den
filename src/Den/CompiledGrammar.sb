@@ -1,0 +1,124 @@
+module Den
+
+import Anbu.Controls.Advanced
+
+// The grammars of what the compiler prints, which Anbu has none of: SIL
+// (`.sil`), LLVM IR (`.ll`) and assembly (`.s`, and the debugger's
+// disassembly). Their scopes are those the editor's sheet colours, so each
+// is coloured by the theme's tokens, in both themes.
+//
+// Workaround: Anbu has grammars for the languages it edits, and none for
+// these (SableLang/Anbu#603); made here meanwhile (SableLang/Den#130). Once
+// Anbu has them, this file goes and `Language.of` names Anbu's.
+enum CompiledGrammar {
+    // SIL, as `sable dump sil` and `sable bench --emit sil` print it.
+    static let sil: CodeGrammar = try! CodeGrammar("sil", states: [
+        CodeGrammarState("root", rules: [
+            // The instruction that starts an indented line, before the
+            // indentation is read past.
+            CodeGrammarRule(#"^(\s+)([a-z_]\w*)"#, groups: ["", "keyword"]),
+            CodeGrammarRule(#"\s+"#),
+            CodeGrammarRule(#"//.*"#, scope: "comment.line"),
+            // Where an instruction came from, which is read past.
+            CodeGrammarRule(#"loc\s+(?:"[^"]*":)?\d+(?::\d+)?"#, scope: "comment.line"),
+            CodeGrammarRule(#"(sil_\w+)(\s+)([^\s{]+)"#, groups: ["keyword", "", "entity.name.type"]),
+            CodeGrammarRule(#"sil\b"#, scope: "keyword"),
+            CodeGrammarRule(#""(?:[^"\\]|\\.)*"?"#, scope: "string.quoted.double"),
+            CodeGrammarRule(#"@[\w.$]+"#, scope: "entity.name.function"),
+            CodeGrammarRule(#"\$\*?[\w.$]+"#, scope: "entity.name.type"),
+            CodeGrammarRule(#"%\w+"#, scope: "support.type.property-name"),
+            CodeGrammarRule(#"bb\d+"#, scope: "entity.name.tag"),
+            CodeGrammarRule(#"#[\w$]+"#, scope: "constant.other"),
+            CodeGrammarRule(#"\[\w+\]"#, scope: "storage.modifier"),
+            CodeGrammarRule(#"-?\d+(?:\.\d+)?"#, scope: "constant.numeric"),
+            // The instruction a value is made by.
+            CodeGrammarRule(#"(=)(\s*)([a-z_]\w*)"#, groups: ["keyword.operator", "", "keyword"]),
+            CodeGrammarRule(#"[A-Za-z_]\w*"#, words: [("keyword", ["var", "let", "to", "inline", "always", "never", "vtable", "conforms", "conforms_where", "where", "type_arguments", "display", "async", "throws"])]),
+            CodeGrammarRule(#"[{}()\[\],:<>]"#, scope: "punctuation"),
+            CodeGrammarRule(#"->|[=*&]"#, scope: "keyword.operator"),
+        ]),
+    ])
+
+    // LLVM IR, as `sable build --emit llvm-ir` and a test harness's print it.
+    static let ir: CodeGrammar = try! CodeGrammar("llvm", states: [
+        CodeGrammarState("root", rules: [
+            CodeGrammarRule(#"\s+"#),
+            CodeGrammarRule(#";.*"#, scope: "comment.line"),
+            CodeGrammarRule(#"^[\w.$-]+:"#, scope: "entity.name.tag"),
+            CodeGrammarRule(#"@"(?:[^"\\]|\\.)*"?|@[\w.$-]+"#, scope: "entity.name.function"),
+            CodeGrammarRule(#"%"(?:[^"\\]|\\.)*"?|%[\w.$-]+"#, scope: "support.type.property-name"),
+            CodeGrammarRule(#"c?"(?:[^"\\]|\\.)*"?"#, scope: "string.quoted.double"),
+            CodeGrammarRule(#"![\w.-]+|#\d+"#, scope: "meta.annotation"),
+            CodeGrammarRule(#"i\d+\b"#, scope: "storage.type"),
+            CodeGrammarRule(#"-?0x[0-9A-Fa-f]+|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"#, scope: "constant.numeric"),
+            CodeGrammarRule(#"[A-Za-z_][\w.]*"#, words: CompiledGrammar.irWords),
+            CodeGrammarRule(#"[{}()\[\],<>]"#, scope: "punctuation"),
+            CodeGrammarRule(#"[=*]"#, scope: "keyword.operator"),
+        ]),
+    ])
+
+    // LLVM IR's words, each list with its scope.
+    static var irWords: (String, String[>..])[>..] => [
+        ("storage.type", ["ptr", "void", "half", "float", "double", "label", "metadata", "token", "opaque", "x86_fp80", "fp128"]),
+        ("keyword.control", ["br", "ret", "switch", "unreachable", "call", "invoke", "tail", "musttail", "resume", "indirectbr", "callbr"]),
+        ("constant.language", ["true", "false", "null", "undef", "poison", "zeroinitializer", "none"]),
+        ("keyword", [
+            "define", "declare", "type", "global", "constant", "private", "internal", "external", "linkonce_odr", "weak",
+            "common", "appending", "dso_local", "unnamed_addr", "local_unnamed_addr", "align", "alloca", "load", "store",
+            "getelementptr", "inbounds", "extractvalue", "insertvalue", "extractelement", "insertelement", "shufflevector",
+            "phi", "select", "icmp", "fcmp", "add", "sub", "mul", "udiv", "sdiv", "urem", "srem", "fadd", "fsub", "fmul",
+            "fdiv", "frem", "shl", "lshr", "ashr", "and", "or", "xor", "trunc", "zext", "sext", "fptrunc", "fpext", "fptoui",
+            "fptosi", "uitofp", "sitofp", "ptrtoint", "inttoptr", "bitcast", "addrspacecast", "to", "atomicrmw", "cmpxchg",
+            "fence", "volatile", "nuw", "nsw", "exact", "eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle",
+            "label", "attributes", "nounwind", "noundef", "noalias", "nonnull", "dereferenceable", "zeroext", "signext",
+            "readonly", "readnone", "alwaysinline", "noinline", "cold", "source_filename", "target", "datalayout", "triple",
+        ]),
+    ]
+
+    // Assembly: an assembler's (AT&T's, ARM64's), as `sable bench --emit
+    // asm` prints it, and lldb's disassembly as the debugger shows it, an
+    // address before each instruction.
+    static let assembly: CodeGrammar = try! CodeGrammar("asm", states: [
+        CodeGrammarState("root", rules: [
+            // What starts a line, before its indentation is read past: a
+            // label (a local one, `L…` or `.L…`, a place in a function,
+            // another a symbol), a directive, or an instruction.
+            CodeGrammarRule(#"^\.?L[\w.$]*:"#, scope: "entity.name.tag"),
+            CodeGrammarRule(#"^"?[\w.$@]+"?:"#, scope: "entity.name.function"),
+            CodeGrammarRule(#"^(\s*)(\.\w+)"#, groups: ["", "meta.preprocessor"]),
+            CodeGrammarRule(#"^(\s+)([a-z][\w.]*)(?:\s|$)"#, groups: ["", "keyword"]),
+            CodeGrammarRule(#"\s+"#),
+            CodeGrammarRule(#"(?:;|//|##?\s).*"#, scope: "comment.line"),
+            // lldb's: the arrow at the instruction the program is at, and
+            // each instruction's address, then the instruction.
+            CodeGrammarRule(#"->"#, scope: "keyword.operator"),
+            CodeGrammarRule(#"(0x[0-9A-Fa-f]+)(\s*<[^>]*>)?(:?)(\s+)([a-z][\w.]*)"#, groups: ["constant.numeric", "comment.line", "punctuation", "", "keyword"]),
+            CodeGrammarRule(#""(?:[^"\\]|\\.)*"?"#, scope: "string.quoted.double"),
+            CodeGrammarRule(#"%[a-z]\w*"#, scope: "support.type"),
+            CodeGrammarRule(#"[#$]?-?0x[0-9A-Fa-f]+|[#$]?-?\d+"#, scope: "constant.numeric"),
+            CodeGrammarRule(#"@[A-Za-z]+"#, scope: "keyword.operator"),
+            CodeGrammarRule(#"[\w.$]+"#, scope: "entity.name.function", words: [("support.type", CompiledGrammar.registers)]),
+            CodeGrammarRule(#"[\[\](),!{}]"#, scope: "punctuation"),
+            CodeGrammarRule(#"[+\-*:]"#, scope: "keyword.operator"),
+        ]),
+    ])
+
+    // The registers ARM64 and x86-64 name without a `%`.
+    static var registers: String[>..] {
+        get {
+            var made = ["sp", "lr", "fp", "pc", "xzr", "wzr", "nzcv", "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "rip", "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp"] as String[>..]
+            for number in 0..<32 {
+                for prefix in ["x", "w", "v", "q", "d", "s", "h", "b"] {
+                    made.append("\(prefix)\(number)")
+                }
+            }
+
+            for number in 8..<16 {
+                made.append("r\(number)")
+                made.append("r\(number)d")
+            }
+
+            return made
+        }
+    }
+}
