@@ -1,0 +1,27 @@
+@component InstalledItem
+@tag installed-item
+@param program: InstalledProgram
+@event removed: InstalledProgram
+<!-- A package whose programs are installed in ~/.sable/bin; Remove. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
+    installed-text { @apply flex flex-col grow min-w-0; }
+    installed-name { @apply text-[13px] text-fg truncate; }
+    installed-programs { @apply text-[11px] text-muted truncate; }
+    installed-action { @apply shrink-0 text-[11px] text-accent; }
+</style>
+<Icon name="terminal"/>
+<installed-text>
+    <installed-name>@title</installed-name>
+    <installed-programs>@programs</installed-programs>
+</installed-text>
+<installed-action on:click="@removeIt">Remove</installed-action>
+
+@code {
+    var title: String => "\(program.package) \(program.version)"
+    var programs: String => program.programs.joined(separator: ", ")
+
+    fn removeIt() {
+        removed(program)
+    }
+}

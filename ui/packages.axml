@@ -1,0 +1,82 @@
+<!-- The Packages window: the dependencies, adding one, the programs
+     installed for the user, and the package's tools. Each change is a
+     `sable` command, written to the console too. -->
+<Dialog class="packages-dialog" title="Packages" bind:isOpen="@packages.isOpen">
+    <packages-view class="flex flex-col w-[720px] h-[460px]">
+        <packages-tabs class="flex gap-1 pb-3">
+            <packages-tab class="@packages.dependenciesTab" on:click="@packages.showDependencies">Dependencies</packages-tab>
+            <packages-tab class="@packages.addTab" on:click="@packages.showAdd">Add</packages-tab>
+            <packages-tab class="@packages.installedTab" on:click="@packages.showInstalled">Installed Programs</packages-tab>
+            <packages-tab class="@packages.toolsTab" on:click="@packages.showTools">Tools</packages-tab>
+        </packages-tabs>
+        @if (packages.hasProblem) {
+            <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@packages.problem</packages-problem>
+        }
+        <packages-page class="flex-col grow min-h-0 @packages.dependenciesClass">
+            @if (packages.noRows) {
+                <Empty title="No dependencies">Add one from the registry or a folder.</Empty>
+            }
+            <ScrollView class="grow min-h-0">
+                <packages-rows class="flex flex-col w-[700px]">
+                    @for (var row in packages.rows) {
+                        <DependencyItem row="@row" on:updated="@packages.update" on:removed="@packages.remove"/>
+                    }
+                </packages-rows>
+            </ScrollView>
+            <packages-bar class="flex justify-end gap-2 pt-2">
+                <Button label="Update All" on:click="@packages.updateAll"/>
+            </packages-bar>
+        </packages-page>
+        <packages-page class="flex-col grow min-h-0 gap-2 @packages.addClass">
+            <packages-bar class="flex items-center gap-2">
+                <SearchBox class="grow" placeholder="Search the registry, then Enter" bind:value="@packages.query" on:submit="@packages.search"/>
+                <TextBox class="w-28" placeholder="Version: newest" bind:value="@packages.requirement"/>
+                <CheckBox label="Development only" bind:isChecked="@packages.isDevelopment"/>
+            </packages-bar>
+            @if (packages.isWorkspace) {
+                <packages-bar class="flex items-center gap-2 text-[12px] text-muted">
+                    For the member
+                    <Select class="w-48" bind:value="@packages.member">
+                        @for (var name in packages.members) {
+                            <Option value="@name" label="@name"/>
+                        }
+                    </Select>
+                </packages-bar>
+            }
+            <ScrollView class="grow min-h-0">
+                <packages-rows class="flex flex-col w-[700px]">
+                    @for (var found in packages.results) {
+                        <RegistryItem found="@found" on:added="@packages.add"/>
+                    }
+                </packages-rows>
+            </ScrollView>
+            <packages-bar class="flex justify-between items-center gap-2 pt-2">
+                <packages-note class="text-[11px] text-muted">A package runs its own code when it is built: add only what you trust.</packages-note>
+                <Button label="Add a Folder…" on:click="@packages.addFolder"/>
+            </packages-bar>
+        </packages-page>
+        <packages-page class="flex-col grow min-h-0 @packages.installedClass">
+            <ScrollView class="grow min-h-0">
+                <packages-rows class="flex flex-col w-[700px]">
+                    @for (var program in packages.installed) {
+                        <InstalledItem program="@program" on:removed="@packages.uninstall"/>
+                    }
+                </packages-rows>
+            </ScrollView>
+            <packages-note class="pt-2 text-[11px] text-muted">Installed with sable install, into ~/.sable/bin.</packages-note>
+        </packages-page>
+        <packages-page class="flex-col grow min-h-0 @packages.toolsClass">
+            <ScrollView class="grow min-h-0">
+                <packages-tools class="px-4 py-2 font-mono text-[12px] text-fg whitespace-pre">@packages.tools</packages-tools>
+            </ScrollView>
+            <packages-bar class="flex justify-between items-center gap-2 pt-2">
+                <packages-note class="text-[11px] text-muted">Tools are named in the manifest's tools:, by hand; run one with sable tool run, in Quick Actions.</packages-note>
+                <Button label="List Again" on:click="@packages.listTools"/>
+            </packages-bar>
+        </packages-page>
+    </packages-view>
+    <form-buttons class="flex justify-between items-center gap-2 pt-3">
+        <packages-status class="text-[11px] text-muted truncate">@packages.status</packages-status>
+        <Button label="Done" variant="Primary" on:click="@packages.close"/>
+    </form-buttons>
+</Dialog>

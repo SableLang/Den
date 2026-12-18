@@ -1,0 +1,231 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The Packages window: what the project depends on, updated and removed;
+// the registry searched and a package added; the programs installed for the
+// user; and the package's tools. Every change is a `sable` command, so the
+// manifest is what the command line would write; files open are saved
+// first and read again after (`before`, `after`).
+final class Packages {
+    var project: Project
+    let sable: SableCommands
+    let console: Console
+
+    let isOpen: Signal<Bool> = Signal(false)
+    let tab: Signal<String> = Signal("dependencies")
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let hasRows: Signal<Bool> = Signal(false)
+    let query: Signal<String> = Signal("")
+    let results: Signal<(any Any)[>..]> = Rows.values()
+    let requirement: Signal<String> = Signal("")
+    let isDevelopment: Signal<Bool> = Signal(false)
+    let member: Signal<String> = Signal("")
+    let members: Signal<(any Any)[>..]> = Rows.values()
+    let isWorkspace: Signal<Bool> = Signal(false)
+    let installed: Signal<(any Any)[>..]> = Rows.values()
+    let tools: Signal<String> = Signal("")
+    let status: Signal<String> = Signal("")
+    let problem: Signal<String> = Signal("")
+    let isBusy: Signal<Bool> = Signal(false)
+
+    // What DenApp does around a change, and to ask before a removal.
+    var before: () -> Void = { }
+    var after: () -> Void = { }
+    var confirm: (String, @escaping () -> Void) -> Void = { _, then in then() }
+    var chooseFolder: (@escaping (String) -> Void) -> Void = { _ in }
+
+    init(project: Project, sable: SableCommands, console: Console) {
+        self.project = project
+        self.sable = sable
+        self.console = console
+    }
+
+    fn open(tab named: String = "dependencies") {
+        tab.value = named
+        problem.value = ""
+        status.value = ""
+        isOpen.value = true
+        show()
+        if named == "installed" {
+            listInstalled()
+        } else if named == "tools" {
+            listTools()
+        }
+    }
+
+    // The dependencies again, as the project's tree says them.
+    fn show() {
+        guard let tree = project.tree else {
+            rows.value = []
+            hasRows.value = false
+            isWorkspace.value = false
+            return
+        }
+
+        let several = tree.members.count > 1
+        var made: DependencyRow[>..] = []
+        for each in tree.members {
+            for needed in each.dependencies {
+                made.append(DependencyRow(needed, of: each.name, shown: several))
+            }
+        }
+
+        rows.value = Rows.boxed(made)
+        hasRows.value = !made.isEmpty
+        isWorkspace.value = several
+        members.value = Rows.boxed(tree.members.map { $0.name })
+        if several && member.peek().isEmpty {
+            member.value = tree.members[0].name
+        }
+    }
+
+    // Runs `sable` with arguments, saying so, and then what it said.
+    fn run(_ arguments: String[>..], saying: String, changes: Bool = true, then: @escaping (Bool, String[>..]) -> Void = { _, _ in }) {
+        if isBusy.peek() {
+            return
+        }
+
+        if changes {
+            before()
+        }
+
+        isBusy.value = true
+        problem.value = ""
+        status.value = saying
+        console.write("$ sable \(arguments.joined(separator: " "))", kind: "tool")
+        let packages = self
+        sable.run(arguments) { succeeded, lines in
+            packages.isBusy.value = false
+            for line in lines {
+                packages.console.write(line)
+            }
+
+            let said = lines.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
+            if succeeded {
+                packages.status.value = said
+            } else {
+                packages.status.value = ""
+                packages.problem.value = said.isEmpty ? "sable \(arguments[0]) failed" : said
+            }
+
+            if changes {
+                packages.after()
+            }
+
+            then(succeeded, lines)
+        }
+    }
+
+    fn search() {
+        let words = query.peek().trimmed()
+        let packages = self
+        run(["search", words, "--json"], saying: "Searching…", changes: false) { succeeded, lines in
+            let first = lines.firstIndex(where: { $0.hasPrefix("[") }) ?? lines.count
+            let found = RegistryPackage.read(lines[first...].toArray().joined(separator: "\n"))
+            packages.results.value = Rows.boxed(found)
+            if succeeded {
+                packages.status.value = found.isEmpty ? "Nothing in the registry has \(words) in it" : "\(found.count) found"
+            }
+        }
+    }
+
+    fn add(_ found: RegistryPackage) {
+        var wanted = DependencyRequest(name: found.name)
+        wanted.requirement = requirement.peek().trimmed()
+        wanted.isDevelopment = isDevelopment.peek()
+        wanted.member = isWorkspace.peek() ? member.peek() : ""
+        run(wanted.arguments, saying: "Adding \(found.name) from the registry…")
+    }
+
+    // A package in a folder on disk, named by its folder.
+    fn addFolder() {
+        let packages = self
+        chooseFolder { folder in
+            var wanted = DependencyRequest(name: FilePath(folder).fileName ?? folder)
+            wanted.path = folder
+            wanted.isDevelopment = packages.isDevelopment.peek()
+            wanted.member = packages.isWorkspace.peek() ? packages.member.peek() : ""
+            packages.run(wanted.arguments, saying: "Adding \(wanted.name) from \(folder)…")
+        }
+    }
+
+    fn update(_ row: DependencyRow?) {
+        if let one = row {
+            run(["update", one.name], saying: "Updating \(one.name)…")
+        } else {
+            run(["update"], saying: "Updating every dependency…")
+        }
+    }
+
+    fn remove(_ row: DependencyRow) {
+        let packages = self
+        confirm("Remove \(row.name) from \(row.member.isEmpty ? project.name : row.member)'s dependencies?") {
+            packages.run(row.member.isEmpty ? ["remove", row.name] : ["remove", row.name, "-p", row.member], saying: "Removing \(row.name)…")
+        }
+    }
+
+    fn listInstalled() {
+        let packages = self
+        run(["install", "--list"], saying: "Reading what is installed…", changes: false) { _, lines in
+            packages.installed.value = Rows.boxed(InstalledProgram.read(lines.joined(separator: "\n")))
+        }
+    }
+
+    fn uninstall(_ program: InstalledProgram) {
+        let packages = self
+        confirm("Remove \(program.programs.joined(separator: ", ")) from ~/.sable/bin?") {
+            packages.run(["uninstall", program.package], saying: "Removing \(program.package)…", changes: false) { _, _ in packages.listInstalled() }
+        }
+    }
+
+    fn listTools() {
+        let packages = self
+        run(["tool", "list"], saying: "Building and listing the tools…", changes: false) { succeeded, lines in
+            let said = lines.filter { !$0.trimmed().isEmpty && !$0.trimmed().hasPrefix("Compiling") }
+            packages.tools.value = said.isEmpty ? "The manifest names no tools (tools:)." : said.joined(separator: "\n")
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let packages = self
+        for (name, signal) in [("query", query), ("requirement", requirement), ("member", member), ("tools", tools), ("status", status), ("problem", problem)] {
+            scope.set(name, signal: signal)
+        }
+
+        scope.set("isOpen", signal: isOpen)
+        scope.set("rows", signal: rows)
+        scope.set("results", signal: results)
+        scope.set("members", signal: members)
+        scope.set("installed", signal: installed)
+        scope.set("hasRows", signal: hasRows)
+        scope.set("isWorkspace", signal: isWorkspace)
+        scope.set("isDevelopment", signal: isDevelopment)
+        let hasRows = self.hasRows
+        scope.set("noRows", signal: Computed { !hasRows.value })
+        let problem = self.problem
+        scope.set("hasProblem", signal: Computed { !problem.value.isEmpty })
+        let tab = self.tab
+        for (named, event) in [("dependencies", "showDependencies"), ("add", "showAdd"), ("installed", "showInstalled"), ("tools", "showTools")] {
+            scope.set("\(named)Class", signal: Computed { tab.value == named ? "flex" : "hidden" })
+            scope.set("\(named)Tab", signal: Computed { tab.value == named ? "chosen" : "" })
+            scope.on(event) { packages.open(tab: named) }
+        }
+
+        scope.on("close") { packages.isOpen.value = false }
+        scope.on("search") { packages.search() }
+        scope.on("updateAll") { packages.update(none) }
+        scope.on("addFolder") { packages.addFolder() }
+        scope.on("update", taking: DependencyRow.self) { row in packages.update(row) }
+        scope.on("remove", taking: DependencyRow.self) { row in packages.remove(row) }
+        scope.on("add", taking: RegistryPackage.self) { found in packages.add(found) }
+        scope.on("uninstall", taking: InstalledProgram.self) { program in packages.uninstall(program) }
+        scope.on("listTools") { packages.listTools() }
+        return scope
+    }
+}

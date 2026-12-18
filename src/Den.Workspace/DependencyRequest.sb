@@ -1,0 +1,51 @@
+module Den.Workspace
+
+/// A dependency to add, as the Packages window asks for it: what `sable
+/// add` is given.
+///
+/// ```sable
+/// var wanted = DependencyRequest(name: "mathy")
+/// assert(wanted.arguments == ["add", "mathy"])
+/// wanted.requirement = "^0.1"
+/// wanted.isDevelopment = true
+/// wanted.member = "core"
+/// assert(wanted.arguments == ["add", "mathy@^0.1", "--dev", "-p", "core"])
+/// var local = DependencyRequest(name: "anbu")
+/// local.path = "../Anbu"
+/// assert(local.arguments == ["add", "anbu", "--path", "../Anbu"])
+/// ```
+@derive(Equatable, Debug)
+public struct DependencyRequest: Sendable {
+    public var name: String
+    public var requirement: String = ""
+    public var isDevelopment: Bool = false
+
+    /// A package on disk, not in the registry.
+    public var path: String = ""
+
+    /// The workspace's member it is for; empty for a package of one.
+    public var member: String = ""
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    public var arguments: String[>..] {
+        get {
+            var made: String[>..] = ["add", requirement.isEmpty ? name : "\(name)@\(requirement)"]
+            if isDevelopment {
+                made.append("--dev")
+            }
+
+            if !path.isEmpty {
+                made.append(contentsOf: ["--path", path])
+            }
+
+            if !member.isEmpty {
+                made.append(contentsOf: ["-p", member])
+            }
+
+            return made
+        }
+    }
+}

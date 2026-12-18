@@ -71,6 +71,7 @@ public final class DenApp {
     let navigator: ProjectNavigator
     let fileActions: FileActions
     let finder: FindNavigator
+    let packages: Packages
 
     // What the toolbar and the bar under the editor say.
     let title: Signal<String> = Signal("")
@@ -176,6 +177,7 @@ public final class DenApp {
         navigator = ProjectNavigator(project: opened, icons: icons)
         fileActions = FileActions(navigator: navigator, project: opened)
         finder = FindNavigator(project: opened)
+        packages = Packages(project: opened, sable: sable, console: console)
     }
 
     // Where Den's own view is: the `ui` folder beside the program or above
@@ -238,7 +240,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -323,6 +325,7 @@ public final class DenApp {
         wireSourceControl()
         wireFiles()
         wireSettings()
+        wirePackages()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         wireWelcome(document)
@@ -449,6 +452,7 @@ public final class DenApp {
         scope.set("files", fileActions.scope())
         scope.set("settings", settings.scope())
         scope.set("welcome", welcome.scope())
+        scope.set("packages", packages.scope())
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
@@ -609,6 +613,7 @@ public final class DenApp {
         schemes.show(opened)
         tests.show(opened)
         sable.project = opened
+        packages.project = opened
         language?.start(opened)
         navigator.show(opened)
         watch(opened)

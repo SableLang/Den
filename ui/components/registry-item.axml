@@ -1,0 +1,27 @@
+@component RegistryItem
+@tag registry-item
+@param found: RegistryPackage
+@event added: RegistryPackage
+<!-- A package the registry has: its name, newest version and what it is;
+     Add. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
+    registry-text { @apply flex flex-col grow min-w-0; }
+    registry-name { @apply text-[13px] text-fg truncate; }
+    registry-about { @apply text-[11px] text-muted truncate; }
+</style>
+<Icon name="package"/>
+<registry-text>
+    <registry-name>@title</registry-name>
+    <registry-about>@about</registry-about>
+</registry-text>
+<Button label="Add" on:click="@addIt"/>
+
+@code {
+    var title: String => found.version.isEmpty ? found.name : "\(found.name) \(found.version)"
+    var about: String => found.description.isEmpty ? "No description" : found.description
+
+    fn addIt() {
+        added(found)
+    }
+}

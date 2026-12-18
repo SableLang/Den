@@ -1,0 +1,43 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// A package a registry has, as `sable search --json` lists it.
+///
+/// ```sable
+/// let found = RegistryPackage.read("[\n  { \"name\": \"mathy\", \"version\": \"0.1.5\", \"description\": \"Sums\" },\n  { \"name\": \"hello\", \"version\": \"0.1.0\", \"description\": null }\n]")
+/// assert(found.count == 2 && found[0].name == "mathy" && found[0].version == "0.1.5" && found[0].description == "Sums")
+/// assert(found[1].description.isEmpty)
+/// assert(RegistryPackage.read("Error: the registry cannot be read").isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct RegistryPackage: Sendable {
+    public var name: String
+    public var version: String
+    public var description: String
+
+    public init(name: String, version: String = "", description: String = "") {
+        self.name = name
+        self.version = version
+        self.description = description
+    }
+
+    /// What `search --json` wrote; none where it is not that.
+    public static fn read(_ written: String) -> RegistryPackage[>..] {
+        guard let said = try? parse(written) else {
+            return []
+        }
+
+        var found: RegistryPackage[>..] = []
+        for each in itemsOf(said) {
+            let name = field(each, "name").flatMap { asText($0) } ?? ""
+            if name.isEmpty {
+                continue
+            }
+
+            found.append(RegistryPackage(name: name, version: field(each, "version").flatMap { asText($0) } ?? "", description: field(each, "description").flatMap { asText($0) } ?? ""))
+        }
+
+        return found
+    }
+}

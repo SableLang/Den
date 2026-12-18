@@ -1,0 +1,43 @@
+module Den.Workspace
+
+/// A package whose programs `sable install` put in `~/.sable/bin`, as
+/// `sable install --list` says it.
+///
+/// ```sable
+/// let all = InstalledProgram.read("hello v0.1.0: hello\nraven v1.2.0: raven, ravenc\n\n")
+/// assert(all.count == 2 && all[0].package == "hello" && all[0].version == "0.1.0" && all[0].programs == ["hello"])
+/// assert(all[1].programs == ["raven", "ravenc"])
+/// assert(InstalledProgram.read("nothing is installed").isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct InstalledProgram: Sendable {
+    public var package: String
+    public var version: String
+    public var programs: String[>..]
+
+    public init(package: String, version: String, programs: String[>..]) {
+        self.package = package
+        self.version = version
+        self.programs = programs
+    }
+
+    public static fn read(_ said: String) -> InstalledProgram[>..] {
+        var found: InstalledProgram[>..] = []
+        for line in said.lines() {
+            let halves = line.split(":")
+            if halves.count < 2 {
+                continue
+            }
+
+            let head = halves[0].trimmed().split(" ")
+            if head.count != 2 || !head[1].hasPrefix("v") {
+                continue
+            }
+
+            let programs = halves[1].split(",").map { $0.trimmed() }.filter { !$0.isEmpty }
+            found.append(InstalledProgram(package: head[0], version: String(head[1].dropFirst(1)), programs: programs))
+        }
+
+        return found
+    }
+}

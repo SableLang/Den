@@ -40,6 +40,48 @@ extension DenApp {
         commands.command("explainIssue")!.enablement = { !app.builder.isRunning }
         command("newPackage", "New Package…", "File", "Ctrl+Shift+N") { app.newPackage() }
         command("newPackageHere", "New Package Here…", "File") { app.newPackageHere() }
+        command("packages", "Packages…", "Product") { app.packages.open() }
+        command("addPackage", "Add Package Dependency…", "File") { app.packages.open(tab: "add") }
+        command("updatePackages", "Update Packages", "Product") { app.packages.update(none) }
+        command("installedPrograms", "Installed Programs…", "Product") { app.packages.open(tab: "installed") }
+        for id in ["packages", "addPackage", "updatePackages"] {
+            commands.command(id)!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) }
+        }
+    }
+
+    // What the Packages window does around a change: files saved first and
+    // read again after, and the package described again.
+    fn wirePackages() {
+        let app = self
+        let packages = self.packages
+        packages.before = { _ = app.documents?.saveAll() }
+        packages.after = {
+            app.documents?.check()
+            app.schemes.describe()
+        }
+
+        packages.confirm = { question, then in
+            var options = MessageBoxOptions()
+            options.title = "Packages"
+            options.message = question
+            options.buttons = .OkCancel
+            options.severity = .Warning
+            app.dialogs?.message(options) { answer in
+                if answer == .Ok {
+                    then()
+                }
+            }
+        }
+
+        packages.chooseFolder = { then in
+            var options = FileDialogOptions()
+            options.title = "The package's folder"
+            app.dialogs?.openFolder(options) { path in
+                if let chosen = path {
+                    then(chosen)
+                }
+            }
+        }
     }
 
     // A command that runs the toolchain, every file saved first.

@@ -1,0 +1,34 @@
+@component DependencyItem
+@tag dependency-item
+@param row: DependencyRow
+@event updated: DependencyRow
+@event removed: DependencyRow
+<!-- A dependency in the Packages window: its name, the member it is of,
+     its version and source; Update and Remove. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
+    dependency-text { @apply flex flex-col grow min-w-0; }
+    dependency-name { @apply text-[13px] text-fg truncate; }
+    dependency-summary { @apply text-[11px] text-muted truncate; }
+    dependency-action { @apply shrink-0 text-[11px] text-accent; }
+</style>
+<Icon name="package"/>
+<dependency-text>
+    <dependency-name>@name</dependency-name>
+    <dependency-summary>@summary</dependency-summary>
+</dependency-text>
+<dependency-action on:click="@updateIt" use:help="Its newest version its requirement allows">Update</dependency-action>
+<dependency-action on:click="@removeIt">Remove</dependency-action>
+
+@code {
+    var name: String => row.name
+    var summary: String => row.member.isEmpty ? row.summary : "\(row.summary) · in \(row.member)"
+
+    fn updateIt() {
+        updated(row)
+    }
+
+    fn removeIt() {
+        removed(row)
+    }
+}
