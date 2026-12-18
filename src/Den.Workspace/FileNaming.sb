@@ -73,14 +73,32 @@ public enum FileNaming {
     /// assert(FileNaming.module(of: "/p/src/Shapes/Draw", root: "/p", said: []) == "Shapes.Draw")
     /// assert(FileNaming.module(of: "/p/tests", root: "/p", said: []) == "Tests")
     /// assert(FileNaming.module(of: "/p", root: "/p", said: []) == "Main")
+    /// assert(FileNaming.module(of: "/private/tmp/p/benches", root: "/tmp/p", said: []) == "Benches")
+    /// assert(FileNaming.module(of: "/private/tmp/p/src/Draw", root: "/tmp/p", said: []) == "Draw")
+    /// assert(FileNaming.module(of: "/p/src/Draw", root: "/p/", said: []) == "Draw")
     /// ```
     public static fn module(of folder: String, root: String, said: String[:]) -> String {
         if let first = said.first {
             return first
         }
 
-        let inside = folder == root ? "" : String(folder.dropFirst(root.count + 1))
-        var parts = inside.split("/").filter { !$0.isEmpty }
+        // The folders below the project's, or, where the folder is not
+        // spelled under the root (a link, /tmp and /private/tmp), those after
+        // its last `src`, or else its own name alone: never the folders
+        // above the project.
+        let below = root.hasSuffix("/") ? root : "\(root)/"
+        var parts: String[>..] = []
+        if folder != root && folder != below {
+            let all = folder.split("/").filter { !$0.isEmpty }
+            if folder.hasPrefix(below) {
+                parts = String(folder.dropFirst(below.count)).split("/").filter { !$0.isEmpty }
+            } else if let last = all.lastIndex(of: "src") {
+                parts = all[last...].toArray()
+            } else if let name = all.last {
+                parts = [name]
+            }
+        }
+
         if parts.first == "src" {
             parts.remove(at: 0)
         }
