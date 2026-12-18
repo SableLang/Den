@@ -71,12 +71,6 @@ extension DenApp {
         command("chooseScheme", "Choose Scheme…", "Product", "Meta+Number0") { app.chooseScheme() }
         command("editScheme", "Edit Scheme…", "Product", "Ctrl+Shift+Comma") { schemes.edit() }
         command("newScheme", "New Scheme…", "Product") { schemes.edit(copy: true) }
-        command("formatOnSave", "Format on Save", "Editor") {
-            schemes.settings.formatsOnSave = !schemes.settings.formatsOnSave
-            schemes.keep()
-            app.console.write(schemes.settings.formatsOnSave ? "This project's Sable files are formatted as they are saved" : (app.formatsOnSave ? "This project no longer asks for formatting, but Settings still do" : "Files are saved as they are"), kind: "info")
-        }
-
         command("explainIssue", "Explain Issue", "Editor") { app.explainIssue() }
         // While a build runs, its issues are being found again.
         commands.command("explainIssue")!.enablement = { !app.builder.isRunning }
@@ -311,7 +305,7 @@ extension DenApp {
 
     // Whether files are formatted as they are saved: the project asks, or
     // the user's settings do.
-    var formatsOnSave: Bool => schemes.settings.formatsOnSave || settings.isOn("saving.format")
+    var formatsOnSave: Bool => settings.isOn("saving.format")
 
     // A Sable file just saved, formatted where that is asked for. Saving
     // never waits: the text saved goes to `sable fmt -`, and what it gives
