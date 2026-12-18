@@ -80,6 +80,12 @@ public final class DenApp {
     var caretMarks: CaretMarks? = none
     var completionLook: CompletionLook? = none
     var placeholders: Placeholders? = none
+
+    // The toolbar's part over the navigator, the navigator, and the width
+    // last given the one from the other.
+    var navBar: Element? = none
+    var navigatorArea: Element? = none
+    var navWidth: F32 = -1
     var textEntry: TextEntry? = none
     var systemMenu: MacMenu? = none
     var systemWindow: MacWindow? = none
@@ -464,6 +470,8 @@ public final class DenApp {
 
     // What the markup handed back by `ref`, given what only code can give it.
     fn wire(_ scope: MarkupScope, _ document: Document) {
+        navBar = scope.element(named: "navBar")
+        navigatorArea = scope.element(named: "navigatorHost")
         if let view = scope.element(named: "editor") as? CodeEditor {
             editor = view
             view.isReadOnly = true
@@ -768,6 +776,26 @@ public final class DenApp {
         todo.remove(at: 0)
     }
 
+    // The toolbar is cut where the navigator ends, as the split is dragged;
+    // with the navigator shut its part is as wide as its buttons.
+    fn followNavigator() {
+        guard let bar = navBar, let area = navigatorArea else {
+            return
+        }
+
+        let width = layout.navigatorShown.peek() ? area.bounds.width : 0
+        if width == navWidth {
+            return
+        }
+
+        navWidth = width
+        if width > 0 {
+            bar.setStyle("width", "\(Int(width))px")
+        } else {
+            bar.removeStyle("width")
+        }
+    }
+
     fn frame() {
         doNext()
         systemMenu?.poll()
@@ -801,6 +829,7 @@ public final class DenApp {
 
         completionLook?.poll()
         placeholders?.poll()
+        followNavigator()
         centre()
         markRuler()
         markDebugging()

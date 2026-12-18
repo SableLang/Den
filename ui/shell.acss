@@ -5,11 +5,44 @@
 
 shell > menu-bar { @apply shrink-0 px-1 bg-bar; }
 shell.system-menu > menu-bar { @apply hidden; }
-title-bar { height: 46px; }
+title-bar { height: 40px; }
 
 /* On a Mac the toolbar is the title bar: as high as the one AppKit puts the
-   window's three buttons in, and clear of them. */
-shell.title-bar title-bar { height: 52px; padding-left: 92px; }
+   window's three buttons in, a compact toolbar's, and clear of them. */
+shell.title-bar title-bar { height: 38px; }
+shell.title-bar title-bar nav-bar { padding-left: 92px; }
+
+/* The navigator reaches to the top of the window, as Xcode's: the toolbar's
+   part over it is its colour, a line under it as under the rest, and one
+   dark line parts the two from the rest, top to bottom. With the navigator
+   shut its part is only its buttons, on the toolbar's colour. */
+nav-bar { @apply border-b border-line; box-sizing: border-box; }
+/* A dark line under the rest of the toolbar, over the tabs, as Xcode has. */
+main-bar { border-bottom: 1px solid var(--den-divider); box-sizing: border-box; }
+shell.navigator nav-bar, shell.navigator navigator-area { @apply bg-side; border-right: 1px solid var(--den-divider); }
+navigator-area { box-sizing: border-box; }
+split-view.navigator-split > split-bar::before { background-color: transparent; }
+split-view.navigator-split > split-bar:hover::before { @apply bg-accent; }
+
+/* The parts are parted by the same dark line, drawn by the parts
+   themselves where they meet: the debug area under the editor, the console
+   beside the variables, the inspectors beside the editor. The split's own
+   line is the accent only while it is held. */
+shell.debug-area debug-host { border-top: 1px solid var(--den-divider); }
+shell.inspectors inspectors-area { border-left: 1px solid var(--den-divider); }
+variables-view { border-right: 1px solid var(--den-divider); }
+debug-host, inspectors-area, variables-view { box-sizing: border-box; }
+split-view.debug-split > split-bar::before, split-view.inspectors-split > split-bar::before, split-view.debug-panes > split-bar::before { background-color: transparent; }
+split-view.debug-split > split-bar:hover::before, split-view.inspectors-split > split-bar:hover::before, split-view.debug-panes > split-bar:hover::before { @apply bg-accent; }
+
+/* The bars along the window's foot, the navigator's filter and the debug
+   area's two, are one height, so their lines meet. */
+nav-filter, watch-bar, console-bar { height: 34px; padding-top: 0px; padding-bottom: 0px; box-sizing: border-box; align-items: center; }
+nav-filter > *, watch-bar > *, console-bar > * { align-self: center; }
+
+/* A little light from above, as on Xcode's: the debug bar catches it at
+   its top. The toolbar, the tabs and the sidebars are flat. */
+debug-bar { background-image: linear-gradient(180deg, var(--den-sheen), transparent); }
 menu-bar-item { @apply px-2 py-1 rounded text-fg; }
 menu-bar-item:hover { @apply bg-hover; }
 menu-item { @apply flex gap-6; }
