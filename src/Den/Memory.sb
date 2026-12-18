@@ -1,0 +1,194 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Sable.IO
+import Sable.Time
+
+// The Memory window, over `sable diag`: what the program running holds, by
+// type, compared with a moment marked; what keeps the most alive; its tasks;
+// and its counters once a second. Den runs every program it starts with
+// SABLE_DIAGNOSTICS=1, and Profile Memory with SABLE_CHECK_LEAKS=1 too,
+// which the heap needs.
+final class Memory {
+    var folder: String = "."
+
+    // The process Den started, while the program runs; a Mac's and Linux's
+    // is `script`'s (ProgramLaunch), the program its child.
+    var started: () -> Int? = { none }
+
+    let isOpen: Signal<Bool> = Signal(false)
+    let gauges: Signal<String> = Signal("")
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let retainers: Signal<String> = Signal("")
+    let tasks: Signal<String> = Signal("")
+    let note: Signal<String> = Signal("Run the program with Product ▸ Profile Memory.")
+    let query: Signal<String> = Signal("")
+    let isMarked: Signal<Bool> = Signal(false)
+
+    var chores: CommandOutput[>..] = []
+    var process: Int? = none
+    var resolvedFrom: Int = 0
+    var measured: Instant = .now()
+    var heap: HeapType[>..] = []
+    var marked: HeapType[>..] = []
+    var filtered: String = ""
+
+    fn open() {
+        isOpen.value = true
+        refresh()
+    }
+
+    fn run(_ command: String[>..], then: @escaping (Bool, String[>..]) -> Void) {
+        chores.append(CommandOutput(command, in: folder, output: true, then: then))
+    }
+
+    // Once a frame: the program's process found, its counters once a second
+    // while the window is open, and what is done.
+    fn poll() {
+        for chore in chores {
+            chore.poll()
+        }
+
+        chores = chores.filter { !$0.isOver }
+        guard let first = started() else {
+            process = none
+            resolvedFrom = 0
+            return
+        }
+
+        if first != resolvedFrom && chores.isEmpty {
+            resolvedFrom = first
+            process = first
+            let memory = self
+            run(["pgrep", "-P", "\(first)"]) { succeeded, lines in
+                if succeeded, let child = lines.first.flatMap({ try? Int.parse($0.trimmed()) }) {
+                    memory.process = child
+                } else if Sable.Core.Platform.operatingSystem != .Windows {
+                    // Not started yet: asked again.
+                    memory.resolvedFrom = 0
+                }
+            }
+        }
+
+        if query.peek() != filtered {
+            filtered = query.peek()
+            show()
+        }
+
+        guard isOpen.peek(), chores.isEmpty, let id = process, Instant.now() - measured >= Duration.seconds(1) else {
+            return
+        }
+
+        measured = .now()
+        let memory = self
+        run([SableProgram.path(), "diag", "counters", "\(id)"]) { succeeded, lines in
+            let said = DiagCounters.read(lines.joined(separator: "\n"))
+            if succeeded && !said.isEmpty {
+                memory.gauges.value = "\(Memory.size(said.residentBytes)) resident · \(Memory.grouped(said.liveObjects)) objects · \(said.tasksAlive) tasks"
+                // The first the program answers, the rest is asked too.
+                if memory.heap.isEmpty && memory.tasks.peek().isEmpty {
+                    memory.refresh()
+                }
+            }
+        }
+    }
+
+    // The heap, what keeps it and the tasks, asked again.
+    fn refresh() {
+        guard let id = process else {
+            note.value = "No program is running. Run it with Product ▸ Profile Memory, which keeps its objects for the heap to be seen."
+            return
+        }
+
+        note.value = ""
+        let memory = self
+        let sable = SableProgram.path()
+        run([sable, "diag", "heap", "\(id)", "--retained"]) { succeeded, lines in
+            let said = lines.joined(separator: "\n")
+            memory.heap = HeapType.read(said)
+            let kept = HeapRetainer.read(said)
+            memory.retainers.value = kept.prefix(12).map { "\(Memory.padded(Memory.size($0.retained), 10))  \($0.path)" }.joined(separator: "\n")
+            if memory.heap.isEmpty {
+                memory.note.value = lines.last(where: { !$0.trimmed().isEmpty }) ?? "The heap could not be read: run the program with Profile Memory"
+            }
+
+            memory.show()
+        }
+
+        run([sable, "diag", "tasks", "\(id)"]) { _, lines in memory.tasks.value = lines.joined(separator: "\n") }
+    }
+
+    // The heap now becomes what later ones are compared with.
+    fn mark() {
+        marked = heap
+        isMarked.value = true
+        show()
+    }
+
+    fn show() {
+        let compared = isMarked.peek() ? HeapType.compare(heap, since: marked) : heap
+        let wanted = query.peek().trimmed().lowercased()
+        let shown = wanted.isEmpty ? compared : compared.filter { $0.type.lowercased().contains(wanted) }
+        rows.value = Rows.boxed(shown.map { HeapRow($0, marked: isMarked.peek()) })
+    }
+
+    static fn grouped(_ number: Int) -> String {
+        let digits = "\(number < 0 ? -number : number)"
+        var made = ""
+        var count = 0
+        for character in digits.reversed() {
+            if count > 0 && count % 3 == 0 {
+                made = ",\(made)"
+            }
+
+            made = "\(character)\(made)"
+            count += 1
+        }
+
+        return number < 0 ? "-\(made)" : made
+    }
+
+    static fn padded(_ text: String, _ width: Int) -> String {
+        var made = text
+        while made.count < width {
+            made = " \(made)"
+        }
+
+        return made
+    }
+
+    static fn size(_ bytes: Int) -> String {
+        if bytes >= 1048576 {
+            let tenths = bytes * 10 / 1048576
+            return "\(tenths / 10).\(tenths % 10) MB"
+        }
+
+        if bytes >= 1024 {
+            return "\(bytes / 1024) KB"
+        }
+
+        return "\(bytes) B"
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let memory = self
+        scope.set("isOpen", signal: isOpen)
+        scope.set("gauges", signal: gauges)
+        scope.set("rows", signal: rows)
+        scope.set("retainers", signal: retainers)
+        scope.set("tasks", signal: tasks)
+        scope.set("note", signal: note)
+        scope.set("query", signal: query)
+        let note = self.note
+        scope.set("hasNote", signal: Computed { !note.value.isEmpty })
+        let isMarked = self.isMarked
+        scope.set("markLabel", signal: Computed { isMarked.value ? "Mark Again" : "Mark" })
+        scope.on("close") { memory.isOpen.value = false }
+        scope.on("refresh") { memory.refresh() }
+        scope.on("mark") { memory.mark() }
+        return scope
+    }
+}

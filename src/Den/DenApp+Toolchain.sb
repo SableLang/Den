@@ -40,6 +40,13 @@ extension DenApp {
         commands.command("explainIssue")!.enablement = { !app.builder.isRunning }
         command("newPackage", "New Package…", "File", "Ctrl+Shift+N") { app.newPackage() }
         command("newPackageHere", "New Package Here…", "File") { app.newPackageHere() }
+        command("profileMemory", "Profile Memory", "Product", "Ctrl+I") {
+            app.runProgram(keepingObjects: true)
+            app.profiler.open()
+        }
+
+        commands.command("profileMemory")!.enablement = isIdle
+        command("memoryWindow", "Memory…", "Product") { app.profiler.open() }
         command("packages", "Packages…", "Product") { app.packages.open() }
         command("addPackage", "Add Package Dependency…", "File") { app.packages.open(tab: "add") }
         command("updatePackages", "Update Packages", "Product") { app.packages.update(none) }
@@ -53,6 +60,7 @@ extension DenApp {
     // read again after, and the package described again.
     fn wirePackages() {
         let app = self
+        profiler.started = { app.builder.programProcess }
         let packages = self.packages
         packages.before = { _ = app.documents?.saveAll() }
         packages.after = {
@@ -101,14 +109,16 @@ extension DenApp {
     // Builds the scheme's program, then runs it with its arguments, its
     // environment and its folder, its output in the console as it comes, and
     // the line typed under it its input.
-    fn runProgram() {
+    // Runs the program, with SABLE_DIAGNOSTICS=1 for `sable diag` to reach
+    // it; and for Profile Memory with its objects kept, for the heap.
+    fn runProgram(keepingObjects: Bool = false) {
         if !(documents?.saveAll() ?? true) {
             return
         }
 
         if project.tree == none && schemes.isAsking {
             let app = self
-            schemes.waiting.append({ app.runProgram() })
+            schemes.waiting.append({ app.runProgram(keepingObjects: keepingObjects) })
             return
         }
 
@@ -121,7 +131,13 @@ extension DenApp {
         let app = self
         builder.start(.build(scheme.buildOptions)) { succeeded in
             if succeeded {
-                app.builder.start(program: "\(app.debugger.built(name))", arguments: ShellWords.split(scheme.arguments), called: name, in: app.debugger.startsIn, environment: ShellWords.split(scheme.environment))
+                var environment = ShellWords.split(scheme.environment)
+                environment.append("SABLE_DIAGNOSTICS=1")
+                if keepingObjects {
+                    environment.append("SABLE_CHECK_LEAKS=1")
+                }
+
+                app.builder.start(program: "\(app.debugger.built(name))", arguments: ShellWords.split(scheme.arguments), called: name, in: app.debugger.startsIn, environment: environment)
             }
         }
     }

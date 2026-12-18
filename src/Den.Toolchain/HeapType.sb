@@ -1,0 +1,82 @@
+module Den.Toolchain
+
+/// The objects of one type alive in a running program, as `sable diag heap
+/// <pid>` lists them, and how many more there are than at a moment before.
+///
+/// ```sable
+/// let said = "     objects           bytes  type\n       20000         480,000  Demo.Node\n           1              24  Demo.Keeper\n       20001         480,024  in all\n"
+/// let now = HeapType.read(said)
+/// assert(now.count == 2 && now[0].type == "Demo.Node" && now[0].objects == 20000 && now[0].bytes == 480000)
+/// let before = HeapType.read("     objects           bytes  type\n         100           2,400  Demo.Node\n")
+/// let grown = HeapType.compare(now, since: before)
+/// assert(grown[0].type == "Demo.Node" && grown[0].added == 19900 && grown[1].added == 1)
+/// assert(HeapType.read("error: run it with SABLE_CHECK_LEAKS").isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct HeapType: Sendable {
+    public var type: String
+    public var objects: Int
+    public var bytes: Int
+
+    /// How many more objects than at the moment compared with; 0 where none
+    /// was.
+    public var added: Int = 0
+
+    public init(type: String, objects: Int, bytes: Int) {
+        self.type = type
+        self.objects = objects
+        self.bytes = bytes
+    }
+
+    /// The first table of what `heap` wrote, without its total.
+    public static fn read(_ said: String) -> HeapType[>..] {
+        var found: HeapType[>..] = []
+        var started = false
+        for line in said.lines() {
+            let words = line.splitWhitespace()
+            if words.count >= 3 && words[0] == "objects" && words[1] == "bytes" {
+                if started {
+                    break
+                }
+
+                started = true
+                continue
+            }
+
+            if !started {
+                continue
+            }
+
+            if words.count < 3 {
+                break
+            }
+
+            guard let objects = try? Int.parse(words[0].replacing(",", with: "")), let bytes = try? Int.parse(words[1].replacing(",", with: "")) else {
+                break
+            }
+
+            let type = words[2...].toArray().joined(separator: " ")
+            if type == "in all" {
+                break
+            }
+
+            found.append(HeapType(type: type, objects: objects, bytes: bytes))
+        }
+
+        return found
+    }
+
+    /// The types now, each with how many it gained since `before`, the most
+    /// gained first: how a leak is found.
+    public static fn compare(_ now: HeapType[>..], since before: HeapType[>..]) -> HeapType[>..] {
+        var made: HeapType[>..] = []
+        for each in now {
+            var one = each
+            one.added = each.objects - (before.first(where: { $0.type == each.type })?.objects ?? 0)
+            made.append(one)
+        }
+
+        made.sort(by: { $0.added > $1.added })
+        return made
+    }
+}

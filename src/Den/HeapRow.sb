@@ -1,0 +1,22 @@
+module Den
+
+import Den.Toolchain
+
+// A type in the Memory window's list: its objects, their bytes, and how
+// many more there are than when the heap was marked.
+@derive(Equatable, Debug)
+struct HeapRow {
+    var type: String
+    var objects: String
+    var bytes: String
+    var added: String
+    var grew: Bool
+
+    init(_ heap: HeapType, marked: Bool) {
+        type = heap.type
+        objects = Memory.grouped(heap.objects)
+        bytes = Memory.size(heap.bytes)
+        added = marked ? (heap.added > 0 ? "+\(Memory.grouped(heap.added))" : (heap.added == 0 ? "" : Memory.grouped(heap.added))) : ""
+        grew = marked && heap.added > 0
+    }
+}

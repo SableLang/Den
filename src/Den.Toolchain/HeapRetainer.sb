@@ -1,0 +1,47 @@
+module Den.Toolchain
+
+/// An object that keeps others alive, as `sable diag heap <pid> --retained`
+/// lists it: the bytes it keeps, its own, and the way to it from a root.
+///
+/// ```sable
+/// let said = "     objects           bytes  type\n           1              24  Demo.Keeper\n\n      retained         own  the objects that keep the most alive, and the way to each\n       742,208          24  Demo.Keeper\n       742,184     262,184  Demo.Keeper.nodes -> [Demo.Node]\n"
+/// let kept = HeapRetainer.read(said)
+/// assert(kept.count == 2 && kept[0].path == "Demo.Keeper" && kept[0].retained == 742208 && kept[0].own == 24)
+/// assert(kept[1].path == "Demo.Keeper.nodes -> [Demo.Node]")
+/// ```
+@derive(Equatable, Debug)
+public struct HeapRetainer: Sendable {
+    public var retained: Int
+    public var own: Int
+    public var path: String
+
+    public init(retained: Int, own: Int, path: String) {
+        self.retained = retained
+        self.own = own
+        self.path = path
+    }
+
+    public static fn read(_ said: String) -> HeapRetainer[>..] {
+        var found: HeapRetainer[>..] = []
+        var started = false
+        for line in said.lines() {
+            let words = line.splitWhitespace()
+            if words.count >= 2 && words[0] == "retained" && words[1] == "own" {
+                started = true
+                continue
+            }
+
+            if !started || words.count < 3 {
+                continue
+            }
+
+            guard let retained = try? Int.parse(words[0].replacing(",", with: "")), let own = try? Int.parse(words[1].replacing(",", with: "")) else {
+                continue
+            }
+
+            found.append(HeapRetainer(retained: retained, own: own, path: words[2...].toArray().joined(separator: " ")))
+        }
+
+        return found
+    }
+}

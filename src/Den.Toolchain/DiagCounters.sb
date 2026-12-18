@@ -1,0 +1,41 @@
+module Den.Toolchain
+
+/// A running program's counters, as `sable diag counters <pid>` writes them:
+/// a name and a number a line, the number with thousands marked.
+///
+/// ```sable
+/// let said = DiagCounters.read("Sable program 47447\n    memory.live_objects                            20,002\n    memory.resident_bytes                       4,816,896\n    tasks.alive                                         3\n")
+/// assert(said.liveObjects == 20002 && said.residentBytes == 4816896 && said.tasksAlive == 3)
+/// assert(said.value("memory.retains") == 0 && !said.isEmpty)
+/// assert(DiagCounters.read("error: no program 1 is listening").isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct DiagCounters: Sendable {
+    public var values: [String: Int] = [:]
+
+    public init() { }
+
+    public static fn read(_ said: String) -> DiagCounters {
+        var made = DiagCounters()
+        for line in said.lines() {
+            let words = line.splitWhitespace()
+            if words.count != 2 || !words[0].contains(".") {
+                continue
+            }
+
+            if let number = try? Int.parse(words[1].replacing(",", with: "")) {
+                made.values[words[0]] = number
+            }
+        }
+
+        return made
+    }
+
+    public var isEmpty: Bool => values.isEmpty
+
+    public fn value(_ name: String) -> Int => values[name] ?? 0
+
+    public var liveObjects: Int => value("memory.live_objects")
+    public var residentBytes: Int => value("memory.resident_bytes")
+    public var tasksAlive: Int => value("tasks.alive")
+}
