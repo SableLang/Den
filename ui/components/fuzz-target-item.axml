@@ -1,0 +1,60 @@
+@component FuzzTargetItem
+@tag fuzz-target-item
+@param status: FuzzStatus
+@event fuzzed: String
+@event replayed: String
+@event opened: String
+<!-- A fuzz target and what is kept of it: when it last ran, the inputs it
+     tried, its corpus, the edges reached, and the inputs that fail, red
+     where there are any. It is fuzzed or replayed from here, and opens at
+     its declaration. -->
+<style>
+    :host { @apply flex flex-col; }
+    fuzz-line { @apply flex items-center gap-3 px-4 py-1 border-b border-line text-[12px]; }
+    fuzz-name { @apply grow min-w-0 flex items-center gap-2; }
+    fuzz-title { @apply truncate text-fg; }
+    fuzz-open { @apply shrink-0 px-1 rounded text-muted; }
+    fuzz-open:hover { @apply bg-hover text-fg; }
+    fuzz-number { @apply w-20 shrink-0 text-right font-mono text-[11px] text-muted; }
+    fuzz-number.when { @apply w-28 font-sans; }
+    fuzz-number.failing { color: var(--den-removed); }
+    fuzz-actions { @apply flex shrink-0 gap-1; }
+</style>
+<fuzz-line>
+    <fuzz-name>
+        <Icon name="bug"/>
+        <fuzz-title>@title</fuzz-title>
+        <fuzz-open on:click="@open" use:help="Open where it is declared"><Icon name="arrow-right"/></fuzz-open>
+    </fuzz-name>
+    <fuzz-number class="when">@lastRun</fuzz-number>
+    <fuzz-number>@tried</fuzz-number>
+    <fuzz-number>@corpus</fuzz-number>
+    <fuzz-number>@edges</fuzz-number>
+    <fuzz-number class="@failingClass">@failing</fuzz-number>
+    <fuzz-actions>
+        <Button label="Fuzz" on:click="@fuzz"/>
+        <Button label="Replay" on:click="@replay"/>
+    </fuzz-actions>
+</fuzz-line>
+
+@code {
+    var title: String => status.target
+    var lastRun: String => status.hasRun ? status.lastRun : "never"
+    var tried: String => status.tried
+    var corpus: String => status.corpus
+    var edges: String => status.edges
+    var failing: String => status.failing
+    var failingClass: String => status.isFailing ? "failing" : ""
+
+    fn fuzz() {
+        fuzzed(status.target)
+    }
+
+    fn replay() {
+        replayed(status.target)
+    }
+
+    fn open() {
+        opened(status.target)
+    }
+}

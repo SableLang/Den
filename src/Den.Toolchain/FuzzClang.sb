@@ -1,0 +1,44 @@
+module Den.Toolchain
+
+import Sable.IO
+
+/// The clang `sable fuzz` builds with, where the one it would find has no
+/// libFuzzer: Apple's has none, LLVM's from Homebrew has. `CC` given is
+/// left as it is.
+///
+/// ```sable
+/// let brewed = (path: String) => path == "/opt/homebrew/opt/llvm/bin/clang"
+/// assert(FuzzClang.environment(given: none, onMac: true, exists: brewed) == ["CC=/opt/homebrew/opt/llvm/bin/clang"])
+/// assert(FuzzClang.environment(given: "/x/clang", onMac: true, exists: brewed).isEmpty)
+/// assert(FuzzClang.environment(given: none, onMac: false, exists: brewed).isEmpty)
+/// assert(FuzzClang.environment(given: none, onMac: true, exists: { _ in false }).isEmpty)
+/// ```
+public enum FuzzClang {
+    /// Where Homebrew puts LLVM, on Apple's processors and on Intel's.
+    public static let places: String[] = ["/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"]
+
+    /// What to add to the environment of `sable fuzz`: `CC` set to LLVM's
+    /// clang on a Mac where `CC` is not given and one is installed.
+    public static fn environment(given: String?, onMac: Bool, exists: (String) -> Bool) -> String[>..] {
+        if !onMac || !(given ?? "").isEmpty {
+            return []
+        }
+
+        for place in FuzzClang.places {
+            if exists(place) {
+                return ["CC=\(place)"]
+            }
+        }
+
+        return []
+    }
+
+    /// The same, of this computer.
+    public static fn environment() -> String[>..] {
+        var onMac = false
+        #if os(macos)
+        onMac = true
+        #endif
+        return FuzzClang.environment(given: Environment.variable("CC"), onMac: onMac, exists: { File.exists(FilePath($0)) })
+    }
+}

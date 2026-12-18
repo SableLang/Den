@@ -374,6 +374,36 @@ extension DenApp {
                 }
             }
 
+            // A fuzz target's, as a test's.
+            if args.part == .Glyph, let target = app.fuzzTarget(at: args.line + 1, in: shown.path) {
+                if args.button == .Primary {
+                    app.fuzzing.fuzz(target.name)
+                    event.handled = true
+                    return
+                }
+
+                if args.button == .Secondary {
+                    app.showFuzzMenu(target, in: view, atX: args.x, y: args.y)
+                    event.handled = true
+                    return
+                }
+            }
+
+            // A benchmark's, as a test's.
+            if args.part == .Glyph && app.benchLines(in: shown.path).contains(args.line + 1) {
+                if args.button == .Primary {
+                    app.runBench(at: args.line + 1, in: view)
+                    event.handled = true
+                    return
+                }
+
+                if args.button == .Secondary {
+                    app.showBenchMenu(at: args.line + 1, in: view, atX: args.x, y: args.y)
+                    event.handled = true
+                    return
+                }
+            }
+
             app.pressed(shown.path, args.line + 1, args.button)
             event.handled = true
         }
@@ -445,6 +475,22 @@ extension DenApp {
             if test.line <= view.buffer.lineCount && list.at(shown.path, test.line) == none {
                 let mark = tests.mark(test)
                 made.append(CodeDecoration(range: TextRange(at: TextPosition(line: test.line - 1, column: 0)), lineNumberClass: mark, glyphClass: mark))
+            }
+        }
+
+        // Each fuzz target's, as a test's.
+        for target in fuzzing.targets(in: shown.path) {
+            if target.line <= view.buffer.lineCount && list.at(shown.path, target.line) == none {
+                let mark = fuzzing.mark(target)
+                made.append(CodeDecoration(range: TextRange(at: TextPosition(line: target.line - 1, column: 0)), lineNumberClass: mark, glyphClass: mark))
+            }
+        }
+
+        // Each benchmark's, as a test's.
+        for line in benchLines(in: shown.path) {
+            if line <= view.buffer.lineCount && list.at(shown.path, line) == none {
+                let mark = benchMark(at: line, in: shown.path)
+                made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line - 1, column: 0)), lineNumberClass: mark, glyphClass: mark))
             }
         }
 

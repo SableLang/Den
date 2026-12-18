@@ -1,0 +1,77 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Toolchain
+
+// A benchmark's diamond in the gutter, as a test's: coloured by how it last
+// measured, pressed it runs the benchmark, and with the secondary button
+// it has a menu of what Product ▸ Benchmark has for it and its file.
+extension DenApp {
+    // The lines of a file benchmarks are declared on, each once: a
+    // benchmark of several arguments is one diamond.
+    fn benchLines(in path: String) -> Int[>..] {
+        var lines: Int[>..] = []
+        for each in benchmarks.cases where !each.file.isEmpty && each.line > 0 && benchmarks.whole(each.file) == path {
+            if !lines.contains(each.line) {
+                lines.append(each.line)
+            }
+        }
+
+        return lines
+    }
+
+    // How the benchmarks of a line last measured: slower where any was,
+    // faster where any was, measured, or not yet.
+    fn benchMark(at line: Int, in path: String) -> String {
+        var said = "bench-none"
+        for each in benchmarks.cases where each.line == line && benchmarks.whole(each.file) == path {
+            match tests.benchStatus[each.name] ?? "" {
+                case "slower"   => return "bench-slower"
+                case "faster"   => said = "bench-faster"
+                case "measured" => said = said == "bench-none" ? "bench-measured" : said
+                case _          => { }
+            }
+        }
+
+        return said
+    }
+
+    fn runBench(at line: Int, in view: CodeEditor) {
+        benchmarks.run(at: line, in: view.buffer.lines)
+    }
+
+    fn showBenchMenu(at line: Int, in view: CodeEditor, atX x: F32, y: F32) {
+        guard let document = view.document else {
+            return
+        }
+
+        for each in document.root.children.toArray() where each.hasClass("test-glyph-menu") {
+            document.root.remove(each)
+        }
+
+        let app = self
+        let registry = commands
+        let menu = ContextMenu(classes: ["test-glyph-menu"])
+        let name = BenchResult.declared(in: view.buffer.lines, at: line) ?? "Benchmark"
+        let short = name.split(".").last ?? name
+        let can: (String) -> Bool = { id in registry.command(id)?.enablement?() ?? true }
+
+        // The commands that act on the caret's benchmark act on this one.
+        view.move(to: TextPosition(line: line - 1, column: 0))
+        DenApp.item(in: menu, "Run \(short)", enabled: can("benchmarkCaret")) { app.runBench(at: line, in: view) }
+        menu.addSeparator()
+        for (id, label) in [("benchmarkFile", "Benchmark This File"), ("benchmarkAgain", "Benchmark Again"), ("benchmarkQuick", "Quick Check of the Benchmarks"), ("benchmarkResults", "Benchmark Results…")] {
+            DenApp.item(in: menu, label, enabled: can(id)) { _ = registry.execute(id) }
+        }
+
+        DenApp.item(in: menu, "Show in Test Navigator") { app.layout.show(navigator: "tests") }
+        menu.addSeparator()
+        for (id, label) in [("benchmarkSil", "Show SIL of \(short)"), ("benchmarkAssembly", "Show Assembly of \(short)")] {
+            DenApp.item(in: menu, label, enabled: can(id)) { _ = registry.execute(id) }
+        }
+
+        menu.show(atX: x, y: y, in: document)
+    }
+}

@@ -1,0 +1,65 @@
+module Den.Toolchain
+
+/// An input of a fuzz target that fails, as `sable fuzz` keeps it in
+/// `target/fuzz/<target>/crashes/`: the input, the smallest input that
+/// fails as it does where there is one, and what its note says of the
+/// failure, the message and where it was.
+///
+/// ```sable
+/// let note = "fatal error: a header cannot be read\n  at src/fuzz/Header.sb:24:9\n==37084== ERROR: libFuzzer: deadly signal\n"
+/// let one = FuzzFailure.read(note: note, target: "Shapes.readsAHeader", input: "/p/target/fuzz/Shapes.readsAHeader/crashes/crash-51", minimised: true)
+/// assert(one.message == "fatal error: a header cannot be read" && one.file == "src/fuzz/Header.sb" && one.line == 24 && one.column == 9)
+/// assert(one.name == "crash-51" && one.smallest == "/p/target/fuzz/Shapes.readsAHeader/crashes/crash-51.min")
+/// let bare = FuzzFailure.read(note: "", target: "T", input: "/p/crash-1", minimised: false)
+/// assert(bare.message == "fails" && bare.line == 0 && bare.smallest == "/p/crash-1")
+/// ```
+@derive(Equatable, Debug)
+public struct FuzzFailure: Sendable {
+    public var target: String
+    public var input: String
+    public var message: String = "fails"
+    public var file: String = ""
+    public var line: Int = 0
+    public var column: Int = 0
+    public var isMinimised: Bool = false
+
+    public init(target: String, input: String) {
+        self.target = target
+        self.input = input
+    }
+
+    /// The input's file name: `crash-…`.
+    public var name: String => input.split("/").last.map { String($0) } ?? input
+
+    /// The input to replay: the smallest that fails as it does, where
+    /// `sable` made one.
+    public var smallest: String => isMinimised ? "\(input).min" : input
+
+    /// From the note `sable` keeps beside an input (`<input>.txt`).
+    public static fn read(note: String, target: String, input: String, minimised: Bool) -> FuzzFailure {
+        var made = FuzzFailure(target: target, input: input)
+        made.isMinimised = minimised
+        let lines = note.lines().map { String($0) }
+        if let first = lines.first, !first.trimmed().isEmpty {
+            made.message = first.trimmed()
+        }
+
+        for each in lines {
+            let trimmed = each.trimmed()
+            if !trimmed.hasPrefix("at ") {
+                continue
+            }
+
+            let pieces = String(trimmed.dropFirst(3)).split(":").map { String($0) }
+            if pieces.count >= 3, let line = try? Int.parse(pieces[pieces.count - 2]), let column = try? Int.parse(pieces[pieces.count - 1]) {
+                made.file = pieces[0..<(pieces.count - 2)].toArray().joined(separator: ":")
+                made.line = line
+                made.column = column
+            }
+
+            break
+        }
+
+        return made
+    }
+}

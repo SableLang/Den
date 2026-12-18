@@ -1,0 +1,44 @@
+module Den.Toolchain
+
+/// A fuzz target as `sable fuzz --list` names it:
+/// `Shapes.readsAHeader: fuzz (src/fuzz/Header.sb:22)`.
+///
+/// ```sable
+/// let one = FuzzTarget.read("Shapes.readsAHeader: fuzz (src/fuzz/Header.sb:22)")!
+/// assert(one.name == "Shapes.readsAHeader" && one.file == "src/fuzz/Header.sb" && one.line == 22)
+/// assert(one.shortName == "readsAHeader")
+/// assert(FuzzTarget.read("2 fuzz targets") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct FuzzTarget: Sendable {
+    public var name: String
+    public var file: String = ""
+    public var line: Int = 0
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// A line of `--list`; none for another.
+    public static fn read(_ text: String) -> FuzzTarget? {
+        let parts = text.split(": fuzz (").map { String($0) }
+        guard parts.count == 2, parts[1].hasSuffix(")") else {
+            return none
+        }
+
+        var made = FuzzTarget(name: parts[0])
+        let place = String(parts[1].dropLast(1))
+        let pieces = place.split(":").map { String($0) }
+        if pieces.count >= 2, let number = try? Int.parse(pieces[pieces.count - 1]) {
+            made.line = number
+            made.file = pieces[0..<(pieces.count - 1)].toArray().joined(separator: ":")
+        } else {
+            made.file = place
+        }
+
+        return made
+    }
+
+    /// Its function's name, without its module.
+    public var shortName: String => name.split(".").last.map { String($0) } ?? name
+}

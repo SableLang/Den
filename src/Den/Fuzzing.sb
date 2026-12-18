@@ -1,0 +1,259 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The package's fuzz targets (`@fuzz`): listed for the editor's diamonds,
+// fuzzed, replayed and minimised by `sable fuzz` through the builder, so
+// that nothing else starts meanwhile, and what is kept of each read from
+// `sable fuzz --status` and its failing inputs under target/fuzz, for the
+// Fuzzing window (FuzzWindow). On a Mac, `sable fuzz` is given LLVM's clang
+// where one is installed, as Apple's has no libFuzzer (`FuzzClang`).
+final class Fuzzing {
+    let console: Console
+    var project: Project
+
+    // What is kept of each target and the inputs that fail; how a run goes;
+    // what cannot be done here (no clang with libFuzzer); whether the window
+    // is open. The window works out what it shows from these.
+    let statuses: Signal<FuzzStatus[>..]> = Signal([])
+    let failures: Signal<FuzzFailure[>..]> = Signal([])
+    let settings: Signal<FuzzSettings> = Signal(FuzzSettings())
+    let missing: Signal<String> = Signal("")
+    let isOpen: Signal<Bool> = Signal(false)
+
+    // The targets there are, as `sable fuzz --list` says, and the listing
+    // and the status while they run.
+    var targets: FuzzTarget[>..] = []
+    var listing: CommandOutput? = none
+    var asking: CommandOutput? = none
+
+    // Told to run a command with an environment, and when it ends; to open
+    // a file at a line; to ask before something is removed; that the targets
+    // were listed or their status read.
+    var runs: ((ToolchainCommand, String[>..], @escaping (Bool) -> Void) -> Void)? = none
+    var open: ((String, Int) -> Void)? = none
+    var confirm: ((String, @escaping () -> Void) -> Void)? = none
+    var changed: (() -> Void)? = none
+
+    // The last run's options and name, to run it again.
+    var last: (String[>..], String)? = none
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+    }
+
+    fn show(_ opened: Project) {
+        stop()
+        project = opened
+        targets = []
+        statuses.value = []
+        failures.value = []
+        let environment = FuzzClang.environment()
+        #if os(macos)
+        missing.value = environment.isEmpty && (Environment.variable("CC") ?? "").isEmpty ? "Apple's clang has no libFuzzer: fuzzing needs LLVM's (brew install llvm), and meanwhile only replays run." : ""
+        #endif
+    }
+
+    var folder: FilePath => project.root.appending("target").appending("fuzz")
+
+    // A path `sable fuzz` wrote, whole.
+    fn whole(_ file: String) -> String => file.hasPrefix("/") ? file : "\(project.root)/\(file)"
+
+    // ---- Listing ------------------------------------------------------------------
+
+    // Stops the listing and the status, which build the targets first and
+    // may take minutes: left running, they keep Den from ending.
+    fn stop() {
+        listing?.stop()
+        listing = none
+        asking?.stop()
+        asking = none
+    }
+
+    // Asks `sable fuzz --list` for the targets, and then what is kept.
+    fn list() {
+        listing?.stop()
+        if !project.isPackage {
+            return
+        }
+
+        let asked = project
+        listing = CommandOutput([SableProgram.path(), "fuzz", "--list"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
+            guard let fuzzing = self, asked === fuzzing.project else {
+                return
+            }
+
+            fuzzing.listing = none
+            fuzzing.targets = succeeded ? lines.compactMap { FuzzTarget.read($0) } : []
+            fuzzing.changed?()
+            if !fuzzing.targets.isEmpty {
+                fuzzing.refresh()
+            }
+        })
+    }
+
+    // Asks `sable fuzz --status`, which builds and runs nothing, and reads
+    // the inputs that fail.
+    fn refresh() {
+        asking?.stop()
+        if !project.isPackage {
+            return
+        }
+
+        let asked = project
+        asking = CommandOutput([SableProgram.path(), "fuzz", "--status"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
+            guard let fuzzing = self, asked === fuzzing.project else {
+                return
+            }
+
+            fuzzing.asking = none
+            fuzzing.statuses.value = succeeded ? FuzzStatus.read(lines) : []
+            fuzzing.readFailures()
+            fuzzing.changed?()
+        })
+    }
+
+    fn poll() {
+        listing?.poll()
+        asking?.poll()
+    }
+
+    // Each target's failing inputs, from target/fuzz/<target>/crashes: an
+    // input, its note (.txt) and its smallest (.min) beside it.
+    fn readFailures() {
+        var found: FuzzFailure[>..] = []
+        for target in targets {
+            let crashes = folder.appending(target.name).appending("crashes")
+            var names = ((try? Directory.list(crashes)) ?? []).filter { !$0.hasSuffix(".txt") && !$0.hasSuffix(".min") && $0 != "summary.txt" }
+            names.sort()
+            for name in names {
+                let input = crashes.appending(name)
+                let note = (try? File.read(crashes.appending("\(name).txt"))) ?? ""
+                found.append(.read(note: note, target: target.name, input: "\(input)", minimised: File.exists(crashes.appending("\(name).min"))))
+            }
+        }
+
+        failures.value = found
+    }
+
+    // ---- In the editor ------------------------------------------------------------
+
+    fn status(of target: String) -> FuzzStatus? => statuses.peek().first(where: { $0.target == target })
+
+    // A target's diamond: failing, fuzzed, or not yet.
+    fn mark(_ target: FuzzTarget) -> String {
+        guard let status = status(of: target.name) else {
+            return "fuzz-none"
+        }
+
+        return status.isFailing ? "fuzz-failing" : (status.hasRun ? "fuzz-ran" : "fuzz-none")
+    }
+
+    // The targets declared in a file.
+    fn targets(in path: String) -> FuzzTarget[>..] => targets.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
+
+    // The target declared at a line of a file, or the nearest above it.
+    fn target(at line: Int, in path: String) -> FuzzTarget? => targets(in: path).filter { $0.line <= line }.sorted(by: { a, b in a.line > b.line }).first
+
+    // ---- Running ------------------------------------------------------------------
+
+    // Runs `sable fuzz` with options, then reads what is kept and shows it.
+    fn run(_ options: String[>..], called name: String) {
+        last = (options, name)
+        let fuzzing = self
+        runs?(.fuzz(options, called: name), FuzzClang.environment()) { _ in
+            fuzzing.refresh()
+            fuzzing.isOpen.value = true
+        }
+    }
+
+    // Fuzzes a target, or every one, for as long as the settings say.
+    fn fuzz(_ target: String = "") {
+        if !missing.peek().isEmpty {
+            console.write(missing.peek(), kind: "warning")
+            return
+        }
+
+        var options: String[>..] = target.isEmpty ? [] : [target]
+        options.append(contentsOf: settings.peek().options)
+        run(options, called: target.isEmpty ? "Fuzz" : "Fuzz \(FuzzTarget(name: target).shortName)")
+    }
+
+    fn again() {
+        if let (options, name) = last {
+            run(options, called: name)
+        } else {
+            fuzz()
+        }
+    }
+
+    // Runs a target's kept inputs (all targets' where none is named), or
+    // one input, once each: what runs with Apple's clang too.
+    fn replay(_ target: String = "", input: String = "") {
+        var options: String[>..] = target.isEmpty ? [] : [target]
+        options.append("--replay")
+        if !input.isEmpty {
+            options.append(input)
+        }
+
+        run(options, called: input.isEmpty ? "Replay" : "Replay \(input.split("/").last ?? "")")
+    }
+
+    fn minimise(_ failure: FuzzFailure) {
+        run([failure.target, "--minimise", failure.input], called: "Minimise \(failure.name)")
+    }
+
+    // Deletes, after asking: the inputs that pass now (`fixed`), or every
+    // failing input too (`crashes`), of a target or of all.
+    fn clean(_ target: String = "", crashes: Bool) {
+        let of = target.isEmpty ? "every target" : FuzzTarget(name: target).shortName
+        let question = crashes ? "Delete the corpus and every failing input of \(of)? They are not in the trash after." : "Run each failing input of \(of) again and delete those that pass now?"
+        let fuzzing = self
+        confirm?(question) {
+            var options: String[>..] = target.isEmpty ? [] : [target]
+            options.append(contentsOf: ["--clean", crashes ? "--crashes" : "--fixed"])
+            fuzzing.run(options, called: crashes ? "Delete Fuzz Inputs" : "Clean Fixed Inputs")
+        }
+    }
+
+    fn openWindow() {
+        refresh()
+        isOpen.value = true
+    }
+
+    // The window's: the store itself, whether it is open, and what its
+    // events ask for.
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("model", self)
+        scope.set("isOpen", signal: isOpen)
+        let fuzzing = self
+        scope.on("opened", taking: FuzzFailure.self) { failure in
+            if !failure.file.isEmpty {
+                fuzzing.isOpen.value = false
+                fuzzing.open?(fuzzing.whole(failure.file), failure.line)
+            }
+        }
+
+        scope.on("openedTarget", taking: String.self) { name in
+            if let target = fuzzing.targets.first(where: { $0.name == name }), !target.file.isEmpty {
+                fuzzing.isOpen.value = false
+                fuzzing.open?(fuzzing.whole(target.file), target.line)
+            }
+        }
+
+        scope.on("replayed", taking: FuzzFailure.self) { failure in fuzzing.replay(failure.target, input: failure.smallest) }
+        scope.on("minimised", taking: FuzzFailure.self) { failure in fuzzing.minimise(failure) }
+        scope.on("fuzzed", taking: String.self) { name in fuzzing.fuzz(name) }
+        scope.on("replayedTarget", taking: String.self) { name in fuzzing.replay(name) }
+        scope.on("fuzzAll") { fuzzing.fuzz() }
+        scope.on("replayAll") { fuzzing.replay() }
+        scope.on("cleanFixed") { fuzzing.clean(crashes: false) }
+        return scope
+    }
+}

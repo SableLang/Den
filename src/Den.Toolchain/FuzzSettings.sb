@@ -1,0 +1,61 @@
+module Den.Toolchain
+
+/// How a fuzz run goes, as the Fuzzing window has it typed: how long, in
+/// how many processes, how long an input may be and may take. Empty is
+/// `sable`'s own.
+///
+/// ```sable
+/// var settings = FuzzSettings()
+/// assert(settings.options == ["--duration", "60s"])
+/// settings.duration = "10m"
+/// settings.jobs = "4"
+/// settings.maxLength = "4096"
+/// settings.timeout = "5"
+/// assert(settings.options == ["--duration", "10m", "-j", "4", "--", "-max_len=4096", "-timeout=5"])
+/// ```
+@derive(Equatable, Debug)
+public struct FuzzSettings: Sendable {
+    /// How long each target is fuzzed: 90s, 30m, 8h.
+    public var duration: String = "60s"
+
+    /// In how many processes at once.
+    public var jobs: String = ""
+
+    /// The longest input, in bytes; how long one may run, in seconds.
+    public var maxLength: String = ""
+    public var timeout: String = ""
+
+    public init() { }
+
+    /// What `sable fuzz` is given for them.
+    public var options: String[>..] {
+        get {
+            var made: String[>..] = []
+            let long = duration.trimmed()
+            if !long.isEmpty {
+                made.append(contentsOf: ["--duration", long])
+            }
+
+            let processes = jobs.trimmed()
+            if !processes.isEmpty {
+                made.append(contentsOf: ["-j", processes])
+            }
+
+            var passed: String[>..] = []
+            if !maxLength.trimmed().isEmpty {
+                passed.append("-max_len=\(maxLength.trimmed())")
+            }
+
+            if !timeout.trimmed().isEmpty {
+                passed.append("-timeout=\(timeout.trimmed())")
+            }
+
+            if !passed.isEmpty {
+                made.append("--")
+                made.append(contentsOf: passed)
+            }
+
+            return made
+        }
+    }
+}

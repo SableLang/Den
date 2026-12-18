@@ -92,6 +92,19 @@ public struct ToolchainCommand: Sendable {
     /// ```
     public static fn bench(_ options: String[>..], called name: String = "Benchmark") -> ToolchainCommand => product(name, "Benchmarking", "bench", options)
 
+    /// Fuzzes, replays or minimises with what `sable fuzz` takes, which
+    /// writes no JSON: its lines are the program's output.
+    ///
+    /// ```sable
+    /// let made = ToolchainCommand.fuzz(["T", "--duration", "60s"], called: "Fuzz T")
+    /// assert(made.arguments == ["fuzz", "T", "--duration", "60s"] && made.name == "Fuzz T" && made.progress == "Fuzzing")
+    /// ```
+    public static fn fuzz(_ options: String[>..], called name: String = "Fuzz") -> ToolchainCommand {
+        var arguments = ["fuzz"] as String[>..]
+        arguments.append(contentsOf: options)
+        return ToolchainCommand(name, "Fuzzing", arguments)
+    }
+
     /// Formats the package's files.
     public static fn format() -> ToolchainCommand {
         var made = ToolchainCommand("Format", "Formatting", ["fmt"])

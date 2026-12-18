@@ -1,0 +1,109 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Platform
+import Platform.Ui
+
+// Product ▸ Fuzz: `sable fuzz` run through the builder (`Fuzzing`), what it
+// keeps in the Fuzzing window, and each target's diamond in the gutter, as
+// a test's and a benchmark's.
+extension DenApp {
+    fn registerFuzzing() {
+        let app = self
+        let fuzzing = self.fuzzing
+        command("fuzz", "Fuzz", "Product") { fuzzing.fuzz() }
+        command("fuzzCaret", "Fuzz Under the Caret", "Product") {
+            if let (path, line) = app.caretLine, let target = fuzzing.target(at: line, in: path) {
+                fuzzing.fuzz(target.name)
+            } else {
+                app.console.write("No fuzz target (@fuzz) is declared at or above the caret", kind: "info")
+            }
+        }
+
+        command("fuzzAgain", "Fuzz Again", "Product") { fuzzing.again() }
+        command("fuzzReplay", "Replay Fuzz Inputs", "Product") { fuzzing.replay() }
+        command("fuzzCleanFixed", "Clean Fixed Fuzz Inputs…", "Product") { fuzzing.clean(crashes: false) }
+        command("fuzzCleanAll", "Delete Every Fuzz Input…", "Product") { fuzzing.clean(crashes: true) }
+        command("fuzzResults", "Fuzzing Results…", "Product") { fuzzing.openWindow() }
+        let idle = { app.hasProject && app.project.isPackage && !app.builder.isRunning && !app.debugger.isLive }
+        for id in ["fuzz", "fuzzAgain", "fuzzReplay", "fuzzCleanFixed", "fuzzCleanAll"] {
+            commands.command(id)!.enablement = idle
+        }
+
+        commands.command("fuzzCaret")!.enablement = { idle() && app.caretLine != none }
+        commands.command("fuzzResults")!.enablement = { app.hasProject && app.project.isPackage }
+    }
+
+    fn wireFuzzing() {
+        let app = self
+        // Every file saved first; the builder runs nothing else meanwhile.
+        fuzzing.runs = { command, environment, then in
+            if app.documents?.saveAll() ?? true {
+                app.builder.start(command, environment: environment, then: then)
+            }
+        }
+
+        fuzzing.open = { path, line in app.open(path, line: line, column: 1) }
+        fuzzing.changed = { app.marksStale = true }
+        fuzzing.confirm = { question, then in
+            var options = MessageBoxOptions()
+            options.title = "Fuzzing"
+            options.message = question
+            options.buttons = .OkCancel
+            options.severity = .Warning
+            app.dialogs?.message(options) { answer in
+                if answer == .Ok {
+                    then()
+                }
+            }
+        }
+    }
+
+    // ---- In the gutter ------------------------------------------------------------
+
+    fn fuzzTarget(at line: Int, in path: String) -> FuzzTarget? => fuzzing.targets(in: path).first(where: { $0.line == line })
+
+    fn showFuzzMenu(_ target: FuzzTarget, in view: CodeEditor, atX x: F32, y: F32) {
+        guard let document = view.document else {
+            return
+        }
+
+        for each in document.root.children.toArray() where each.hasClass("test-glyph-menu") {
+            document.root.remove(each)
+        }
+
+        let fuzzing = self.fuzzing
+        let registry = commands
+        let menu = ContextMenu(classes: ["test-glyph-menu"])
+        let can: (String) -> Bool = { id in registry.command(id)?.enablement?() ?? true }
+        let short = target.shortName
+        let duration = fuzzing.settings.peek().duration
+        let failing = fuzzing.failures.peek().filter { $0.target == target.name }
+        view.move(to: TextPosition(line: target.line - 1, column: 0))
+        DenApp.item(in: menu, "Fuzz \(short)\(duration.isEmpty ? "" : " for \(duration)")", enabled: can("fuzz") && fuzzing.missing.peek().isEmpty) { fuzzing.fuzz(target.name) }
+        DenApp.item(in: menu, "Replay Inputs of \(short)", enabled: can("fuzzReplay")) { fuzzing.replay(target.name) }
+        if let first = failing.first {
+            DenApp.item(in: menu, "Show Failure") {
+                if !first.file.isEmpty {
+                    fuzzing.open?(fuzzing.whole(first.file), first.line)
+                }
+            }
+
+            if !first.isMinimised {
+                DenApp.item(in: menu, "Minimise the Failing Input", enabled: can("fuzzReplay")) { fuzzing.minimise(first) }
+            }
+
+            DenApp.item(in: menu, "Clean Fixed Inputs of \(short)…", enabled: can("fuzzCleanFixed")) { fuzzing.clean(target.name, crashes: false) }
+        }
+
+        menu.addSeparator()
+        for (id, label) in [("fuzz", "Fuzz All"), ("fuzzAgain", "Fuzz Again"), ("fuzzReplay", "Replay All Inputs"), ("fuzzResults", "Fuzzing Results…")] {
+            DenApp.item(in: menu, label, enabled: can(id)) { _ = registry.execute(id) }
+        }
+
+        menu.show(atX: x, y: y, in: document)
+    }
+}

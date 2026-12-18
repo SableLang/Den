@@ -92,6 +92,7 @@ public final class DenApp {
     let repl: Repl
     let scratches: Scratches
     let benchmarks: Benchmarks
+    let fuzzing: Fuzzing
     let compiled: CompiledCode
     let profiler: Memory = Memory()
 
@@ -208,6 +209,7 @@ public final class DenApp {
         repl = Repl(project: opened)
         scratches = Scratches(project: opened, console: console)
         benchmarks = Benchmarks(project: opened, console: console)
+        fuzzing = Fuzzing(project: opened, console: console)
         compiled = CompiledCode(project: opened, console: console)
     }
 
@@ -314,7 +316,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -415,6 +417,7 @@ public final class DenApp {
         wireSettings()
         wirePackages()
         wireBenchmarks()
+        wireFuzzing()
         wireCompiled()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
@@ -556,6 +559,7 @@ public final class DenApp {
         scope.set("repl", repl.scope())
         scope.set("profiler", profiler.scope())
         scope.set("bench", benchmarks.scope())
+        scope.set("fuzzing", fuzzing.scope())
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
@@ -726,6 +730,7 @@ public final class DenApp {
         scratches.project = opened
         profiler.folder = "\(opened.root)"
         benchmarks.show(opened)
+        fuzzing.show(opened)
         compiled.project = opened
         language?.start(opened)
         navigator.show(opened)
@@ -1017,6 +1022,7 @@ public final class DenApp {
         welcome.poll()
         profiler.poll()
         benchmarks.poll()
+        fuzzing.poll()
         toolchains.poll()
         github.poll()
         todos.poll()

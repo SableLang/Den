@@ -1,0 +1,150 @@
+@component FuzzWindow
+@tag fuzz-view
+@param fuzz: Fuzzing
+@event fuzzAll
+@event replayAll
+@event cleanFixed
+@event fuzzed: String
+@event replayedTarget: String
+@event openedTarget: String
+@event opened: FuzzFailure
+@event replayed: FuzzFailure
+@event minimised: FuzzFailure
+<!-- The Fuzzing window: each fuzz target and what sable keeps of it, the
+     inputs that fail, each to open, replay or minimise, and how a run goes.
+     Where Apple's clang is the only one, it says that only replays run. -->
+<style>
+    :host { @apply flex flex-col w-[860px] h-[600px] gap-2; }
+    fuzz-header { @apply flex items-center gap-3 px-4; }
+    fuzz-summary { @apply grow text-[12px] font-semibold; }
+    fuzz-missing { @apply flex items-center gap-1.5 px-4 text-[11px] text-warning; }
+    fuzz-columns { @apply flex gap-3 px-4 text-[11px] text-muted; }
+    fuzz-heading { @apply w-20 shrink-0 text-right; }
+    fuzz-heading.name { @apply grow text-left; }
+    fuzz-heading.when { @apply w-28; }
+    fuzz-heading.actions { @apply w-[118px]; }
+    fuzz-section { @apply px-4 pt-2 text-[11px] font-semibold text-muted; }
+    fuzz-settings { @apply flex items-center flex-wrap gap-3 px-4 py-2 border-t border-line text-[11px]; }
+    fuzz-field { @apply flex items-center gap-1; }
+</style>
+<fuzz-header>
+    <fuzz-summary>@summary</fuzz-summary>
+    <Button label="Fuzz All" on:click="@fuzzEvery"/>
+    <Button label="Replay All" on:click="@replayEvery"/>
+    <Button label="Clean Fixed…" on:click="@cleanIt"/>
+</fuzz-header>
+@if (isMissing) {
+    <fuzz-missing><Icon name="warning"/>@missing</fuzz-missing>
+}
+<fuzz-columns>
+    <fuzz-heading class="name">Target</fuzz-heading>
+    <fuzz-heading class="when">Last run</fuzz-heading>
+    <fuzz-heading>Tried</fuzz-heading>
+    <fuzz-heading>Corpus</fuzz-heading>
+    <fuzz-heading>Edges</fuzz-heading>
+    <fuzz-heading>Failing</fuzz-heading>
+    <fuzz-heading class="actions"></fuzz-heading>
+</fuzz-columns>
+<ScrollView class="grow min-h-0">
+    <fuzz-rows class="flex flex-col w-[840px]">
+        @for (var status in targets) {
+            <FuzzTargetItem status="@status" on:fuzzed="@fuzzOne" on:replayed="@replayOne" on:opened="@openTarget"/>
+        } @empty {
+            <Empty title="No Fuzz Targets">Product ▸ Fuzz fuzzes the package's functions marked fuzz: a function of one U8[:], or of up to four values sable can make.</Empty>
+        }
+        @if (hasFailures) {
+            <fuzz-section>Failing inputs</fuzz-section>
+            @for (var failure in failures) {
+                <FuzzFailureItem failure="@failure" on:opened="@openFailure" on:replayed="@replayFailure" on:minimised="@minimiseFailure"/>
+            }
+        }
+    </fuzz-rows>
+</ScrollView>
+<fuzz-settings>
+    <fuzz-field class="text-muted">Each run</fuzz-field>
+    <fuzz-field>For <TextBox class="w-16" placeholder="60s" bind:value="@duration" on:submit="@keepSettings" on:blur="@keepSettings"/></fuzz-field>
+    <fuzz-field>Processes <TextBox class="w-12" placeholder="1" bind:value="@jobs" on:submit="@keepSettings" on:blur="@keepSettings"/></fuzz-field>
+    <fuzz-field>Longest input <TextBox class="w-16" placeholder="auto" bind:value="@maxLength" on:submit="@keepSettings" on:blur="@keepSettings"/> bytes</fuzz-field>
+    <fuzz-field>Time an input <TextBox class="w-12" placeholder="1200" bind:value="@timeout" on:submit="@keepSettings" on:blur="@keepSettings"/> s</fuzz-field>
+</fuzz-settings>
+
+@code {
+    // How a run goes, as typed: kept in the store as it is left.
+    var duration = ""
+    var jobs = ""
+    var maxLength = ""
+    var timeout = ""
+
+    fn appeared() {
+        let settings = fuzz.settings.value
+        duration = settings.duration
+        jobs = settings.jobs
+        maxLength = settings.maxLength
+        timeout = settings.timeout
+    }
+
+    var statuses: FuzzStatus[>..] => fuzz.statuses.value
+    var targets: (any Any)[>..] => Rows.boxed(statuses)
+    var failing: FuzzFailure[>..] => fuzz.failures.value
+    var failures: (any Any)[>..] => Rows.boxed(failing)
+    var hasFailures: Bool => !failing.isEmpty
+    var missing: String => fuzz.missing.value
+    var isMissing: Bool => !missing.isEmpty
+
+    var summary: String {
+        get {
+            let count = statuses.count
+            if count == 0 {
+                return ""
+            }
+
+            let said = "\(count) fuzz target\(count == 1 ? "" : "s")"
+            return failing.isEmpty ? "\(said), no failing inputs" : "\(said), \(failing.count) failing input\(failing.count == 1 ? "" : "s")"
+        }
+    }
+
+    fn fuzzEvery() {
+        fuzzAll()
+    }
+
+    fn replayEvery() {
+        replayAll()
+    }
+
+    fn cleanIt() {
+        cleanFixed()
+    }
+
+    fn fuzzOne(_ name: String) {
+        fuzzed(name)
+    }
+
+    fn replayOne(_ name: String) {
+        replayedTarget(name)
+    }
+
+    fn openTarget(_ name: String) {
+        openedTarget(name)
+    }
+
+    fn openFailure(_ failure: FuzzFailure) {
+        opened(failure)
+    }
+
+    fn replayFailure(_ failure: FuzzFailure) {
+        replayed(failure)
+    }
+
+    fn minimiseFailure(_ failure: FuzzFailure) {
+        minimised(failure)
+    }
+
+    fn keepSettings() {
+        var settings = FuzzSettings()
+        settings.duration = duration
+        settings.jobs = jobs
+        settings.maxLength = maxLength
+        settings.timeout = timeout
+        fuzz.settings.value = settings
+    }
+}

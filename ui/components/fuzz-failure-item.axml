@@ -1,0 +1,57 @@
+@component FuzzFailureItem
+@tag fuzz-failure-item
+@param failure: FuzzFailure
+@event opened: FuzzFailure
+@event replayed: FuzzFailure
+@event minimised: FuzzFailure
+<!-- An input that fails: what failed and where, the target it is of, and
+     whether sable made a smaller input that fails as it does. It is replayed
+     (the smallest input) or minimised from here, and opens where it failed. -->
+<style>
+    :host { @apply flex flex-col; }
+    fuzz-failure { @apply flex items-center gap-3 px-4 py-1 border-b border-line text-[12px]; }
+    fuzz-what { @apply grow min-w-0 flex flex-col; }
+    fuzz-message { @apply truncate; color: var(--den-removed); }
+    fuzz-where { @apply truncate text-[11px] text-muted; }
+    fuzz-actions { @apply flex shrink-0 gap-1; }
+</style>
+<fuzz-failure>
+    <Icon name="error"/>
+    <fuzz-what>
+        <fuzz-message>@failure.message</fuzz-message>
+        <fuzz-where>@place</fuzz-where>
+    </fuzz-what>
+    <fuzz-actions>
+        @if (hasPlace) {
+            <Button label="Open" on:click="@open"/>
+        }
+        <Button label="Replay" on:click="@replay"/>
+        @if (canMinimise) {
+            <Button label="Minimise" on:click="@minimise"/>
+        }
+    </fuzz-actions>
+</fuzz-failure>
+
+@code {
+    var hasPlace: Bool => !failure.file.isEmpty
+    var canMinimise: Bool => !failure.isMinimised
+    var place: String {
+        get {
+            let at = hasPlace ? "\(failure.file):\(failure.line) · " : ""
+            let target = failure.target.split(".").last.map { String($0) } ?? failure.target
+            return "\(at)\(target) · \(failure.name)\(failure.isMinimised ? ", minimised" : "")"
+        }
+    }
+
+    fn open() {
+        opened(failure)
+    }
+
+    fn replay() {
+        replayed(failure)
+    }
+
+    fn minimise() {
+        minimised(failure)
+    }
+}
