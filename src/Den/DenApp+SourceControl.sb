@@ -94,6 +94,41 @@ extension DenApp {
 
         repository.confirm = { (title: String, message: String, yes: String, then: @escaping () -> Void) in app.confirm(title, message, yes, then) }
         repository.saveAll = { app.documents?.saveAll() ?? true }
+        repository.checks = { staged, commit in
+            if !app.settings.isOn("sourceControl.checkBeforeCommit") {
+                commit()
+                return
+            }
+
+            let added = TodoNote.added(inDiff: staged, words: app.todos.words)
+            let errors = app.issues.errors.peek()
+            if added.isEmpty && errors == 0 {
+                commit()
+                return
+            }
+
+            var said: String[>..] = []
+            if !added.isEmpty {
+                let shown = added.prefix(3).map { "\($0.path): \($0.word)\($0.text.isEmpty ? "" : ": \($0.text)")" }.joined(separator: "\n")
+                said.append("The changes staged add \(added.count == 1 ? "a note" : "\(added.count) notes"):\n\(shown)\(added.count > 3 ? "\n…" : "")")
+            }
+
+            if errors > 0 {
+                said.append("The project has \(errors) \(errors == 1 ? "error" : "errors") in the Issues navigator.")
+            }
+
+            var options = MessageBoxOptions()
+            options.title = "Commit anyway?"
+            options.message = "\(said.joined(separator: "\n\n"))\n\nSettings ▸ Source Control turns this check off."
+            options.buttons = .OkCancel
+            options.severity = .Warning
+            app.dialogs?.message(options) { answer in
+                if answer == .Ok {
+                    commit()
+                }
+            }
+        }
+
         repository.changed = {
             app.changeMarks.forget()
             app.navigator.mark(repository)

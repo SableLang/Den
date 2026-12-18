@@ -83,6 +83,7 @@ public final class DenApp {
     let navigator: ProjectNavigator
     let fileActions: FileActions
     let finder: FindNavigator
+    let todos: TodoNavigator
     let packages: Packages
     let toolchains: Toolchains
     let repl: Repl
@@ -198,6 +199,7 @@ public final class DenApp {
         navigator = ProjectNavigator(project: opened, icons: icons)
         fileActions = FileActions(navigator: navigator, project: opened)
         finder = FindNavigator(project: opened)
+        todos = TodoNavigator(project: opened)
         packages = Packages(project: opened, sable: sable, console: console)
         toolchains = Toolchains(project: opened, sable: sable, console: console)
         repl = Repl(project: opened)
@@ -369,6 +371,7 @@ public final class DenApp {
         issues.open = { path, line, column in app.open(path, line: line, column: column) }
         issues.format = { issue in app.format(issue) }
         finder.open = { path, line, column in app.open(path, line: line, column: column) }
+        todos.open = { path, line, column in app.open(path, line: line, column: column) }
         builder.began = { run in
             if run.isProgram || run.command.runsTests {
                 app.layout.debugAreaShown.value = true
@@ -537,6 +540,7 @@ public final class DenApp {
         scope.set("git", repository.scope())
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
+        scope.set("todos", todos.scope())
         scope.set("files", fileActions.scope())
         scope.set("settings", settings.scope())
         scope.set("welcome", welcome.scope())
@@ -715,6 +719,7 @@ public final class DenApp {
         openProject.value = opened
         builder.project = opened
         finder.show(opened)
+        todos.show(opened)
         issues.root = opened.root
         debugger.show(opened)
         schemes.show(opened)
@@ -1035,6 +1040,7 @@ public final class DenApp {
         profiler.poll()
         benchmarks.poll()
         toolchains.poll()
+        todos.poll()
         repl.poll()
         scratches.poll()
 

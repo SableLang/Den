@@ -1,0 +1,158 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The TODO navigator: every TODO, FIXME, HACK and MARK note in the project's
+// comments (the words Settings names), by file, filtered as typed. The
+// project is read in a task, polled once a frame; a file saved or changed
+// outside Den is read again by itself.
+final class TodoNavigator {
+    var project: Project
+    var words: String[>..] = TodoNote.words
+    var notes: TodoNote[>..] = []
+
+    let filter: Signal<String> = Signal("")
+    let matches: Signal<TextMatch[>..]> = Signal([])
+    let summary: Signal<String> = Signal("")
+    let hasNotes: Signal<Bool> = Signal(false)
+    var shownFilter: String = ""
+
+    // What a task read, with the project it was for: one read is kept.
+    let read: ConcurrentQueue<(String, TodoNote[>..])> = ConcurrentQueue()
+    var reading: Bool = false
+    var again: Bool = false
+
+    var open: ((String, Int, Int) -> Void)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        notes = []
+        publish()
+        refresh()
+    }
+
+    // Reads the whole project again, off the frame loop.
+    fn refresh() {
+        if !project.isPackage && !project.isWorkspace && !Directory.exists(project.root) {
+            return
+        }
+
+        if reading {
+            again = true
+            return
+        }
+
+        reading = true
+        let root = project.root
+        let words = self.words
+        let read = self.read
+        _ = Task.spawn {
+            read.enqueue(("\(root)", TodoNote.find(under: root, words: words)))
+        }
+    }
+
+    // A file that changed: its notes alone read again.
+    fn reread(_ path: String) {
+        if !path.hasPrefix("\(project.root)/") || !FileType.of(path).isText {
+            return
+        }
+
+        // A file's notes are together: the new ones go where the old were.
+        let at = notes.firstIndex(where: { $0.path == path }) ?? notes.count
+        notes = notes.filter { $0.path != path }
+        if let text = try? File.read(FilePath(path)) {
+            var place = at > notes.count ? notes.count : at
+            for note in TodoNote.find(in: text, path: path, words: words) {
+                notes.insert(note, at: place)
+                place += 1
+            }
+        }
+
+        publish()
+    }
+
+    fn follow(_ changes: ProjectChange[>..]) {
+        if changes.contains(where: { $0.kind == .Rescan || $0.kind == .Removed || $0.kind == .Created }) {
+            refresh()
+            return
+        }
+
+        for change in changes {
+            reread(change.path)
+        }
+    }
+
+    // The words of Settings, and the project read again with them.
+    fn use(_ setting: String) {
+        let wanted = TodoNote.words(from: setting)
+        if wanted != words {
+            words = wanted
+            refresh()
+        }
+    }
+
+    // Once a frame.
+    fn poll() {
+        while let (root, found) = read.dequeue() {
+            reading = false
+            if root == "\(project.root)" {
+                notes = found
+                publish()
+            }
+
+            if again {
+                again = false
+                refresh()
+            }
+        }
+
+        if filter.peek() != shownFilter {
+            publish()
+        }
+    }
+
+    fn publish() {
+        shownFilter = filter.peek()
+        let wanted = shownFilter.lowercased()
+        let shown = wanted.isEmpty ? notes : notes.filter { "\($0.word) \($0.text)".lowercased().contains(wanted) || $0.path.lowercased().contains(wanted) }
+        matches.value = shown.map { $0.found }
+        hasNotes.value = !shown.isEmpty
+        var files: String[>..] = []
+        for note in shown where !files.contains(note.path) {
+            files.append(note.path)
+        }
+
+        var counts: String[>..] = []
+        for word in words {
+            let count = shown.filter { $0.word == word }.count
+            if count > 0 {
+                counts.append("\(count) \(word)")
+            }
+        }
+
+        summary.value = shown.isEmpty ? "" : "\(counts.joined(separator: ", ")) in \(files.count) \(files.count == 1 ? "file" : "files")"
+    }
+
+    // The notes of one file, for the jump bar's list.
+    fn notes(of path: String, in text: String) -> TodoNote[>..] => TodoNote.find(in: text, path: path, words: words)
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let navigator = self
+        scope.set("filter", signal: filter)
+        scope.set("matches", signal: matches)
+        scope.set("summary", signal: summary)
+        scope.set("hasNotes", signal: hasNotes)
+        scope.on("refresh") { navigator.refresh() }
+        scope.on("open", taking: TextMatch.self) { found in navigator.open?(found.path, found.line, found.column) }
+        return scope
+    }
+}

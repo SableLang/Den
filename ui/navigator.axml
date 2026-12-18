@@ -9,6 +9,7 @@
         <nav-tab class="bookmarks" on:click="@cmd.bookmarksNavigator" use:help="Bookmarks"><Icon name="bookmark"/></nav-tab>
         <nav-tab class="find" on:click="@cmd.findNavigator" use:help="Find"><Icon name="search"/></nav-tab>
         <nav-tab class="issues" on:click="@cmd.issuesNavigator" use:help="Issues"><Icon name="warning"/></nav-tab>
+        <nav-tab class="todos" on:click="@cmd.todosNavigator" use:help="TODO"><Icon name="check"/></nav-tab>
         <nav-tab class="tests" on:click="@cmd.testsNavigator" use:help="Tests"><Icon name="test"/></nav-tab>
         <nav-tab class="debug" on:click="@cmd.debugNavigator" use:help="Debug"><Icon name="bug"/></nav-tab>
         <nav-tab class="breakpoints" on:click="@cmd.breakpointsNavigator" use:help="Breakpoints"><Icon name="breakpoint"/></nav-tab>
@@ -47,6 +48,21 @@
         <ScrollView class="grow min-h-0">
             <MatchFiles matches="@find.matches" project="@window.project" on:opened="@find.open"/>
         </ScrollView>
+    </nav-panel>
+
+    <nav-panel class="todos">
+        <todo-summary class="shrink-0 px-3 py-1.5 text-[11px] text-muted border-b border-line">@todos.summary</todo-summary>
+        <ScrollView class="grow min-h-0">
+            @if (todos.hasNotes) {
+                <MatchFiles matches="@todos.matches" project="@window.project" on:opened="@todos.open"/>
+            } else {
+                <Empty title="No Notes">No TODO, FIXME, HACK or MARK in the project's comments; Settings ▸ Editor names the words looked for.</Empty>
+            }
+        </ScrollView>
+        <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+            <SearchBox class="filter grow" placeholder="Filter" bind:value="@todos.filter"/>
+            <tool-button class="small" on:click="@todos.refresh" use:help="Read the project again"><Icon name="refresh"/></tool-button>
+        </nav-filter>
     </nav-panel>
 
     <nav-panel class="issues">

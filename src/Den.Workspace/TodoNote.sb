@@ -1,0 +1,210 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A note the code leaves to itself in a comment: `TODO`, `FIXME`, `HACK`
+/// or `MARK`, and what follows it. What the TODO navigator lists, and the
+/// jump bar's list of symbols shows beside the declarations.
+///
+/// ```sable
+/// let found = TodoNote.find(in: "fn a() { } // TODO: name it\nlet s = \"TODO in a string\"\n/// FIXME the order\n// MARK: - Drawing\n// todos are not notes", path: "a.sb")
+/// assert(found.count == 3)
+/// assert(found[0].word == "TODO" && found[0].text == "name it" && found[0].line == 1 && found[0].column == 15)
+/// assert(found[1].word == "FIXME" && found[1].text == "the order" && found[1].line == 3)
+/// assert(found[2].word == "MARK" && found[2].text == "Drawing")
+/// assert(found[0].found.text == "TODO: name it")
+/// ```
+///
+/// Found in a folder's files, as the navigator finds them:
+///
+/// ```sable
+/// let folder = Environment.temporaryDirectory.appending("den-todo-\(Int.random(in: 0..<1_000_000))")
+/// try! Directory.create(folder, recursive: true)
+/// try! File.write(folder.appending("a.sb"), "// HACK: until the library has it\nfn a() { }\n")
+/// try! File.write(folder.appending("b.txt"), "nothing to do\n")
+/// let all = TodoNote.find(under: folder)
+/// assert(all.count == 1 && all[0].word == "HACK" && all[0].path.hasSuffix("/a.sb"))
+/// try! Directory.remove(folder, recursive: true)
+/// ```
+@derive(Equatable, Debug)
+public struct TodoNote: Sendable {
+    public let path: String
+
+    /// The line and the column of the word, from 1.
+    public let line: Int
+    public let column: Int
+
+    /// The word, as it is looked for: `TODO`.
+    public let word: String
+
+    /// What follows it, without the colon, and a `-` after `MARK:`.
+    public let text: String
+
+    public init(path: String, line: Int, column: Int, word: String, text: String) {
+        self.path = path
+        self.line = line
+        self.column = column
+        self.word = word
+        self.text = text
+    }
+
+    /// The words looked for unless Settings says others.
+    public static let words: String[>..] = ["TODO", "FIXME", "HACK", "MARK"]
+
+    /// The words of a setting: apart by commas or spaces, in capitals.
+    ///
+    /// ```sable
+    /// assert(TodoNote.words(from: "todo, FIXME  xxx") == ["TODO", "FIXME", "XXX"])
+    /// assert(TodoNote.words(from: " ") == TodoNote.words)
+    /// ```
+    public static fn words(from setting: String) -> String[>..] {
+        let found = setting.replacing(",", with: " ").split(" ").map { String($0).trimmed().uppercased() }.filter { !$0.isEmpty }
+        return found.isEmpty ? TodoNote.words : found
+    }
+
+    /// As a search's match, for the navigator's rows.
+    public var found: TextMatch => TextMatch(path: path, line: line, column: column, text: text.isEmpty ? word : "\(word): \(text)")
+
+    /// The notes in a text's comments.
+    public static fn find(in text: String, path: String, words: String[>..] = TodoNote.words) -> TodoNote[>..] {
+        var found: TodoNote[>..] = []
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            if let note = note(in: line, path: path, line: number, words: words) {
+                found.append(note)
+            }
+        }
+
+        return found
+    }
+
+    /// The note in a line's comment, if it has one: the first of the words
+    /// that stands alone in it.
+    public static fn note(in line: String, path: String, line number: Int, words: String[>..] = TodoNote.words) -> TodoNote? {
+        guard let start = commentStart(line) else {
+            return none
+        }
+
+        let characters = line.toArray()
+        var at = start
+        while at < characters.count {
+            for word in words {
+                if TodoNote.stands(word, in: characters, at: at) {
+                    var rest = String(characters[(at + word.count)...].toArray()).trimmed()
+                    if rest.hasPrefix(":") {
+                        rest = String(rest.dropFirst(1)).trimmed()
+                    }
+
+                    if rest.hasPrefix("- ") || rest == "-" {
+                        rest = String(rest.dropFirst(1)).trimmed()
+                    }
+
+                    if rest.hasSuffix("*/") {
+                        rest = String(rest.dropLast(2)).trimmed()
+                    }
+
+                    return TodoNote(path: path, line: number, column: at + 1, word: word, text: rest)
+                }
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+
+    // Whether a word is at a place, in capitals, with no letter or digit on
+    // either side.
+    static fn stands(_ word: String, in characters: Char[>..], at: Int) -> Bool {
+        let letters = word.toArray()
+        if at + letters.count > characters.count {
+            return false
+        }
+
+        for (offset, letter) in letters.enumerated() {
+            if characters[at + offset] != letter {
+                return false
+            }
+        }
+
+        let before = at == 0 ? ' ' : characters[at - 1]
+        let after = at + letters.count < characters.count ? characters[at + letters.count] : ' '
+        return !TodoNote.isWordy(before) && !TodoNote.isWordy(after)
+    }
+
+    static fn isWordy(_ character: Char) -> Bool => character.isLetter || (character >= '0' && character <= '9') || character == '_'
+
+    // Where a line's comment starts, outside its strings: `//` or `/*`, or
+    // a line that goes on a block comment (`*`).
+    static fn commentStart(_ line: String) -> Int? {
+        let characters = line.toArray()
+        let trimmed = line.trimmed()
+        if trimmed.hasPrefix("*") && !trimmed.hasPrefix("*/") {
+            return characters.count - trimmed.count
+        }
+
+        var inString = false
+        var escaped = false
+        var at = 0
+        while at < characters.count {
+            let character = characters[at]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if character == '\\' {
+                    escaped = true
+                } else if character == '"' {
+                    inString = false
+                }
+            } else if character == '"' {
+                inString = true
+            } else if character == '/' && at + 1 < characters.count && (characters[at + 1] == '/' || characters[at + 1] == '*') {
+                return at
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+
+    /// The notes in the text files under a folder, in the project
+    /// navigator's order. Files larger than a search reads are left out.
+    public static fn find(under folder: FilePath, words: String[>..] = TodoNote.words) -> TodoNote[>..] {
+        var all: TodoNote[>..] = []
+        for file in Project.files(in: folder) {
+            let size = (try? File.metadata(FilePath(file.path)).size) ?? 0
+            if !file.kind.isText || size > TextSearch.largestFile {
+                continue
+            }
+
+            if let text = try? File.read(FilePath(file.path)) {
+                all.append(contentsOf: find(in: text, path: file.path, words: words))
+            }
+        }
+
+        return all
+    }
+
+    /// The notes a diff adds (`git diff -U0`): its lines that start with
+    /// one `+`, each with its file.
+    ///
+    /// ```sable
+    /// let added = TodoNote.added(inDiff: ["+++ b/src/a.sb", "@@ -1 +1,2 @@", "+// TODO: later", "-// FIXME: gone", "+let x = 1"])
+    /// assert(added.count == 1 && added[0].path == "src/a.sb" && added[0].text == "later")
+    /// ```
+    public static fn added(inDiff lines: String[>..], words: String[>..] = TodoNote.words) -> TodoNote[>..] {
+        var found: TodoNote[>..] = []
+        var path = ""
+        for line in lines {
+            if line.hasPrefix("+++ ") {
+                path = line.hasPrefix("+++ b/") ? String(line.dropFirst(6)) : String(line.dropFirst(4))
+            } else if line.hasPrefix("+"), let note = note(in: String(line.dropFirst(1)), path: path, line: 0, words: words) {
+                found.append(note)
+            }
+        }
+
+        return found
+    }
+}

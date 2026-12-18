@@ -327,6 +327,10 @@ final class Repository {
 
     // ---- Committing --------------------------------------------------
 
+    // Given what is staged, as `git diff --cached -U0`, and what commits:
+    // asks first where it finds something; none commits at once.
+    var checks: ((String[>..], @escaping () -> Void) -> Void)? = none
+
     fn commit(thenPush: Bool = false) {
         guard let repository = git else {
             return
@@ -348,6 +352,22 @@ final class Repository {
             log?("Some files are not saved, and are committed as they are on the disk", "warning")
         }
 
+        // What is staged is looked at first, where Settings asks: the
+        // notes it adds, and the project's errors.
+        guard let ask = checks else {
+            commit(text, thenPush: thenPush)
+            return
+        }
+
+        let store = self
+        run(["diff", "--cached", "-U0", "--no-color"]) { result in
+            ask(result.succeeded ? result.output.split("\n").map { String($0) } : []) {
+                store.commit(text, thenPush: thenPush)
+            }
+        }
+    }
+
+    fn commit(_ text: String, thenPush: Bool) {
         var arguments: String[>..] = ["commit"]
         if amends.peek() {
             arguments.append("--amend")

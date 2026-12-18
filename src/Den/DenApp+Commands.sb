@@ -142,8 +142,8 @@ extension DenApp {
         command("themeSystem", "Appearance: Follow the System", "View") { app.settings.set("appearance.theme", "system") }
 
         var number = 1
-        for (name, title) in [("project", "Project"), ("source", "Source Control"), ("bookmarks", "Bookmarks"), ("find", "Find"), ("issues", "Issues"), ("tests", "Tests"), ("debug", "Debug"), ("breakpoints", "Breakpoints"), ("reports", "Reports")] {
-            command("\(name)Navigator", "\(title) Navigator", "Navigate", "Ctrl+Number\(number)") { layout.show(navigator: name) }
+        for (name, title) in [("project", "Project"), ("source", "Source Control"), ("bookmarks", "Bookmarks"), ("find", "Find"), ("issues", "Issues"), ("todos", "TODO"), ("tests", "Tests"), ("debug", "Debug"), ("breakpoints", "Breakpoints"), ("reports", "Reports")] {
+            command("\(name)Navigator", "\(title) Navigator", "Navigate", number <= 9 ? "Ctrl+Number\(number)" : "") { layout.show(navigator: name) }
             number += 1
         }
 
@@ -286,13 +286,48 @@ extension DenApp {
     }
 
     // What the file shown declares, to go to one.
+    // The file's MARK and TODO notes are among them, in line order, as
+    // Xcode's jump bar shows them.
     fn goToSymbol() {
-        if let shown = showing, let support = language {
-            let palette = self.palette
-            if support.isRunning && support.serves(shown) {
-                support.symbols(of: shown) { found in palette.toggle(found, placeholder: "Go to Symbol") }
-            }
+        guard let shown = showing, let view = editor else {
+            return
         }
+
+        let app = self
+        let path = shown.path
+        var notes: PaletteItem[>..] = []
+        for note in todos.notes(of: path, in: view.buffer.text) {
+            let isMark = note.word == "MARK"
+            notes.append(PaletteItem { title: isMark ? note.text : "\(note.word): \(note.text)", detail: "line \(note.line)", icon: isMark ? "bookmark" : "edit", run: { app.open(path, line: note.line, column: note.column) }, line: note.line - 1 })
+        }
+
+        let palette = self.palette
+        if let support = language, support.isRunning && support.serves(shown) {
+            support.symbols(of: shown) { found in palette.toggle(DenApp.merged(found, notes), placeholder: "Go to Symbol") }
+        } else if !notes.isEmpty {
+            palette.toggle(notes, placeholder: "Go to Symbol")
+        }
+    }
+
+    // Symbols and notes, by line; the symbols' own order kept where lines tie.
+    static fn merged(_ symbols: PaletteItem[>..], _ notes: PaletteItem[>..]) -> PaletteItem[>..] {
+        var made: PaletteItem[>..] = []
+        var at = 0
+        for symbol in symbols {
+            while at < notes.count && notes[at].line < symbol.line {
+                made.append(notes[at])
+                at += 1
+            }
+
+            made.append(symbol)
+        }
+
+        while at < notes.count {
+            made.append(notes[at])
+            at += 1
+        }
+
+        return made
     }
 
     // A click with ⌘ held (Control elsewhere) goes to the definition of what
