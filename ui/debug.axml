@@ -17,10 +17,7 @@
         <tool-button class="small when-live" on:click="@cmd.restart" use:help="Restart"><Icon name="clock"/></tool-button>
         <tool-button class="small when-live" on:click="@cmd.stop" use:help="Stop"><Icon name="stop"/></tool-button>
         <debug-target class="flex items-center gap-1.5 pl-2 text-[12px] text-muted"><Icon name="terminal"/>@window.title</debug-target>
-        <debug-trail class="flex items-center gap-1.5 shrink min-w-0 overflow-hidden whitespace-nowrap text-[12px]">
-            <trail-arrow class="text-muted">›</trail-arrow><thread-mark><Icon name="pause"/></thread-mark><trail-text>@debug.thread</trail-text>
-            <trail-arrow class="text-muted">›</trail-arrow><call-mark><Icon name="person"/></call-mark><trail-text>@debug.call</trail-text>
-        </debug-trail>
+        <DebugTrail debug="@debug.model"/>
     </debug-bar>
     <SplitView class="debug-panes grow min-h-0" ratio="0.4" minimumRatio="0.1">
         <variables-view class="flex flex-col grow min-h-0">
@@ -28,49 +25,12 @@
                 @for (var line in debug.values) {
                     <ValueItem line="@line" state="@debug.state" on:toggled="@debug.toggle" on:changed="@debug.set" on:watched="@debug.watch" on:removed="@debug.removeWatch"/>
                 }
-                <debug-notice>@debug.notice</debug-notice>
+                <DebugNotice debug="@debug.model"/>
             </ScrollView>
             <watch-bar class="flex items-center shrink-0 px-2 py-1 border-t border-line">
-                <TextBox class="entry grow" placeholder="Watch an expression" bind:value="@debug.newWatch" on:submit="@debug.addWatch"/>
+                <AddField placeholder="Watch an expression" on:added="@debug.addWatch"/>
             </watch-bar>
         </variables-view>
-        <console-view slot="second" class="flex flex-col grow min-h-0">
-            <console-tabs class="flex items-center shrink-0 gap-1 px-2 py-0.5 border-b border-line">
-                <packages-tab class="@repl.consoleTab" on:click="@repl.showConsole">Console</packages-tab>
-                <packages-tab class="@repl.replTab" on:click="@repl.showRepl">REPL</packages-tab>
-            </console-tabs>
-            <console-page class="flex-col grow min-h-0 @repl.consoleClass">
-                <ScrollView class="console grow min-h-0" ref="@consoleView">
-                    @for (var line in console.rows) {
-                        <console-line class="@line.kind">@line.text</console-line>
-                    }
-                </ScrollView>
-                <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
-                    <console-prompt class="@debug.state">(lldb)</console-prompt>
-                    <TextBox class="entry grow" placeholder="@debug.placeholder" bind:value="@debug.entry" on:submit="@debug.enter" on:keydown="@debug.entryKey"/>
-                    <SearchBox class="filter w-40" placeholder="Filter" bind:value="@console.filter"/>
-                    <tool-button class="small" on:click="@console.clear" use:help="Clear the console"><Icon name="trash"/></tool-button>
-                </console-bar>
-            </console-page>
-            <!-- The REPL: sable repl, an entry at a time; one line in the box. -->
-            <console-page class="flex-col grow min-h-0 @repl.replClass">
-                <ScrollView class="console grow min-h-0">
-                    @for (var line in repl.rows) {
-                        <console-line class="@line.kind">@line.text</console-line>
-                    }
-                </ScrollView>
-                <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
-                    <console-prompt>›</console-prompt>
-                    <TextBox class="entry grow" placeholder="An entry" bind:value="@repl.entry" on:submit="@repl.enter" on:keydown="@repl.entryKey"/>
-                    <repl-said class="shrink truncate text-[11px] text-muted">@repl.said</repl-said>
-                    <CheckBox label="Package" bind:isChecked="@repl.usesPackage"/>
-                    @if (repl.isRunning) {
-                        <tool-button class="small" on:click="@repl.stop" use:help="Stop: the session ends with it"><Icon name="stop"/></tool-button>
-                    }
-                    <tool-button class="small" on:click="@repl.restart" use:help="Restart, with the project as it is now"><Icon name="clock"/></tool-button>
-                    <tool-button class="small" on:click="@repl.clear" use:help="Clear"><Icon name="trash"/></tool-button>
-                </console-bar>
-            </console-page>
-        </console-view>
+        <ConsoleArea slot="second" ref="@consoleArea" debug="@debug.model" console="@console.model" repl="@repl.model" bind:entry="@debug.entry" bind:replEntry="@repl.entry" on:entered="@debug.enter" on:recalled="@debug.recall" on:cleared="@console.clear" on:refiltered="@console.follow" on:consoleShown="@repl.showConsole" on:replShown="@repl.showRepl" on:replEntered="@repl.enter" on:replRecalled="@repl.recall" on:replStopped="@repl.stop" on:replRestarted="@repl.restart" on:replCleared="@repl.clear"/>
     </SplitView>
 </debug-view>

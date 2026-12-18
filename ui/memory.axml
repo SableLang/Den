@@ -1,45 +1,6 @@
-<!-- The Memory window: what the program running holds, by type, against a
-     moment marked; what keeps the most alive; and its tasks. Over sable
-     diag. -->
+<!-- The Memory window (MemoryWindow), over everything while it is open. -->
 <Dialog class="memory-dialog" title="Memory" bind:isOpen="@profiler.isOpen">
-    <memory-view class="flex flex-col w-[820px] h-[500px] gap-2">
-        <memory-bar class="flex items-center gap-2">
-            <memory-gauges class="grow text-[12px] text-fg">@profiler.gauges</memory-gauges>
-            <SearchBox class="w-56" placeholder="Filter types" bind:value="@profiler.query"/>
-            <Button label="@profiler.markLabel" on:click="@profiler.mark"/>
-            <Button label="Refresh" on:click="@profiler.refresh"/>
-        </memory-bar>
-        @if (profiler.hasNote) {
-            <memory-note class="px-4 py-2 rounded-md text-[11px]">@profiler.note</memory-note>
-        }
-        <memory-columns class="flex gap-3 px-4 text-[11px] text-muted">
-            <memory-heading class="grow">Type</memory-heading>
-            <memory-heading class="w-24 text-right">Objects</memory-heading>
-            <memory-heading class="w-24 text-right">Bytes</memory-heading>
-            <memory-heading class="w-24 text-right">Since marked</memory-heading>
-        </memory-columns>
-        <ScrollView class="grow min-h-0">
-            <memory-rows class="flex flex-col w-[800px]">
-                @for (var row in profiler.rows) {
-                    <HeapItem row="@row"/>
-                }
-            </memory-rows>
-        </ScrollView>
-        <memory-lower class="flex gap-3 h-[150px] shrink-0">
-            <memory-part class="flex flex-col grow min-w-0">
-                <memory-heading class="text-[11px] text-muted pb-1">What keeps the most alive</memory-heading>
-                <ScrollView class="grow min-h-0">
-                    <memory-text class="font-mono text-[11px] text-fg whitespace-pre">@profiler.retainers</memory-text>
-                </ScrollView>
-            </memory-part>
-            <memory-part class="flex flex-col w-[280px] shrink-0">
-                <memory-heading class="text-[11px] text-muted pb-1">Tasks</memory-heading>
-                <ScrollView class="grow min-h-0">
-                    <memory-text class="font-mono text-[11px] text-fg whitespace-pre">@profiler.tasks</memory-text>
-                </ScrollView>
-            </memory-part>
-        </memory-lower>
-    </memory-view>
+    <MemoryWindow memory="@profiler.model" on:refreshAsked="@profiler.refresh" on:markAsked="@profiler.mark"/>
     <form-buttons class="flex justify-end gap-2 pt-3">
         <Button label="Done" variant="Primary" on:click="@profiler.close"/>
     </form-buttons>

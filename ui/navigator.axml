@@ -180,20 +180,7 @@
     </nav-panel>
 
     <nav-panel class="debug">
-        @if (debug.isLive) {
-            <process-view class="flex flex-col shrink-0 pb-1 border-b border-line">
-                <process-title class="flex items-center gap-1.5 px-3 py-1.5"><Icon name="terminal"/><process-name class="font-semibold">@debug.target</process-name><process-id class="text-muted">@debug.process</process-id></process-title>
-                <GaugeRow gauge="@debug.cpu"/>
-                <GaugeRow gauge="@debug.memory"/>
-            </process-view>
-        }
-        <ScrollView class="grow min-h-0 py-1">
-            @for (var row in debug.frames) {
-                <StackRow row="@row" on:chosen="@debug.choose"/>
-            } @empty {
-                <Empty title="No Stack">The threads of the program debugged are listed here where it stops, with what each has called.</Empty>
-            }
-        </ScrollView>
+        <DebugStack debug="@debug.model" on:chosen="@debug.choose"/>
     </nav-panel>
 
     <nav-panel class="breakpoints">
@@ -203,12 +190,10 @@
             } @empty {
                 <Empty title="No Breakpoints">A click beside a line's number adds one.</Empty>
             }
-            @for (var name in debug.watchpoints) {
-                <WatchpointItem name="@name" on:removed="@debug.unwatch"/>
-            }
+            <WatchpointList debug="@debug.model" on:removed="@debug.unwatch"/>
         </ScrollView>
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
-            <TextBox class="entry grow" placeholder="Break in a function: Module.Type.name" bind:value="@debug.newFunction" on:submit="@debug.addFunction"/>
+            <AddField placeholder="Break in a function: Module.Type.name" on:added="@debug.addFunction"/>
             <tool-button class="small" on:click="@cmd.activateBreakpoints" use:help="Turn them all on or off"><Icon name="breakpoint"/></tool-button>
             <tool-button class="small" on:click="@cmd.removeBreakpoints" use:help="Remove all"><Icon name="trash"/></tool-button>
         </nav-filter>

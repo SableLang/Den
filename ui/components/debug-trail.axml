@@ -1,0 +1,28 @@
+@component DebugTrail
+@tag debug-trail
+@param debug: Debugger
+<!-- Where the program debugged is, in the debug bar: the thread looked at,
+     and the call chosen on its stack. -->
+<style>
+    :host { @apply flex items-center gap-1.5 shrink min-w-0 overflow-hidden whitespace-nowrap text-[12px]; }
+</style>
+<trail-arrow class="text-muted">›</trail-arrow><thread-mark><Icon name="pause"/></thread-mark><trail-text>@thread</trail-text>
+<trail-arrow class="text-muted">›</trail-arrow><call-mark><Icon name="person"/></call-mark><trail-text>@call</trail-text>
+
+@code {
+    var thread: String {
+        get {
+            let looked = debug.looked.value
+            return debug.threads.value.first(where: { $0.id == looked }).map { Debugger.title(of: $0) } ?? ""
+        }
+    }
+
+    // The call chosen, where it is stopped.
+    var call: String {
+        get {
+            let calls = debug.calls.value
+            let chosen = debug.chosen.value
+            return debug.state.value == "stopped" && chosen < calls.count ? "\(chosen) \(calls[chosen].title)" : ""
+        }
+    }
+}

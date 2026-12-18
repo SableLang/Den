@@ -1,0 +1,68 @@
+@component DebugStack
+@tag debug-stack
+@param debug: Debugger
+@event chosen: FrameRow
+<!-- The debug navigator: the program debugged, its process and what it
+     takes, and its threads, the one looked at with what it has called. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+@if (isLive) {
+    <process-view class="flex flex-col shrink-0 pb-1 border-b border-line">
+        <process-title class="flex items-center gap-1.5 px-3 py-1.5"><Icon name="terminal"/><process-name class="font-semibold">@target</process-name><process-id class="text-muted">@process</process-id></process-title>
+        <GaugeRow gauge="@cpu"/>
+        <GaugeRow gauge="@memory"/>
+    </process-view>
+}
+<ScrollView class="grow min-h-0 py-1">
+    @for (var row in rows) {
+        <StackRow row="@row" on:chosen="@choose"/>
+    } @empty {
+        <Empty title="No Stack">The threads of the program debugged are listed here where it stops, with what each has called.</Empty>
+    }
+</ScrollView>
+
+@code {
+    var isLive: Bool => debug.state.value != "idle"
+    var target: String => debug.target.value
+    var process: String => debug.process.value == 0 ? "" : "PID \(debug.process.value)"
+    var cpu: ProcessGauge => debug.gauges[0]
+    var memory: ProcessGauge => debug.gauges[1]
+
+    // Each thread, and under the one looked at its calls. Of calls into the
+    // system one after the other only the outer two are shown, as Xcode has
+    // them.
+    var rows: (any Any)[>..] {
+        get {
+            let looked = debug.looked.value
+            let frames = debug.calls.value
+            let picked = debug.chosen.value
+            var made: (any Any)[>..] = []
+            for thread in debug.threads.value {
+                let isLooked = thread.id == looked
+                made.append(FrameRow { thread: thread, isChosen: isLooked })
+                if !isLooked {
+                    continue
+                }
+
+                var at = 0
+                while at < frames.count {
+                    var last = at
+                    while !frames[at].hasSource && last + 1 < frames.count && !frames[last + 1].hasSource {
+                        last += 1
+                    }
+
+                    let hasGap = last - at > 1 && (picked <= at || picked >= last)
+                    made.append(FrameRow { thread: thread, frame: frames[at], index: at, hasGap: hasGap, isChosen: at == picked })
+                    at = hasGap ? last : at + 1
+                }
+            }
+
+            return made
+        }
+    }
+
+    fn choose(_ row: FrameRow) {
+        chosen(row)
+    }
+}
