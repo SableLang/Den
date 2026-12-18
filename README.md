@@ -20,12 +20,13 @@ and the parts that need a debugger are not.
 | Part | Works | Not built yet |
 |---|---|---|
 | Toolbar | Run, Stop, the project and its branch, the activity view, issue counts | choosing a scheme or a destination |
-| Navigators | Project (tree, filter), Find, Issues, Reports | Source Control, Bookmarks, Tests, Debug, Breakpoints |
-| Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition, uses, rename, format, code actions, Quick Help on hover, a call's parameters as it is typed | split editors |
+| Navigators | Project (tree, filter, follows the file shown), Find, Issues, Reports | Source Control, Bookmarks, Tests, Debug, Breakpoints |
+| Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition (the name under the pointer shown as a link while ⌘ is held), uses, rename, format, code actions, Quick Help on hover, a call's parameters as it is typed, back and forward by the mouse's side buttons | split editors |
 | Debug area | the console, with a filter | the debugger: variables and stepping |
 | Inspectors | File | History, Quick Help |
 | Product | Build, Run, Test, Analyze, Clean, Stop, through the `sable` command | schemes |
 | Open Quickly, Quick Actions | files and symbols by name; every command | |
+| Projects | Open Recent Project (⌥⌘P) switches in place; each reopens the files it had open (kept in `~/.den/recents.json`) | more than one window |
 
 What the editor knows of Sable comes from the toolchain's own language server,
 `sable lsp`, which Den starts with a package and tells of every edit. It checks

@@ -74,7 +74,7 @@ extension LanguageSupport {
             }
         }
 
-        services.resolveCompletion = { buffer, query, reply in support.fill(query.item, reply) }
+        services.resolveCompletion = { buffer, query, reply in support.fill(buffer, query.item, reply) }
     }
 
     // Asks the server about a file, as it is now, for the editor.
@@ -149,17 +149,45 @@ extension LanguageSupport {
     // A word is completed from its first letter, as in Xcode: a letter asks
     // while no list is shown, and while one is, only filters it. Once a
     // frame, as the editor asks on every character it is given here.
+    // Not in a string or a comment, where words are not code.
     fn watchCompletion(_ view: CodeEditor) {
-        let wanted = view.isCompleting || view.isAwaitingCompletion ? "." : LanguageSupport.wordCharacters
+        let open = view.isCompleting || view.isAwaitingCompletion
+        let wanted = open ? "." : (LanguageSupport.inWords(view) ? "" : LanguageSupport.wordCharacters)
         if services.completionTriggerCharacters != wanted {
             services.completionTriggerCharacters = wanted
         }
+    }
+
+    // Whether the caret is in a comment, or in a string and not just after
+    // the quote that closes it: what the character before it is, as the
+    // editor colours it.
+    static fn inWords(_ view: CodeEditor) -> Bool {
+        let caret = view.caret
+        if caret.column == 0 {
+            return false
+        }
+
+        let before = view.scope(at: caret.at(column: caret.column - 1))
+        if before.isWithin(CodeScope("comment")) {
+            return true
+        }
+
+        if !before.isWithin(CodeScope("string")) {
+            return false
+        }
+
+        // A quote with more of the string before it closes the string.
+        let line = view.buffer.line(caret.line).map { $0 }
+        let quote = caret.column - 1 < line.count && line[caret.column - 1] == '"'
+        let opened = caret.column < 2 || !view.scope(at: caret.at(column: caret.column - 2)).isWithin(CodeScope("string"))
+        return !quote || opened
     }
 
     fn completions(in answer: JsonValue) -> CompletionList {
         let list = kindOf(answer) == "array" ? answer : field(answer, "items") ?? .Null
         var items: CompletionItem[>..] = []
         offered = [:]
+        callPlaces = [:]
         for each in itemsOf(list) {
             let item = completion(each)
             offered[item.sortKey] = each
@@ -169,22 +197,63 @@ extension LanguageSupport {
         return CompletionList(items, isIncomplete: field(answer, "isIncomplete").flatMap { asBool($0) } ?? false)
     }
 
+    // As Xcode has one: the argument labels beside the name, which is all
+    // that is typed, and the declaration over the documentation.
     fn completion(_ said: JsonValue) -> CompletionItem {
         let edit = field(said, "textEdit").flatMap { field($0, "newText") }.flatMap { asText($0) }
+        let label = BuildMessage.text(of: said, "label")
+        let shown = CompletionText(of: label, declared: BuildMessage.text(of: said, "detail"))
+        let typed = edit ?? BuildMessage.text(of: said, "insertText")
+        let isSnippet = field(said, "insertTextFormat").flatMap { asInteger($0, as: Int.self) } == 2
+        // A call comes in whole, its arguments placeholders to Tab between,
+        // as Xcode puts it in (`Placeholders`): from the declaration, with
+        // the types, where there is one, else from the server's snippet.
+        var inserted = typed
+        var holes: CallPlaceholder[>..] = []
+        if !shown.call.isEmpty {
+            inserted = "\(label)\(shown.call)"
+            holes = shown.placeholders.map { CallPlaceholder(start: $0.start + label.count, length: $0.length) }
+        } else if isSnippet {
+            (inserted, holes) = CompletionText.plain(snippet: typed)
+        }
+
+        if !holes.isEmpty {
+            callPlaces[inserted] = holes
+        }
+
         return CompletionItem(
-            BuildMessage.text(of: said, "label"),
+            label,
             kind: LanguageSupport.kind(field(said, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1),
-            detail: BuildMessage.text(of: said, "detail"),
-            documentation: documentation(of: said),
+            detail: shown.parameters,
+            documentation: described(said, shown),
             sortText: BuildMessage.text(of: said, "sortText"),
             filterText: BuildMessage.text(of: said, "filterText"),
-            insertText: edit ?? BuildMessage.text(of: said, "insertText"),
-            isSnippet: field(said, "insertTextFormat").flatMap { asInteger($0, as: Int.self) } == 2
+            insertText: inserted,
+            isSnippet: false
         )
     }
 
-    // Asks for the documentation of an item chosen in the list.
-    fn fill(_ chosen: CompletionItem?, _ reply: CodeReply<CompletionItem>) {
+    fn described(_ said: JsonValue, _ shown: CompletionText) -> CodeMarkup {
+        var parts: String[>..] = []
+        if !shown.declaration.isEmpty {
+            parts.append("```sable\n\(shown.declaration)\n```")
+        }
+
+        let summary = documentation(of: said).text
+        if !summary.isEmpty {
+            parts.append(summary)
+        }
+
+        if !shown.importing.isEmpty {
+            parts.append("Imports `\(shown.importing)`.")
+        }
+
+        return CodeMarkup(markdown: parts.joined(separator: "\n\n"))
+    }
+
+    // Asks for the documentation of an item chosen in the list,
+    // and for the import it needs, which is put in with it.
+    fn fill(_ buffer: CodeBuffer, _ chosen: CompletionItem?, _ reply: CodeReply<CompletionItem>) {
         guard let item = chosen else {
             return
         }
@@ -199,6 +268,9 @@ extension LanguageSupport {
             var filled = item
             if let said = answer {
                 filled.documentation = support.completion(said).documentation
+                if let edits = field(said, "additionalTextEdits"), let document = support.document(of: buffer) {
+                    filled.additionalEdits = support.edits(ServerEdit.all(in: edits, path: document.path), in: document)
+                }
             }
 
             reply.answer(filled)

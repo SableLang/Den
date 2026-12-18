@@ -8,6 +8,7 @@ import Anbu.Markup.Core
 import Den.Toolchain
 import Den.Workspace
 import Platform
+import Sable.IO
 
 // The commands: what the menus, the toolbar, the keys and Quick Actions run,
 // each once, under an id. The keys are Xcode's where it has one; `Ctrl` is
@@ -79,11 +80,12 @@ extension DenApp {
             options.title = "Open a project's folder"
             dialogs.openFolder(options) { path in
                 if let chosen = path {
-                    app.show(Project(chosen))
+                    app.switchTo(Project(chosen))
                 }
             }
         }
 
+        command("openRecent", "Open Recent Project…", "File", "Ctrl+Alt+P") { app.openRecent() }
         command("openQuickly", "Open Quickly…", "File", "Ctrl+Shift+O") { app.openQuickly() }
         command("save", "Save", "File", "Ctrl+S") {
             if let shown = documents.active {
@@ -217,7 +219,7 @@ extension DenApp {
         var items: PaletteItem[>..] = []
         for file in project.files() {
             if file.kind.isText {
-                items.append(PaletteItem { title: file.name, detail: project.shortened(file.path), icon: file.kind.icon, run: { app.documents?.open(file.path) } })
+                items.append(PaletteItem { title: FileType.shown(file.name), detail: project.shortened(file.path), icon: file.kind.icon, run: { app.documents?.open(file.path) } })
             }
         }
 
@@ -227,6 +229,46 @@ extension DenApp {
         palette.toggle(items, placeholder: "Open Quickly", search: { query in
             support?.symbols(named: query) { found in palette.add(found, for: query) }
         })
+    }
+
+    // The projects opened before, to switch to one: as fast as a file is
+    // found by Open Quickly.
+    fn openRecent() {
+        let app = self
+        let home = Environment.variable("HOME") ?? ""
+        var items: PaletteItem[>..] = []
+        for recent in memory.others(than: project) {
+            let shown = !home.isEmpty && recent.path.hasPrefix("\(home)/") ? "~\(recent.path.dropFirst(home.count))" : recent.path
+            items.append(PaletteItem { title: recent.name, detail: shown, icon: "package", run: { app.switchTo(Project(recent.path)) } })
+        }
+
+        palette.toggle(items, placeholder: "Open Recent Project")
+    }
+
+    // Leaves the project shown for another: its files are closed, and those
+    // the other had open are opened again. Unsaved work holds it back.
+    fn switchTo(_ opened: Project) {
+        guard let documents = self.documents else {
+            return
+        }
+
+        if "\(opened.root)" == "\(project.root)" {
+            return
+        }
+
+        if documents.anyDirty {
+            console.write("Save or revert the changed files before opening \(opened.name)", kind: "warning")
+            layout.debugAreaShown.value = true
+            return
+        }
+
+        while !documents.items.isEmpty {
+            documents.remove(documents.items[documents.items.count - 1])
+        }
+
+        show(opened)
+        memory.opened(opened)
+        memory.restore(opened, in: documents)
     }
 
     // What the file shown declares, to go to one.
@@ -243,7 +285,7 @@ extension DenApp {
     // is under it. The press has put the caret there; a drag selects, as
     // without. The editor has no such click (SableLang/Anbu#545, SableLang/Den#8).
     fn jumpByClick(in view: CodeEditor) {
-        let held: Anbu.Input.KeyModifiers = EditingKeymap.current == .MacOs ? .Meta : .Control
+        let held = DefinitionLink.modifier
         EventRouter.addHandler(PointerEvent.self, on: view, strategy: .Tunnel) { element, event in
             let args = event.args
             if args.phase == .Up && args.button == .Primary && args.modifiers == held {
@@ -252,6 +294,19 @@ extension DenApp {
                         editor.goToDefinition()
                     }
                 }
+            }
+        }
+    }
+
+    // The mouse's fourth and fifth buttons go back and forward, as in a
+    // browser and in most editors.
+    fn stepByButtons(_ document: Document) {
+        let app = self
+        EventRouter.addHandler(PointerEvent.self, on: document.root, strategy: .Tunnel) { _, event in
+            let args = event.args
+            if args.phase == .Down && (args.button == .Fourth || args.button == .Fifth) {
+                app.documents?.step(args.button == .Fourth ? -1 : 1)
+                event.handled = true
             }
         }
     }

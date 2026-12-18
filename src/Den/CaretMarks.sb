@@ -1,0 +1,89 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Sable.Time
+
+// What follows the editor's caret, as in Xcode: its line lit from the number
+// to the right edge, its blink, and, when it comes to stand after a bracket,
+// the bracket that matches flashed for a moment. ui/editor.acss has the looks
+// and the blink's timing.
+//
+// The text moves the caret too, so it is looked at once a frame.
+final class CaretMarks {
+    static let flashTime: Duration = .milliseconds(1000)
+
+    let view: CodeEditor
+    let line: CodeDecorationSet
+    let flash: CodeDecorationSet
+    var buffer: CodeBuffer? = none
+    var caret: TextPosition = .start
+    var selecting: Bool = false
+    var flashed: Instant? = none
+
+    init(in view: CodeEditor) {
+        self.view = view
+        line = view.createDecorations()
+        flash = view.createDecorations()
+        // The sheet blinks it, which can fade in slower than out.
+        view.caretBlink = .zero
+    }
+
+    // Once a frame.
+    fn poll() {
+        if let since = flashed {
+            if Instant.now() - since >= CaretMarks.flashTime {
+                endFlash()
+            }
+        }
+
+        let text = view.buffer
+        let place = view.caret
+        if buffer === text && caret == place && selecting == view.hasSelection {
+            return
+        }
+
+        buffer = text
+        caret = place
+        selecting = view.hasSelection
+        endFlash()
+        restartBlink()
+        if selecting {
+            line.clear()
+            return
+        }
+
+        line.set([CodeDecoration(range: TextRange(at: place), lineClass: "caret-line", lineNumberClass: "caret-line")])
+        flashMatch(before: place)
+    }
+
+    // A caret that has just moved is lit: an animation of another name starts
+    // from its beginning.
+    fn restartBlink() {
+        if view.hasClass("blink-again") {
+            view.removeClass("blink-again")
+        } else {
+            view.addClass("blink-again")
+        }
+    }
+
+    fn flashMatch(before place: TextPosition) {
+        if place.column == 0 {
+            return
+        }
+
+        // Asked of a place, the bracket after it comes first.
+        let beside = TextPosition(line: place.line, column: place.column - 1)
+        if let found = view.matchingBracket(at: beside), found.0 == beside {
+            let end = TextPosition(line: found.1.line, column: found.1.column + 1)
+            flash.set([CodeDecoration(range: TextRange(start: found.1, end: end), inlineClass: "bracket-flash")])
+            flashed = .now()
+        }
+    }
+
+    fn endFlash() {
+        if flashed != none {
+            flashed = none
+            flash.clear()
+        }
+    }
+}

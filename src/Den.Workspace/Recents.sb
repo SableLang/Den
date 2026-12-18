@@ -1,0 +1,86 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// The projects opened, the last first, and the files each had open: what
+/// Den keeps between runs, in `~/.den/recents.json`.
+///
+/// ```sable
+/// var recents = Recents()
+/// recents.opened("/a")
+/// recents.opened("/b")
+/// recents.keep(files: ["/a/x.sb", "/a/y.sb"], shown: "/a/y.sb", in: "/a")
+/// assert(recents.projects.map { $0.path } == ["/a", "/b"])
+/// let again = Recents(json: recents.json)
+/// assert(again == recents && again.project(at: "/a")!.shown == "/a/y.sb")
+/// assert(Recents(json: "not json").projects.isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct Recents: Sendable {
+    /// How many projects are remembered.
+    public static let kept: Int = 30
+
+    public var projects: RecentProject[>..] = []
+
+    public init() { }
+
+    /// Read from what `json` wrote; nothing where it cannot be read.
+    public init(json written: String) {
+        guard let value = try? parse(written) else {
+            return
+        }
+
+        for each in itemsOf(field(value, "projects") ?? .Null) {
+            let path = field(each, "path").flatMap { asText($0) } ?? ""
+            if path.isEmpty {
+                continue
+            }
+
+            let files = itemsOf(field(each, "files") ?? .Null).compactMap { asText($0) }
+            projects.append(RecentProject(path: path, files: files, shown: field(each, "shown").flatMap { asText($0) } ?? ""))
+        }
+    }
+
+    public var json: String {
+        get {
+            var all: JsonValue[>..] = []
+            for each in projects {
+                all.append(object([
+                    member("path", text(each.path)),
+                    member("files", array(each.files.map { text($0) })),
+                    member("shown", text(each.shown)),
+                ]))
+            }
+
+            return render(object([member("projects", array(all))]))
+        }
+    }
+
+    public fn project(at path: String) -> RecentProject? => projects.first(where: { $0.path == path })
+
+    /// A project opened: first in the list, with what it had open before.
+    public mutating fn opened(_ path: String) {
+        let before = project(at: path) ?? RecentProject(path: path)
+        projects = projects.filter { $0.path != path }
+        projects.insert(before, at: 0)
+        while projects.count > Recents.kept {
+            projects.removeLast()
+        }
+    }
+
+    /// What a project has open now.
+    public mutating fn keep(files: String[>..], shown: String, in path: String) {
+        var at = 0
+        while at < projects.count {
+            if projects[at].path == path {
+                projects[at].files = files
+                projects[at].shown = shown
+                return
+            }
+
+            at += 1
+        }
+
+        projects.append(RecentProject(path: path, files: files, shown: shown))
+    }
+}

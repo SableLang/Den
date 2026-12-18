@@ -34,6 +34,26 @@ extension LanguageSupport {
         }
     }
 
+    // Asks whether the name at a place is declared anywhere, and tells only if
+    // it is; the question is taken back once it is over.
+    fn hasDefinition(at position: TextPosition, in buffer: CodeBuffer, isOver: @escaping () -> Bool, _ then: @escaping () -> Void) {
+        guard let document = document(of: buffer), let running = server else {
+            return
+        }
+
+        tell(document)
+        let id = running.request("textDocument/definition", object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            at(position, buffer),
+        ])) { answer in
+            if !ServerLocation.all(in: answer ?? .Null).isEmpty {
+                then()
+            }
+        }
+
+        questions.append(ServerQuestion { id: id, isOver: isOver })
+    }
+
     // A place as the editor takes one: named by its path where it is in
     // another file.
     fn location(_ said: ServerLocation, from document: OpenDocument) -> CodeLocation {

@@ -1,0 +1,81 @@
+module Den
+
+import Den.Workspace
+import Sable.IO
+
+// What Den remembers between runs (`Recents`): the projects opened, the last
+// first, and the files each had open. Kept in ~/.den/recents.json, written
+// as soon as what is open changes.
+final class ProjectMemory {
+    var recents: Recents
+    let file: FilePath?
+    var written: String = ""
+
+    init() {
+        let home = Environment.variable("HOME") ?? Environment.variable("USERPROFILE")
+        file = home.map { FilePath($0).appending(".den/recents.json") }
+        recents = file.flatMap { try? File.read($0) }.map { Recents(json: $0) } ?? Recents()
+    }
+
+    // A project opened, first in the list.
+    fn opened(_ project: Project) {
+        recents.opened("\(project.root)")
+        save()
+    }
+
+    // The projects opened before, as they are still there.
+    fn others(than project: Project) -> RecentProject[>..] {
+        let current = "\(project.root)"
+        return recents.projects.filter { $0.path != current && Directory.exists(FilePath($0.path)) }
+    }
+
+    // Opens what a project had open, the shown one last.
+    fn restore(_ project: Project, in documents: Documents) {
+        guard let left = recents.project(at: "\(project.root)") else {
+            return
+        }
+
+        for path in left.files {
+            if File.exists(FilePath(path)) {
+                _ = documents.quietly(open: path)
+            }
+        }
+
+        let shown = left.shown.isEmpty || !File.exists(FilePath(left.shown)) ? left.files.last(where: { File.exists(FilePath($0)) }) : left.shown
+        if let path = shown {
+            documents.open(path)
+        }
+    }
+
+    // Once a frame: what is open now, kept if it changed.
+    fn poll(_ project: Project, _ documents: Documents) {
+        var files: String[>..] = []
+        for document in documents.items {
+            if !document.isUntitled {
+                files.append(document.path)
+            }
+        }
+
+        let shown = documents.active.map { $0.path } ?? ""
+        let key = "\(project.root)\n\(shown)\n\(files.joined(separator: "\n"))"
+        if key != written {
+            written = key
+            recents.keep(files: files, shown: shown, in: "\(project.root)")
+            save()
+        }
+    }
+
+    fn save() {
+        guard let path = file else {
+            return
+        }
+
+        if let folder = path.parent {
+            if !Directory.exists(folder) {
+                _ = try? Directory.create(folder)
+            }
+        }
+
+        _ = try? File.write(path, recents.json)
+    }
+}

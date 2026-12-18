@@ -1,0 +1,210 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Den.Toolchain
+
+// A call's arguments as Xcode puts them in: each a pill in the text, the one
+// selected blue and the rest grey, until it is typed over. Tab and Shift-Tab
+// go round those of the caret's line; they stay where the caret leaves them,
+// to be come back to, and a click in one selects it whole. ui/editor.acss has
+// the looks.
+//
+// Anbu's snippets end as the caret leaves them (SableLang/Anbu#575,
+// SableLang/Den#65), so these are decorations of Den's, which move with the
+// text, looked at once a frame.
+final class Placeholders {
+    let view: CodeEditor
+    let marks: CodeDecorationSet
+
+    // The calls completion offers, by the text an item puts in.
+    var calls: (String) -> CallPlaceholder[>..]
+    var buffer: CodeBuffer? = none
+    var texts: String[>..] = []
+    var chosen: Int = -1
+
+    // Those of the files not shown, kept until they are again.
+    var kept: (CodeBuffer, TextRange[>..], String[>..])[>..] = []
+
+    init(in view: CodeEditor, calls: @escaping (String) -> CallPlaceholder[>..]) {
+        self.view = view
+        self.calls = calls
+        marks = view.createDecorations()
+        buffer = view.buffer
+        EventRouter.addHandler(CompletionAcceptedEvent.self, on: view, [weak self] { _, event in
+            self?.accepted(event.args.item)
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: view, strategy: .Tunnel, [weak self] { _, event in
+            if let held = self {
+                held.keyed(event)
+            }
+        })
+    }
+
+    var ranges: TextRange[>..] => marks.decorations.map { $0.range }
+
+    // A call put in by completion: its arguments become placeholders, and
+    // the first is selected.
+    fn accepted(_ item: CompletionItem) {
+        let holes = calls(item.insertText)
+        if holes.isEmpty || item.isSnippet {
+            return
+        }
+
+        let end = view.caret
+        let start = end.column - item.insertText.count
+        if start < 0 {
+            return
+        }
+
+        var all = ranges
+        var words = texts
+        var first: TextRange? = none
+        for hole in holes {
+            let from = end.at(column: start + hole.start)
+            let range = TextRange(start: from, end: from.at(column: from.column + hole.length))
+            all.append(range)
+            words.append(view.buffer.slice(from: range.start, to: range.end))
+            first = first ?? range
+        }
+
+        show(all, words)
+        if let range = first {
+            choose(range)
+        }
+    }
+
+    // Once a frame: the file shown, what has been typed over, and which one
+    // the selection is.
+    fn poll() {
+        if view.buffer !== buffer {
+            switched()
+        }
+
+        if texts.isEmpty {
+            view.removeClass("placeholder-chosen")
+            return
+        }
+
+        let all = ranges
+        var keptRanges: TextRange[>..] = []
+        var keptTexts: String[>..] = []
+        var at = 0
+        while at < all.count && at < texts.count {
+            let range = all[at]
+            if !range.isEmpty && view.buffer.slice(from: range.start, to: range.end) == texts[at] {
+                keptRanges.append(range)
+                keptTexts.append(texts[at])
+            }
+
+            at += 1
+        }
+
+        // A click in one selects it whole.
+        let selection = view.selection
+        if selection.isEmpty && view.selections.count == 1 {
+            for range in keptRanges {
+                if range.start < selection.start && selection.start < range.end {
+                    choose(range)
+                    break
+                }
+            }
+        }
+
+        let selected = keptRanges.firstIndex(where: { $0.start == view.selection.start && $0.end == view.selection.end }) ?? -1
+        if keptRanges.count != all.count || selected != chosen {
+            chosen = selected
+            show(keptRanges, keptTexts)
+        }
+
+        // The pill shows the selection: the editor's own is not drawn
+        // behind it.
+        if (chosen >= 0) != view.hasClass("placeholder-chosen") {
+            if chosen >= 0 {
+                view.addClass("placeholder-chosen")
+            } else {
+                view.removeClass("placeholder-chosen")
+            }
+        }
+    }
+
+    // Tab and Shift-Tab, where the caret's line has placeholders and nothing
+    // else takes them: the completion list, a snippet's own stops.
+    fn keyed(_ event: RoutedEvent<KeyEvent>) {
+        let args = event.args
+        if args.phase != .Down || args.key != .Tab || (args.modifiers != .None && args.modifiers != .Shift) {
+            return
+        }
+
+        if view.isCompleting || view.isInSnippet || texts.isEmpty {
+            return
+        }
+
+        let line = view.caret.line
+        let here = ranges.filter { $0.start.line == line }.sorted(by: { $0.start < $1.start })
+        if here.isEmpty {
+            return
+        }
+
+        let selection = view.selection
+        var next = here[0]
+        if args.modifiers == .Shift {
+            next = here[here.count - 1]
+            for range in here.reversed() {
+                if range.end <= selection.start && !(range.start == selection.start) {
+                    next = range
+                    break
+                }
+            }
+        } else {
+            for range in here {
+                if range.start >= selection.end && !(range.start == selection.start && range.end == selection.end) {
+                    next = range
+                    break
+                }
+            }
+        }
+
+        event.handled = true
+        choose(next)
+    }
+
+    fn choose(_ range: TextRange) {
+        view.move(to: range.start)
+        view.move(to: range.end, extending: true)
+    }
+
+    // Shows them, the selected one apart.
+    fn show(_ all: TextRange[>..], _ words: String[>..]) {
+        texts = words
+        let selection = view.selection
+        var made: CodeDecoration[>..] = []
+        for range in all {
+            let isChosen = range.start == selection.start && range.end == selection.end
+            made.append(CodeDecoration(range: range, inlineClass: isChosen ? "den-placeholder-chosen" : "den-placeholder", stickiness: .NeverGrows))
+        }
+
+        marks.set(made)
+    }
+
+    // Another file is shown: this one's are kept, and that one's shown.
+    fn switched() {
+        if let before = buffer {
+            kept = kept.filter { $0.0 !== before }
+            if !texts.isEmpty {
+                kept.append((before, ranges, texts))
+            }
+        }
+
+        buffer = view.buffer
+        view.removeClass("placeholder-chosen")
+        marks.clear()
+        texts = []
+        chosen = -1
+        if let found = kept.first(where: { $0.0 === view.buffer }) {
+            show(found.1, found.2)
+        }
+    }
+}

@@ -1,0 +1,119 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+
+// The name under the pointer shown as a link while ⌘ is held (Control
+// elsewhere), as in Xcode: a filled box and the hand, where a click would go
+// to a definition. The language server says whether there is one, so a
+// keyword, a comment or a name it does not know stays as it is.
+//
+// The pointer, the key, the text and the scroll each change what is under
+// it, so it is worked out once a frame, and the server asked once a name.
+// The editor has no such link (SableLang/Anbu#545, SableLang/Den#8).
+final class DefinitionLink {
+    let view: CodeEditor
+    let support: LanguageSupport
+    let shown: CodeDecorationSet
+    var x: F32 = 0
+    var y: F32 = 0
+    var isHeld: Bool = false
+
+    // The name asked about last, in which text, and how many have been:
+    // an answer for another is dropped.
+    var name: TextRange? = none
+    var buffer: CodeBuffer? = none
+    var version: Int = -1
+    var asked: Int = 0
+
+    init(in view: CodeEditor, of support: LanguageSupport) {
+        self.view = view
+        self.support = support
+        shown = view.createDecorations()
+    }
+
+    // The modifier a click goes to a definition with.
+    static var modifier: Anbu.Input.KeyModifiers => EditingKeymap.current == .MacOs ? .Meta : .Control
+
+    // Hears the pointer over the editor, and the key wherever the focus is.
+    fn attach(to document: Document) {
+        let link = self
+        EventRouter.addHandler(PointerEvent.self, on: view, strategy: .Tunnel) { _, event in
+            let args = event.args
+            link.isHeld = args.modifiers == DefinitionLink.modifier
+            if args.phase != .Leave {
+                link.x = args.x
+                link.y = args.y
+            }
+        }
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
+            link.isHeld = event.args.modifiers == DefinitionLink.modifier
+        }
+    }
+
+    // Once a frame.
+    fn poll() {
+        guard let under = isHeld ? nameUnderPointer() : none else {
+            clear()
+            return
+        }
+
+        let text = view.buffer
+        if name == under && buffer === text && version == text.version {
+            return
+        }
+
+        clear()
+        name = under
+        buffer = text
+        version = text.version
+        let link = self
+        let number = asked
+        support.hasDefinition(at: under.start, in: text, isOver: { link.asked != number }) {
+            if link.asked == number {
+                link.shown.set([CodeDecoration(range: under, inlineClass: "definition-link")])
+            }
+        }
+    }
+
+    fn clear() {
+        if name != none {
+            name = none
+            buffer = none
+            asked += 1
+            shown.clear()
+        }
+    }
+
+    // The name the pointer is on; none off the text, or on anything else.
+    fn nameUnderPointer() -> TextRange? {
+        let area = view.scroller.bounds
+        if !view.state.contains(.Hover) || x < area.x || x >= area.x + area.width || y < area.y || y >= area.y + area.height {
+            return none
+        }
+
+        // The place nearest is a character's nearer side: half a cell to the
+        // left, it is the start of the one under the pointer.
+        let text = view.buffer
+        let at = view.toPosition(x: x - view.characterWidth / 2, y: y)
+        let after = TextPosition(line: at.line, column: at.column + 1)
+        if after.column > text.length(of: at.line) || !text.slice(from: at, to: after).contains(where: { $0.isAlphanumeric || $0 == '_' }) {
+            return none
+        }
+
+        let end = text.wordEnd(at)
+        let start = text.wordStart(end)
+        let from = view.toScreen(start)
+        let to = view.toScreen(end)
+        // Past the line's end, under the last line or between two lines, the
+        // nearest place is not under the pointer.
+        if x < from.x || x >= to.x || y < from.y || y >= from.y + view.rowHeight {
+            return none
+        }
+
+        return TextRange(start: start, end: end)
+    }
+}

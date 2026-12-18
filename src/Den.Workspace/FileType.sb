@@ -54,6 +54,30 @@ public enum FileType: Sendable {
         return .Other
     }
 
+    /// A file's name as the navigator, its tab and the jump bar show it:
+    /// without the extension where the icon already says it, as Xcode
+    /// leaves it off. Data, pictures and the rest keep theirs, which say
+    /// more than their icon.
+    ///
+    /// ```sable
+    /// assert(FileType.shown("Shape.sb") == "Shape" && FileType.shown("app.axml") == "app")
+    /// assert(FileType.shown("sable.lock") == "sable.lock" && FileType.shown("Makefile") == "Makefile")
+    /// assert(FileType.shown(".sb") == ".sb")
+    /// ```
+    public static fn shown(_ name: String) -> String {
+        let hides = match FileType.of(name) {
+            case .Sable, .Manifest, .Markup, .Stylesheet, .Document => true
+            case _                                                  => false
+        }
+
+        let parts = name.split(".")
+        if !hides || parts.count < 2 || parts[0].isEmpty {
+            return name
+        }
+
+        return String(name.dropLast(parts[parts.count - 1].count + 1))
+    }
+
     /// What the file inspector calls it.
     public var name: String {
         get {

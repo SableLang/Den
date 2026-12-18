@@ -24,14 +24,69 @@ step-body icon { @apply w-3.5 h-3.5; }
 step-body.last { @apply text-fg; }
 jump-arrow icon { @apply w-2 h-2; }
 
-code-editor.code { @apply border-0 rounded-none bg-editor; --row-height: 19px; }
-code-editor.code code-gutter { @apply border-0; }
+code-editor.code { @apply border-0 rounded-none bg-editor font-mono font-medium; --row-height: 19px; caret-color: var(--accent); }
+code-editor.code code-gutter { @apply border-0; min-width: 64px; }
+/* Room for a glyph is always kept, as Xcode keeps it for breakpoints: the
+   editor makes it only while there is one, and the code actions' light bulb
+   comes and goes with the caret, which moved the numbers each time
+   (SableLang/Anbu#574, SableLang/Den#63). */
+code-editor.code code-metrics { padding-left: 27px; }
 editor-area:has(no-editor) code-editor.code, editor-area:has(no-editor) foot-text { @apply hidden; }
+/* The name a ⌘-click goes to the definition of (DefinitionLink). The margin
+   takes the padding back, so that the text stays in its cells. */
+code-token.definition-link { @apply text-on-accent; margin: 0px -4px; padding: 0px 4px; border-radius: 4px; background-color: var(--den-link); cursor: pointer; }
+/* The caret and its line (CaretMarks). The line is lit by its rows, the
+   number's among them, rather than by the editor, which lights the text's
+   side alone. The number's reaches past the gutter, which clips it, for want
+   of a radius for each corner (SableLang/Anbu#563, SableLang/Den#38). */
+code-editor:focus code-line.caret-line { background-color: var(--den-caret-line); }
+code-editor:focus code-gutter-row.caret-line { @apply text-fg; left: 4px; right: -6px; padding-left: 0px; padding-right: 12px; border-radius: 5px; background-color: var(--den-caret-line); }
+/* Out a little faster than in. Two of one kind: going from one to the other
+   starts the blink again. */
+code-editor.code code-caret { animation: caret-blink 1060ms linear infinite; }
+code-editor.code.blink-again code-caret { animation-name: caret-blink-again; }
+/* The bracket matching the one the caret was put after: it pops up and fades
+   out, over the second CaretMarks shows it for; its character to the colour
+   the text has. Its box fades apart, as a keyframe cannot name a token
+   (SableLang/Anbu#564, SableLang/Den#40). */
+code-token.bracket-flash { border-radius: 3px; background-color: var(--den-bracket-flash); animation: bracket-pop 1000ms linear, bracket-fade 300ms linear 700ms forwards; }
 /* Quick Help: the declaration in the editor's colours, where it is from, and
    its documentation. */
 tooltip.code-hover { @apply text-[12px]; border-radius: 8px; line-height: 1.45; }
 tooltip.code-hover-markup { @apply bg-editor text-fg; max-width: 560px; padding: 10px 12px; }
-tooltip.code-hover-markup code-markup-code { padding: 0px; background-color: transparent; font-size: 12.5px; }
+tooltip.code-hover-markup code-markup-code { @apply font-mono font-medium; padding: 0px; background-color: transparent; font-size: 12.5px; }
+/* The completion list, as Xcode's: one box, its names under the word typed,
+   and the chosen one's declaration and documentation below them. Anbu puts
+   its edge at the word, and ignores a margin there, so it is moved back by
+   what is before a name: border, padding, the row's, the badge and the gap. */
+code-completion { @apply font-mono font-medium bg-raised text-fg; flex-direction: column; align-items: stretch; width: 400px; transform: translateX(-37px); border: 1px solid var(--den-list-border); border-radius: 10px; overflow: hidden; box-shadow: 0px 6px 20px #00000059; --row-height: 22px; }
+virtualizing-panel.code-completion-list { width: auto; padding: 5px; border-width: 0px; border-radius: 0px; background-color: transparent; }
+virtualizing-panel.code-completion-list scroll-view { max-height: 187px; }
+code-completion-item { @apply text-muted; gap: 5px; padding: 0px 8px; margin-right: 12px; border-radius: 5px; }
+code-completion-item.selected { @apply bg-row text-muted; }
+icon.code-completion-icon { width: 17px; height: 17px; }
+icon.code-completion-icon.kind-keyword { visibility: hidden; }
+matched-text.code-completion-label { flex-shrink: 0; }
+matched-text.code-completion-label { @apply text-fg; }
+matched-text.code-completion-label matched-run.match, code-completion-item.selected matched-text.code-completion-label matched-run.match { @apply text-accent; font-weight: 500; }
+code-completion-detail { display: none; }
+matched-text.completion-parameters { flex-shrink: 1; margin-left: -5px; }
+matched-text.completion-parameters matched-run.match, code-completion-item.selected matched-text.completion-parameters matched-run.match { @apply text-muted; opacity: 0.55; font-weight: 500; }
+code-completion-details { @apply border-line text-muted; width: auto; margin-left: 0px; padding: 7px 15px 9px 15px; border-width: 1px 0px 0px 0px; border-radius: 0px; background-color: transparent; }
+code-completion-details-detail { display: none; }
+code-completion-details code-markup { gap: 3px; max-height: 120px; overflow: hidden; line-height: 1.35; }
+code-completion-details code-markup-run.code { background-color: transparent; }
+code-completion-details code-markup-code { @apply font-mono font-medium text-fg; white-space: pre-wrap; padding: 0px; background-color: transparent; }
+code-completion-details code-markup-code code-line, code-completion-details code-markup-code code-token { white-space: pre-wrap; }
+/* A call's arguments as completion puts them in (Placeholders): a pill each
+   until it is typed over, the one selected in the accent. The pill reaches
+   past its text as far as its margins take back, so the text stays in its
+   cells, and covers the selection under it. */
+code-token.den-placeholder, code-token.den-placeholder-chosen { margin: 0px -1px; padding: 1px 1px; border-radius: 5px; font-weight: 600; }
+code-token.den-placeholder { color: var(--den-placeholder-text); background-color: var(--den-placeholder); }
+code-token.den-placeholder-chosen { color: var(--accent-text); background-color: var(--accent); }
+code-editor.placeholder-chosen code-selection { color: transparent; }
+code-editor.placeholder-chosen code-caret { visibility: hidden; }
 editor-foot icon { @apply w-3.5 h-3.5; }
 foot-item:hover { @apply text-fg; }
 

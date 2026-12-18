@@ -1,0 +1,280 @@
+module Den.Toolchain
+
+/// What a completion list shows of a declaration, as Xcode's does: the name
+/// with its argument labels in the row, and the declaration under the list.
+///
+/// ```sable
+/// let shown = CompletionText(of: "merge", declared: "mutating fn merge(_ other: Int[:], by before: (Int, Int) -> Bool) throws -> Int")
+/// assert(shown.parameters == "(_ other:by:) throws")
+/// assert(shown.declaration == "merge(_ other: Int[:], by before: (Int, Int) -> Bool) throws -> Int")
+/// assert(shown.call == "(Int[:], by: (Int, Int) -> Bool)")
+/// assert(shown.placeholders == [CallPlaceholder(start: 1, length: 6), CallPlaceholder(start: 13, length: 18)])
+/// let all = CompletionText(of: "removeAll", declared: "mutating fn removeAll(keepingCapacity: Bool = …)")
+/// assert(all.parameters == "(keepingCapacity:)" && all.call == "()")
+/// let sum = CompletionText(of: "sum", declared: "var sum: F64")
+/// assert(sum.parameters == "" && sum.declaration == "sum: F64" && sum.call == "")
+/// let platform = CompletionText(of: "Platform", declared: "import Sable.Build\nstruct Platform")
+/// assert(platform.importing == "Sable.Build" && platform.declaration == "struct Platform")
+/// ```
+@derive(Equatable, Debug)
+public struct CompletionText: Sendable {
+    /// The argument labels in parentheses, and `async` or `throws` after
+    /// them; empty for what is not called.
+    public let parameters: String
+
+    /// What follows the name in a call: each argument without a default
+    /// value, its label and its type to be typed over; empty for what is
+    /// not called.
+    public let call: String
+
+    /// Where in `call` the types to be typed over are.
+    public let placeholders: CallPlaceholder[>..]
+
+    /// The declaration without `fn`, `var` or `let` and what is before them.
+    public let declaration: String
+
+    /// The module an import is needed of, or empty.
+    public let importing: String
+
+    /// Of a name, and its declaration as the language server has it: on a
+    /// line after the import it needs, if it needs one.
+    public init(of name: String, declared detail: String) {
+        var imported = ""
+        var lines: String[>..] = []
+        for line in detail.split("\n") {
+            if line.hasPrefix("import ") && lines.isEmpty {
+                imported = String(line.dropFirst(7)).trimmed()
+            } else {
+                lines.append(line)
+            }
+        }
+
+        importing = imported
+        let whole = lines.joined(separator: "\n").trimmed()
+        let said = CompletionText.named(whole, name)
+        declaration = said
+        let rest = said.hasPrefix(name) ? String(said.dropFirst(name.count)).map { $0 } : []
+        let pieces = CompletionText.pieces(rest)
+        guard let given = pieces else {
+            parameters = ""
+            call = ""
+            placeholders = []
+            return
+        }
+
+        var labels = "("
+        var made = "("
+        var holes: CallPlaceholder[>..] = []
+        for piece in given.0 {
+            labels += CompletionText.label(piece)
+            if let (label, type) = CompletionText.argument(piece) {
+                if !holes.isEmpty {
+                    made += ", "
+                }
+
+                made += label
+                holes.append(CallPlaceholder(start: made.count, length: type.count))
+                made += type
+            }
+        }
+
+        labels += ")"
+        let effects = given.1
+        parameters = effects.hasPrefix("async") || effects.hasPrefix("throws") || effects.hasPrefix("rethrows") ? "\(labels) \(effects)" : labels
+        call = "\(made))"
+        placeholders = holes
+    }
+
+    // A declaration from its name on, where the word before that is one of
+    // those that say nothing of it.
+    static fn named(_ whole: String, _ name: String) -> String {
+        for word in ["fn", "var", "let", "case"] {
+            let parts = whole.split("\(word) \(name)")
+            if parts.count > 1 && (parts[0].isEmpty || parts[0].hasSuffix(" ")) {
+                return String(whole.dropFirst(parts[0].count + word.count + 1))
+            }
+        }
+
+        return whole
+    }
+
+    // The parameters of what follows a function's name, its type parameters
+    // passed over, and what is after them up to the arrow; none for what is
+    // not called.
+    static fn pieces(_ rest: Char[>..]) -> (String[>..], String)? {
+        var at = 0
+        if at < rest.count && rest[at] == '<' {
+            at = CompletionText.end(of: rest, from: at)
+        }
+
+        if at >= rest.count || rest[at] != '(' {
+            return none
+        }
+
+        let close = CompletionText.end(of: rest, from: at)
+        var made: String[>..] = []
+        var piece = ""
+        var depth = 0
+        var index = at + 1
+        while index < close {
+            let character = rest[index]
+            let last = index == close - 1
+            if (character == ',' && depth == 0) || last {
+                if !piece.trimmed().isEmpty {
+                    made.append(piece.trimmed())
+                }
+
+                piece = ""
+            } else {
+                if CompletionText.opens(character) {
+                    depth += 1
+                } else if CompletionText.closes(rest, index) {
+                    depth -= 1
+                }
+
+                piece += "\(character)"
+            }
+
+            index += 1
+        }
+
+        var tail = ""
+        while index < rest.count && !(rest[index] == '-' && index + 1 < rest.count && rest[index + 1] == '>') {
+            tail += "\(rest[index])"
+            index += 1
+        }
+
+        return (made, tail.trimmed())
+    }
+
+    // A parameter as a call passes it: its label, with its colon and a
+    // space, and its type; none for one with a default value, which is left
+    // out.
+    static fn argument(_ parameter: String) -> (String, String)? {
+        if parameter.split(" = ").count > 1 {
+            return none
+        }
+
+        let parts = parameter.split(":")
+        if parts.count < 2 {
+            return ("", parameter)
+        }
+
+        let type = String(parameter.dropFirst(parts[0].count + 1)).trimmed()
+        let names = parts[0].trimmed()
+        return names.hasPrefix("_") ? ("", type) : ("\(names.split(" ")[0]): ", type)
+    }
+
+    /// A snippet as plain text, and where its placeholders' texts are in
+    /// it: `${1:spec}` is `spec`, a placeholder; a bare `$1` or `$0`, and
+    /// one with nothing in it, is left out.
+    ///
+    /// ```sable
+    /// let (text, holes) = CompletionText.plain(snippet: "format(${1:spec}, ${2:into})$0")
+    /// assert(text == "format(spec, into)" && holes == [CallPlaceholder(start: 7, length: 4), CallPlaceholder(start: 13, length: 4)])
+    /// assert(CompletionText.plain(snippet: "a\\$b").0 == "a$b")
+    /// ```
+    public static fn plain(snippet: String) -> (String, CallPlaceholder[>..]) {
+        let all = snippet.map { $0 }
+        var made = ""
+        var count = 0
+        var holes: CallPlaceholder[>..] = []
+        var start = -1
+        var at = 0
+        while at < all.count {
+            let character = all[at]
+            if character == '\\' && at + 1 < all.count {
+                made += "\(all[at + 1])"
+                count += 1
+                at += 2
+                continue
+            }
+
+            if character == '$' && at + 1 < all.count && all[at + 1] == '{' {
+                // `${n:` opens a placeholder, `${n}` is a bare stop.
+                var close = at + 2
+                while close < all.count && all[close] != ':' && all[close] != '}' {
+                    close += 1
+                }
+
+                if close < all.count && all[close] == ':' {
+                    start = count
+                }
+
+                at = close + 1
+                continue
+            }
+
+            if character == '$' && at + 1 < all.count && CompletionText.isDigit(all[at + 1]) {
+                at += 1
+                while at < all.count && CompletionText.isDigit(all[at]) {
+                    at += 1
+                }
+
+                continue
+            }
+
+            if character == '}' && start >= 0 {
+                if count > start {
+                    holes.append(CallPlaceholder(start: start, length: count - start))
+                }
+
+                start = -1
+                at += 1
+                continue
+            }
+
+            made += "\(character)"
+            count += 1
+            at += 1
+        }
+
+        return (made, holes)
+    }
+
+    // What a call says of a parameter: its label, and where it has none its
+    // own name after a `_`.
+    static fn label(_ parameter: String) -> String {
+        let parts = parameter.split(":")
+        if parts.count < 2 {
+            return "_:"
+        }
+
+        let names = parts[0].trimmed()
+        if names.hasPrefix("_ ") {
+            return "\(names):"
+        }
+
+        return "\(names.split(" ")[0]):"
+    }
+
+    static fn isDigit(_ character: Char) -> Bool => character >= '0' && character <= '9'
+
+    static fn opens(_ character: Char) -> Bool => character == '(' || character == '[' || character == '<' || character == '{'
+
+    // The `>` of an arrow closes nothing.
+    static fn closes(_ all: Char[>..], _ at: Int) -> Bool {
+        let character = all[at]
+        return character == ')' || character == ']' || character == '}' || (character == '>' && (at == 0 || all[at - 1] != '-'))
+    }
+
+    // Where the bracket opened at a place is closed, and one past it.
+    static fn end(of all: Char[>..], from start: Int) -> Int {
+        var depth = 0
+        var at = start
+        while at < all.count {
+            if CompletionText.opens(all[at]) {
+                depth += 1
+            } else if CompletionText.closes(all, at) {
+                depth -= 1
+                if depth == 0 {
+                    return at + 1
+                }
+            }
+
+            at += 1
+        }
+
+        return all.count
+    }
+}

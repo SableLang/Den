@@ -6,6 +6,7 @@ import Anbu.Controls.Advanced
 import Anbu.Markup
 import Anbu.Markup.Core
 import Anbu.Reactive
+import Anbu.Text
 import Den.Toolchain
 import Den.Workspace
 import Platform
@@ -39,6 +40,7 @@ public final class DenApp {
     let icons: IconSet = DenIcons.made()
     let layout: WindowLayout = WindowLayout()
     let console: Console = Console()
+    let memory: ProjectMemory = ProjectMemory()
     let issues: IssueList = IssueList()
     let palette: Palette = Palette()
     let commands: CommandRegistry = CommandRegistry()
@@ -59,6 +61,11 @@ public final class DenApp {
     var documents: Documents? = none
     var language: LanguageSupport? = none
     var editor: CodeEditor? = none
+    var definitionLink: DefinitionLink? = none
+    var caretMarks: CaretMarks? = none
+    var completionLook: CompletionLook? = none
+    var placeholders: Placeholders? = none
+    var textEntry: TextEntry? = none
     var systemMenu: MacMenu? = none
     var systemWindow: MacWindow? = none
 
@@ -150,6 +157,7 @@ public final class DenApp {
 
     fn start(_ application: UiApplication) {
         self.application = application
+        textEntry = TextEntry(for: application)
         let platform = application.platform
         let window = application.window
         let dialogs = DialogRunner(platform: platform, window: window)
@@ -165,8 +173,10 @@ public final class DenApp {
         let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), document: document, types: elementTypes(), console: console)
         files = host
         host.components(Views.markupComponents())
+        showIcon(in: window)
+        loadFonts(document)
         applyTheme(document)
-        for sheet in ["theme.acss", "shell.acss", "navigator.acss", "editor.acss", "panels.acss"] {
+        for sheet in ["theme.acss", "shell.acss", "navigator.acss", "editor.acss", "motion.acss", "panels.acss"] {
             host.sheet(sheet)
         }
 
@@ -196,7 +206,14 @@ public final class DenApp {
 
         let dispatcher = CommandDispatcher(commands, keys)
         dispatcher.attach(to: document)
-        documents.shown = { shown in app.show(shown) }
+        documents.shown = { shown in
+            app.show(shown)
+            // The navigator follows the editor, as Xcode's does.
+            if let file = shown {
+                app.navigator.reveal(file.path)
+            }
+        }
+
         documents.caret = { app.editor?.caret ?? .start }
         documents.go = { position in app.reveal(position) }
         documents.closed = { document in language.forget(document) }
@@ -223,7 +240,10 @@ public final class DenApp {
         }
 
         show(project)
-        if !firstFile.isEmpty {
+        memory.opened(project)
+        if firstFile.isEmpty {
+            memory.restore(project, in: documents)
+        } else {
             // With a place in it, as the toolchain writes one: file:3:12.
             let parts = firstFile.split(":")
             let line = parts.count > 1 ? (try? Int.parse(parts[1])) : none
@@ -243,6 +263,52 @@ public final class DenApp {
         // The effects the build made run once before the first frame.
         EffectScheduler.shared.flush()
         joinSystem(scope)
+    }
+
+    // A folder of Den's own that is beside ui/.
+    fn besideUi(_ name: String) -> FilePath => uiRoot.absolute().appending("../\(name)").lexicallyNormalized()
+
+    // Den's icon, in the Dock or the taskbar. A Mac's has the margin the Dock
+    // expects round it, which the system leaves to the image.
+    fn showIcon(in window: any Platform.Window) {
+        let onMac = Sable.Core.Platform.operatingSystem == .MacOS
+        let file = besideUi("icon").appending(onMac ? "den-mac.png" : "den.png")
+        do {
+            let image = try Png.decode(try File.readBytes(file)) as Image<Rgba8>
+            var pixels: U8[>..] = []
+            pixels.reserveCapacity(image.width * image.height * 4)
+            for y in 0..<image.height {
+                for pixel in image.row(y) {
+                    pixels.append(pixel.r)
+                    pixels.append(pixel.g)
+                    pixels.append(pixel.b)
+                    pixels.append(pixel.a)
+                }
+            }
+
+            window.setIcon(pixels, size: Int2(image.width as I32, image.height as I32))
+        } catch {
+            console.write("The icon \(file) could not be loaded: \(error)", kind: "warning")
+        }
+    }
+
+    // The font code is written in, Den's own so that it looks the same on every
+    // system; without it, the stylesheets fall back to the system's. Beside
+    // ui/ and not in it, where a font stops the build (SableLang/Anbu#565).
+    // NL is the cut with no ligatures: "->" stays two characters, as in Xcode.
+    fn loadFonts(_ document: Document) {
+        let fonts = document.fontCollection ?? FontCollection()
+        let folder = besideUi("fonts")
+        for name in ["JetBrainsMonoNL-Medium.ttf", "JetBrainsMonoNL-Bold.ttf"] {
+            do {
+                _ = try fonts.register(contentsOf: folder.appending(name), named: "JetBrains Mono")
+            } catch {
+                console.write("The font \(name) could not be loaded: \(error)", kind: "warning")
+            }
+        }
+
+        // Faces are seen once the collection is set.
+        document.fontCollection = fonts
     }
 
     // On a Mac, the menu bar at the top of the screen and the toolbar in the
@@ -338,6 +404,16 @@ public final class DenApp {
             view.isReadOnly = true
             useQuickActions(in: view)
             jumpByClick(in: view)
+            stepByButtons(document)
+            caretMarks = CaretMarks(in: view)
+            completionLook = CompletionLook(of: view, icons: icons)
+            placeholders = Placeholders(in: view, calls: [weak self] { text in self?.language?.callPlaces[text] ?? [] })
+            if let support = language {
+                let link = DefinitionLink(in: view, of: support)
+                link.attach(to: document)
+                definitionLink = link
+            }
+
             let app = self
             EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
                 let place = event.args.location
@@ -524,6 +600,9 @@ public final class DenApp {
         } else if event.kind == .WindowFocusGained {
             // A file of no project, or of one that is not watched.
             documents?.check()
+        } else if event.kind == .WindowFocusLost {
+            // The key comes up in another window.
+            definitionLink?.isHeld = false
         }
     }
 
@@ -581,6 +660,15 @@ public final class DenApp {
             language?.watchCompletion(view)
         }
 
+        textEntry?.poll()
+        definitionLink?.poll()
+        caretMarks?.poll()
+        if let open = documents {
+            memory.poll(project, open)
+        }
+
+        completionLook?.poll()
+        placeholders?.poll()
         centre()
         markRuler()
         issues.publish()
