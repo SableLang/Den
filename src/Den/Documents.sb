@@ -455,6 +455,7 @@ final class Documents {
             return
         }
 
+        let wasShown = document === active
         items.remove(at: at)
         closed?(document)
         refresh()
@@ -468,7 +469,36 @@ final class Documents {
             return
         }
 
+        // The file shown closed after a jump (⌘-click to a definition):
+        // back where it was left from, the caret where it was, as Back
+        // would go, if that file is still open.
+        if wasShown, let (to, opened) = placeBefore(closing: document.path) {
+            place = to
+            select(opened)
+            if let position = trail[to].position {
+                go?(position)
+            }
+
+            return
+        }
+
         select(at < items.count ? at : items.count - 1)
+    }
+
+    // The latest place before the trail's own that is in another file and
+    // open still, and that file's tab.
+    fn placeBefore(closing path: String) -> (Int, Int)? {
+        var at = place - 1
+        while at >= 0 {
+            let earlier = trail[at]
+            if earlier.path != path, let opened = items.firstIndex(where: { $0.path == earlier.path }) {
+                return (at, opened)
+            }
+
+            at -= 1
+        }
+
+        return none
     }
 
     fn countDirty() -> Int {
