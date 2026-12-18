@@ -123,17 +123,21 @@ public enum FileNaming {
     }
 
     /// A free name for a copy of a file in a folder: `name copy.sb`, then
-    /// `name copy 2.sb`, … A folder's copy is `name copy`.
+    /// `name copy 2.sb`, … A folder's copy is `name copy`. A copy of a copy
+    /// is numbered as Finder numbers it, not called `name copy copy`.
     ///
     /// ```sable
     /// let taken = (path: String) => path == "/p/a copy.sb"
     /// assert(FileNaming.copy(of: "a.sb", in: "/p", exists: taken) == "/p/a copy 2.sb")
     /// assert(FileNaming.copy(of: "b.sb", in: "/p", exists: taken) == "/p/b copy.sb")
     /// assert(FileNaming.copy(of: "src", in: "/p", exists: taken) == "/p/src copy")
+    /// assert(FileNaming.copy(of: "a copy.sb", in: "/p", exists: taken) == "/p/a copy 2.sb")
+    /// assert(FileNaming.copy(of: "a copy 7.sb", in: "/p", exists: taken) == "/p/a copy 2.sb")
     /// ```
     public static fn copy(of name: String, in folder: String, exists: (String) -> Bool) -> String {
         let dot = name.lastIndex(of: ".").map { name.distance(from: name.startIndex, to: $0) } ?? -1
-        let stem = dot > 0 ? String(name.prefix(dot)) : name
+        let whole = dot > 0 ? String(name.prefix(dot)) : name
+        let stem = FileNaming.original(of: whole)
         let ext = dot > 0 ? String(name.dropFirst(dot)) : ""
         var number = 1
         while true {
@@ -144,6 +148,26 @@ public enum FileNaming {
 
             number += 1
         }
+    }
+
+    // A name without the ` copy` or ` copy 2` a copy was given.
+    static fn original(of stem: String) -> String {
+        if stem.hasSuffix(" copy") && stem.count > 5 {
+            return String(stem.dropLast(5))
+        }
+
+        guard let space = stem.lastIndex(of: " ") else {
+            return stem
+        }
+
+        let at = stem.distance(from: stem.startIndex, to: space)
+        let number = String(stem.dropFirst(at + 1))
+        let before = String(stem.prefix(at))
+        if before.hasSuffix(" copy") && before.count > 5 && !number.isEmpty && (try? Int.parse(number)) != none {
+            return String(before.dropLast(5))
+        }
+
+        return stem
     }
 
     /// The whole name a file is renamed to, from what was typed where the
