@@ -39,9 +39,6 @@ final class Fuzzing {
     var confirm: ((String, @escaping () -> Void) -> Void)? = none
     var changed: (() -> Void)? = none
 
-    // The last run's options and name, to run it again.
-    var last: (String[>..], String)? = none
-
     init(project: Project, console: Console) {
         self.project = project
         self.console = console
@@ -164,7 +161,6 @@ final class Fuzzing {
 
     // Runs `sable fuzz` with options, then reads what is kept and shows it.
     fn run(_ options: String[>..], called name: String) {
-        last = (options, name)
         let fuzzing = self
         runs?(.fuzz(options, called: name), FuzzClang.environment()) { _ in
             fuzzing.refresh()
@@ -182,14 +178,6 @@ final class Fuzzing {
         var options: String[>..] = target.isEmpty ? [] : [target]
         options.append(contentsOf: settings.peek().options)
         run(options, called: target.isEmpty ? "Fuzz" : "Fuzz \(FuzzTarget(name: target).shortName)")
-    }
-
-    fn again() {
-        if let (options, name) = last {
-            run(options, called: name)
-        } else {
-            fuzz()
-        }
     }
 
     // Runs a target's kept inputs (all targets' where none is named), or

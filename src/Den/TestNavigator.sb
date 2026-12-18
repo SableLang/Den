@@ -31,9 +31,6 @@ final class TestNavigator {
     let onlyFailed: Signal<Bool> = Signal(false)
     var wasOnlyFailed: Bool = false
 
-    // The last run, for Test Again.
-    var last: ToolchainCommand? = none
-
     // The coverage report.
     let reportOpen: Signal<Bool> = Signal(false)
     let reportRows: Signal<(any Any)[>..]> = Rows.values()
@@ -72,7 +69,6 @@ final class TestNavigator {
         results = [:]
         coverage = [:]
         coveredText = [:]
-        last = none
         notice.value = opened.isPackage || opened.isWorkspace ? "Listing the tests…" : "No package, so no tests."
         publish()
     }
@@ -115,7 +111,6 @@ final class TestNavigator {
 
     fn began(_ command: ToolchainCommand) {
         isRunning = true
-        last = command
         measures.value = command.measuresCoverage
         summary.value = "Testing…"
         publish()
@@ -248,14 +243,6 @@ final class TestNavigator {
     }
 
     // ---- What to run ------------------------------------------------------------
-
-    fn runAgain() {
-        if let command = last {
-            runs?(command)
-        } else {
-            runAll()
-        }
-    }
 
     // The tests declared in a file.
     fn run(file path: String) {
