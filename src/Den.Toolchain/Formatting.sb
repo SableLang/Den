@@ -1,0 +1,73 @@
+module Den.Toolchain
+
+/// What `sable fmt` is asked and what is done with its answers: which files
+/// it may touch, the text it gave for a file being edited, and the files
+/// `sable fmt --check` names.
+public struct Formatting {
+    /// Whether a file is one to format: a Sable file of the project, not
+    /// one the build wrote nor in a hidden folder.
+    ///
+    /// ```sable
+    /// assert(Formatting.formats("/p/src/main.sb", in: "/p"))
+    /// assert(!Formatting.formats("/p/target/gen/a.sb", in: "/p"))
+    /// assert(!Formatting.formats("/p/.sable/deps/a.sb", in: "/p"))
+    /// assert(!Formatting.formats("/q/src/main.sb", in: "/p"))
+    /// assert(!Formatting.formats("/p/README.md", in: "/p"))
+    /// ```
+    public static fn formats(_ path: String, in root: String) -> Bool {
+        let folder = root.hasSuffix("/") ? root : "\(root)/"
+        if !path.hasSuffix(".sb") || !path.hasPrefix(folder) {
+            return false
+        }
+
+        let parts = String(path.dropFirst(folder.count)).split("/")
+        if parts.isEmpty || parts[0] == "target" {
+            return false
+        }
+
+        return !parts.contains(where: { $0.hasPrefix(".") })
+    }
+
+    /// The text to put in place of a buffer's, from what `sable fmt -`
+    /// answered of `sent`: none where it failed, where nothing would change,
+    /// or where the buffer is no longer what was sent. An answer that comes
+    /// after more was typed never takes it away.
+    ///
+    /// ```sable
+    /// let sent = "fn  main( ) { }\n"
+    /// assert(Formatting.answer(sent: sent, now: sent, succeeded: true, lines: ["fn main() { }"]) == "fn main() { }\n")
+    /// assert(Formatting.answer(sent: sent, now: "\(sent)// typed\n", succeeded: true, lines: ["fn main() { }"]) == none)
+    /// assert(Formatting.answer(sent: sent, now: sent, succeeded: false, lines: ["error[S1004]"]) == none)
+    /// assert(Formatting.answer(sent: "fn main() { }\n", now: "fn main() { }\n", succeeded: true, lines: ["fn main() { }"]) == none)
+    /// assert(Formatting.answer(sent: "fn main() { }", now: "fn main() { }", succeeded: true, lines: ["fn main() { }"]) == none)
+    /// ```
+    public static fn answer(sent: String, now: String, succeeded: Bool, lines: String[>..]) -> String? {
+        if !succeeded || now != sent {
+            return none
+        }
+
+        var made = lines.joined(separator: "\n")
+        if sent.hasSuffix("\n") {
+            made += "\n"
+        }
+
+        return made == sent ? none : made
+    }
+
+    /// The files `sable fmt --check` names, from the package's folder.
+    ///
+    /// ```sable
+    /// assert(Formatting.unformatted(["./src/main.sb", "src/a.sb", ""]) == ["src/main.sb", "src/a.sb"])
+    /// ```
+    public static fn unformatted(_ lines: String[>..]) -> String[>..] {
+        var files: String[>..] = []
+        for line in lines {
+            let file = line.trimmed()
+            if file.hasSuffix(".sb") {
+                files.append(file.hasPrefix("./") ? String(file.dropFirst(2)) : file)
+            }
+        }
+
+        return files
+    }
+}

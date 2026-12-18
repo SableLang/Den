@@ -7,11 +7,15 @@ import Den.Workspace
 
 // The `sable` commands Den runs beside what Product runs, for what they
 // print and without clearing the console: `explain`, `fix --check`, `fmt` on a file
-// saved, `new` and `init`. And the explanation of a code, for Quick Help.
+// saved and `fmt --check`, `new` and `init`. And the explanation of a code, for Quick Help.
 final class SableCommands {
     let console: Console
     var project: Project
     var chores: CommandOutput[>..] = []
+
+    // What Format on Save last made of each file, by its path: the file saved
+    // again with it is not sent again.
+    var formatted: [String: String] = [:]
 
     // The code explained in Quick Help, and its explanation, a block each.
     let code: Signal<String> = Signal("")
@@ -23,10 +27,10 @@ final class SableCommands {
     }
 
     // Runs `sable` with arguments in a folder (the project's by default).
-    fn run(_ arguments: String[>..], in folder: String? = none, then: @escaping (Bool, String[>..]) -> Void) {
+    fn run(_ arguments: String[>..], in folder: String? = none, input: String? = none, then: @escaping (Bool, String[>..]) -> Void) {
         var command = ["sable"] as String[>..]
         command.append(contentsOf: arguments)
-        chores.append(CommandOutput(command, in: folder ?? "\(project.root)", output: true, then: then))
+        chores.append(CommandOutput(command, in: folder ?? "\(project.root)", output: true, input: input, then: then))
     }
 
     fn poll() {

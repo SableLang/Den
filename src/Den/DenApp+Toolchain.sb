@@ -23,6 +23,8 @@ extension DenApp {
         product("build", "Build", "Ctrl+B") { .build(schemes.current.buildOptions) }
         product("clean", "Clean Build Folder", "Ctrl+Shift+K") { .clean() }
         product("formatProject", "Format Project", "") { .format() }
+        command("checkFormatting", "Check Formatting", "Product") { app.checkFormatting() }
+        commands.command("checkFormatting")!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) }
         command("fixAll", "Fix All Issues…", "Product") { app.fixAll() }
         commands.command("fixAll")!.enablement = isIdle
 
@@ -32,7 +34,7 @@ extension DenApp {
         command("formatOnSave", "Format on Save", "Editor") {
             schemes.settings.formatsOnSave = !schemes.settings.formatsOnSave
             schemes.keep()
-            app.console.write(schemes.settings.formatsOnSave ? "Sable files are formatted as they are saved" : "Files are saved as they are", kind: "info")
+            app.console.write(schemes.settings.formatsOnSave ? "This project's Sable files are formatted as they are saved" : (app.formatsOnSave ? "This project no longer asks for formatting, but Settings still do" : "Files are saved as they are"), kind: "info")
         }
 
         command("explainIssue", "Explain Issue", "Editor") { app.explainIssue() }
@@ -259,19 +261,68 @@ extension DenApp {
         }
     }
 
-    // A Sable file just saved, formatted where that is asked for.
+    // Whether files are formatted as they are saved: the project asks, or
+    // the user's settings do.
+    var formatsOnSave: Bool => schemes.settings.formatsOnSave || settings.isOn("saving.format")
+
+    // A Sable file just saved, formatted where that is asked for. Saving
+    // never waits: the text saved goes to `sable fmt -`, and what it gives
+    // back replaces the lines that differ and is saved in turn, unless the
+    // file was typed in since, or would not parse, or was closed.
     fn saved(_ document: OpenDocument) {
-        if !schemes.settings.formatsOnSave || !document.path.hasSuffix(".sb") {
+        let sent = document.onDisk
+        if !formatsOnSave || !Formatting.formats(document.path, in: "\(project.root)") || sable.formatted[document.path] == sent {
             return
         }
 
-        let documents = self.documents
-        let console = self.console
-        sable.run(["fmt", document.path]) { succeeded, lines in
-            if succeeded {
-                documents?.check()
+        let app = self
+        sable.run(["fmt", "-"], input: sent) { succeeded, lines in
+            guard let documents = app.documents, documents.items.contains(where: { $0 === document }) else {
+                return
+            }
+
+            if let text = Formatting.answer(sent: sent, now: document.buffer.text, succeeded: succeeded, lines: lines) {
+                app.sable.formatted[document.path] = text
+                document.take(text)
+                _ = documents.write(document)
+            } else if !succeeded {
+                app.console.write("\(document.name) was saved as it is: sable fmt cannot read it", kind: "warning")
+            }
+        }
+    }
+
+    // `sable fmt --check`: the files it names, in the issues, each with
+    // Format.
+    fn checkFormatting() {
+        let app = self
+        console.write("$ sable fmt --check", kind: "tool")
+        sable.run(["fmt", "--check"]) { succeeded, lines in
+            let files = Formatting.unformatted(lines)
+            app.issues.unformatted(files)
+            if files.isEmpty {
+                app.console.write(succeeded ? "Every file is formatted" : "sable fmt --check failed: \(lines.last ?? "")", kind: succeeded ? "info" : "error")
             } else {
-                console.write("\(document.name) was not formatted: \(lines.last ?? "sable fmt failed")", kind: "warning")
+                app.console.write(files.count == 1 ? "1 file is not formatted" : "\(files.count) files are not formatted", kind: "warning")
+                app.layout.show(navigator: "issues")
+            }
+        }
+    }
+
+    // One file Check Formatting named, formatted on disk; an open one is
+    // saved first and read again after.
+    fn format(_ issue: Issue) {
+        let app = self
+        let path = issues.path(of: issue)
+        if let document = documents?.items.first(where: { $0.path == path }), document.dirty.peek() {
+            _ = documents?.write(document)
+        }
+
+        sable.run(["fmt", issue.file]) { succeeded, lines in
+            if succeeded {
+                app.issues.formatted(issue.file)
+                app.documents?.check()
+            } else {
+                app.console.write("\(issue.file) was not formatted: \(lines.last ?? "sable fmt failed")", kind: "error")
             }
         }
     }

@@ -27,6 +27,9 @@ final class IssueList {
     // Told to show a place in a file: its path, line and column, from 1.
     var open: ((String, Int, Int) -> Void)? = none
 
+    // Told to format the file an issue of Check Formatting is about.
+    var format: ((Issue) -> Void)? = none
+
     // Told when the issues shown have changed.
     var changed: (() -> Void)? = none
 
@@ -52,6 +55,23 @@ final class IssueList {
         }
 
         items.append(issue)
+        stale = true
+    }
+
+    // The files Check Formatting found not formatted, in place of those it
+    // found before.
+    fn unformatted(_ files: String[>..]) {
+        items = items.filter { $0.code != Issue.unformatted }
+        for file in files {
+            items.append(Issue(.Warning, code: Issue.unformatted, message: "Not formatted", file: file, line: 1, column: 1))
+        }
+
+        stale = true
+    }
+
+    // A file formatted: what Check Formatting said of it is gone.
+    fn formatted(_ file: String) {
+        items = items.filter { $0.code != Issue.unformatted || $0.file != file }
         stale = true
     }
 
@@ -141,6 +161,10 @@ final class IssueList {
             if let show = list.open {
                 show(list.path(of: issue), issue.line, issue.column)
             }
+        }
+
+        scope.on("format", taking: Issue.self) { issue in
+            list.format?(issue)
         }
 
         scope.set("errors", signal: errors)

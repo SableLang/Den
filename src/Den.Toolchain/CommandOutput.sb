@@ -14,15 +14,21 @@ public final class CommandOutput {
     /// Starts a command in a folder; `then` takes whether it went well and
     /// what it wrote. With `output`, what it wrote to its errors is kept
     /// apart and given only where it failed: a JSON answer is not mixed with
-    /// warnings.
-    public init(_ command: String[>..], in folder: String, output: Bool = false, then: @escaping (Bool, String[>..]) -> Void) {
+    /// warnings. `input`, where there is some, is written to its standard
+    /// input.
+    public init(_ command: String[>..], in folder: String, output: Bool = false, input: String? = none, then: @escaping (Bool, String[>..]) -> Void) {
         self.then = then
         let events = self.events
         let errorsApart: ConcurrentQueue<ToolchainEvent> = output ? ConcurrentQueue() : events
         do {
-            let started = try Command(command[0] == "sable" ? SableProgram.path() : command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(.Null).stdout(.Piped).stderr(.Piped).spawn()
+            let started = try Command(command[0] == "sable" ? SableProgram.path() : command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped).spawn()
             child = started
             _ = Task.spawn {
+                if let text = input, let into = started.stdin {
+                    try? await into.write(text)
+                    into.close()
+                }
+
                 let errors = Task.spawn { await CommandOutput.forward(started.stderr, to: errorsApart) }
                 await CommandOutput.forward(started.stdout, to: events)
                 _ = await errors.value
