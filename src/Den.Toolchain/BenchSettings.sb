@@ -1,0 +1,61 @@
+module Den.Toolchain
+
+/// How a run of `sable bench` measures, as the Benchmarks window's fields
+/// have it: the samples, the threshold of a regression in percent,
+/// processor time over the clock's, the counters, and jobs side by side
+/// (`name=how`, with commas between). A field left empty or not a number
+/// adds nothing.
+///
+/// ```sable
+/// let settings = BenchSettings(samples: "20", threshold: "3", processorTime: true, counters: false, jobs: "o0=-O0, o3=-O3")
+/// assert(settings.options == ["--samples", "20", "--metric", "processor", "--threshold", "3", "--job", "o0=-O0", "--job", "o3=-O3"])
+/// assert(BenchSettings().options.isEmpty)
+/// assert(BenchSettings(samples: "many").options.isEmpty)
+/// ```
+@derive(Equatable)
+public struct BenchSettings: Sendable {
+    public var samples: String
+    public var threshold: String
+    public var processorTime: Bool
+    public var counters: Bool
+    public var jobs: String
+
+    public init(samples: String = "", threshold: String = "", processorTime: Bool = false, counters: Bool = false, jobs: String = "") {
+        self.samples = samples
+        self.threshold = threshold
+        self.processorTime = processorTime
+        self.counters = counters
+        self.jobs = jobs
+    }
+
+    /// What they add to `sable bench`'s arguments.
+    public var options: String[>..] {
+        get {
+            var made: String[>..] = []
+            if let count = try? Int.parse(samples.trimmed()), count > 0 {
+                made.append(contentsOf: ["--samples", "\(count)"])
+            }
+
+            if processorTime {
+                made.append(contentsOf: ["--metric", "processor"])
+            }
+
+            if let percent = try? F64.parse(threshold.trimmed()), percent > 0 {
+                made.append(contentsOf: ["--threshold", threshold.trimmed()])
+            }
+
+            if counters {
+                made.append("--counters")
+            }
+
+            for job in jobs.split(",") {
+                let named = String(job).trimmed()
+                if !named.isEmpty {
+                    made.append(contentsOf: ["--job", named])
+                }
+            }
+
+            return made
+        }
+    }
+}

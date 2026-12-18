@@ -17,38 +17,19 @@ final class Benchmarks {
     let console: Console
     var project: Project
 
-    // The last results, what they were compared with, and the baselines
-    // kept.
-    var results: BenchResult[>..] = []
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let summary: Signal<String> = Signal("")
-    let compared: Signal<String> = Signal("")
-
-    // Why the last run's numbers may be poor, as the computer was when it
-    // started: on battery, saving power or hot. Empty where nothing said so.
+    // The last results and what they were compared with; why the run's
+    // numbers may be poor, as the computer was when it started (on battery,
+    // saving power or hot: empty where nothing said so); the baselines kept,
+    // the medians of past runs, and how a run measures. The window
+    // (BenchWindow) works out what it shows from these.
+    let results: Signal<BenchResult[>..]> = Signal([])
+    let against: Signal<String> = Signal("")
     let poorly: Signal<String> = Signal("")
-    let isPoor: Signal<Bool> = Signal(false)
     var conditions: () -> String = { "" }
-    let baselines: Signal<(any Any)[>..]> = Rows.values()
-    let hasBaselines: Signal<Bool> = Signal(false)
+    let baselines: Signal<String[>..]> = Signal([])
+    let history: Signal<BenchHistory> = Signal(BenchHistory())
+    let settings: Signal<BenchSettings> = Signal(BenchSettings())
     let isOpen: Signal<Bool> = Signal(false)
-
-    // The one chosen in the window: its samples and its medians over runs.
-    let selected: Signal<String> = Signal("")
-    let hasSelected: Signal<Bool> = Signal(false)
-    let samples: Signal<F64[>..]> = Signal([])
-    let history: Signal<F64[>..]> = Signal([])
-    let samplesSaid: Signal<String> = Signal("")
-    let historySaid: Signal<String> = Signal("")
-
-    // How a run measures, as the window's settings say: samples, processor
-    // time over the clock's, the threshold of a regression in percent,
-    // the counters, and jobs side by side (`name=how`, with commas between).
-    let sampleCount: Signal<String> = Signal("")
-    let processorTime: Signal<Bool> = Signal(false)
-    let threshold: Signal<String> = Signal("")
-    let counters: Signal<Bool> = Signal(false)
-    let jobs: Signal<String> = Signal("")
 
     // The benchmarks there are, as `sable bench --list` says, and the
     // listing while it runs.
@@ -88,16 +69,14 @@ final class Benchmarks {
     // there twice, as built at the reference (its job) and as it is
     // ("this"), which alone is compared; a `--job` of another name is a
     // way of building it, not the benchmark as it is.
-    var current: BenchResult[>..] => results.filter { $0.job.isEmpty || $0.job == "this" }
+    var current: BenchResult[>..] => results.peek().filter { $0.job.isEmpty || $0.job == "this" }
 
     fn show(_ opened: Project) {
         project = opened
-        results = []
-        rows.value = []
-        summary.value = ""
-        compared.value = ""
+        results.value = []
+        against.value = ""
         measuredText = [:]
-        select("")
+        history.value = .read((try? File.read(historyFile)) ?? "")
         listBaselines()
     }
 
@@ -145,43 +124,11 @@ final class Benchmarks {
 
     // ---- Running ------------------------------------------------------------------
 
-    // What the settings add to a run.
-    var settingOptions: String[>..] {
-        get {
-            var made: String[>..] = []
-            if let count = try? Int.parse(sampleCount.peek().trimmed()), count > 0 {
-                made.append(contentsOf: ["--samples", "\(count)"])
-            }
-
-            if processorTime.peek() {
-                made.append(contentsOf: ["--metric", "processor"])
-            }
-
-            if let percent = try? F64.parse(threshold.peek().trimmed()), percent > 0 {
-                made.append(contentsOf: ["--threshold", threshold.peek().trimmed()])
-            }
-
-            if counters.peek() {
-                made.append("--counters")
-            }
-
-            for job in jobs.peek().split(",") {
-                let named = String(job).trimmed()
-                if !named.isEmpty {
-                    made.append(contentsOf: ["--job", named])
-                }
-            }
-
-            return made
-        }
-    }
-
     // Runs the benchmarks a selection picks, as `sable bench` takes it,
     // `against` saying what they are compared with.
     fn run(_ selection: String[>..], called name: String = "Benchmark", against: String = "") {
         last = (selection, name, against)
         poorly.value = conditions()
-        isPoor.value = !poorly.peek().isEmpty
         _ = try? Directory.create(folder, recursive: true)
         _ = try? File.remove(written)
         var options = ["--json", "\(written)"] as String[>..]
@@ -190,7 +137,7 @@ final class Benchmarks {
             options.append(contentsOf: ["-p", of])
         }
 
-        options.append(contentsOf: settingOptions)
+        options.append(contentsOf: settings.peek().options)
         options.append(contentsOf: selection)
         let benchmarks = self
         runs?(.bench(options, called: name)) { succeeded in
@@ -253,29 +200,16 @@ final class Benchmarks {
             return
         }
 
-        results = read
-        rows.value = Rows.boxed(read)
-        let compared = read.contains(where: { $0.isCompared })
-        let slower = read.filter { $0.isSlower }.count
-        let faster = read.filter { $0.isFaster }.count
-        var said = "\(read.count) benchmark\(read.count == 1 ? "" : "s")"
-        if compared {
-            said += ": \(slower) slower, \(faster) faster"
-        }
-
-        summary.value = said
-        // With no comparison asked for, `sable` compares with a baseline
-        // called default where one is kept.
-        self.compared.value = !compared ? "Compared with nothing: Keep as Baseline keeps these" : (against.isEmpty ? "Compared with baseline default" : "Compared with \(against)")
         record(read)
         for result in read {
             let path = whole(result.file)
             measuredText[path] = (try? File.read(FilePath(path))) ?? ""
         }
 
+        self.against.value = against
+        results.value = read
         measured?()
         if !read.isEmpty {
-            select(read.first(where: { $0.name == selected.peek() })?.name ?? read[0].name)
             isOpen.value = true
         }
     }
@@ -294,24 +228,8 @@ final class Benchmarks {
         } catch {
             console.write("The benchmarks' history could not be kept in \(historyFile): \(error)", kind: "warning")
         }
-    }
 
-    // A benchmark chosen in the window: its samples and history drawn.
-    fn select(_ name: String) {
-        selected.value = name
-        guard let result = current.first(where: { $0.name == name }) ?? results.first(where: { $0.name == name }) else {
-            hasSelected.value = false
-            samples.value = []
-            history.value = []
-            return
-        }
-
-        hasSelected.value = true
-        samples.value = result.samples
-        samplesSaid.value = "\(result.samples.count) samples, \(result.outliers) outlier\(result.outliers == 1 ? "" : "s") left out: from \(BenchResult.duration(result.minimum)) to \(BenchResult.duration(result.maximum))"
-        let past = BenchHistory.read((try? File.read(historyFile)) ?? "").of(name)
-        history.value = past.map { $0.median }
-        historySaid.value = past.isEmpty ? "No runs kept" : "\(past.count) run\(past.count == 1 ? "" : "s") since \(past[0].run)"
+        self.history.value = history
     }
 
     // ---- In the editor ------------------------------------------------------------
@@ -382,8 +300,7 @@ final class Benchmarks {
         }
 
         names.sort()
-        baselines.value = Rows.boxed(names)
-        hasBaselines.value = !names.isEmpty
+        baselines.value = names
     }
 
     fn remove(baseline name: String) {
@@ -432,29 +349,13 @@ final class Benchmarks {
         isOpen.value = true
     }
 
+    // The window's: the store itself, whether it is open, and what its
+    // events ask for.
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("rows", signal: rows)
-        scope.set("summary", signal: summary)
-        scope.set("compared", signal: compared)
-        scope.set("poorly", signal: poorly)
-        scope.set("isPoor", signal: isPoor)
-        scope.set("baselines", signal: baselines)
-        scope.set("hasBaselines", signal: hasBaselines)
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
-        scope.set("selected", signal: selected)
-        scope.set("hasSelected", signal: hasSelected)
-        scope.set("samples", signal: samples)
-        scope.set("history", signal: history)
-        scope.set("samplesSaid", signal: samplesSaid)
-        scope.set("historySaid", signal: historySaid)
-        scope.set("sampleCount", signal: sampleCount)
-        scope.set("processorTime", signal: processorTime)
-        scope.set("threshold", signal: threshold)
-        scope.set("counters", signal: counters)
-        scope.set("jobs", signal: jobs)
         let benchmarks = self
-        scope.on("chosen", taking: BenchResult.self) { result in benchmarks.select(result.name) }
         scope.on("opened", taking: BenchResult.self) { result in
             if !result.file.isEmpty {
                 benchmarks.isOpen.value = false

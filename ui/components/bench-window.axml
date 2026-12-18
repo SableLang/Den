@@ -1,0 +1,199 @@
+@component BenchWindow
+@tag bench-view
+@param bench: Benchmarks
+@event again
+@event keep
+@event compare
+@event opened: BenchResult
+@event baselineCompared: String
+@event baselineRenamed: String
+@event baselineRemoved: String
+<!-- The Benchmarks window: the last run's results, each with its median
+     time, margin and allocations, and the change from what it was compared
+     with, as `sable bench` judged it. The one chosen has its samples and
+     its medians over runs drawn. Under them, how a run measures, and the
+     baselines kept, each to compare with, rename or remove. -->
+<style>
+    :host { @apply flex flex-col w-[860px] h-[640px] gap-2; }
+</style>
+<bench-header class="flex items-center gap-3 px-4">
+    <bench-summary class="text-[12px] font-semibold">@summary</bench-summary>
+    <bench-compared class="grow truncate text-[11px] text-muted">@compared</bench-compared>
+    <Button label="Run Again" on:click="@runAgain"/>
+    <Button label="Keep as Baseline…" on:click="@keepIt"/>
+    <Button label="Compare with…" on:click="@compareIt"/>
+</bench-header>
+@if (isPoor) {
+    <bench-poorly class="flex items-center gap-1.5 px-4 text-[11px] text-warning"><Icon name="warning"/>@poorly</bench-poorly>
+}
+<bench-columns class="flex gap-3 px-4 text-[11px] text-muted">
+    <bench-heading class="grow">Benchmark</bench-heading>
+    <bench-heading class="w-24 text-right">Median</bench-heading>
+    <bench-heading class="w-24 text-right">Margin</bench-heading>
+    <bench-heading class="w-28 text-right">Allocations</bench-heading>
+    <bench-heading class="w-40 text-right">Change</bench-heading>
+</bench-columns>
+<ScrollView class="grow min-h-0">
+    <bench-rows class="flex flex-col w-[840px]">
+        @for (var result in rows) {
+            <BenchItem result="@result" selected="@chosenName" on:chosen="@choose" on:opened="@open"/>
+        } @empty {
+            <Empty title="No Results">Product ▸ Benchmark runs the package's benchmarks, the functions marked bench under benches/.</Empty>
+        }
+    </bench-rows>
+</ScrollView>
+@if (hasChosen) {
+    <bench-charts class="flex shrink-0 gap-3 px-4 h-[170px]">
+        <bench-chart class="flex flex-col grow basis-0 min-w-0 gap-1">
+            <bench-chart-title class="text-[11px] text-muted">Samples · @samplesSaid</bench-chart-title>
+            <Chart class="grow min-h-0">
+                <XAxis type="category"/>
+                <YAxis/>
+                <Series kind="bar" id="samples" name="ns an operation" data="@samples"/>
+            </Chart>
+        </bench-chart>
+        <bench-chart class="flex flex-col grow basis-0 min-w-0 gap-1">
+            <bench-chart-title class="text-[11px] text-muted">Median over runs · @historySaid</bench-chart-title>
+            <Chart class="grow min-h-0">
+                <XAxis type="category"/>
+                <YAxis/>
+                <Series kind="line" id="history" name="ns an operation" data="@history"/>
+            </Chart>
+        </bench-chart>
+    </bench-charts>
+    <bench-chart-note class="px-4 text-[11px] text-muted">The series are not drawn yet: Anbu's charts draw their axes but no series in Den (SableLang/Anbu#597).</bench-chart-note>
+}
+<bench-settings class="flex items-center flex-wrap gap-3 px-4 py-2 border-t border-line text-[11px]">
+    <bench-label class="text-muted">Each run</bench-label>
+    <bench-field class="flex items-center gap-1">Samples <TextBox class="w-16" placeholder="auto" bind:value="@sampleCount" on:submit="@keepSettings" on:blur="@keepSettings"/></bench-field>
+    <bench-field class="flex items-center gap-1">Regression over <TextBox class="w-12" placeholder="5" bind:value="@threshold" on:submit="@keepSettings" on:blur="@keepSettings"/> %</bench-field>
+    <CheckBox label="Processor time" bind:isChecked="@processorTime" on:toggled="@keepSettings"/>
+    <CheckBox label="Counters" bind:isChecked="@counters" on:toggled="@keepSettings"/>
+    <bench-field class="flex items-center gap-1 grow">Jobs <TextBox class="grow" placeholder="o0=-O0, o3=-O3" bind:value="@jobs" on:submit="@keepSettings" on:blur="@keepSettings"/></bench-field>
+</bench-settings>
+<bench-baselines class="flex items-center flex-wrap gap-2 px-4 py-2 border-t border-line text-[11px]">
+    <bench-label class="text-muted">Baselines</bench-label>
+    @for (var name in baselines) {
+        <BaselineItem name="@name" on:compared="@compareBaseline" on:renamed="@renameBaseline" on:removed="@removeBaseline"/>
+    } @empty {
+        <bench-none class="text-muted">none kept in target/bench</bench-none>
+    }
+</bench-baselines>
+
+@code {
+    // The benchmark chosen; where it is not among the results, the first.
+    var chosen = ""
+
+    // How a run measures, as typed: kept in the store as it is left.
+    var sampleCount = ""
+    var threshold = ""
+    var processorTime = false
+    var counters = false
+    var jobs = ""
+
+    fn appeared() {
+        let settings = bench.settings.value
+        sampleCount = settings.samples
+        threshold = settings.threshold
+        processorTime = settings.processorTime
+        counters = settings.counters
+        jobs = settings.jobs
+    }
+
+    var results: BenchResult[>..] => bench.results.value
+    var rows: (any Any)[>..] => Rows.boxed(results)
+    var baselines: (any Any)[>..] => Rows.boxed(bench.baselines.value)
+
+    var summary: String {
+        get {
+            if results.isEmpty {
+                return ""
+            }
+
+            var said = "\(results.count) benchmark\(results.count == 1 ? "" : "s")"
+            if isCompared {
+                said += ": \(results.filter { $0.isSlower }.count) slower, \(results.filter { $0.isFaster }.count) faster"
+            }
+
+            return said
+        }
+    }
+
+    // With no comparison asked for, `sable` compares with a baseline called
+    // default where one is kept.
+    var isCompared: Bool => results.contains(where: { $0.isCompared })
+    var compared: String {
+        get {
+            if results.isEmpty {
+                return ""
+            }
+
+            let against = bench.against.value
+            return !isCompared ? "Compared with nothing: Keep as Baseline keeps these" : (against.isEmpty ? "Compared with baseline default" : "Compared with \(against)")
+        }
+    }
+
+    var poorly: String => bench.poorly.value
+    var isPoor: Bool => !poorly.isEmpty
+
+    // The result chosen: as the code is, else of a job; else the first.
+    var shown: BenchResult? {
+        get {
+            let current = results.filter { $0.job.isEmpty || $0.job == "this" }
+            return current.first(where: { $0.name == chosen }) ?? results.first(where: { $0.name == chosen }) ?? current.first ?? results.first
+        }
+    }
+
+    var hasChosen: Bool => shown != none
+    var chosenName: String => shown?.name ?? ""
+    var samples: F64[>..] => shown?.samples ?? []
+    var samplesSaid: String {
+        get {
+            guard let result = shown else {
+                return ""
+            }
+
+            return "\(result.samples.count) samples, \(result.outliers) outlier\(result.outliers == 1 ? "" : "s") left out: from \(BenchResult.duration(result.minimum)) to \(BenchResult.duration(result.maximum))"
+        }
+    }
+
+    var past: BenchHistoryEntry[>..] => bench.history.value.of(chosenName)
+    var history: F64[>..] => past.map { $0.median }
+    var historySaid: String => past.isEmpty ? "No runs kept" : "\(past.count) run\(past.count == 1 ? "" : "s") since \(past[0].run)"
+
+    fn choose(_ result: BenchResult) {
+        chosen = result.name
+    }
+
+    fn open(_ result: BenchResult) {
+        opened(result)
+    }
+
+    fn runAgain() {
+        again()
+    }
+
+    fn keepIt() {
+        keep()
+    }
+
+    fn compareIt() {
+        compare()
+    }
+
+    fn compareBaseline(_ name: String) {
+        baselineCompared(name)
+    }
+
+    fn renameBaseline(_ name: String) {
+        baselineRenamed(name)
+    }
+
+    fn removeBaseline(_ name: String) {
+        baselineRemoved(name)
+    }
+
+    fn keepSettings() {
+        bench.settings.value = BenchSettings(samples: sampleCount, threshold: threshold, processorTime: processorTime, counters: counters, jobs: jobs)
+    }
+}
