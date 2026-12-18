@@ -22,6 +22,13 @@ import Sable.Math.Geometry
 /// stores hold the state and the files under ui/ say how it looks.
 public final class DenApp {
     var options: UiApplicationOptions = UiApplicationOptions()
+
+    // Puts the focus in the Find navigator's field, its text selected.
+    var focusFind: () -> Void = { () in }
+
+    // Whether the window starts as large as the screen leaves room for, as
+    // Xcode's: not where a size was asked for, nor with no window.
+    var sizesToScreen: Bool = true
     var uiRoot: FilePath
     var firstFile: String = ""
 
@@ -140,13 +147,14 @@ public final class DenApp {
     public init(arguments: String[:]) {
         uiRoot = DenApp.uiFolder()
         options.title = "Den"
-        options.titleBar = .DrawnTall
+        options.titleBar = .DrawnCompact
         options.size = Int2(1440, 900)
         options.organisation = "SableLang"
         options.application = "Den"
         options.installControlTheme = false
         options.ground = Color(r: 0.12, g: 0.12, b: 0.14)
         options.read(arguments)
+        sizesToScreen = !options.isOffscreen && !arguments.contains(where: { $0 == "--ui-size" || $0.hasPrefix("--ui-size=") })
         var folder = "."
         var index = 0
         while index < arguments.count {
@@ -203,19 +211,58 @@ public final class DenApp {
         return FilePath("ui")
     }
 
+    // The Find navigator, with the focus in its field, as Xcode's ⇧⌘F.
+    fn showFind() {
+        layout.show(navigator: "find")
+        focusFind()
+    }
+
+    // The window three quarters of the screen it is on, of what the Dock
+    // and the menu bar leave, in its middle; on a small screen no smaller
+    // than 1200 by 760 where those fit. The size it was made at where the
+    // screen is not known.
+    fn sizeToScreen(_ window: any Platform.Window, _ platform: any Platform.Platform) {
+        guard let area = (platform.displays.display(for: window) ?? platform.displays.primary)?.workArea, area.width >= 640 && area.height >= 480 else {
+            return
+        }
+
+        let width = DenApp.share(of: area.width, least: 1200)
+        let height = DenApp.share(of: area.height, least: 760)
+        var placed = window
+        placed.clientSize = Int2(I32(width), I32(height))
+        placed.position = Int2(I32(area.x + (area.width - width) / 2), I32(area.y + (area.height - height) / 2))
+    }
+
+    // Three quarters of a side, but not under `least`, nor over the side.
+    static fn share(of side: F32, least: F32) -> F32 {
+        let quarters = side * 0.75
+        if quarters >= least {
+            return quarters
+        }
+
+        return side < least ? side : least
+    }
+
     /// Opens the window and runs until it is closed; the exit code.
     public fn run() -> Int {
         let app = self
         options.started = { application in app.start(application) }
         options.event = { application, event in app.heard(event) }
         options.frame = { application, frame in app.frame() }
-        let code = DesktopUiApplication.run(options)
+        // The red button closes the project, not Den: SDL's Quit after the
+        // last window's close would otherwise follow it, and the welcome
+        // window it leaves would take that for a quit.
+        var desktop = DesktopUiApplication.platformOptions(options)
+        desktop.quitsWithLastWindow = false
+        let code = DesktopUiApplication.run(options, desktop: desktop)
         // However it ended: a program waits for the tasks that read what
         // it started.
         builder.stop()
         debugger.kill()
         language?.stop()
         watcher?.stop()
+        stopCommands()
+        profiler.stop()
         return code
     }
 
@@ -225,6 +272,10 @@ public final class DenApp {
         self.application = application
         let platform = application.platform
         let window = application.window
+        if sizesToScreen {
+            sizeToScreen(window, platform)
+        }
+
         let dialogs = DialogRunner(platform: platform, window: window)
         self.dialogs = dialogs
         let documents = Documents(dialogs: dialogs, console: console)
@@ -241,13 +292,13 @@ public final class DenApp {
         showIcon(in: window)
         loadFonts(document)
         applyTheme(document)
-        for sheet in ["theme.acss", "shell.acss", "navigator.acss", "editor.acss", "motion.acss", "panels.acss"] {
+        for sheet in ["theme.acss", "controls.acss", "shell.acss", "navigator.acss", "editor.acss", "motion.acss", "panels.acss"] {
             host.sheet(sheet)
         }
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -271,6 +322,11 @@ public final class DenApp {
             if app.closesProject(event.args.reason) {
                 event.args.cancel()
                 app.closeProject()
+            } else if app.hidesOnClose(event.args.reason) {
+                event.args.cancel()
+                if var window = app.application?.window {
+                    window.hide()
+                }
             } else if documents.anyDirty {
                 event.args.cancel()
                 app.requestClose()
@@ -399,16 +455,21 @@ public final class DenApp {
         }
     }
 
-    // The font code is written in, Den's own so that it looks the same on every
-    // system; without it, the stylesheets fall back to the system's. Beside
-    // ui/ and not in it, where a font stops the build (SableLang/Anbu#565).
-    // NL is the cut with no ligatures: "->" stays two characters, as in Xcode.
+    // Den's own fonts, so that it looks the same on every system: Inter for
+    // the window, JetBrains Mono for code; without them, the stylesheets fall
+    // back to the system's. Beside ui/ and not in it, where a font stops the
+    // build (SableLang/Anbu#565). NL is the cut with no ligatures: "->" stays
+    // two characters, as in Xcode.
     fn loadFonts(_ document: Document) {
         let fonts = document.fontCollection ?? FontCollection()
         let folder = besideUi("fonts")
-        for name in ["JetBrainsMonoNL-Medium.ttf", "JetBrainsMonoNL-Bold.ttf"] {
+        let faces = [
+            ("Inter-Regular.ttf", "Inter"), ("Inter-Medium.ttf", "Inter"), ("Inter-SemiBold.ttf", "Inter"), ("Inter-Bold.ttf", "Inter"),
+            ("JetBrainsMonoNL-Medium.ttf", "JetBrains Mono"), ("JetBrainsMonoNL-Bold.ttf", "JetBrains Mono"),
+        ]
+        for (name, family) in faces {
             do {
-                _ = try fonts.register(contentsOf: folder.appending(name), named: "JetBrains Mono")
+                _ = try fonts.register(contentsOf: folder.appending(name), named: family)
             } catch {
                 console.write("The font \(name) could not be loaded: \(error)", kind: "warning")
             }
@@ -598,6 +659,15 @@ public final class DenApp {
             }
         }
 
+        focusFind = { () in
+            // The field is shown once the navigator's change has run.
+            EffectScheduler.shared.flush()
+            if let box = scope.element(named: "findBox") as? SearchBox {
+                document.focus(box)
+                box.selectAll()
+            }
+        }
+
         let layout = self.layout
         let app = self
         _ = Effect {
@@ -776,6 +846,8 @@ public final class DenApp {
         } else if event.kind == .WindowFocusGained {
             // A file of no project, or of one that is not watched.
             documents?.check()
+        } else if event.kind == .ReopenRequested {
+            reopen()
         } else if event.kind == .WindowFocusLost {
             // The key comes up in another window.
             definitionLink?.isHeld = false

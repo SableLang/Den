@@ -127,8 +127,10 @@ extension DenApp {
 
         editing("find", "Find…", "Find", CodeEditorCommands.find)
         editing("replace", "Find and Replace…", "Find", CodeEditorCommands.replace)
-        command("findInProject", "Find in Project…", "Find", "Ctrl+Shift+F") { layout.show(navigator: "find") }
+        command("findInProject", "Find in Project…", "Find", "Ctrl+Shift+F") { app.showFind() }
 
+        // TEMPORARY: every control as controls.acss styles it.
+        command("controlGallery", "Control Gallery", "Debug") { layout.galleryOpen.value = true }
         command("toggleNavigator", "Show or Hide Navigator", "View", "Ctrl+Number0") { layout.navigatorShown.value = !layout.navigatorShown.peek() }
         command("toggleInspectors", "Show or Hide Inspectors", "View", "Ctrl+Alt+Number0") { layout.inspectorsShown.value = !layout.inspectorsShown.peek() }
         command("toggleDebugArea", "Show or Hide Debug Area", "View", "Ctrl+Shift+Y") { layout.debugAreaShown.value = !layout.debugAreaShown.peek() }
@@ -245,7 +247,7 @@ extension DenApp {
         let home = Environment.variable("HOME") ?? ""
         var items: PaletteItem[>..] = []
         for recent in memory.others(than: project) {
-            let shown = !home.isEmpty && recent.path.hasPrefix("\(home)/") ? "~\(recent.path.dropFirst(home.count))" : recent.path
+            let shown = !home.isEmpty && recent.path.hasPrefix("\(home)/") ? "~\(String(recent.path.dropFirst(home.count)))" : recent.path
             items.append(PaletteItem { title: recent.name, detail: shown, icon: "package", run: { app.switchTo(Project(recent.path)) } })
         }
 

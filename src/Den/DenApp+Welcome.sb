@@ -70,6 +70,7 @@ extension DenApp {
         language?.stop()
         watcher?.stop()
         watcher = none
+        stopCommands()
         if let documents = self.documents {
             while !documents.items.isEmpty {
                 documents.remove(documents.items[documents.items.count - 1])
@@ -79,6 +80,15 @@ extension DenApp {
         hasProject = false
         title.value = "Den"
         showWelcome()
+    }
+
+    // The project's commands still running: the scheme's, the tests' list and
+    // sable's own. A child left running keeps Den from ending: the runtime
+    // waits for the tasks that read it.
+    fn stopCommands() {
+        schemes.stop()
+        tests.stop()
+        sable.stop()
     }
 
     fn showWelcome() {
@@ -123,8 +133,31 @@ extension DenApp {
     }
 
     // The red button: on a project's window, the project closes; on the
-    // welcome window, Den does.
+    // welcome window, Den does, but on a Mac, where it hides, and the
+    // Dock's icon shows it again (`reopen`), as a Mac's application does.
     fn closesProject(_ reason: CloseRequestReason) -> Bool => reason == .WindowClosed && hasProject && !welcome.isShown.peek()
+
+    fn hidesOnClose(_ reason: CloseRequestReason) -> Bool {
+        #if os(macos)
+        return reason == .WindowClosed
+        #else
+        return false
+        #endif
+    }
+
+    // The Dock's icon pressed with no window shown: the window comes back,
+    // the welcome window where no project is open.
+    fn reopen() {
+        guard var window = application?.window else {
+            return
+        }
+
+        if !hasProject {
+            showWelcome()
+        }
+
+        window.show()
+    }
 
     // Where Den starts with no folder named: the last project, or the
     // welcome window as the settings say, or where there is none.

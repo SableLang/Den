@@ -1,0 +1,249 @@
+/* Anbu's controls, bezelled, after the bezel skin of xui
+   (libs/core/styles/bezel.css): a Logic Pro and current-macOS reading.
+   What is pressed is raised, in two tones under a highlight along its top,
+   and sinks when it is pressed; what is filled in or ticked is a well cut
+   into the surface; a knob is light metal; a menu is a surface of its own,
+   and the row the pointer is on fills with the system's blue.
+
+   The colours are theme.acss's --bezel-* tokens, in both themes. These
+   rules are in no layer, so they win over Anbu's own (`@layer components`)
+   whatever their selectors: each state Anbu styles is said again here.
+
+   Not here, as Anbu cannot draw it from a stylesheet yet: the pop-up
+   button's two chevrons in place of its one triangle (SableLang/Anbu#588). */
+
+/* ---- Buttons ----------------------------------------------------------- */
+
+button, toggle-button {
+    padding: 3px 12px;
+    border-color: var(--bezel-border);
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+    box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 1px 1px var(--bezel-drop);
+    color: var(--text);
+}
+button:hover:not(:disabled), toggle-button:hover:not(:disabled) {
+    background-color: transparent;
+    background-image: linear-gradient(180deg, var(--bezel-hover-top), var(--bezel-hover-bottom));
+}
+button:active:not(:disabled), toggle-button:active:not(:disabled), toggle-button:checked {
+    background-color: transparent;
+    background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
+    border-color: var(--bezel-border);
+    box-shadow: inset 0px 1px 2px #00000059;
+    color: var(--text);
+}
+button:disabled, toggle-button:disabled { opacity: 0.5; }
+
+/* The default button, as macOS's: the accent under a gloss. */
+button.variant-primary, button.default, button.variant-danger {
+    border-width: 1px;
+    border-color: #00000073;
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+    box-shadow: inset 0px 1px 0px #ffffff33, 0px 1px 1px var(--bezel-drop);
+    color: var(--accent-text);
+}
+button.variant-danger { background-color: var(--danger); }
+button.variant-primary:hover:not(:disabled), button.default:hover:not(:disabled), button.variant-danger:hover:not(:disabled) {
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, #ffffff3d, #ffffff0a);
+}
+button.variant-danger:hover:not(:disabled) { background-color: var(--danger); }
+button.variant-primary:active:not(:disabled), button.default:active:not(:disabled), button.variant-danger:active:not(:disabled) {
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, #00000033, #00000014);
+    border-color: #00000073;
+    box-shadow: inset 0px 1px 2px #00000059;
+    color: var(--accent-text);
+}
+button.variant-danger:active:not(:disabled) { background-color: var(--danger); }
+
+/* A quiet button is a toolbar's: nothing until pointed at, then a tint;
+   pressed, a sunken key. */
+button.variant-subtle, toggle-button.variant-subtle {
+    border-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: var(--text-muted);
+}
+button.variant-subtle:hover:not(:disabled), toggle-button.variant-subtle:hover:not(:disabled) {
+    background-color: var(--den-hover);
+    background-image: none;
+}
+
+button:focus-visible, toggle-button:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* ---- Checkboxes, radios, switches ---------------------------------------- */
+
+/* Off, a box cut into the surface: a hairline edge, the shadow inside, a
+   highlight catching its lower lip. On, a checkbox fills with the accent
+   under the gloss a default button has. */
+checkbox box, radio box {
+    width: 14px;
+    height: 14px;
+    border-color: var(--bezel-hairline-strong);
+    background-color: var(--bezel-field);
+    box-shadow: inset 0px 0px 2px var(--bezel-well-shadow), 0px 1px 0px var(--bezel-highlight);
+}
+checkbox box { border-radius: 4px; }
+checkbox box mark { width: 10px; height: 10px; }
+checkbox:checked box, checkbox:indeterminate box {
+    border-color: var(--bezel-accent-edge);
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+    box-shadow: inset 0px 1px 0px #ffffff33, 0px 1px 1px var(--bezel-drop);
+}
+checkbox:invalid box { border-color: var(--danger); }
+
+/* A picked radio stays a well, filled with the accent and shaded as the
+   switch's track is, with a bead of the knob's metal in it. */
+radio box { border-radius: 7px; }
+radio:checked box {
+    border-color: var(--bezel-accent-edge);
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, #00000038, #00000000);
+}
+radio box dot { width: 6px; height: 6px; border-radius: 3px; }
+radio:checked box dot {
+    background-color: var(--bezel-knob-bottom);
+    background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
+    box-shadow: 0px 1px 1px #00000073;
+}
+
+checkbox:focus-visible box, radio:focus-visible box, switch:focus-visible track {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* The switch, as macOS's: a well when off, the accent when on, shaded the
+   same either way; riding in it a knob of turned metal. */
+switch track {
+    width: 32px;
+    height: 18px;
+    padding: 1px;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--bezel-hairline-strong);
+    background-color: var(--bezel-field);
+    background-image: linear-gradient(180deg, #00000038, #00000000);
+    box-shadow: inset 0px 0px 2px var(--bezel-well-shadow), 0px 1px 0px var(--bezel-highlight);
+    box-sizing: border-box;
+}
+switch:checked track {
+    border-color: var(--bezel-accent-edge);
+    background-color: var(--accent);
+}
+switch track knob {
+    width: 14px;
+    height: 14px;
+    background-color: var(--bezel-knob-bottom);
+    background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
+    box-shadow: 0px 1px 2px #00000073, inset 0px 1px 0px #ffffff99;
+}
+switch:checked track knob { margin-left: 14px; }
+
+/* ---- Pop-up buttons and their lists -------------------------------------- */
+
+/* A control picked from is a raised button, as on macOS, not a field. */
+select {
+    padding: 3px 8px 3px 10px;
+    border-color: var(--bezel-border);
+    background-color: transparent;
+    background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+    box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 1px 1px var(--bezel-drop);
+}
+select:hover:not(:disabled) { background-image: linear-gradient(180deg, var(--bezel-hover-top), var(--bezel-hover-bottom)); }
+select:active:not(:disabled) {
+    background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
+    box-shadow: inset 0px 1px 2px #00000059;
+}
+select:invalid { border-color: var(--danger); }
+select chevron { color: var(--text-muted); }
+
+/* What floats: a menu, a context menu, a pop-up button's list. A surface
+   of its own with a faint edge, a highlight along its top, and a shadow
+   deep enough to lift it off the window; macOS's glass, blurred and
+   saturated over what it covers. */
+menu, context-menu, popover.select-list {
+    padding: 5px;
+    border-color: var(--bezel-menu-edge);
+    border-radius: 8px;
+    background-color: var(--bezel-menu);
+    backdrop-filter: blur(24px) saturate(1.8);
+    box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 10px 30px #00000073;
+}
+
+/* Rows: compact, and the one the pointer or the keys are on fills with
+   the system's blue, its text white. A list's chosen value is ticked in
+   the gutter, not coloured: the two signals stay apart. */
+menu-item, option {
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 13px;
+    color: var(--text);
+}
+option { gap: 6px; padding-left: 6px; }
+menu-item:hover:not(:disabled), menu-item:focus, option:hover:not(:disabled), option:focus {
+    background-color: var(--bezel-menu-selection);
+    color: #ffffff;
+}
+option:checked { color: var(--text); }
+option:checked:hover, option:checked:focus { color: #ffffff; }
+menu-item:disabled, option:disabled { color: var(--text-muted); }
+menu separator, context-menu separator { margin: 4px 10px; }
+
+/* ---- Fields ---------------------------------------------------------------- */
+
+/* What is typed into is a recess: sunk under a hard line where the light
+   falls off its top edge, a soft shadow from there, and a catch light along
+   the outside of its lower edge. The palette's field is its own. */
+textbox:not(.palette-box), textarea, secure-textbox, search-box {
+    border-color: var(--bezel-hairline-strong);
+    background-color: var(--bezel-field);
+    box-shadow: inset 0px 1px 0px var(--bezel-field-shadow), inset 0px 2px 3px var(--bezel-field-shadow), 0px 1px 0px var(--bezel-highlight);
+}
+textbox:focus, textarea:focus, secure-textbox:focus, search-box:focus,
+textbox:focus-visible, textarea:focus-visible, secure-textbox:focus-visible, search-box:focus-visible { border-color: var(--accent); }
+textbox:invalid, textarea:invalid, secure-textbox:invalid, search-box:invalid { border-color: var(--danger); }
+
+/* ---- Segmented controls and sliders ----------------------------------------- */
+
+/* A sunken track with one bezelled key riding in it: only the chosen
+   segment is raised. */
+segmented-control {
+    border-color: var(--bezel-hairline);
+    background-color: var(--bezel-field);
+    box-shadow: inset 0px 1px 1px #0000002e;
+}
+segment {
+    padding: 2px 12px;
+    border-width: 0px;
+    border-radius: 5px;
+    background-color: transparent;
+    color: var(--text);
+}
+segment:hover:not(:disabled) { background-color: var(--den-hover); }
+segment:checked {
+    background-color: transparent;
+    background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+    box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 0px 0px 1px var(--bezel-border), 0px 1px 1px var(--bezel-drop);
+    color: var(--text);
+}
+segment:focus-visible { border-color: transparent; outline: 2px solid var(--accent); }
+
+slider track {
+    background-color: var(--bezel-field);
+    box-shadow: inset 0px 1px 1px var(--bezel-field-shadow), 0px 1px 0px var(--bezel-highlight);
+}
+slider thumb {
+    border-width: 0px;
+    background-color: var(--bezel-knob-bottom);
+    background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
+    box-shadow: 0px 1px 2px #00000073, inset 0px 1px 0px #ffffff99;
+}
+slider:focus-visible thumb { outline: 2px solid var(--accent); }

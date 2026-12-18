@@ -15,7 +15,7 @@
 | `ui/toolbar.axml`, `navigator.axml`, `editor.axml`, `debug.axml`, `inspectors.axml`, `palette.axml`, `options.axml` | each part of the window |
 | `ui/components/` | components (`@component`) and their `@code`: an inspector, a tab, the rows of the navigators and the palette |
 | `icon/` | Den's icon, and the same with the margin the Mac's Dock expects |
-| `fonts/` | JetBrains Mono without ligatures, which code is written in, and its licence (SIL OFL 1.1) |
+| `fonts/` | Inter, which the rest of the window is written in, and JetBrains Mono without ligatures, which code is; each with its licence (SIL OFL 1.1) |
 | `ui/theme.acss` | the palette as tokens, light and dark, and the utilities' (`@theme`) |
 | `ui/shell.acss` and the rest | what depends on a state; layout is utility classes in the markup |
 
