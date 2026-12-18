@@ -1,0 +1,86 @@
+@component MemoryWindow
+@tag memory-view
+@param memory: Memory
+@event refreshAsked
+@event markAsked
+<!-- The Memory window: what the program running holds, by type, against a
+     moment marked; what keeps the most alive; and its tasks. Over sable
+     diag. -->
+<style>
+    :host { @apply flex flex-col w-[820px] h-[500px] gap-2; }
+</style>
+<memory-bar class="flex items-center gap-2">
+    <memory-gauges class="grow text-[12px] text-fg">@gauges</memory-gauges>
+    <SearchBox class="w-56" placeholder="Filter types" bind:value="@query"/>
+    <Button label="@markLabel" on:click="@markIt"/>
+    <Button label="Refresh" on:click="@refreshIt"/>
+</memory-bar>
+@if (hasNote) {
+    <memory-note class="px-4 py-2 rounded-md text-[11px]">@note</memory-note>
+}
+<memory-columns class="flex gap-3 px-4 text-[11px] text-muted">
+    <memory-heading class="grow">Type</memory-heading>
+    <memory-heading class="w-24 text-right">Objects</memory-heading>
+    <memory-heading class="w-24 text-right">Bytes</memory-heading>
+    <memory-heading class="w-24 text-right">Since marked</memory-heading>
+</memory-columns>
+<ScrollView class="grow min-h-0">
+    <memory-rows class="flex flex-col w-[800px]">
+        @for (var row in rows) {
+            <HeapItem row="@row"/>
+        }
+    </memory-rows>
+</ScrollView>
+<memory-lower class="flex gap-3 h-[150px] shrink-0">
+    <memory-part class="flex flex-col grow min-w-0">
+        <memory-heading class="text-[11px] text-muted pb-1">What keeps the most alive</memory-heading>
+        <ScrollView class="grow min-h-0">
+            <memory-text class="font-mono text-[11px] text-fg whitespace-pre">@retainers</memory-text>
+        </ScrollView>
+    </memory-part>
+    <memory-part class="flex flex-col w-[280px] shrink-0">
+        <memory-heading class="text-[11px] text-muted pb-1">Tasks</memory-heading>
+        <ScrollView class="grow min-h-0">
+            <memory-text class="font-mono text-[11px] text-fg whitespace-pre">@tasks</memory-text>
+        </ScrollView>
+    </memory-part>
+</memory-lower>
+
+@code {
+    // The types shown: those whose name has this in it.
+    var query = ""
+
+    var gauges: String {
+        get {
+            let said = memory.counters.value
+            return said.isEmpty ? "" : "\(Memory.size(said.residentBytes)) resident · \(Memory.grouped(said.liveObjects)) objects · \(said.tasksAlive) tasks"
+        }
+    }
+
+    var note: String => memory.note.value
+    var hasNote: Bool => !note.isEmpty
+    var isMarked: Bool => memory.isMarked.value
+    var markLabel: String => isMarked ? "Mark Again" : "Mark"
+    var tasks: String => memory.tasks.value
+    var retainers: String => memory.retainers.value.prefix(12).map { "\(Memory.padded(Memory.size($0.retained), 10))  \($0.path)" }.joined(separator: "\n")
+
+    // The heap, against the moment marked, of the types the filter finds.
+    var rows: (any Any)[>..] {
+        get {
+            let heap = memory.heap.value
+            let marked = isMarked
+            let compared = marked ? HeapType.compare(heap, since: memory.marked.value) : heap
+            let wanted = query.trimmed().lowercased()
+            let shown = wanted.isEmpty ? compared : compared.filter { $0.type.lowercased().contains(wanted) }
+            return Rows.boxed(shown.map { HeapRow($0, marked: marked) })
+        }
+    }
+
+    fn markIt() {
+        markAsked()
+    }
+
+    fn refreshIt() {
+        refreshAsked()
+    }
+}

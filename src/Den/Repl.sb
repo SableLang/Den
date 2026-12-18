@@ -1,7 +1,6 @@
 module Den
 
 import Anbu
-import Anbu.Input
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
@@ -21,15 +20,21 @@ final class Repl {
     var session: ReplSession? = none
     var tag: Int = 0
 
-    var lines: MarkupScope[>..] = []
+    // What was entered and answered, published once a frame (`poll`); the
+    // entry being typed, which Up and Down recall; whether the project's
+    // package is used; what the session is, as it last changed; and whether
+    // an entry is being answered. The debug area (ConsoleArea) shows them.
+    var written: ConsoleLine[>..] = []
+    var count: Int = 0
     var stale: Bool = false
-    let rows: Signal<MarkupScope[>..]> = Rows.list()
+    let lines: Signal<ConsoleLine[>..]> = Signal([], in: .shared, equals: (a, b) => false)
     let entry: Signal<String> = Signal("")
     let usesPackage: Signal<Bool> = Signal(true)
     let said: Signal<String> = Signal("Not started: an entry starts it")
     let isRunning: Signal<Bool> = Signal(false)
 
-    // Whether the console's place shows the REPL rather than the console.
+    // Whether the console's place shows the REPL rather than the console:
+    // the REPL's commands show it.
     let isShown: Signal<Bool> = Signal(false)
 
     var typed: String[>..] = []
@@ -46,7 +51,7 @@ final class Repl {
         project = opened
         typed = ((try? File.read(historyFile)) ?? "").split("\n").map { String($0) }.filter { !$0.isEmpty }
         typedAt = typed.count
-        lines = []
+        written = []
         stale = true
         said.value = "Not started: an entry starts it"
     }
@@ -132,7 +137,7 @@ final class Repl {
 
         if stale {
             stale = false
-            rows.value = lines
+            lines.value = written
         }
     }
 
@@ -157,48 +162,35 @@ final class Repl {
     }
 
     fn clear() {
-        lines = []
+        written = []
         stale = true
     }
 
     fn write(_ text: String, kind: String) {
-        let row = MarkupScope()
-        row.set("kind", kind)
-        row.set("text", text)
-        lines.append(row)
-        if lines.count > Repl.kept {
-            lines.remove(at: 0)
+        count += 1
+        written.append(ConsoleLine(id: count, kind: kind, text: text))
+        if written.count > Repl.kept {
+            written.remove(at: 0)
         }
 
         stale = true
     }
 
+    // The debug area's: the store itself, the entry it recalls into, and
+    // what its events ask for.
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let repl = self
-        scope.set("rows", signal: rows)
+        scope.set("model", self)
         scope.set("entry", signal: entry)
-        scope.set("said", signal: said)
-        scope.set("usesPackage", signal: usesPackage)
-        scope.set("isRunning", signal: isRunning)
         let isShown = self.isShown
-        scope.set("consoleClass", signal: Computed { isShown.value ? "hidden" : "flex" })
-        scope.set("replClass", signal: Computed { isShown.value ? "flex" : "hidden" })
-        scope.set("consoleTab", signal: Computed { isShown.value ? "" : "chosen" })
-        scope.set("replTab", signal: Computed { isShown.value ? "chosen" : "" })
         scope.on("showConsole") { isShown.value = false }
         scope.on("showRepl") { isShown.value = true }
         scope.on("enter") { repl.enter() }
         scope.on("stop") { repl.stop() }
         scope.on("restart") { repl.restart() }
         scope.on("clear") { repl.clear() }
-        scope.on("entryKey", taking: RoutedEvent<Anbu.Input.KeyEvent>.self) { event in
-            if event.args.key == .Up || event.args.key == .Down {
-                repl.recall(event.args.key == .Up ? -1 : 1)
-                event.handled = true
-            }
-        }
-
+        scope.on("recall", taking: Int.self) { by in repl.recall(by) }
         return scope
     }
 }

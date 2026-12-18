@@ -1,7 +1,6 @@
 module Den
 
 import Anbu
-import Anbu.Input
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
@@ -61,24 +60,30 @@ final class Debugger {
     var partialKind: String = "output"
     var isHeard: Bool = false
 
-    // "idle", "launching", "running" or "stopped"; why it stopped; what the
-    // empty variables view says; the rows of the two navigators.
+    // "idle", "launching", "running" or "stopped"; why it stopped; what is
+    // debugged; and why it could not be, where the adapter said nothing.
     let state: Signal<String> = Signal("idle")
     let reason: Signal<String> = Signal("")
     let target: Signal<String> = Signal("")
+    let advice: Signal<String> = Signal("")
 
-    // The process; the thread and the call looked at, for the debug bar.
-    let process: Signal<String> = Signal("")
-    let thread: Signal<String> = Signal("")
-    let call: Signal<String> = Signal("")
+    // The process, 0 where there is none; its threads, the one looked at
+    // and its calls, and the call chosen. The debug area and the debug
+    // navigator work out what they show from these.
+    let process: Signal<Int> = Signal(0)
+    let threads: Signal<DebugThread[>..]> = Signal([])
+    let looked: Signal<Int> = Signal(0)
+    let calls: Signal<DebugFrame[>..]> = Signal([])
+    let chosen: Signal<Int> = Signal(0)
     let gauges: ProcessGauge[>..] = [ProcessGauge("CPU", least: 100), ProcessGauge("Memory", least: 1)]
     var measured: Instant = .now()
-    let notice: Signal<String> = Signal("Debug the program to look at what it holds where it stops.")
-    let frames: Signal<(any Any)[>..]> = Rows.values()
-    let watchRows: Signal<(any Any)[>..]> = Rows.values()
+
+    // The variables watched as they are written to, by name.
+    let watched: Signal<String[>..]> = Signal([])
+
+    // What is typed under the console: Up and Down recall into it, and the
+    // editor's commands send it.
     let entry: Signal<String> = Signal("")
-    let newWatch: Signal<String> = Signal("")
-    let newFunction: Signal<String> = Signal("")
 
     // What was typed in the console, for Up and Down.
     var typed: String[>..] = []
@@ -243,6 +248,7 @@ final class Debugger {
         let formatters = "\(place.appending("debug").appending("sable_lldb.py"))"
         _ = try? Directory.create(place.appending("debug"), recursive: true)
         target.value = name
+        advice.value = ""
         run(["sable", "debug", "--write-plugin", formatters], [weak self] { succeeded, lines in
             var ready = launch
             if succeeded {
@@ -384,7 +390,7 @@ final class Debugger {
     }
 
     fn showWatchpoints() {
-        watchRows.value = Rows.boxed(watchpoints.map { $0.0 })
+        watched.value = watchpoints.map { $0.0 }
     }
 
     // ---- While it runs -----------------------------------------------------------------
@@ -405,49 +411,27 @@ final class Debugger {
             values.read(current)
         }
 
-        notice.value = match current.state {
-            case .Launching => "Starting…"
-            case .Running   => "Running. Pause it, or stop it at a breakpoint, to look at what it holds."
-            case _          => ""
-        }
-
-        var made: (any Any)[>..] = []
-        for thread in current.threads {
-            let isLooked = thread.id == current.thread
-            made.append(FrameRow { thread: thread, isChosen: isLooked })
-            if isLooked {
-                made.append(contentsOf: calls(of: current, thread))
-            }
-        }
-
-        frames.value = made
-        process.value = current.process == 0 ? "" : "PID \(current.process)"
-        thread.value = current.threads.first(where: { $0.id == current.thread }).map { Debugger.title(of: $0) } ?? ""
-        call.value = current.frame.map { "\(current.chosen) \($0.title)" } ?? ""
+        process.value = current.process
+        threads.value = current.threads
+        looked.value = current.thread
+        calls.value = current.frames
+        chosen.value = current.chosen
         marked?()
     }
 
     // A thread's name, without the queue a Mac adds.
     static fn title(of thread: DebugThread) -> String => thread.name.split(" Queue:")[0]
 
-    // The stack's rows. Of calls into the system one after the other only
-    // the outer two are shown, as Xcode has them.
-    fn calls(of current: DebugSession, _ thread: DebugThread) -> (any Any)[>..] {
-        var made: (any Any)[>..] = []
-        let frames = current.frames
-        var at = 0
-        while at < frames.count {
-            var last = at
-            while !frames[at].hasSource && last + 1 < frames.count && !frames[last + 1].hasSource {
-                last += 1
+    // The name of the thread looked at, as the editor marks where it
+    // stopped.
+    var lookedTitle: String {
+        get {
+            guard let current = session else {
+                return ""
             }
 
-            let hasGap = last - at > 1 && (current.chosen <= at || current.chosen >= last)
-            made.append(FrameRow { thread: thread, frame: frames[at], index: at, hasGap: hasGap, isChosen: at == current.chosen })
-            at = hasGap ? last : at + 1
+            return current.threads.first(where: { $0.id == current.thread }).map { Debugger.title(of: $0) } ?? ""
         }
-
-        return made
     }
 
     // Asks once a second what the program takes.
@@ -526,11 +510,12 @@ final class Debugger {
         deadline = none
         state.value = "idle"
         reason.value = ""
-        notice.value = !why.isEmpty && !isHeard ? DebugAdapter.advice : "Debug the program to look at what it holds where it stops."
-        frames.value = []
-        process.value = ""
-        thread.value = ""
-        call.value = ""
+        advice.value = !why.isEmpty && !isHeard ? DebugAdapter.advice : ""
+        process.value = 0
+        threads.value = []
+        looked.value = 0
+        calls.value = []
+        chosen.value = 0
         for gauge in gauges {
             gauge.clear()
         }
@@ -725,56 +710,23 @@ final class Debugger {
         }
     }
 
+    // The debug area's and the navigators': the store itself, the entry it
+    // recalls into, the breakpoints' and the variables' rows, and what their
+    // events ask for.
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
+        scope.set("model", self)
         scope.set("state", signal: state)
-        scope.set("reason", signal: reason)
-        scope.set("target", signal: target)
-        scope.set("notice", signal: notice)
-        scope.set("process", signal: process)
-        scope.set("thread", signal: thread)
-        scope.set("call", signal: call)
-        scope.set("cpu", gauges[0])
-        scope.set("memory", gauges[1])
-        scope.set("frames", signal: frames)
-        scope.set("watchpoints", signal: watchRows)
-        scope.set("values", signal: values.rows)
         scope.set("entry", signal: entry)
-        scope.set("newWatch", signal: newWatch)
-        scope.set("newFunction", signal: newFunction)
+        scope.set("values", signal: values.rows)
         scope.set("breakpoints", signal: breakpoints.rows)
         scope.set("editing", signal: breakpoints.editing)
         scope.set("areOff", signal: breakpoints.isOff)
         let debugger = self
-        let state = self.state
-        scope.set("isLive", signal: Computed { state.value != "idle" })
-        let hint = Computed {
-            return match state.value {
-                case "stopped" => "Evaluate in the frame chosen, or “lldb …”"
-                case "running" => "Send a line to the program's input"
-                case _         => "Evaluate where it stops, or type the program's input"
-            }
-        }
-
-        scope.set("placeholder", signal: hint)
         scope.on("enter") { debugger.enter() }
-        scope.on("entryKey", taking: RoutedEvent<Anbu.Input.KeyEvent>.self) { event in
-            if event.args.key == .Up || event.args.key == .Down {
-                debugger.recall(event.args.key == .Up ? -1 : 1)
-                event.handled = true
-            }
-        }
-
-        scope.on("addWatch") {
-            debugger.addWatch(debugger.newWatch.peek())
-            debugger.newWatch.value = ""
-        }
-
-        scope.on("addFunction") {
-            debugger.breakpoints.add(function: debugger.newFunction.peek())
-            debugger.newFunction.value = ""
-        }
-
+        scope.on("recall", taking: Int.self) { by in debugger.recall(by) }
+        scope.on("addWatch", taking: String.self) { expression in debugger.addWatch(expression) }
+        scope.on("addFunction", taking: String.self) { name in debugger.breakpoints.add(function: name) }
         scope.on("toggle", taking: ValueRow.self) { row in debugger.values.toggle(row) }
         scope.on("set", taking: ValueChange.self) { change in debugger.set(change) }
         scope.on("watch", taking: ValueRow.self) { row in debugger.watch(row) }

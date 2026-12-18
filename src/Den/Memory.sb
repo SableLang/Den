@@ -17,22 +17,24 @@ final class Memory {
     // The program Den started, while it runs.
     var started: () -> Int? = { none }
 
+    // Whether the window is open, which a command opens; the program's
+    // counters as last read; its heap, the heap marked to compare with, and
+    // whether one was; what keeps the most alive; its tasks, as `sable diag`
+    // lists them; and why there is nothing to show, where there is not. The
+    // window (MemoryWindow) works out what it shows from these.
     let isOpen: Signal<Bool> = Signal(false)
-    let gauges: Signal<String> = Signal("")
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let retainers: Signal<String> = Signal("")
+    let counters: Signal<DiagCounters> = Signal(DiagCounters())
+    let heap: Signal<HeapType[>..]> = Signal([])
+    let marked: Signal<HeapType[>..]> = Signal([])
+    let isMarked: Signal<Bool> = Signal(false)
+    let retainers: Signal<HeapRetainer[>..]> = Signal([])
     let tasks: Signal<String> = Signal("")
     let note: Signal<String> = Signal("Run the program with Product ▸ Profile Memory.")
-    let query: Signal<String> = Signal("")
-    let isMarked: Signal<Bool> = Signal(false)
 
     var chores: CommandOutput[>..] = []
     var process: Int? = none
     var resolvedFrom: Int = 0
     var measured: Instant = .now()
-    var heap: HeapType[>..] = []
-    var marked: HeapType[>..] = []
-    var filtered: String = ""
 
     fn open() {
         isOpen.value = true
@@ -71,11 +73,6 @@ final class Memory {
             process = first
         }
 
-        if query.peek() != filtered {
-            filtered = query.peek()
-            show()
-        }
-
         guard isOpen.peek(), chores.isEmpty, let id = process, Instant.now() - measured >= Duration.seconds(1) else {
             return
         }
@@ -85,9 +82,9 @@ final class Memory {
         run([SableProgram.path(), "diag", "counters", "\(id)"]) { succeeded, lines in
             let said = DiagCounters.read(lines.joined(separator: "\n"))
             if succeeded && !said.isEmpty {
-                memory.gauges.value = "\(Memory.size(said.residentBytes)) resident · \(Memory.grouped(said.liveObjects)) objects · \(said.tasksAlive) tasks"
+                memory.counters.value = said
                 // The first the program answers, the rest is asked too.
-                if memory.heap.isEmpty && memory.tasks.peek().isEmpty {
+                if memory.heap.peek().isEmpty && memory.tasks.peek().isEmpty {
                     memory.refresh()
                 }
             }
@@ -106,14 +103,12 @@ final class Memory {
         let sable = SableProgram.path()
         run([sable, "diag", "heap", "\(id)", "--retained"]) { succeeded, lines in
             let said = lines.joined(separator: "\n")
-            memory.heap = HeapType.read(said)
-            let kept = HeapRetainer.read(said)
-            memory.retainers.value = kept.prefix(12).map { "\(Memory.padded(Memory.size($0.retained), 10))  \($0.path)" }.joined(separator: "\n")
-            if memory.heap.isEmpty {
+            let heap = HeapType.read(said)
+            memory.heap.value = heap
+            memory.retainers.value = HeapRetainer.read(said)
+            if heap.isEmpty {
                 memory.note.value = lines.last(where: { !$0.trimmed().isEmpty }) ?? "The heap could not be read: run the program with Profile Memory"
             }
-
-            memory.show()
         }
 
         run([sable, "diag", "tasks", "\(id)"]) { _, lines in memory.tasks.value = lines.joined(separator: "\n") }
@@ -121,16 +116,8 @@ final class Memory {
 
     // The heap now becomes what later ones are compared with.
     fn mark() {
-        marked = heap
+        marked.value = heap.peek()
         isMarked.value = true
-        show()
-    }
-
-    fn show() {
-        let compared = isMarked.peek() ? HeapType.compare(heap, since: marked) : heap
-        let wanted = query.peek().trimmed().lowercased()
-        let shown = wanted.isEmpty ? compared : compared.filter { $0.type.lowercased().contains(wanted) }
-        rows.value = Rows.boxed(shown.map { HeapRow($0, marked: isMarked.peek()) })
     }
 
     static fn grouped(_ number: Int) -> String {
@@ -171,20 +158,13 @@ final class Memory {
         return "\(bytes) B"
     }
 
+    // The window's: the store itself, whether it is open, and what its
+    // events ask for.
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let memory = self
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
-        scope.set("gauges", signal: gauges)
-        scope.set("rows", signal: rows)
-        scope.set("retainers", signal: retainers)
-        scope.set("tasks", signal: tasks)
-        scope.set("note", signal: note)
-        scope.set("query", signal: query)
-        let note = self.note
-        scope.set("hasNote", signal: Computed { !note.value.isEmpty })
-        let isMarked = self.isMarked
-        scope.set("markLabel", signal: Computed { isMarked.value ? "Mark Again" : "Mark" })
         scope.on("close") { memory.isOpen.value = false }
         scope.on("refresh") { memory.refresh() }
         scope.on("mark") { memory.mark() }

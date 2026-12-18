@@ -1,0 +1,160 @@
+@component ConsoleArea
+@tag console-view
+@param debug: Debugger
+@param console: Console
+@param repl: Repl
+@param entry: String
+@param replEntry: String
+@event entered
+@event recalled: Int
+@event cleared
+@event refiltered
+@event consoleShown
+@event replShown
+@event replEntered
+@event replRecalled: Int
+@event replStopped
+@event replRestarted
+@event replCleared
+<!-- The console beside the variables, and the REPL in its place: what the
+     toolchain, the program and Den said, the lines the filter finds, and
+     under them what is typed for the program or the debugger; the REPL's
+     entries and answers, and the entry being typed. The console's view is
+     `consoleView`, which Den scrolls to the end as lines come. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<console-tabs class="flex items-center shrink-0 gap-1 px-2 py-0.5 border-b border-line">
+    <packages-tab class="@consoleTab" on:click="@showConsole">Console</packages-tab>
+    <packages-tab class="@replTab" on:click="@showRepl">REPL</packages-tab>
+</console-tabs>
+<console-page class="flex-col grow min-h-0 @consoleClass">
+    <ScrollView class="console grow min-h-0" ref="@consoleView">
+        @for (var line in lines) {
+            <ConsoleLineItem key="@line" line="@line"/>
+        }
+    </ScrollView>
+    <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
+        <console-prompt class="@state">(lldb)</console-prompt>
+        <TextBox class="entry grow" placeholder="@placeholder" bind:value="@entry" on:submit="@enter" on:keydown="@entryKey"/>
+        <SearchBox class="filter w-40" placeholder="Filter" bind:value="@filter" change:value="@refilter"/>
+        <tool-button class="small" on:click="@clear" use:help="Clear the console"><Icon name="trash"/></tool-button>
+    </console-bar>
+</console-page>
+<!-- The REPL: sable repl, an entry at a time; one line in the box. -->
+<console-page class="flex-col grow min-h-0 @replClass">
+    <ScrollView class="console grow min-h-0">
+        @for (var line in replLines) {
+            <ConsoleLineItem key="@line" line="@line"/>
+        }
+    </ScrollView>
+    <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
+        <console-prompt>›</console-prompt>
+        <TextBox class="entry grow" placeholder="An entry" bind:value="@replEntry" on:submit="@enterRepl" on:keydown="@replKey"/>
+        <repl-said class="shrink truncate text-[11px] text-muted">@said</repl-said>
+        <CheckBox label="Package" bind:isChecked="@usesPackage" on:toggled="@keepPackage"/>
+        @if (isRunning) {
+            <tool-button class="small" on:click="@stopRepl" use:help="Stop: the session ends with it"><Icon name="stop"/></tool-button>
+        }
+        <tool-button class="small" on:click="@restartRepl" use:help="Restart, with the project as it is now"><Icon name="clock"/></tool-button>
+        <tool-button class="small" on:click="@clearRepl" use:help="Clear"><Icon name="trash"/></tool-button>
+    </console-bar>
+</console-page>
+
+@code {
+    // The console's lines shown: those with this in them.
+    var filter = ""
+
+    // Whether the REPL's session is to have the project's package, as the
+    // box is ticked: kept in the REPL as it is ticked.
+    var usesPackage = true
+
+    fn appeared() {
+        usesPackage = repl.usesPackage.value
+    }
+
+    var isRepl: Bool => repl.isShown.value
+    var consoleTab: String => isRepl ? "" : "chosen"
+    var replTab: String => isRepl ? "chosen" : ""
+    var consoleClass: String => isRepl ? "hidden" : "flex"
+    var replClass: String => isRepl ? "flex" : "hidden"
+
+    var state: String => debug.state.value
+    var placeholder: String {
+        get {
+            return match state {
+                case "stopped" => "Evaluate in the frame chosen, or “lldb …”"
+                case "running" => "Send a line to the program's input"
+                case _         => "Evaluate where it stops, or type the program's input"
+            }
+        }
+    }
+
+    var lines: (any Any)[>..] {
+        get {
+            let all = console.lines.value
+            let wanted = filter.lowercased()
+            return Rows.boxed(wanted.isEmpty ? all : all.filter { $0.text.lowercased().contains(wanted) })
+        }
+    }
+
+    var replLines: (any Any)[>..] => Rows.boxed(repl.lines.value)
+    var said: String => repl.said.value
+    var isRunning: Bool => repl.isRunning.value
+
+    // Up and Down: what was typed before, and after.
+    fn entryKey(_ event: RoutedEvent<Anbu.Input.KeyEvent>) {
+        if event.args.key == .Up || event.args.key == .Down {
+            event.handled = true
+            recalled(event.args.key == .Up ? -1 : 1)
+        }
+    }
+
+    fn replKey(_ event: RoutedEvent<Anbu.Input.KeyEvent>) {
+        if event.args.key == .Up || event.args.key == .Down {
+            event.handled = true
+            replRecalled(event.args.key == .Up ? -1 : 1)
+        }
+    }
+
+    fn refilter(_ text: String) {
+        filter = text
+        refiltered()
+    }
+
+    fn keepPackage() {
+        repl.usesPackage.value = usesPackage
+    }
+
+    fn showConsole() {
+        consoleShown()
+    }
+
+    fn showRepl() {
+        replShown()
+    }
+
+    fn enter() {
+        entered()
+    }
+
+    fn clear() {
+        cleared()
+    }
+
+    fn enterRepl() {
+        replEntered()
+    }
+
+    fn stopRepl() {
+        replStopped()
+    }
+
+    fn restartRepl() {
+        replRestarted()
+    }
+
+    fn clearRepl() {
+        replCleared()
+    }
+}
