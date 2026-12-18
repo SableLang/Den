@@ -361,6 +361,17 @@ extension DenApp {
 
             var walk: Element? = event.source
             while let at = walk {
+                // A test's mark runs it.
+                if at.tag == "code-glyph" && at.classes.contains(where: { $0.hasPrefix("test-") }) {
+                    if let row = at.parent as? CodeGutterRow, row.index >= 0, event.args.button == .Primary {
+                        if let test = app.tests.cases(in: shown.path).first(where: { $0.line == row.index + 1 }) {
+                            app.tests.run(test: test)
+                            event.handled = true
+                            return
+                        }
+                    }
+                }
+
                 if let row = at as? CodeGutterRow {
                     if row.index >= 0 {
                         app.pressed(shown.path, row.index + 1, event.args.button)
@@ -438,6 +449,16 @@ extension DenApp {
             let why = session.stop?.reason ?? ""
             let end = TextPosition(line: frame.line - 1, column: view.buffer.lines[frame.line - 1].count)
             made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "stop-flag", inlay: "\(debugger.thread.peek()): \(why.isEmpty ? "step" : why)"))
+        }
+
+        // Each test declared in the file, a diamond as Xcode has, coloured
+        // by how it last went, in its number's place; a breakpoint on its
+        // line is shown instead.
+        for test in tests.cases(in: shown.path) {
+            if test.line <= view.buffer.lineCount && list.at(shown.path, test.line) == none {
+                let mark = tests.mark(test)
+                made.append(CodeDecoration(range: TextRange(at: TextPosition(line: test.line - 1, column: 0)), lineNumberClass: mark, glyphClass: mark))
+            }
         }
 
         // What the last run with coverage ran of the file, by the numbers.

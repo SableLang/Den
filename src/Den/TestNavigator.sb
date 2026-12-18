@@ -170,6 +170,26 @@ final class TestNavigator {
         runs?(.test(selection, coverage: measures.peek()))
     }
 
+    // The tests declared in a file, by line: those the editor marks.
+    fn cases(in path: String) -> TestCase[>..] => cases.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
+
+    // What a test's mark says: it ran and passed, failed, runs now, or not.
+    fn mark(_ test: TestCase) -> String {
+        if !test.skip.isEmpty {
+            return "test-skipped"
+        }
+
+        let said = status(test.name)
+        return said == "none" ? "test-none" : "test-\(said)"
+    }
+
+    // What changes the marks, to know when to draw them again.
+    var marksKey: String => "\(cases.count) \(results.count) \(current)"
+
+    fn run(test: TestCase) {
+        runs?(.test(["--exact", test.name], coverage: measures.peek()))
+    }
+
     fn run(_ row: TestRow) {
         let selection: String[>..] = match row.kind {
             case "suite" => ["--filter", "name:\(row.name).*"]
