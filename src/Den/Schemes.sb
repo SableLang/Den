@@ -29,6 +29,7 @@ final class Schemes {
     // Told when the toolchain has said what the project is; and what waits
     // for it to have said, once.
     var described: (() -> Void)? = none
+    var missingToolchain: ((String) -> Void)? = none
     var waiting: (() -> Void)[>..] = []
 
     // Whether the toolchain is being asked.
@@ -90,6 +91,10 @@ final class Schemes {
                 for each in then {
                     each()
                 }
+            } else if !succeeded, let version = InstalledToolchain.missingPin(in: lines) {
+                schemes.waiting = []
+                schemes.console.write(lines.last(where: { $0.contains("pins toolchain") }) ?? "The project pins Sable \(version), which is not installed", kind: "error")
+                schemes.missingToolchain?(version)
             } else if !succeeded, let broken = MemberProblem.of(failure: lines) {
                 // One member's manifest has an error, and the toolchain
                 // says nothing of the others: they are kept as they were

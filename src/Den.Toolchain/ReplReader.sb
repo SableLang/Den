@@ -1,0 +1,88 @@
+module Den.Toolchain
+
+/// Matches what `sable repl` writes to the entries it was sent, which it
+/// does not say itself (Rikarin/Sable#1179). After each entry Den sends a
+/// marker for each stream: `print("<<den:N>>")`, which writes a line to
+/// standard output, and `__den_N`, a name that is in no scope, whose error
+/// (three lines) goes to standard error. Every line before an entry's
+/// marker on a stream is that entry's; the markers are left out.
+///
+/// ```sable
+/// var reader = ReplReader()
+/// assert(reader.entry("let a = 2", tag: 1) == "let a = 2\nprint(\"<<den:1>>\")\n__den_1\n")
+/// reader.sent(1)
+/// reader.sent(2)
+/// var read: ReplLine[>..] = []
+/// for line in ["<<den:1>>", "res0: Int = 6", "<<den:2>>"] {
+///     if let found = reader.read(line, isError: false) { read.append(found) }
+/// }
+/// for line in ["error[S2002]: no symbol named '__den_1' is in scope", "  __den_1", "  ^",
+///              "error[S2002]: no symbol named 'nothere' is in scope", "  nothere(1)", "  ^",
+///              "error[S2002]: no symbol named '__den_2' is in scope", "  __den_2", "  ^"] {
+///     if let found = reader.read(line, isError: true) { read.append(found) }
+/// }
+/// assert(read.map { $0.tag } == [2, 2, 2, 2])
+/// assert(read[0].text == "res0: Int = 6" && read[1].isError && read[1].text.contains("nothere"))
+/// assert(reader.finished == [1, 2])
+/// ```
+public struct ReplReader {
+    // The tags sent, in order, and how many markers each stream has passed.
+    var tags: Int[>..] = []
+    var passedOut = 0
+    var passedError = 0
+
+    // Lines of an error marker still to leave out.
+    var skipping = 0
+
+    /// The entries both streams have passed the markers of: done.
+    public var finished: Int[>..] = []
+
+    public init() { }
+
+    /// What to write to the session for an entry: the entry and its markers.
+    public fn entry(_ text: String, tag: Int) -> String => "\(text)\nprint(\"<<den:\(tag)>>\")\n__den_\(tag)\n"
+
+    /// Notes that an entry was sent.
+    public mutating fn sent(_ tag: Int) {
+        tags.append(tag)
+    }
+
+    /// The entries sent and not finished.
+    public var waiting: Int => tags.count - finished.count
+
+    /// A line read from a stream: whose it is, or none where it is a marker.
+    public mutating fn read(_ line: String, isError: Bool) -> ReplLine? {
+        if isError {
+            if skipping > 0 {
+                skipping -= 1
+                return none
+            }
+
+            if line.hasPrefix("error"), line.contains("'__den_") {
+                skipping = 2
+                passedError += 1
+                done()
+                return none
+            }
+
+            return ReplLine(tag: current(passedError), text: line, isError: true)
+        }
+
+        if line.hasPrefix("<<den:") && line.hasSuffix(">>") {
+            passedOut += 1
+            done()
+            return none
+        }
+
+        return ReplLine(tag: current(passedOut), text: line, isError: false)
+    }
+
+    fn current(_ passed: Int) -> Int => passed < tags.count ? tags[passed] : (tags.last ?? 0)
+
+    mutating fn done() {
+        let both = passedOut < passedError ? passedOut : passedError
+        while finished.count < both && finished.count < tags.count {
+            finished.append(tags[finished.count])
+        }
+    }
+}

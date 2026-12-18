@@ -1,0 +1,103 @@
+module Den.Toolchain
+
+import Sable.Concurrency
+import Sable.Process
+
+/// A `sable repl` session over pipes, as the REPL and the scratch files
+/// use it: entries sent with a tag (`send`), and what it wrote taken, a
+/// line at a time and without waiting, by whoever polls it (`next`), each
+/// matched to its entry by a `ReplReader`.
+public final class ReplSession {
+    /// Whether it was started with the package's modules.
+    public let hasPackage: Bool
+
+    let raw: ConcurrentQueue<(String, Bool)> = ConcurrentQueue()
+    let input: Channel<String> = Channel()
+    let ended: ConcurrentQueue<Bool> = ConcurrentQueue()
+    var child: Child? = none
+    var reader = ReplReader()
+
+    /// Whether it is over: it ended, or could not start (`refusal`).
+    public var isOver = false
+    public var refusal = ""
+
+    /// Starts a session in a folder: with the package there, or with none.
+    /// `member` is a workspace member's name.
+    public init(in folder: String, package: Bool = true, member: String = "", program: String = SableProgram.path()) {
+        hasPackage = package
+        var arguments = ["repl"] as String[>..]
+        if !package {
+            arguments.append("--no-package")
+        } else if !member.isEmpty {
+            arguments.append(contentsOf: ["-p", member])
+        }
+
+        let raw = self.raw
+        let input = self.input
+        let ended = self.ended
+        do {
+            let started = try Command(program).arguments(arguments).workingDirectory(folder).stdin(.Piped).stdout(.Piped).stderr(.Piped).spawn()
+            child = started
+            _ = Task.spawn { await LanguageServer.write(input, to: started.stdin) }
+            _ = Task.spawn {
+                let errors = Task.spawn { await ReplSession.forward(started.stderr, to: raw, true) }
+                await ReplSession.forward(started.stdout, to: raw, false)
+                _ = await errors.value
+                input.close()
+                let status = try? await started.wait()
+                ended.enqueue(status?.success ?? false)
+            }
+        } catch {
+            isOver = true
+            refusal = "\(error)"
+        }
+    }
+
+    /// Sends an entry, which may span lines.
+    public fn send(_ entry: String, tag: Int) {
+        reader.sent(tag)
+        input.trySend(reader.entry(entry, tag: tag))
+    }
+
+    /// The entries sent and not yet answered in full.
+    public var waiting: Int => reader.waiting
+
+    /// The entries answered in full since it started.
+    public var finished: Int[>..] => reader.finished
+
+    /// The next line it wrote, or none where nothing more has come.
+    public fn next() -> ReplLine? {
+        while let (line, isError) = raw.dequeue() {
+            if let read = reader.read(line, isError: isError) {
+                return read
+            }
+        }
+
+        if ended.dequeue() != none {
+            isOver = true
+        }
+
+        return none
+    }
+
+    /// Ends it, and what it was running: until Rikarin/Sable#1179, an entry
+    /// cannot be stopped alone, so the session goes with it.
+    public fn stop() {
+        child?.kill(tree: true)
+        isOver = true
+    }
+
+    static async fn forward(_ output: ChildOutput?, to raw: ConcurrentQueue<(String, Bool)>, _ isError: Bool) {
+        guard let source = output else {
+            return
+        }
+
+        do {
+            for try await line in source.lines() {
+                raw.enqueue((line, isError))
+            }
+        } catch {
+            raw.enqueue(("Could not read the session: \(error)", true))
+        }
+    }
+}

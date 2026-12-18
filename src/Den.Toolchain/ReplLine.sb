@@ -1,0 +1,58 @@
+module Den.Toolchain
+
+/// A line `sable repl` wrote, and the entry it is of: what the entry
+/// printed, its value, an error or a trap.
+@derive(Equatable, Debug)
+public struct ReplLine: Sendable {
+    /// The entry's tag, as Den sent it (`ReplReader.entry`).
+    public var tag: Int
+    public var text: String
+
+    /// Whether it came on standard error: an error, with its place marked.
+    public var isError: Bool
+
+    public init(tag: Int, text: String, isError: Bool) {
+        self.tag = tag
+        self.text = text
+        self.isError = isError
+    }
+
+    /// Whether it is an expression's value: `res0: Int = 6`.
+    public var isValue: Bool => !isError && valueParts != none
+
+    /// A value's name, type and text.
+    ///
+    /// ```sable
+    /// let line = ReplLine(tag: 1, text: "res1: Int[>..] = [2, 4]", isError: false)
+    /// assert(line.valueParts! == ("res1", "Int[>..]", "[2, 4]") && line.isValue)
+    /// assert(line.shown == "[2, 4]: Int[>..]")
+    /// assert(ReplLine(tag: 1, text: "hi", isError: false).valueParts == none)
+    /// assert(ReplLine(tag: 1, text: "trap: division by zero", isError: false).isTrap)
+    /// ```
+    public var valueParts: (String, String, String)? {
+        get {
+            guard let colon = text.firstIndex(of: ":") else {
+                return none
+            }
+
+            let name = String(text[text.startIndex..<colon])
+            guard name.hasPrefix("res"), (try? Int.parse(String(name.dropFirst(3)))) != none else {
+                return none
+            }
+
+            let rest = String(text[text.index(after: colon)...])
+            let parts = rest.split(" = ").map { String($0) }
+            guard parts.count >= 2 else {
+                return none
+            }
+
+            return (name, parts[0].trimmed(), parts[1...].toArray().joined(separator: " = "))
+        }
+    }
+
+    /// Whether the entry trapped: the session goes on.
+    public var isTrap: Bool => text.hasPrefix("trap: ")
+
+    /// What is shown of it beside its line: a value with its type after it.
+    public var shown: String => valueParts.map { "\($0.2): \($0.1)" } ?? text
+}

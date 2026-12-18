@@ -1,0 +1,98 @@
+module Den.Toolchain
+
+/// A top-level entry of a scratch file, as it is sent to the REPL: its
+/// text, the line it starts on and the line it ends on (from 0). An entry
+/// goes on while a bracket is open, as the REPL reads one; blank lines and
+/// comments between entries are left out.
+///
+/// ```sable
+/// let entries = ScratchEntry.split([
+///     "// a scratch",
+///     "let xs = [1, 2]",
+///     "",
+///     "for x in xs {",
+///     "    print(x) // \"{\" in a comment",
+///     "}",
+///     "let s = \"(not open\"",
+/// ])
+/// assert(entries.count == 3)
+/// assert(entries[0].first == 1 && entries[0].last == 1 && entries[0].text == "let xs = [1, 2]")
+/// assert(entries[1].first == 3 && entries[1].last == 5)
+/// assert(entries[2].first == 6 && entries[2].last == 6)
+/// ```
+@derive(Equatable, Debug)
+public struct ScratchEntry: Sendable {
+    public var text: String
+    public var first: Int
+    public var last: Int
+
+    public init(text: String, first: Int, last: Int) {
+        self.text = text
+        self.first = first
+        self.last = last
+    }
+
+    public static fn split(_ lines: String[>..]) -> ScratchEntry[>..] {
+        var found: ScratchEntry[>..] = []
+        var open = 0
+        var start = -1
+        var text: String[>..] = []
+        for (at, line) in lines.enumerated() {
+            let trimmed = line.trimmed()
+            if start < 0 && (trimmed.isEmpty || trimmed.hasPrefix("//")) {
+                continue
+            }
+
+            if start < 0 {
+                start = at
+            }
+
+            text.append(line)
+            open += ScratchEntry.depth(of: line)
+            if open <= 0 {
+                found.append(ScratchEntry(text: text.joined(separator: "\n"), first: start, last: at))
+                text = []
+                start = -1
+                open = 0
+            }
+        }
+
+        if start >= 0 {
+            found.append(ScratchEntry(text: text.joined(separator: "\n"), first: start, last: lines.count - 1))
+        }
+
+        return found
+    }
+
+    // How many brackets a line opens, less those it closes, outside its
+    // strings and its comment.
+    static fn depth(of line: String) -> Int {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var previous = ' '
+        for character in line {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if character == '\\' {
+                    escaped = true
+                } else if character == '"' {
+                    inString = false
+                }
+            } else if character == '"' {
+                inString = true
+            } else if character == '/' && previous == '/' {
+                break
+            } else if character == '(' || character == '[' || character == '{' {
+                depth += 1
+            } else if character == ')' || character == ']' || character == '}' {
+                depth -= 1
+            }
+
+            previous = character
+        }
+
+        return depth
+    }
+}

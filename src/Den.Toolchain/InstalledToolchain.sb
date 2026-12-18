@@ -1,0 +1,102 @@
+module Den.Toolchain
+
+/// A toolchain on this computer, as `sable toolchain list` says it: its
+/// version, whether it is the one that ran, the default, and the one the
+/// project pins, and its folder. Read from text until the list is JSON
+/// (Rikarin/Sable#1176).
+///
+/// ```sable
+/// let listed = InstalledToolchain.read([
+///     "0.19.0 (this one, default)",
+///     "0.17.0  /Users/me/.sable/toolchains/0.17.0",
+///     "0.18.0 (pinned here)  /Users/me/.sable/toolchains/0.18.0",
+///     "99.0.0 (pinned by /p/sable-toolchain, not installed)",
+/// ])
+/// assert(listed.map { $0.version } == ["0.19.0", "0.17.0", "0.18.0", "99.0.0"])
+/// assert(listed[3].isPinned && !listed[3].isInstalled && listed[2].isInstalled)
+/// assert(listed[3].said == "pinned here, not installed")
+/// assert(listed[0].isRunning && listed[0].isDefault && !listed[0].isPinned && listed[0].folder == "")
+/// assert(listed[2].isPinned && listed[2].folder == "/Users/me/.sable/toolchains/0.18.0")
+/// assert(listed[1].said == "" && listed[0].said == "default" && listed[2].said == "pinned here")
+/// assert(InstalledToolchain.read(["error: something"]).isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct InstalledToolchain: Sendable {
+    public var version: String
+    public var isRunning: Bool = false
+    public var isDefault: Bool = false
+    public var isPinned: Bool = false
+    public var isInstalled: Bool = true
+
+    /// Its folder; empty where the list does not say it (the one that ran).
+    public var folder: String = ""
+
+    public init(version: String) {
+        self.version = version
+    }
+
+    /// The lines of `sable toolchain list`; a line that is no toolchain's is
+    /// left out.
+    public static fn read(_ lines: String[>..]) -> InstalledToolchain[>..] {
+        var found: InstalledToolchain[>..] = []
+        for line in lines {
+            let trimmed = line.trimmed()
+            guard let first = trimmed.split(" ").first.map({ String($0) }), InstalledToolchain.isVersion(first) else {
+                continue
+            }
+
+            var made = InstalledToolchain(version: first)
+            var rest = String(trimmed.dropFirst(first.count)).trimmed()
+            if rest.hasPrefix("("), let close = rest.firstIndex(of: ")") {
+                let marks = String(rest[rest.index(after: rest.startIndex)..<close])
+                made.isRunning = marks.contains("this one")
+                made.isDefault = marks.contains("default")
+                made.isPinned = marks.contains("pinned")
+                made.isInstalled = !marks.contains("not installed")
+                rest = String(rest[rest.index(after: close)...]).trimmed()
+            }
+
+            made.folder = rest
+            found.append(made)
+        }
+
+        return found
+    }
+
+    /// Whether a word is a version: numbers with dots between, and what a
+    /// prerelease adds after a dash.
+    ///
+    /// ```sable
+    /// assert(InstalledToolchain.isVersion("0.19.0") && InstalledToolchain.isVersion("1.0.0-beta.2"))
+    /// assert(!InstalledToolchain.isVersion("error:") && !InstalledToolchain.isVersion("1"))
+    /// ```
+    public static fn isVersion(_ word: String) -> Bool {
+        let core = word.split("-").first.map { String($0) } ?? word
+        let parts = core.split(".").map { String($0) }
+        return parts.count >= 2 && parts.allSatisfy { part in
+            !part.isEmpty && (try? Int.parse(part)) != none
+        }
+    }
+
+    /// What is said beside it in the window.
+    public var said: String => [isDefault ? "default" : "", isPinned ? "pinned here" : "", isInstalled ? "" : "not installed"].filter { !$0.isEmpty }.joined(separator: ", ")
+
+    /// The version a pin names that is not installed, from what a command
+    /// failed with: `sable-toolchain pins toolchain 99.0.0, which is not
+    /// installed`.
+    ///
+    /// ```sable
+    /// assert(InstalledToolchain.missingPin(in: ["error: /p/sable-toolchain pins toolchain 99.0.0, which is not installed (this is 0.19.0); install it"]) == "99.0.0")
+    /// assert(InstalledToolchain.missingPin(in: ["error: other"]) == none)
+    /// ```
+    public static fn missingPin(in lines: String[>..]) -> String? {
+        for line in lines {
+            let parts = line.split("pins toolchain ").map { String($0) }
+            if parts.count == 2, parts[1].contains("which is not installed") {
+                return parts[1].split(",").first.map { String($0).trimmed() }
+            }
+        }
+
+        return none
+    }
+}

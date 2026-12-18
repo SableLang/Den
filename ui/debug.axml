@@ -35,17 +35,42 @@
             </watch-bar>
         </variables-view>
         <console-view slot="second" class="flex flex-col grow min-h-0">
-            <ScrollView class="console grow min-h-0" ref="@consoleView">
-                @for (var line in console.rows) {
-                    <console-line class="@line.kind">@line.text</console-line>
-                }
-            </ScrollView>
-            <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
-                <console-prompt class="@debug.state">(lldb)</console-prompt>
-                <TextBox class="entry grow" placeholder="@debug.placeholder" bind:value="@debug.entry" on:submit="@debug.enter" on:keydown="@debug.entryKey"/>
-                <SearchBox class="filter w-40" placeholder="Filter" bind:value="@console.filter"/>
-                <tool-button class="small" on:click="@console.clear" use:help="Clear the console"><Icon name="trash"/></tool-button>
-            </console-bar>
+            <console-tabs class="flex items-center shrink-0 gap-1 px-2 py-0.5 border-b border-line">
+                <packages-tab class="@repl.consoleTab" on:click="@repl.showConsole">Console</packages-tab>
+                <packages-tab class="@repl.replTab" on:click="@repl.showRepl">REPL</packages-tab>
+            </console-tabs>
+            <console-page class="flex-col grow min-h-0 @repl.consoleClass">
+                <ScrollView class="console grow min-h-0" ref="@consoleView">
+                    @for (var line in console.rows) {
+                        <console-line class="@line.kind">@line.text</console-line>
+                    }
+                </ScrollView>
+                <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
+                    <console-prompt class="@debug.state">(lldb)</console-prompt>
+                    <TextBox class="entry grow" placeholder="@debug.placeholder" bind:value="@debug.entry" on:submit="@debug.enter" on:keydown="@debug.entryKey"/>
+                    <SearchBox class="filter w-40" placeholder="Filter" bind:value="@console.filter"/>
+                    <tool-button class="small" on:click="@console.clear" use:help="Clear the console"><Icon name="trash"/></tool-button>
+                </console-bar>
+            </console-page>
+            <!-- The REPL: sable repl, an entry at a time; one line in the box. -->
+            <console-page class="flex-col grow min-h-0 @repl.replClass">
+                <ScrollView class="console grow min-h-0">
+                    @for (var line in repl.rows) {
+                        <console-line class="@line.kind">@line.text</console-line>
+                    }
+                </ScrollView>
+                <console-bar class="flex items-center shrink-0 gap-1.5 px-2 py-1 border-t border-line">
+                    <console-prompt>›</console-prompt>
+                    <TextBox class="entry grow" placeholder="An entry" bind:value="@repl.entry" on:submit="@repl.enter" on:keydown="@repl.entryKey"/>
+                    <repl-said class="shrink truncate text-[11px] text-muted">@repl.said</repl-said>
+                    <CheckBox label="Package" bind:isChecked="@repl.usesPackage"/>
+                    @if (repl.isRunning) {
+                        <tool-button class="small" on:click="@repl.stop" use:help="Stop: the session ends with it"><Icon name="stop"/></tool-button>
+                    }
+                    <tool-button class="small" on:click="@repl.restart" use:help="Restart, with the project as it is now"><Icon name="clock"/></tool-button>
+                    <tool-button class="small" on:click="@repl.clear" use:help="Clear"><Icon name="trash"/></tool-button>
+                </console-bar>
+            </console-page>
         </console-view>
     </SplitView>
 </debug-view>

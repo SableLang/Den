@@ -32,6 +32,7 @@ public final class DenApp {
     var sizesToScreen: Bool = true
     var uiRoot: FilePath
     var firstFile: String = ""
+    var offeredToolchain: String = ""
 
     // What to do once the window is open, each as soon as it can be
     // (`doNext`): `--do debug,stepOver`.
@@ -83,6 +84,9 @@ public final class DenApp {
     let fileActions: FileActions
     let finder: FindNavigator
     let packages: Packages
+    let toolchains: Toolchains
+    let repl: Repl
+    let scratches: Scratches
     let benchmarks: Benchmarks
     let profiler: Memory = Memory()
 
@@ -195,6 +199,9 @@ public final class DenApp {
         fileActions = FileActions(navigator: navigator, project: opened)
         finder = FindNavigator(project: opened)
         packages = Packages(project: opened, sable: sable, console: console)
+        toolchains = Toolchains(project: opened, sable: sable, console: console)
+        repl = Repl(project: opened)
+        scratches = Scratches(project: opened, console: console)
         benchmarks = Benchmarks(project: opened, console: console)
     }
 
@@ -301,7 +308,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("toolchains.axml", "toolchainsHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -534,6 +541,8 @@ public final class DenApp {
         scope.set("settings", settings.scope())
         scope.set("welcome", welcome.scope())
         scope.set("packages", packages.scope())
+        scope.set("toolchains", toolchains.scope())
+        scope.set("repl", repl.scope())
         scope.set("profiler", profiler.scope())
         scope.set("bench", benchmarks.scope())
         scope.set("docs", documents!.scope())
@@ -712,6 +721,9 @@ public final class DenApp {
         tests.show(opened)
         sable.project = opened
         packages.project = opened
+        toolchains.project = opened
+        repl.opened(opened)
+        scratches.project = opened
         profiler.folder = "\(opened.root)"
         benchmarks.show(opened)
         language?.start(opened)
@@ -1022,6 +1034,9 @@ public final class DenApp {
         welcome.poll()
         profiler.poll()
         benchmarks.poll()
+        toolchains.poll()
+        repl.poll()
+        scratches.poll()
 
         completionLook?.poll()
         placeholders?.poll()

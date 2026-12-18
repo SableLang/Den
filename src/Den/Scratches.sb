@@ -1,0 +1,150 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+// Scratch files: Sable files kept outside every project, in
+// ~/.den/scratches, so never committed or built with one. Run Scratch File
+// sends each of its entries to a `sable repl` of its own, with the open
+// package's modules, and what each wrote is shown at the end of its last
+// line until the file is edited. A run is stopped after a time.
+final class Scratches {
+    static let limit: Duration = .seconds(30)
+
+    var project: Project
+    let console: Console
+
+    var session: ReplSession? = none
+    var running: String = ""
+    var ranText: String = ""
+    var started: Instant = .now()
+
+    // What each entry wrote, by the line it ends on (from 1), of the file run.
+    var said: [Int: String[>..]] = [:]
+    var failed: [Int: Bool] = [:]
+    var entries: ScratchEntry[>..] = []
+
+    // When what is shown changed, and to open a file.
+    var changed: () -> Void = { }
+    var open: (String) -> Void = { _ in }
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+    }
+
+    static var folder: String => "\(Environment.variable("HOME") ?? Environment.variable("USERPROFILE") ?? "/")/.den/scratches"
+
+    static fn isScratch(_ path: String) -> Bool => path.hasPrefix("\(Scratches.folder)/") && path.hasSuffix(".sb")
+
+    // A new scratch file, opened: scratch.sb, scratch-2.sb and so on.
+    fn make() {
+        _ = try? Directory.create(Scratches.folder, recursive: true)
+        var number = 1
+        var path = "\(Scratches.folder)/scratch.sb"
+        while File.exists(path) {
+            number += 1
+            path = "\(Scratches.folder)/scratch-\(number).sb"
+        }
+
+        let named = project.isPackage ? "import a module of \(project.name) by name, " : ""
+        let text = "// A scratch file, kept in ~/.den/scratches and in no project. Editor ▸ Run Scratch File\n// runs it in sable repl: \(named)and what each line gives is shown beside it.\n\nlet greeting = \"hello\"\ngreeting.count\n"
+        do {
+            try File.write(path, text)
+            open(path)
+        } catch {
+            console.write("The scratch file could not be made in \(Scratches.folder): \(error)", kind: "error")
+        }
+    }
+
+    fn run(_ path: String, _ lines: String[>..]) {
+        stop(saying: false)
+        entries = ScratchEntry.split(lines)
+        said = [:]
+        failed = [:]
+        running = path
+        ranText = lines.joined(separator: "\n")
+        if entries.isEmpty {
+            changed()
+            return
+        }
+
+        let package = project.isPackage || project.isWorkspace
+        let started = ReplSession(in: package ? "\(project.root)" : Scratches.folder, package: package)
+        if started.isOver {
+            console.write("The scratch file could not be run: \(started.refusal.isEmpty ? SableProgram.advice : started.refusal)", kind: "error")
+            return
+        }
+
+        session = started
+        self.started = .now()
+        console.write(package ? "Running \(path.split("/").last ?? path) in sable repl, with \(project.name)'s modules" : "Running \(path.split("/").last ?? path) in sable repl, with the standard library only", kind: "tool")
+        for each in entries {
+            started.send(each.text, tag: each.last + 1)
+        }
+
+        changed()
+    }
+
+    // Once a frame.
+    fn poll() {
+        guard let running = session else {
+            return
+        }
+
+        var any = false
+        while let line = running.next() {
+            said[line.tag, default: []].append(line.isValue ? line.shown : line.text.trimmed())
+            if line.isError || line.isTrap {
+                failed[line.tag] = true
+            }
+
+            any = true
+        }
+
+        if running.waiting == 0 || running.isOver {
+            session = none
+            running.stop()
+            console.write("The scratch file ran", kind: "info")
+        } else if Instant.now() - started > Scratches.limit {
+            stop(saying: false)
+            console.write("The scratch file was stopped after \(Scratches.limit.inSeconds) s; the entries not finished show nothing", kind: "warning")
+        }
+
+        if any {
+            changed()
+        }
+    }
+
+    fn stop(saying: Bool = true) {
+        if let running = session {
+            running.stop()
+            session = none
+            if saying {
+                console.write("The scratch file was stopped", kind: "warning")
+            }
+        }
+    }
+
+    var isRunning: Bool => session != none
+
+    // What to show beside the lines of a file, by line (from 1): none once
+    // it is edited after its run.
+    fn notes(of path: String, now text: String) -> [Int: (String, Bool)] {
+        if path != running || text != ranText {
+            return [:]
+        }
+
+        var made: [Int: (String, Bool)] = [:]
+        for (line, texts) in said {
+            // The first line of an error says it; the rest mark its place.
+            let shown = (failed[line] ?? false) ? (texts.first(where: { $0.hasPrefix("error") || $0.hasPrefix("trap") }) ?? texts.first ?? "") : texts.joined(separator: " · ")
+            made[line] = (shown.count > 120 ? "\(shown.prefix(119))…" : shown, failed[line] ?? false)
+        }
+
+        return made
+    }
+}

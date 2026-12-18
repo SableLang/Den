@@ -1,0 +1,204 @@
+module Den
+
+import Anbu
+import Anbu.Input
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The REPL, a tab of the debug area: `sable repl` in the project's package,
+// with its modules to import, or with none. One entry is sent at a time and
+// its answers shown as they come, matched to it (`ReplReader`). Stop ends
+// the session with what was entered (Rikarin/Sable#1179); the next entry
+// starts another. What was entered is kept in the project's target folder,
+// to recall with Up and Down.
+final class Repl {
+    static let kept: Int = 400
+
+    var project: Project
+    var session: ReplSession? = none
+    var tag: Int = 0
+
+    var lines: MarkupScope[>..] = []
+    var stale: Bool = false
+    let rows: Signal<MarkupScope[>..]> = Rows.list()
+    let entry: Signal<String> = Signal("")
+    let usesPackage: Signal<Bool> = Signal(true)
+    let said: Signal<String> = Signal("Not started: an entry starts it")
+    let isRunning: Signal<Bool> = Signal(false)
+
+    // Whether the console's place shows the REPL rather than the console.
+    let isShown: Signal<Bool> = Signal(false)
+
+    var typed: String[>..] = []
+    var typedAt: Int = 0
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    var historyFile: String => "\(project.root)/target/den/repl-history.txt"
+
+    fn opened(_ opened: Project) {
+        stop(saying: false)
+        project = opened
+        typed = ((try? File.read(historyFile)) ?? "").split("\n").map { String($0) }.filter { !$0.isEmpty }
+        typedAt = typed.count
+        lines = []
+        stale = true
+        said.value = "Not started: an entry starts it"
+    }
+
+    fn start() {
+        let package = usesPackage.peek() && (project.isPackage || project.isWorkspace)
+        let started = ReplSession(in: "\(project.root)", package: package)
+        session = started
+        if started.isOver {
+            write("The REPL could not start: \(started.refusal.isEmpty ? SableProgram.advice : started.refusal)", kind: "error")
+            return
+        }
+
+        said.value = package ? "With \(project.name)'s modules: import them by name" : "Without a package: the standard library only"
+        write(package ? "sable repl in \(project.name): its modules and dependencies can be imported. Compiling them takes a while the first time." : "sable repl, with no package", kind: "info")
+    }
+
+    fn enter() {
+        let text = entry.peek()
+        if text.trimmed().isEmpty {
+            return
+        }
+
+        send(text)
+        entry.value = ""
+    }
+
+    // An entry, from the box or the editor (Send Selection to REPL).
+    fn send(_ text: String) {
+        if session == none || session!.isOver {
+            start()
+        }
+
+        guard let running = session, !running.isOver else {
+            return
+        }
+
+        for (at, line) in text.split("\n").enumerated() {
+            write("\(at == 0 ? "›" : "·") \(line)", kind: "entry")
+        }
+
+        tag += 1
+        running.send(text, tag: tag)
+        isRunning.value = true
+        remember(text)
+    }
+
+    fn remember(_ text: String) {
+        if typed.last != text {
+            typed.append(text)
+        }
+
+        typedAt = typed.count
+        _ = try? Directory.create("\(project.root)/target/den", recursive: true)
+        _ = try? File.write(historyFile, typed.suffix(200).joined(separator: "\n"))
+    }
+
+    fn recall(_ by: Int) {
+        let to = typedAt + by
+        if to >= 0 && to <= typed.count {
+            typedAt = to
+            entry.value = to < typed.count ? typed[to] : ""
+        }
+    }
+
+    // Once a frame.
+    fn poll() {
+        if let running = session {
+            while let line = running.next() {
+                write(line.isValue ? line.shown : line.text, kind: line.isError ? "error" : (line.isTrap ? "warning" : (line.isValue ? "value" : "output")))
+            }
+
+            if running.waiting == 0 {
+                isRunning.value = false
+            }
+
+            if running.isOver {
+                session = none
+                isRunning.value = false
+                said.value = "Ended: an entry starts it again"
+            }
+        }
+
+        if stale {
+            stale = false
+            rows.value = lines
+        }
+    }
+
+    fn stop(saying: Bool = true) {
+        guard let running = session else {
+            return
+        }
+
+        running.stop()
+        session = none
+        isRunning.value = false
+        said.value = "Stopped: an entry starts it again"
+        if saying {
+            write("Stopped. An entry cannot be stopped alone yet, so the session ended with it, and what was entered in it is gone.", kind: "warning")
+        }
+    }
+
+    fn restart() {
+        stop(saying: false)
+        write("Restarted: what was entered before is gone.", kind: "info")
+        start()
+    }
+
+    fn clear() {
+        lines = []
+        stale = true
+    }
+
+    fn write(_ text: String, kind: String) {
+        let row = MarkupScope()
+        row.set("kind", kind)
+        row.set("text", text)
+        lines.append(row)
+        if lines.count > Repl.kept {
+            lines.remove(at: 0)
+        }
+
+        stale = true
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let repl = self
+        scope.set("rows", signal: rows)
+        scope.set("entry", signal: entry)
+        scope.set("said", signal: said)
+        scope.set("usesPackage", signal: usesPackage)
+        scope.set("isRunning", signal: isRunning)
+        let isShown = self.isShown
+        scope.set("consoleClass", signal: Computed { isShown.value ? "hidden" : "flex" })
+        scope.set("replClass", signal: Computed { isShown.value ? "flex" : "hidden" })
+        scope.set("consoleTab", signal: Computed { isShown.value ? "" : "chosen" })
+        scope.set("replTab", signal: Computed { isShown.value ? "chosen" : "" })
+        scope.on("showConsole") { isShown.value = false }
+        scope.on("showRepl") { isShown.value = true }
+        scope.on("enter") { repl.enter() }
+        scope.on("stop") { repl.stop() }
+        scope.on("restart") { repl.restart() }
+        scope.on("clear") { repl.clear() }
+        scope.on("entryKey", taking: RoutedEvent<Anbu.Input.KeyEvent>.self) { event in
+            if event.args.key == .Up || event.args.key == .Down {
+                repl.recall(event.args.key == .Up ? -1 : 1)
+                event.handled = true
+            }
+        }
+
+        return scope
+    }
+}

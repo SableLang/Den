@@ -1,0 +1,38 @@
+@component SysrootItem
+@tag sysroot-item
+@param target: SysrootTarget
+@event added: SysrootTarget
+@event removed: SysrootTarget
+<!-- A target `sable target list` can make a sysroot for: its triple, what
+     the sysroot is made of; Add, or Remove where it is there. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
+    sysroot-text { @apply flex flex-col grow min-w-0; }
+    sysroot-triple { @apply text-[13px] text-fg font-mono; }
+    sysroot-detail { @apply text-[11px] text-muted truncate; }
+    sysroot-action { @apply shrink-0 text-[11px] text-accent; }
+</style>
+<Icon name="laptop"/>
+<sysroot-text>
+    <sysroot-triple>@triple</sysroot-triple>
+    <sysroot-detail>@detail</sysroot-detail>
+</sysroot-text>
+@if (isInstalled) {
+    <sysroot-action on:click="@remove">Remove</sysroot-action>
+} else {
+    <sysroot-action on:click="@add" use:help="Downloads its packages and makes the sysroot">Add</sysroot-action>
+}
+
+@code {
+    var triple: String => target.triple
+    var detail: String => target.isInstalled ? "\(target.detail) · installed" : target.detail
+    var isInstalled: Bool => target.isInstalled
+
+    fn add() {
+        added(target)
+    }
+
+    fn remove() {
+        removed(target)
+    }
+}

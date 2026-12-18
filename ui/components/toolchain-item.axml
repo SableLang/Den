@@ -1,0 +1,62 @@
+@component ToolchainItem
+@tag toolchain-item
+@param row: ToolchainRow
+@event defaulted: ToolchainRow
+@event pinned: ToolchainRow
+@event removed: ToolchainRow
+@event installed: ToolchainRow
+<!-- A toolchain in the Toolchains window: its version, whether it is the
+     default or pinned here, its size; Make Default, Use for This Project
+     and Remove, or Install where a pin names one not installed. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
+    toolchain-text { @apply flex flex-col grow min-w-0; }
+    toolchain-version { @apply text-[13px] text-fg font-mono; }
+    toolchain-said { @apply text-[11px] text-muted truncate; }
+    toolchain-said.missing { @apply text-warning; }
+    toolchain-size { @apply shrink-0 w-20 text-right text-[11px] text-muted; }
+    toolchain-action { @apply shrink-0 text-[11px] text-accent; }
+</style>
+<Icon name="hammer"/>
+<toolchain-text>
+    <toolchain-version>@version</toolchain-version>
+    <toolchain-said class="@saidClass">@said</toolchain-said>
+</toolchain-text>
+<toolchain-size>@size</toolchain-size>
+@if (isInstalled) {
+    @if (canDefault) {
+        <toolchain-action on:click="@makeDefault" use:help="What sable runs outside a pinned project">Make Default</toolchain-action>
+    }
+    @if (canPin) {
+        <toolchain-action on:click="@pin" use:help="Writes sable-toolchain at the project's root">Use for This Project</toolchain-action>
+    }
+    <toolchain-action on:click="@remove">Remove</toolchain-action>
+} else {
+    <toolchain-action on:click="@install">Install</toolchain-action>
+}
+
+@code {
+    var version: String => row.version
+    var size: String => row.size
+    var isInstalled: Bool => row.isInstalled
+    var canDefault: Bool => !row.isDefault
+    var canPin: Bool => !row.isPinned
+    var said: String => row.toolchain.said.isEmpty ? row.toolchain.folder : row.toolchain.said
+    var saidClass: String => row.isInstalled ? "" : "missing"
+
+    fn makeDefault() {
+        defaulted(row)
+    }
+
+    fn pin() {
+        pinned(row)
+    }
+
+    fn remove() {
+        removed(row)
+    }
+
+    fn install() {
+        installed(row)
+    }
+}

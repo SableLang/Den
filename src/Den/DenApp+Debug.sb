@@ -491,6 +491,14 @@ extension DenApp {
             }
         }
 
+        // What each entry of a scratch file gave, at its last line's end.
+        for (line, (said, failed)) in scratches.notes(of: shown.path, now: view.buffer.text) {
+            if line <= view.buffer.lineCount {
+                let end = TextPosition(line: line - 1, column: view.buffer.lines[line - 1].count)
+                made.append(CodeDecoration(range: TextRange(at: end), inlineClass: failed ? "scratch-error" : "scratch-note", inlay: "   \(said)"))
+            }
+        }
+
         // What git says of the lines.
         made.append(contentsOf: changeMarks.decorations(view.buffer))
         set.set(made)

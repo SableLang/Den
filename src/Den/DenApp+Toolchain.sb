@@ -93,6 +93,7 @@ extension DenApp {
         command("addPackage", "Add Package Dependency…", "File") { app.packages.open(tab: "add") }
         command("updatePackages", "Update Packages", "Product") { app.packages.update(none) }
         command("installedPrograms", "Installed Programs…", "Product") { app.packages.open(tab: "installed") }
+        command("toolchains", "Toolchains…", "Window") { app.toolchains.open() }
         for id in ["packages", "addPackage", "updatePackages"] {
             commands.command(id)!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) }
         }
@@ -122,6 +123,13 @@ extension DenApp {
                 }
             }
         }
+
+        // The Toolchains window: installs and sysroots through the
+        // builder, so their output is in the console and Stop ends them.
+        toolchains.runs = { command, then in app.builder.start(command, then: then) }
+        toolchains.confirm = packages.confirm
+        toolchains.changed = { app.toolchainChanged() }
+        schemes.missingToolchain = { version in app.offerToolchain(version) }
 
         packages.chooseFolder = { then in
             var options = FileDialogOptions()
@@ -441,5 +449,38 @@ extension DenApp {
             PaletteItem { title: "A program", detail: "sable init --bin in \(project.root.fileName ?? "")", icon: "terminal", run: { make("--bin") } },
             PaletteItem { title: "A library", detail: "sable init --lib in \(project.root.fileName ?? "")", icon: "package", run: { make("--lib") } },
         ], placeholder: "New Package Here")
+    }
+
+    // The project's toolchain changed: pinned here, installed, or
+    // sable-toolchain edited or changed by git. The language server is
+    // started again with it, and the project read again.
+    fn toolchainChanged() {
+        language?.start(project)
+        schemes.describe()
+        if toolchains.isOpen.peek() {
+            toolchains.list()
+        }
+    }
+
+    // The project pins a toolchain that is not installed, so nothing can
+    // be built or read: install it, or open the window to pin another.
+    fn offerToolchain(_ version: String) {
+        if offeredToolchain == "\(project.root)/\(version)" {
+            return
+        }
+
+        offeredToolchain = "\(project.root)/\(version)"
+        var options = MessageBoxOptions()
+        options.title = "Sable \(version) is not installed"
+        options.message = "\(project.name) pins Sable \(version) in sable-toolchain, which is not on this computer, so it cannot be built or read. Install it, or choose Cancel to pin another in the Toolchains window."
+        options.buttons = .OkCancel
+        let app = self
+        dialogs?.message(options) { answer in
+            if answer == .Ok {
+                app.toolchains.install(version)
+            } else {
+                app.toolchains.open()
+            }
+        }
     }
 }

@@ -1,0 +1,53 @@
+<!-- The Toolchains window: the Sable toolchains on this computer, the
+     sysroots for building for Linux, and the build cache. Each change is a
+     `sable` command, written to the console. -->
+<Dialog class="toolchains-dialog" title="Toolchains" bind:isOpen="@toolchains.isOpen">
+    <toolchains-view class="flex flex-col w-[680px] h-[440px]">
+        <toolchains-tabs class="flex gap-1 pb-3">
+            <packages-tab class="@toolchains.toolchainsTab" on:click="@toolchains.showToolchains">Toolchains</packages-tab>
+            <packages-tab class="@toolchains.targetsTab" on:click="@toolchains.showTargets">Linux Sysroots</packages-tab>
+            <packages-tab class="@toolchains.cacheTab" on:click="@toolchains.showCache">Cache</packages-tab>
+        </toolchains-tabs>
+        @if (toolchains.hasProblem) {
+            <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@toolchains.problem</packages-problem>
+        }
+        <toolchains-page class="flex-col grow min-h-0 @toolchains.toolchainsClass">
+            <ScrollView class="grow min-h-0">
+                <toolchains-rows class="flex flex-col w-[660px]">
+                    @for (var row in toolchains.rows) {
+                        <ToolchainItem row="@row" on:defaulted="@toolchains.makeDefault" on:pinned="@toolchains.pin" on:removed="@toolchains.remove" on:installed="@toolchains.installPinned"/>
+                    } @empty {
+                        <Empty title="No Toolchains">sable toolchain list named none.</Empty>
+                    }
+                </toolchains-rows>
+            </ScrollView>
+            <toolchains-bar class="flex items-center gap-2 pt-2">
+                <TextBox class="w-32" placeholder="Version: 0.19.0" bind:value="@toolchains.version" on:submit="@toolchains.install"/>
+                <Button label="Install" on:click="@toolchains.install"/>
+                <toolchains-note class="grow truncate text-[11px] text-muted">Which versions there are cannot be asked yet: type one.</toolchains-note>
+                <toolchains-status class="text-[11px] text-muted">@toolchains.status</toolchains-status>
+            </toolchains-bar>
+        </toolchains-page>
+        <toolchains-page class="flex-col grow min-h-0 @toolchains.targetsClass">
+            <ScrollView class="grow min-h-0">
+                <toolchains-rows class="flex flex-col w-[660px]">
+                    @for (var target in toolchains.targets) {
+                        <SysrootItem target="@target" on:added="@toolchains.addTarget" on:removed="@toolchains.removeTarget"/>
+                    } @empty {
+                        <Empty title="No Targets">sable target list named none.</Empty>
+                    }
+                </toolchains-rows>
+            </ScrollView>
+            <toolchains-note class="pt-2 text-[11px] text-muted">A sysroot lets sable build --target build for it from this computer.</toolchains-note>
+        </toolchains-page>
+        <toolchains-page class="flex-col grow min-h-0 gap-3 @toolchains.cacheClass">
+            <toolchains-cache class="text-[12px]">@toolchains.cache</toolchains-cache>
+            <toolchains-note class="text-[11px] text-muted">@toolchains.cacheOthers</toolchains-note>
+            <toolchains-bar class="flex gap-2">
+                <Button label="Prune…" on:click="@toolchains.prune"/>
+                <Button label="Clean…" on:click="@toolchains.clean"/>
+            </toolchains-bar>
+            <toolchains-note class="text-[11px] text-muted">Prune removes what no build has used for 30 days and what other toolchains built; Clean removes all of it.</toolchains-note>
+        </toolchains-page>
+    </toolchains-view>
+</Dialog>

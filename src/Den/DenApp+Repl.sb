@@ -1,0 +1,51 @@
+module Den
+
+// The REPL and scratch files: their commands, and what they need of the app.
+extension DenApp {
+    fn registerRepl() {
+        let app = self
+        command("showRepl", "REPL", "View") {
+            app.layout.debugAreaShown.value = true
+            app.repl.isShown.value = true
+        }
+
+        command("restartRepl", "Restart REPL", "Editor") {
+            app.layout.debugAreaShown.value = true
+            app.repl.isShown.value = true
+            app.repl.restart()
+        }
+
+        command("sendToRepl", "Send Selection to REPL", "Editor") {
+            guard let view = app.editor else {
+                return
+            }
+
+            let range = view.selection
+            let text = range.isEmpty ? view.buffer.lines[range.start.line] : view.buffer.slice(from: range.start, to: range.end)
+            if text.trimmed().isEmpty {
+                return
+            }
+
+            app.layout.debugAreaShown.value = true
+            app.repl.isShown.value = true
+            app.repl.send(text)
+        }
+
+        commands.command("sendToRepl")!.enablement = { app.editor != none }
+
+        command("newScratch", "New Scratch File", "File") { app.scratches.make() }
+        command("runScratch", "Run Scratch File", "Editor") {
+            if let shown = app.showing, Scratches.isScratch(shown.path), let view = app.editor {
+                _ = app.documents?.saveAll()
+                app.scratches.run(shown.path, view.buffer.lines)
+            }
+        }
+
+        commands.command("runScratch")!.enablement = { app.showing.map { Scratches.isScratch($0.path) } ?? false }
+        command("stopScratch", "Stop Scratch File", "Editor") { app.scratches.stop() }
+        commands.command("stopScratch")!.enablement = { app.scratches.isRunning }
+
+        scratches.open = { path in app.documents?.open(path) }
+        scratches.changed = { app.marksStale = true }
+    }
+}
