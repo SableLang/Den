@@ -11,34 +11,32 @@ public final class Project {
     /// The folder, absolute.
     public let root: FilePath
 
-    /// What its `package.sb` says, or an empty manifest where it has none.
-    public let manifest: ProjectManifest
+    /// What the toolchain says the project is (`sable tree --json`); none
+    /// until it has answered, and where it is no package.
+    public var tree: PackageTree? = none
 
     /// Opens a folder. One that is not there is an empty project.
     public init(_ path: String) {
         root = FilePath(path).absolute().lexicallyNormalized()
-        manifest = .read((try? File.read(root.appending("package.sb"))) ?? "")
     }
 
-    /// The package's name, or the folder's where it is no package.
-    public var name: String => manifest.name.isEmpty ? (root.fileName ?? "\(root)") : manifest.name
+    /// The package's name, or the folder's for a workspace, for no package,
+    /// and until the toolchain has said.
+    public var name: String {
+        get {
+            let named = tree?.name ?? ""
+            return named.isEmpty ? (root.fileName ?? "\(root)") : named
+        }
+    }
+
+    /// The programs it builds, as the toolchain has said.
+    public var programs: String[>..] => tree?.programs ?? []
+
+    /// Whether it is a workspace of several packages.
+    public var isWorkspace: Bool => File.exists(root.appending("workspace.sb"))
 
     /// Whether the toolchain can build it.
     public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
-
-    /// The branch git has checked out, read from `.git/HEAD`; none where
-    /// there is no repository, a commit's short hash where none is on one.
-    public var branch: String? {
-        get {
-            guard let head = try? File.read(root.appending(".git/HEAD")) else {
-                return none
-            }
-
-            let text = head.trimmed()
-            let prefix = "ref: refs/heads/"
-            return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : String(text.prefix(7))
-        }
-    }
 
     /// What is in a folder: the folders first, each part in order of name.
     /// Hidden files and what a build makes (`target`) are left out.

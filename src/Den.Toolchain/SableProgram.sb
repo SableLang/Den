@@ -1,0 +1,28 @@
+module Den.Toolchain
+
+import Sable.IO
+
+/// Where the `sable` command is: `SABLE` where it is set, else the one the
+/// installer puts in `~/.sable/bin`, else `sable` on the path. Den started
+/// from the Dock or a file manager has no shell's path, which is why the
+/// installer's place is looked at.
+public enum SableProgram {
+    /// The command to run.
+    public static fn path() -> String {
+        if let chosen = Environment.variable("SABLE"), !chosen.isEmpty {
+            return chosen
+        }
+
+        if let home = Environment.variable("HOME") {
+            let installed = FilePath(home).appending(".sable").appending("bin").appending("sable")
+            if File.exists(installed) {
+                return "\(installed)"
+            }
+        }
+
+        return "sable"
+    }
+
+    /// What is said where it could not be started.
+    public static let advice: String = "Den runs the sable command, which was not found: install Sable (https://github.com/Rikarin/Sable), or name the command in SABLE."
+}

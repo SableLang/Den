@@ -1,0 +1,33 @@
+module Den.SourceControl
+
+/// A stash, as `git stash list` writes it with `format`.
+///
+/// ```sable
+/// let stashes = GitStash.read("stash@{0}\u{1F}On main: before the merge\nstash@{1}\u{1F}WIP on main: 72113 one\n")
+/// assert(stashes.count == 2 && stashes[0].name == "stash@{0}" && stashes[0].message == "On main: before the merge")
+/// ```
+@derive(Equatable, Debug)
+public struct GitStash: Sendable {
+    public var name: String
+    public var message: String
+
+    public init(name: String, message: String) {
+        self.name = name
+        self.message = message
+    }
+
+    /// What `stash list` is given to write what `read` reads.
+    public static let format: String = "--format=%gd%x1f%s"
+
+    public static fn read(_ said: String) -> GitStash[>..] {
+        var found: GitStash[>..] = []
+        for line in said.lines() {
+            let parts = line.split("\u{1F}")
+            if parts.count >= 2 {
+                found.append(GitStash(name: parts[0], message: parts[1...].toArray().joined(separator: "\u{1F}")))
+            }
+        }
+
+        return found
+    }
+}

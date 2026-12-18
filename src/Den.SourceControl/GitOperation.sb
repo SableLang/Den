@@ -1,0 +1,24 @@
+module Den.SourceControl
+
+import Sable.IO
+
+/// What git is in the middle of, as the files in its folder say: a merge, a
+/// rebase, a cherry-pick or a revert, each waiting to be continued, skipped
+/// or aborted.
+public enum GitOperation {
+    /// The one under way in a git folder, as a command names it ("merge",
+    /// "rebase", "cherry-pick", "revert"); empty for none.
+    public static fn of(_ gitFolder: FilePath) -> String {
+        for (file, name) in [("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")] {
+            let path = gitFolder.appending(file)
+            if File.exists(path) || Directory.exists(path) {
+                return name
+            }
+        }
+
+        return ""
+    }
+
+    /// Whether it can be skipped: a merge cannot.
+    public static fn skips(_ operation: String) -> Bool => operation != "merge" && !operation.isEmpty
+}

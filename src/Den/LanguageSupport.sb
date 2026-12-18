@@ -25,6 +25,10 @@ final class LanguageSupport {
 
     // What the bar under the editor says of it; empty while all is well.
     let status: Signal<String> = Signal("")
+
+    // Asks the debugger for what an expression of the file shown holds, as
+    // Markdown.
+    var evaluate: ((String, @escaping (String) -> Void) -> Void)? = none
     var project: Project
     var server: LanguageServer? = none
 
@@ -64,7 +68,7 @@ final class LanguageSupport {
     var isRunning: Bool => server?.isRunning ?? false
 
     // Whether the server is to be asked about a file.
-    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && document.path.hasSuffix(".sb")
+    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && !document.isGenerated && document.path.hasSuffix(".sb")
 
     // Starts the server on a project, in the place of the one running; one
     // that is no package has none.

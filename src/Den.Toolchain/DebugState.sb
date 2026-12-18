@@ -1,0 +1,32 @@
+module Den.Toolchain
+
+/// Where a debugging session is.
+///
+/// ```sable
+/// assert(DebugState.Stopped.isLive && !DebugState.Ended.isLive)
+/// ```
+@derive(Equatable, Debug)
+public enum DebugState: Sendable {
+    /// The program is being started, or attached to.
+    Launching
+
+    /// The program runs.
+    Running
+
+    /// It is stopped, and can be looked at and stepped through.
+    Stopped
+
+    /// It is over.
+    Ended
+
+    /// Whether there is a program.
+    public var isLive: Bool => self != .Ended
+
+    /// Its class in the view.
+    public var className: String => match self {
+        case .Launching => "launching"
+        case .Running   => "running"
+        case .Stopped   => "stopped"
+        case .Ended     => "idle"
+    }
+}

@@ -1,0 +1,39 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// What a debug adapter answers to a request.
+public struct DebugAnswer: Sendable {
+    /// Whether it did what was asked.
+    public let succeeded: Bool
+
+    /// What it answered with, by the request; null for nothing.
+    public let body: JsonValue
+
+    /// Why it did not, where it did not.
+    public let reason: String
+
+    public init(_ body: JsonValue) {
+        succeeded = true
+        self.body = body
+        reason = ""
+    }
+
+    public init(refused reason: String) {
+        succeeded = false
+        body = .Null
+        self.reason = reason
+    }
+
+    /// The answer a response message is. Its reason is in `message`, or in
+    /// the error it carries for the user.
+    public static fn read(_ message: JsonValue) -> DebugAnswer {
+        let body = field(message, "body") ?? .Null
+        if field(message, "success").flatMap({ asBool($0) }) ?? false {
+            return DebugAnswer(body)
+        }
+
+        let told = field(body, "error").map { BuildMessage.text(of: $0, "format") } ?? ""
+        return DebugAnswer(refused: told.isEmpty ? BuildMessage.text(of: message, "message") : told)
+    }
+}

@@ -1,0 +1,26 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// Where the debugger put a breakpoint.
+@derive(Equatable, Debug)
+public struct DebugPlacement: Sendable {
+    /// Whether it is anywhere: a line with no code has no place.
+    public var isPlaced: Bool
+
+    /// The line it stops at, from 1, which may be one after the line asked
+    /// for; 0 where that was not said.
+    public var line: Int
+
+    public init(isPlaced: Bool, line: Int = 0) {
+        self.isPlaced = isPlaced
+        self.line = line
+    }
+
+    static fn read(_ said: JsonValue) -> DebugPlacement {
+        return DebugPlacement(
+            isPlaced: field(said, "verified").flatMap { asBool($0) } ?? false,
+            line: field(said, "line").flatMap { asInteger($0, as: Int.self) } ?? 0
+        )
+    }
+}

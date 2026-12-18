@@ -1,14 +1,15 @@
 @component ReportRow
 @tag report-row
 @param report: BuildReport
-<!-- A command of Product's that has ended. -->
+@event chosen: BuildReport
+<!-- A command that has ended; pressed, its lines are shown again. -->
 <style>
     :host { @apply flex flex-col; }
 </style>
-<nav-row class="@classes"><Icon name="@icon"/><row-title>@title</row-title><row-detail>@detail</row-detail></nav-row>
+<nav-row class="@classes" on:click="@show"><Icon name="@icon"/><row-title>@title</row-title><row-detail>@detail</row-detail></nav-row>
 
 @code {
-    var title: String => report.action.name
+    var title: String => report.name
     var classes: String => "report \(report.outcome.className)"
     var icon: String => match report.outcome {
         case .Stopped   => "stop"
@@ -17,4 +18,8 @@
     }
 
     var detail: String => "\(report.outcome.name) · \(report.time) · \(report.seconds) s"
+
+    fn show() {
+        chosen(report)
+    }
 }

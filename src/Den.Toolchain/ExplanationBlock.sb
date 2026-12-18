@@ -1,0 +1,75 @@
+module Den.Toolchain
+
+/// A block of the Markdown `sable explain` prints: a heading, a paragraph
+/// with its hard-wrapped lines joined, or a code block's lines as they are.
+/// Enough to show an explanation; no other Markdown is read.
+///
+/// ```sable
+/// let blocks = ExplanationBlock.read(["# S3300: a local", "", "The lint, a", "warning.", "", "```sable", "let a = 1", "  b", "```"])
+/// assert(blocks.count == 3)
+/// assert(blocks[0].kind == "heading" && blocks[0].text == "S3300: a local")
+/// assert(blocks[1].kind == "paragraph" && blocks[1].text == "The lint, a warning.")
+/// assert(blocks[2].kind == "code" && blocks[2].text == "let a = 1\n  b")
+/// ```
+@derive(Equatable, Debug)
+public struct ExplanationBlock: Sendable {
+    /// "heading", "subheading", "paragraph" or "code".
+    public var kind: String
+    public var text: String
+
+    public init(kind: String, text: String) {
+        self.kind = kind
+        self.text = text
+    }
+
+    /// The blocks of a text's lines.
+    public static fn read(_ lines: String[:]) -> ExplanationBlock[>..] {
+        var blocks: ExplanationBlock[>..] = []
+        var paragraph: String[>..] = []
+        var code: String[>..]? = none
+        let flush = (into: inout ExplanationBlock[>..], words: inout String[>..]) => {
+            if !words.isEmpty {
+                into.append(ExplanationBlock(kind: "paragraph", text: words.joined(separator: " ")))
+                words = []
+            }
+        }
+
+        for line in lines {
+            if line.trimmed().hasPrefix("```") {
+                if let open = code {
+                    blocks.append(ExplanationBlock(kind: "code", text: open.joined(separator: "\n")))
+                    code = none
+                } else {
+                    flush(&blocks, &paragraph)
+                    code = []
+                }
+            } else if var open = code {
+                open.append(line)
+                code = open
+            } else if line.hasPrefix("#") {
+                flush(&blocks, &paragraph)
+                var level = 0
+                for char in line {
+                    if char != '#' {
+                        break
+                    }
+
+                    level += 1
+                }
+
+                blocks.append(ExplanationBlock(kind: level == 1 ? "heading" : "subheading", text: String(line.dropFirst(level)).trimmed()))
+            } else if line.trimmed().isEmpty {
+                flush(&blocks, &paragraph)
+            } else {
+                paragraph.append(line.trimmed())
+            }
+        }
+
+        flush(&blocks, &paragraph)
+        if let open = code {
+            blocks.append(ExplanationBlock(kind: "code", text: open.joined(separator: "\n")))
+        }
+
+        return blocks
+    }
+}

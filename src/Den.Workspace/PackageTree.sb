@@ -1,0 +1,103 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// The project as the toolchain describes it (`sable tree --json`): its
+/// members, what each builds, and every package it depends on. Asked of the
+/// toolchain, and never worked out from a manifest's text: a manifest is a
+/// program, and the toolchain finds targets by itself.
+///
+/// ```sable
+/// let tree = PackageTree.read("""
+///     {"root": "/p", "members": [{"name": "p", "version": "0.1.0", "directory": "/p",
+///       "targets": [{"kind": "library", "name": "p", "path": "/p/src/lib.sb"},
+///                   {"kind": "binary", "name": "tool", "path": "/p/src/bin/tool.sb"}],
+///       "modules": ["P"],
+///       "dependencies": [{"name": "anbu", "kind": "normal", "requirement": null, "version": "0.1.0",
+///                         "source": "git", "directory": "/c/anbu"}]}],
+///      "packages": []}
+///     """)!
+/// assert(tree.members.count == 1 && tree.programs == ["tool"])
+/// assert(tree.members[0].dependencies[0].source == "git")
+/// assert(!tree.isWorkspace && tree.name == "p")
+/// assert(PackageTree.read("no JSON") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct PackageTree: Sendable {
+    /// The folder the toolchain took for the project's.
+    public var root: String = ""
+    public var members: PackageMember[>..] = []
+
+    public init() { }
+
+    /// What `sable tree --json` wrote; none where it is no such thing.
+    public static fn read(_ written: String) -> PackageTree? {
+        guard let said = try? parse(written), let listed = field(said, "members") else {
+            return none
+        }
+
+        var tree = PackageTree()
+        tree.root = word(said, "root")
+        for each in itemsOf(listed) {
+            var member = PackageMember(name: word(each, "name"))
+            member.version = word(each, "version")
+            member.directory = word(each, "directory")
+            member.manifest = word(each, "manifest")
+            member.modules = itemsOf(field(each, "modules") ?? .Null).map { asText($0) ?? "" }
+            for target in itemsOf(field(each, "targets") ?? .Null) {
+                member.targets.append(PackageTarget(kind: word(target, "kind"), name: word(target, "name"), path: word(target, "path")))
+            }
+
+            for needed in itemsOf(field(each, "dependencies") ?? .Null) {
+                var dependency = PackageDependency(name: word(needed, "name"))
+                dependency.kind = word(needed, "kind").isEmpty ? "normal" : word(needed, "kind")
+                dependency.requirement = word(needed, "requirement")
+                dependency.version = word(needed, "version")
+                dependency.source = word(needed, "source")
+                dependency.directory = word(needed, "directory")
+                member.dependencies.append(dependency)
+            }
+
+            tree.members.append(member)
+        }
+
+        return tree
+    }
+
+    /// Whether it has more than one member, or none at its root: a
+    /// workspace's.
+    public var isWorkspace: Bool => members.count != 1 || members[0].directory != root
+
+    /// The package's name; empty for a workspace, which is named by its
+    /// folder.
+    public var name: String => isWorkspace ? "" : members[0].name
+
+    /// Every member's programs, in order.
+    public var programs: String[>..] {
+        get {
+            var found: String[>..] = []
+            for member in members {
+                found.append(contentsOf: member.programs)
+            }
+
+            return found
+        }
+    }
+
+    /// The member a program is of.
+    public fn member(of program: String) -> PackageMember? => members.first(where: { $0.programs.contains(program) })
+
+    /// The member whose folder a file is in, the deepest where they nest.
+    public fn member(holding path: String) -> PackageMember? {
+        var found: PackageMember? = none
+        for member in members {
+            if path.hasPrefix("\(member.directory)/") && member.directory.count > (found?.directory.count ?? -1) {
+                found = member
+            }
+        }
+
+        return found
+    }
+
+    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+}

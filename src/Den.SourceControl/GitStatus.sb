@@ -1,0 +1,84 @@
+module Den.SourceControl
+
+/// The state of a repository, as `git status --porcelain=v2 --branch
+/// --show-stash -z` says it: the branch, its upstream and how far apart they
+/// are, the stashes, and every file not as the last commit has it.
+///
+/// ```sable
+/// let said = "# branch.oid 72113\u{0}# branch.head main\u{0}# branch.upstream origin/main\u{0}# branch.ab +2 -1\u{0}# stash 3\u{0}"
+///     + "1 .M N... 100644 100644 100644 de98 de98 f.txt\u{0}"
+///     + "2 R. N... 100644 100644 100644 587b 587b R100 moved.txt\u{0}sp ace é.txt\u{0}"
+///     + "u UU N... 100644 100644 100644 100644 a b c both.txt\u{0}"
+///     + "? n.txt\u{0}! target/x\u{0}"
+/// let status = GitStatus.read(said)
+/// assert(status.branch == "main" && status.upstream == "origin/main" && status.ahead == 2 && status.behind == 1 && status.stashes == 3)
+/// assert(status.changes.count == 5)
+/// assert(status.changes[1].path == "moved.txt" && status.changes[1].from == "sp ace é.txt" && status.changes[1].isStaged)
+/// assert(status.changes[2].isConflicted && status.changes[3].isUntracked && status.changes[4].isIgnored)
+/// assert(GitStatus.read("# branch.oid (initial)\u{0}# branch.head (detached)\u{0}").branch == "")
+/// ```
+@derive(Equatable, Debug)
+public struct GitStatus: Sendable {
+    /// The branch checked out; empty where none is (a detached head), and
+    /// the commit, short, that is.
+    public var branch: String = ""
+    public var commit: String = ""
+    public var upstream: String = ""
+    public var ahead: Int = 0
+    public var behind: Int = 0
+    public var stashes: Int = 0
+    public var changes: GitChange[>..] = []
+
+    public init() { }
+
+    public static fn read(_ said: String) -> GitStatus {
+        var status = GitStatus()
+        let fields = said.split("\u{0}")
+        var at = 0
+        while at < fields.count {
+            let field = fields[at]
+            at += 1
+            if field.hasPrefix("# branch.head ") {
+                let name = String(field.dropFirst(14))
+                status.branch = name == "(detached)" ? "" : name
+            } else if field.hasPrefix("# branch.oid ") {
+                status.commit = String(String(field.dropFirst(13)).prefix(8))
+            } else if field.hasPrefix("# branch.upstream ") {
+                status.upstream = String(field.dropFirst(18))
+            } else if field.hasPrefix("# branch.ab ") {
+                let parts = String(field.dropFirst(12)).split(" ")
+                status.ahead = !parts.isEmpty ? ((try? Int.parse(String(parts[0].dropFirst(1)))) ?? 0) : 0
+                status.behind = parts.count > 1 ? ((try? Int.parse(String(parts[1].dropFirst(1)))) ?? 0) : 0
+            } else if field.hasPrefix("# stash ") {
+                status.stashes = (try? Int.parse(String(field.dropFirst(8)))) ?? 0
+            } else if field.hasPrefix("1 ") || field.hasPrefix("2 ") || field.hasPrefix("u ") {
+                // The path is the last of a fixed number of words, and may
+                // hold spaces itself.
+                let words = field.hasPrefix("1 ") ? 8 : (field.hasPrefix("2 ") ? 9 : 10)
+                let parts = field.split(" ")
+                if parts.count <= words {
+                    continue
+                }
+
+                let letters = parts[1]
+                var change = GitChange(path: parts[words...].toArray().joined(separator: " "), staged: String(letters.prefix(1)), unstaged: String(letters.dropFirst(1)))
+                if field.hasPrefix("2 ") && at < fields.count {
+                    change.from = fields[at]
+                    at += 1
+                }
+
+                status.changes.append(change)
+            } else if field.hasPrefix("? ") || field.hasPrefix("! ") {
+                let letter = String(field.prefix(1))
+                status.changes.append(GitChange(path: String(field.dropFirst(2)), staged: letter, unstaged: letter))
+            }
+        }
+
+        return status
+    }
+
+    /// Whether anything is changed, untracked files left aside.
+    public var isDirty: Bool => changes.contains(where: { $0.isStaged || $0.isUnstaged || $0.isConflicted })
+
+    public var conflicts: GitChange[>..] => changes.filter { $0.isConflicted }
+}

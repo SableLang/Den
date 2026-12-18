@@ -6,11 +6,15 @@ import Den.Toolchain
 import Den.Workspace
 import Sable.Time
 
-// Product's commands: runs the toolchain on the project, one command at a
-// time, and puts what it says where it belongs — its progress in the
-// activity view, its diagnostics in the issues, its lines in the console —
-// and the result in the report navigator.
+// Runs the toolchain on the project, and the programs it builds, one at a
+// time, and puts what they say where it belongs — progress in the activity
+// view, diagnostics in the issues, test results in the tests navigator,
+// lines in the console — and the result, with its lines, in the report
+// navigator.
 final class Builder {
+    // How many reports are kept, newest first.
+    static let kept: Int = 30
+
     let console: Console
     let issues: IssueList
     var project: Project
@@ -25,10 +29,25 @@ final class Builder {
     var running: ToolchainRun? = none
     var started: Instant = .now()
     var stopped: Bool = false
+    var written: (String, String)[>..] = []
+    var count: Int = 0
 
     // Told when a command begins and when it has ended, and whether well.
-    var began: ((ToolchainAction) -> Void)? = none
-    var ended: ((ToolchainAction, Bool) -> Void)? = none
+    var began: ((ToolchainRun) -> Void)? = none
+    var ended: ((ToolchainRun, Bool) -> Void)? = none
+
+    // Told each line of the test runner's, while tests run.
+    var tested: ((TestEvent) -> Void)? = none
+
+    // What the command running is a step of.
+    var then: ((Bool) -> Void)? = none
+
+    // Says in the activity view what something else is doing: the debugger.
+    fn say(_ what: String, _ more: String, _ kind: String) {
+        activity.value = what
+        detail.value = more
+        state.value = kind
+    }
 
     init(project: Project, console: Console, issues: IssueList) {
         self.project = project
@@ -38,29 +57,77 @@ final class Builder {
 
     var isRunning: Bool => running != none
 
-    fn start(_ action: ToolchainAction) {
-        if isRunning {
-            console.write("\(running!.action.name) is still going: stop it first", kind: "warning")
+    // Whether what runs is a program Run started, which takes input.
+    var runsProgram: Bool => running?.isProgram ?? false
+
+    // Whether a command can start; says why not where it cannot.
+    fn canStart(_ command: ToolchainCommand) -> Bool {
+        if let run = running {
+            console.write("\(run.command.name) is still going: stop it first", kind: "warning")
+            return false
+        }
+
+        if command.touchesPackage && !project.isPackage && !project.isWorkspace {
+            console.write("\(project.root) has no package.sb, so there is nothing to \(command.name.lowercased()): File ▸ New Package Here makes one", kind: "error")
+            return false
+        }
+
+        return true
+    }
+
+    // Runs a `sable` command: `then` is told whether it went well, where it
+    // is a step of something else.
+    fn start(_ command: ToolchainCommand, environment: String[>..] = [], then: ((Bool) -> Void)? = none) {
+        if !canStart(command) {
             return
         }
 
-        if !project.isPackage {
-            console.write("\(project.root) has no package.sb, so there is nothing to \(action.name.lowercased())", kind: "error")
+        begin(command.progress, then)
+        if command.touchesPackage {
+            issues.begin(in: project.root)
+        }
+
+        write("$ sable \(command.arguments.filter { $0 != "--message-format" && $0 != "json" }.joined(separator: " "))", "tool")
+        let run = ToolchainRun(command, in: "\(project.root)", environment: environment)
+        running = run
+        began?(run)
+    }
+
+    // Runs a program that was built, `name` being what it is called.
+    fn start(program: String, arguments: String[>..], called name: String, in folder: String, environment: String[>..] = []) {
+        if let run = running {
+            console.write("\(run.command.name) is still going: stop it first", kind: "warning")
             return
         }
 
-        console.clear()
-        issues.begin(in: project.root)
-        console.write("$ sable \(action.arguments[0])", kind: "tool")
-        activity.value = "\(action.progress) \(project.name)"
+        let (command, words) = ProgramLaunch.command(program, arguments, system: ProgramLaunch.system)
+        begin("Running", none, clear: false)
+        var shown = [name] as String[>..]
+        shown.append(contentsOf: arguments)
+        write("$ \(shown.joined(separator: " "))", "tool")
+        let run = ToolchainRun(program: command, arguments: words, called: name, in: folder, environment: environment)
+        running = run
+        began?(run)
+    }
+
+    fn begin(_ progress: String, _ then: ((Bool) -> Void)?, clear: Bool = true) {
+        if clear {
+            console.clear()
+            written = []
+        }
+
+        activity.value = "\(progress) \(project.name)"
         detail.value = ""
         state.value = "working"
         started = .now()
         stopped = false
-        running = ToolchainRun(action, in: "\(project.root)")
-        if let tell = began {
-            tell(action)
-        }
+        self.then = then
+    }
+
+    // Gives the program running a line of its input.
+    fn write(input line: String) {
+        running?.write(line)
+        write(line, "input")
     }
 
     fn stop() {
@@ -68,6 +135,12 @@ final class Builder {
             stopped = true
             run.stop()
         }
+    }
+
+    // A line for the console and for the report.
+    fn write(_ text: String, _ kind: String) {
+        console.write(text, kind: kind)
+        written.append((text, kind))
     }
 
     // Takes what has come from the run; once a frame.
@@ -78,48 +151,94 @@ final class Builder {
 
         while let event = run.next() {
             match event {
-                case .Said(let message) => hear(message)
+                case .Said(let message) => hear(message, run.command.runsTests)
                 case .Ended(let succeeded) => {
-                    finish(run.action, succeeded)
+                    finish(run, succeeded)
                     return
                 }
                 case .Refused(let reason) => {
-                    console.write("Could not run sable: \(reason)", kind: "error")
-                    finish(run.action, false)
+                    write(run.isProgram ? "Could not start the program: \(reason)" : SableProgram.advice, "error")
+                    if !run.isProgram {
+                        write(reason, "error")
+                    }
+
+                    finish(run, false)
                     return
                 }
             }
         }
     }
 
-    fn hear(_ message: BuildMessage) {
+    fn hear(_ message: BuildMessage, _ testing: Bool) {
         match message {
             case .Text(let text) => {
-                console.write(text, kind: "tool")
+                write(text, "tool")
                 detail.value = text
             }
-            case .Output(let text) => console.write(text, kind: "output")
+            case .Output(let text) => {
+                if testing, let event = TestEvent.read(text) {
+                    tested?(event)
+                    if case .Finished(let result) = event {
+                        hear(result)
+                    }
+                } else {
+                    write(text, "output")
+                }
+            }
             case .Found(let issue) => {
                 issues.add(issue)
-                console.write("\(issue.place): \(issue.severity.className): \(issue.message)", kind: issue.severity.className)
+                write("\(issue.place): \(issue.severity.className): \(issue.message)", issue.severity.className)
             }
         }
     }
 
-    fn finish(_ action: ToolchainAction, _ succeeded: Bool) {
+    // A test's result, a line in the console; a failure's with why.
+    fn hear(_ result: TestResult) {
+        if result.isFailed {
+            write("✗ \(result.name): \(result.failure)", "error")
+            for line in result.output.lines() {
+                write("    \(line)", "output")
+            }
+        } else if result.outcome == "skipped" {
+            write("– \(result.name) skipped\(result.reason.isEmpty ? "" : ": \(result.reason)")", "warning")
+        } else {
+            write("✓ \(result.name)", "output")
+        }
+    }
+
+    fn finish(_ run: ToolchainRun, _ succeeded: Bool) {
         running = none
         let outcome: BuildOutcome = stopped ? .Stopped : (succeeded ? .Succeeded : .Failed)
         let seconds = (Instant.now() - started).totalNanoseconds / 1_000_000_000
         let time = LocalDateTime.now().format(pattern: "HH:mm")
-        activity.value = "\(action.name) \(outcome.name)"
+        let name = run.isProgram ? "Run" : run.command.name
+        activity.value = "\(name) \(outcome.name)"
         detail.value = "Today at \(time)"
         state.value = outcome.className
-        console.write("\(action.name) \(outcome.name.lowercased()) after \(seconds) s", kind: stopped ? "warning" : (succeeded ? "tool" : "error"))
+        write("\(name) \(outcome.name.lowercased()) after \(seconds) s", stopped ? "warning" : (succeeded ? "tool" : "error"))
+        count += 1
         var all = reports.peek()
-        all.insert(BuildReport { action: action, outcome: outcome, time: time, seconds: seconds }, at: 0)
+        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count }, at: 0)
+        if all.count > Builder.kept {
+            all.removeLast()
+        }
+
         reports.value = all
-        if let tell = ended {
-            tell(action, succeeded)
+        ended?(run, succeeded)
+        let next = then
+        then = none
+        next?(succeeded && !stopped)
+    }
+
+    // Shows a report's lines in the console again.
+    fn show(_ report: BuildReport) {
+        if isRunning {
+            return
+        }
+
+        console.clear()
+        for (text, kind) in report.lines {
+            console.write(text, kind: kind)
         }
     }
 
@@ -129,6 +248,8 @@ final class Builder {
         scope.set("detail", signal: detail)
         scope.set("state", signal: state)
         scope.set("reports", signal: reports)
+        let builder = self
+        scope.on("showReport", taking: BuildReport.self) { report in builder.show(report) }
         return scope
     }
 }

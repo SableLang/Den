@@ -1,0 +1,67 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A line of what `sable test --json -` writes as the tests run.
+///
+/// ```sable
+/// let done = TestEvent.read("{\"event\":\"finished\",\"name\":\"T.fails\",\"location\":\"tests/T.sb:11\",\"outcome\":\"failed\",\"duration\":0.003,\"message\":\"failed\",\"errors\":\"fatal error: assertion failed: no\\n  at tests/T.sb:12:5\\n\"}")!
+/// if case .Finished(let result) = done {
+///     assert(result.name == "T.fails" && result.outcome == "failed" && result.seconds == 0.003)
+///     assert(result.failure == "assertion failed: no" && result.failedAt == ("tests/T.sb", 12, 5))
+/// } else {
+///     assert(false)
+/// }
+///
+/// if case .Started(let name) = TestEvent.read("{\"event\":\"started\",\"name\":\"T.a\"}")! { assert(name == "T.a") } else { assert(false) }
+/// if case .Ended(let passed, let failed, let skipped) = TestEvent.read("{\"event\":\"ended\",\"passed\":4,\"failed\":2,\"skipped\":1}")! {
+///     assert(passed == 4 && failed == 2 && skipped == 1)
+/// } else {
+///     assert(false)
+/// }
+///
+/// assert(TestEvent.read("{\"type\":\"message\",\"text\":\"Compiling\"}") == none)
+/// ```
+@frozen
+public union TestEvent: Sendable {
+    /// The run begins: how many tests it runs.
+    Run(count: Int)
+
+    /// A test began.
+    Started(name: String)
+
+    /// A test ended.
+    Finished(result: TestResult)
+
+    /// The run ended: how many passed, failed and were skipped.
+    Ended(passed: Int, failed: Int, skipped: Int)
+
+    /// What a line says; none for a line that is no such event.
+    public static fn read(_ line: String) -> TestEvent? {
+        if !line.hasPrefix("{") {
+            return none
+        }
+
+        guard let said = try? parse(line), let kind = field(said, "event").flatMap({ asText($0) }) else {
+            return none
+        }
+
+        let count = (key: String) => field(said, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+        return match kind {
+            case "run"     => .Run(count: count("count"))
+            case "started" => .Started(name: BuildMessage.text(of: said, "name"))
+            case "ended"   => .Ended(passed: count("passed"), failed: count("failed"), skipped: count("skipped"))
+            case "finished" => {
+                var result = TestResult(name: BuildMessage.text(of: said, "name"), outcome: BuildMessage.text(of: said, "outcome"))
+                result.seconds = field(said, "duration").flatMap { asNumber($0) } ?? 0
+                result.location = BuildMessage.text(of: said, "location")
+                result.reason = BuildMessage.text(of: said, "reason")
+                result.message = BuildMessage.text(of: said, "message")
+                result.errors = BuildMessage.text(of: said, "errors")
+                result.output = BuildMessage.text(of: said, "output")
+                return .Finished(result: result)
+            }
+            case _ => none
+        }
+    }
+}

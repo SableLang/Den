@@ -1,0 +1,84 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// What a debugging session is started on: a program to start, one running
+/// to attach to, or what was left of one (a core file).
+///
+/// ```sable
+/// let launch = DebugLaunch(program: "/p/target/dev/p", arguments: ["-v"], workingDirectory: "/p")
+/// assert(launch.command == "launch" && !launch.isAttached)
+/// assert(DebugLaunch(attachTo: 12).command == "attach")
+/// ```
+public struct DebugLaunch: Sendable {
+    /// The program's file; empty where only the process is known.
+    public var program: String = ""
+    public var arguments: String[>..] = []
+
+    /// What its environment has beside Den's own: `NAME=value` each.
+    public var environment: String[>..] = []
+    public var workingDirectory: String = ""
+
+    /// The process to attach to.
+    public var process: Int? = none
+
+    /// The core file to look at.
+    public var core: String = ""
+
+    /// Sable's formatters, as `sable debug --write-plugin` wrote them; empty
+    /// for none.
+    public var formatters: String = ""
+
+    public init(program: String, arguments: String[>..] = [], environment: String[>..] = [], workingDirectory: String = "") {
+        self.program = program
+        self.arguments = arguments
+        self.environment = environment
+        self.workingDirectory = workingDirectory
+    }
+
+    public init(attachTo process: Int) {
+        self.process = process
+    }
+
+    public init(core: String, of program: String) {
+        self.core = core
+        self.program = program
+    }
+
+    /// Whether the program was there before, and is to go on after.
+    public var isAttached: Bool => process != none
+
+    /// The request that starts it.
+    public var command: String => process != none || !core.isEmpty ? "attach" : "launch"
+
+    /// The request's arguments. The formatters are loaded as Sable's VS Code
+    /// extension loads them: here, and not from the program's symbols, where
+    /// a Mac has them too.
+    public var json: JsonValue {
+        get {
+            var before: JsonValue[>..] = [text("settings set target.load-script-from-symbol-file false")]
+            if !formatters.isEmpty {
+                before.append(text("command script import \"\(formatters)\""))
+            }
+
+            var members: Member[>..] = [member("initCommands", array(before))]
+            if !program.isEmpty {
+                members.append(member("program", text(program)))
+            }
+
+            if let id = process {
+                members.append(member("pid", integer(id)))
+            } else if !core.isEmpty {
+                members.append(member("coreFile", text(core)))
+            } else {
+                members.append(member("args", array(arguments.map { text($0) })))
+                members.append(member("env", array(environment.map { text($0) })))
+                if !workingDirectory.isEmpty {
+                    members.append(member("cwd", text(workingDirectory)))
+                }
+            }
+
+            return object(members)
+        }
+    }
+}

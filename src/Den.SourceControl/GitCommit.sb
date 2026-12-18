@@ -1,0 +1,79 @@
+module Den.SourceControl
+
+/// A commit as `git log` writes it with `format`, a record each, ended by a
+/// NUL (`-z`).
+///
+/// ```sable
+/// let said = "72113aa\u{1F}6a2cbb 5d1e00\u{1F}Ada\u{1F}ada@x\u{1F}1797548115\u{1F}HEAD -> main, tag: v1\u{1F}Merge it\u{1F}Body line\u{0}6a2cbb\u{1F}\u{1F}Ada\u{1F}ada@x\u{1F}1797540000\u{1F}\u{1F}first\u{1F}\u{0}"
+/// let commits = GitCommit.read(said)
+/// assert(commits.count == 2 && commits[0].parents == ["6a2cbb", "5d1e00"] && commits[0].isMerge)
+/// assert(commits[0].refs == ["HEAD -> main", "tag: v1"] && commits[0].subject == "Merge it" && commits[0].body == "Body line")
+/// assert(commits[1].parents.isEmpty && commits[1].short == "6a2cbb")
+/// ```
+@derive(Equatable, Debug)
+public struct GitCommit: Sendable {
+    public var id: String
+    public var parents: String[>..] = []
+    public var author: String = ""
+    public var email: String = ""
+
+    /// When it was written, in seconds since 1970.
+    public var time: Int = 0
+    public var refs: String[>..] = []
+    public var subject: String = ""
+    public var body: String = ""
+
+    public init(id: String) {
+        self.id = id
+    }
+
+    public var short: String => String(id.prefix(8))
+
+    /// How long ago a time was, in seconds since 1970, as a history says it.
+    ///
+    /// ```sable
+    /// assert(GitCommit.age(1000, now: 1030) == "just now")
+    /// assert(GitCommit.age(1000, now: 1000 + 5 * 60) == "5 minutes ago")
+    /// assert(GitCommit.age(1000, now: 1000 + 3600) == "an hour ago")
+    /// assert(GitCommit.age(1000, now: 1000 + 3 * 86400) == "3 days ago")
+    /// assert(GitCommit.age(1000, now: 1000 + 400 * 86400) == "a year ago")
+    /// ```
+    public static fn age(_ time: Int, now: Int) -> String {
+        let seconds = now - time
+        for (unit, length) in [("year", 365 * 86400), ("month", 30 * 86400), ("week", 7 * 86400), ("day", 86400), ("hour", 3600), ("minute", 60)] {
+            let count = seconds / length
+            if count >= 1 {
+                return count == 1 ? "\(unit == "hour" ? "an" : "a") \(unit) ago" : "\(count) \(unit)s ago"
+            }
+        }
+
+        return "just now"
+    }
+
+    public var isMerge: Bool => parents.count > 1
+
+    /// What `log` is given to write what `read` reads.
+    public static let format: String = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b"
+
+    public static fn read(_ said: String) -> GitCommit[>..] {
+        var found: GitCommit[>..] = []
+        for record in said.split("\u{0}") {
+            let parts = record.trimmingPrefix("\n").split("\u{1F}")
+            if parts.count < 7 || parts[0].isEmpty {
+                continue
+            }
+
+            var commit = GitCommit(id: parts[0])
+            commit.parents = parts[1].split(" ").filter { !$0.isEmpty }
+            commit.author = parts[2]
+            commit.email = parts[3]
+            commit.time = (try? Int.parse(parts[4])) ?? 0
+            commit.refs = parts[5].split(", ").filter { !$0.isEmpty }
+            commit.subject = parts[6]
+            commit.body = parts.count > 7 ? parts[7...].toArray().joined(separator: "\u{1F}").trimmed() : ""
+            found.append(commit)
+        }
+
+        return found
+    }
+}

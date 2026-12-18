@@ -27,10 +27,11 @@
 
 @code {
     var hasFile: Bool => document != none
-    var isSaved: Bool => document.map { !$0.isUntitled } ?? false
+    // The standard library's source is the debugger's, and no file here.
+    var isSaved: Bool => document.map { !$0.isUntitled && !$0.isGenerated } ?? false
     var name: String => document?.title.value ?? ""
     var path: String => isSaved ? document!.path : "—"
-    var kind: String => isSaved ? FileType.of(path).name : "Not saved"
+    var kind: String => isSaved ? FileType.of(path).name : (document?.isGenerated ?? false ? "Shown by the Debugger" : "Not saved")
     var language: String => document?.language.name ?? ""
     var lines: String => "\(document?.buffer.lineCount ?? 0)"
 

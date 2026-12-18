@@ -6,7 +6,8 @@ import Sable.Time
 
 /// Watches a project's folder for what other programs, and Den, do to it.
 /// Hidden files and what a build makes (`target`) are left out, as they are
-/// of `Project.entries`, but for `.git/HEAD`, which says the branch.
+/// of `Project.entries`, but for what in `.git` says the state of the
+/// repository (`isGitState`).
 ///
 /// A save is often several events, and the file half written between them: so
 /// what happened is told once nothing has for `settled`, a path once.
@@ -81,11 +82,34 @@ public final class ProjectWatcher {
         }
 
         let inside = String(whole.dropFirst(folder.count))
-        if inside == ".git/HEAD" {
-            return true
+        if inside.hasPrefix(".git/") {
+            return ProjectWatcher.isGitState(String(inside.dropFirst(5)))
         }
 
         return !inside.split("/", omittingEmpty: true).contains(where: { $0.hasPrefix(".") || $0 == "target" })
+    }
+
+    /// Whether a file in a git folder, by its path there, says the state of
+    /// the repository: the branch, the index, the refs, a merge or a rebase
+    /// under way. A lock git holds while it writes is not.
+    ///
+    /// ```sable
+    /// assert(ProjectWatcher.isGitState("HEAD") && ProjectWatcher.isGitState("index") && ProjectWatcher.isGitState("refs/heads/main"))
+    /// assert(ProjectWatcher.isGitState("MERGE_HEAD") && ProjectWatcher.isGitState("rebase-merge/done"))
+    /// assert(!ProjectWatcher.isGitState("index.lock") && !ProjectWatcher.isGitState("objects/ab/cd") && !ProjectWatcher.isGitState("logs/HEAD"))
+    /// ```
+    public static fn isGitState(_ inside: String) -> Bool {
+        if inside.hasSuffix(".lock") {
+            return false
+        }
+
+        for name in ["HEAD", "index", "packed-refs", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "FETCH_HEAD"] {
+            if inside == name {
+                return true
+            }
+        }
+
+        return inside.hasPrefix("refs/") || inside.hasPrefix("rebase-merge") || inside.hasPrefix("rebase-apply")
     }
 
     /// Each path once, with what came of it in the end: one removed and made

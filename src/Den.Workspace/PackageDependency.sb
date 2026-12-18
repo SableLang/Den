@@ -1,0 +1,50 @@
+module Den.Workspace
+
+/// A package another depends on, as `sable tree --json` lists it under a
+/// member: what it is asked for as, and what was found.
+@derive(Equatable, Debug)
+public struct PackageDependency: Sendable {
+    public var name: String
+
+    /// "normal", "dev" or "build".
+    public var kind: String = "normal"
+
+    /// The versions it is asked for (`^1.2`); empty for one at a path or in
+    /// git, which names none.
+    public var requirement: String = ""
+
+    /// The version found, and where from: "registry", "git", "path",
+    /// "member".
+    public var version: String = ""
+    public var source: String = ""
+
+    /// Its folder, where its source is.
+    public var directory: String = ""
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// What is said of it beside its name: its version and where it is from.
+    ///
+    /// ```sable
+    /// var one = PackageDependency(name: "anbu")
+    /// one.version = "0.1.0"
+    /// one.source = "git"
+    /// assert(one.summary == "0.1.0 · git")
+    /// one.kind = "dev"
+    /// assert(one.summary == "0.1.0 · git · dev")
+    /// ```
+    public var summary: String {
+        get {
+            var parts: String[>..] = []
+            for each in [version, source, kind == "normal" ? "" : kind] {
+                if !each.isEmpty {
+                    parts.append(each)
+                }
+            }
+
+            return parts.joined(separator: " · ")
+        }
+    }
+}

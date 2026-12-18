@@ -1,0 +1,70 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A test as `sable test --list --json -` lists it: one function, or one
+/// case of a test with arguments.
+///
+/// ```sable
+/// let one = TestCase.read("{\"name\":\"T.many(2)\",\"file\":\"tests/T.sb\",\"line\":16,\"suite\":\"T\",\"tags\":[\"fast\"],\"group\":\"cases T\"}")!
+/// assert(one.name == "T.many(2)" && one.function == "T.many" && one.caseName == "2")
+/// assert(one.file == "tests/T.sb" && one.line == 16 && one.tags == ["fast"])
+/// let skipped = TestCase.read("{\"name\":\"T.later\",\"file\":\"a.sb\",\"line\":3,\"suite\":\"T\",\"tags\":[],\"skip\":\"not yet\"}")!
+/// assert(skipped.skip == "not yet" && skipped.caseName.isEmpty && skipped.function == "T.later")
+/// assert(TestCase.read("{\"filteredOut\":0,\"seed\":1}") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct TestCase: Sendable {
+    /// Its whole name: `Module.function`, and its arguments for a case.
+    public var name: String
+
+    /// Its file, from the package's folder, and its line.
+    public var file: String = ""
+    public var line: Int = 0
+
+    /// The module it is in.
+    public var suite: String = ""
+    public var tags: String[>..] = []
+
+    /// Why it is skipped; empty for one that runs.
+    public var skip: String = ""
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// Its line of the list; none for the list's last, which says how many
+    /// were left out.
+    public static fn read(_ line: String) -> TestCase? {
+        guard let said = try? parse(line), let named = field(said, "name").flatMap({ asText($0) }) else {
+            return none
+        }
+
+        var made = TestCase(name: named)
+        made.file = BuildMessage.text(of: said, "file")
+        made.line = field(said, "line").flatMap { asInteger($0, as: Int.self) } ?? 0
+        made.suite = BuildMessage.text(of: said, "suite")
+        made.tags = itemsOf(field(said, "tags") ?? .Null).map { asText($0) ?? "" }
+        made.skip = BuildMessage.text(of: said, "skip")
+        return made
+    }
+
+    /// The function: its name without a case's arguments.
+    public var function: String {
+        get {
+            let parts = name.split("(")
+            return parts[0]
+        }
+    }
+
+    /// A case's arguments, as its name has them; empty for no case.
+    public var caseName: String {
+        get {
+            if !name.hasSuffix(")") || !name.contains("(") {
+                return ""
+            }
+
+            return String(name.dropFirst(function.count + 1).dropLast(1))
+        }
+    }
+}

@@ -1,0 +1,105 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// A call on a stopped thread's stack.
+///
+/// ```sable
+/// var frame = DebugFrame(id: 1, name: "Loop.main$closure0$resume")
+/// assert(frame.title == "closure in Loop.main" && !frame.hasSource)
+/// frame.path = "/p/src/main.sb"
+/// frame.line = 3
+/// assert(frame.hasSource && frame.library == none)
+/// frame.path = "/p/lib/Sable.Core/Text/Split.sb"
+/// assert(frame.library == "Sable.Core/Text/Split.sb")
+/// ```
+@derive(Equatable, Debug)
+public struct DebugFrame: Sendable {
+    /// What its variables and expressions are asked with, while the program
+    /// is stopped.
+    public let id: Int
+
+    /// The function as the debugger has it.
+    public let name: String
+
+    /// Where it is: the file and the line and column in it, from 1.
+    public var path: String = ""
+    public var line: Int = 0
+    public var column: Int = 1
+
+    /// The instruction it is at, as the debugger writes it.
+    public var address: String = ""
+
+    public init(id: Int, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    /// Whether it is in a file that can be read. A frame with no line is
+    /// given with its disassembly for a file, as `program`function`.
+    public var hasSource: Bool => line > 0 && path.hasSuffix(".sb") && !path.contains("`")
+
+    /// The function as it is written: without what the compiler made of it.
+    public var title: String {
+        get {
+            let parts = name.split("$")
+            if parts.count > 1 && parts[0].isEmpty {
+                return name
+            }
+
+            return parts.count > 1 && parts[1].hasPrefix("closure") ? "closure in \(parts[0])" : parts[0]
+        }
+    }
+
+    /// The file in the standard library, where it is of it: the compiler
+    /// carries those, and names them from its own folder, which is nowhere.
+    public var library: String? {
+        get {
+            let parts = path.split("/lib/Sable.")
+            return parts.count == 2 ? "Sable.\(parts[1])" : none
+        }
+    }
+
+    /// Read as the protocol writes it.
+    static fn read(_ said: JsonValue) -> DebugFrame {
+        var frame = DebugFrame(id: ServerRange.number(said, "id"), name: BuildMessage.text(of: said, "name"))
+        frame.line = ServerRange.number(said, "line")
+        frame.column = ServerRange.number(said, "column")
+        frame.address = BuildMessage.text(of: said, "instructionPointerReference")
+        if let source = field(said, "source") {
+            frame.path = BuildMessage.text(of: source, "path")
+        }
+
+        return frame
+    }
+
+    /// The place in what lldb's `image lookup -v` says of an address: the
+    /// file, the line and the column.
+    ///
+    /// ```sable
+    /// let said = "    Function: id = {1}\n    LineEntry: [0x10-0x20): /p/a b.sb:39:18\n"
+    /// let place = DebugFrame.place(inLookup: said)
+    /// assert(place?.0 == "/p/a b.sb" && place?.1 == 39 && place?.2 == 18)
+    /// assert(DebugFrame.place(inLookup: "nothing") == none)
+    /// ```
+    public static fn place(inLookup said: String) -> (String, Int, Int)? {
+        for line in said.lines() {
+            let parts = line.split("): ")
+            if parts.count != 2 || !line.contains("LineEntry:") {
+                continue
+            }
+
+            var ends = parts[1].trimmed().split(":")
+            if ends.count < 3 {
+                return none
+            }
+
+            let column = (try? Int.parse(ends.remove(at: ends.count - 1))) ?? 0
+            let row = (try? Int.parse(ends.remove(at: ends.count - 1))) ?? 0
+            return row > 0 ? (ends.joined(separator: ":"), row, column) : none
+        }
+
+        return none
+    }
+}

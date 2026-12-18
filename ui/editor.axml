@@ -19,7 +19,14 @@
     } else {
         <no-editor class="flex grow items-center justify-center text-[22px] text-muted">No Editor</no-editor>
     }
-    <CodeEditor ref="@editor" class="code grow min-h-0" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
+    @if (window.comparing) {
+        <comparison-bar class="flex items-center shrink-0 h-[26px] px-3 gap-2 border-b border-line text-[12px]">
+            <Icon name="source-control"/><comparison-title class="grow">@window.comparisonTitle</comparison-title>
+            <jump-button on:click="@cmd.stopComparing" use:help="Back to the editor"><Icon name="close"/></jump-button>
+        </comparison-bar>
+    }
+    <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @window.diffClass"/>
+    <CodeEditor ref="@editor" class="code grow min-h-0 @window.editorClass" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
     <editor-foot class="flex items-center shrink-0 h-[24px] px-3 gap-3 border-t border-line text-[11px] text-muted">
         <foot-item on:click="@cmd.toggleDebugArea" use:help="Show or hide the debug area"><Icon name="panel"/></foot-item>
         <foot-space class="grow"/>

@@ -1,0 +1,87 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+
+// The sheet a scheme is edited in: its name, the member and program it
+// builds, the profile and features it is built with, and what the program
+// is started with, by Run and by Debug alike.
+final class SchemeEditor {
+    let isOpen: Signal<Bool> = Signal(false)
+    let name: Signal<String> = Signal("")
+    let member: Signal<String> = Signal("")
+    let program: Signal<String> = Signal("")
+    let profile: Signal<String> = Signal("dev")
+    let features: Signal<String> = Signal("")
+    let arguments: Signal<String> = Signal("")
+    let environment: Signal<String> = Signal("")
+    let folder: Signal<String> = Signal("")
+
+    // What there is to choose from, for the labels.
+    let programs: Signal<String> = Signal("")
+    let members: Signal<String> = Signal("")
+
+    // The name it had when it was opened, which it is kept under until it
+    // is accepted.
+    var opened: String = ""
+
+    // Told the scheme as it was accepted, and the name it had.
+    var accepted: ((Scheme, String) -> Void)? = none
+
+    fn open(_ scheme: Scheme, of project: Project) {
+        opened = scheme.name
+        name.value = scheme.name
+        member.value = scheme.member
+        program.value = scheme.program
+        profile.value = scheme.profile
+        features.value = scheme.features
+        arguments.value = scheme.arguments
+        environment.value = scheme.environment
+        folder.value = scheme.folder
+        programs.value = project.programs.joined(separator: ", ")
+        let members = project.tree?.members.map { $0.name } ?? []
+        self.members.value = members.count > 1 ? members.joined(separator: ", ") : ""
+        isOpen.value = true
+    }
+
+    var scheme: Scheme {
+        get {
+            var made = Scheme(program: program.peek().trimmed(), name: name.peek().trimmed())
+            if made.name.isEmpty {
+                made.name = made.program.isEmpty ? "Tests" : made.program
+            }
+
+            made.member = member.peek().trimmed()
+            made.profile = profile.peek().trimmed().isEmpty ? "dev" : profile.peek().trimmed()
+            made.features = features.peek().trimmed()
+            made.arguments = arguments.peek()
+            made.environment = environment.peek()
+            made.folder = folder.peek().trimmed()
+            return made
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("isOpen", signal: isOpen)
+        scope.set("name", signal: name)
+        scope.set("member", signal: member)
+        scope.set("program", signal: program)
+        scope.set("profile", signal: profile)
+        scope.set("features", signal: features)
+        scope.set("arguments", signal: arguments)
+        scope.set("environment", signal: environment)
+        scope.set("folder", signal: folder)
+        scope.set("programs", signal: programs)
+        scope.set("members", signal: members)
+        let editor = self
+        scope.on("cancel") { editor.isOpen.value = false }
+        scope.on("accept") {
+            editor.isOpen.value = false
+            editor.accepted?(editor.scheme, editor.opened)
+        }
+
+        return scope
+    }
+}

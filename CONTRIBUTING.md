@@ -12,7 +12,7 @@
 | `src/<Module>/<Type>.sb` | one file per type of a core module, whose index is named after the module's last part |
 | `tests/<Type>Tests.sb` | one per type, its module `<Type>Tests` |
 | `ui/app.axml` | the shell: the menu bar, and the hosts the other documents are mounted in |
-| `ui/toolbar.axml`, `navigator.axml`, `editor.axml`, `debug.axml`, `inspectors.axml`, `palette.axml` | each part of the window |
+| `ui/toolbar.axml`, `navigator.axml`, `editor.axml`, `debug.axml`, `inspectors.axml`, `palette.axml`, `options.axml` | each part of the window |
 | `ui/components/` | components (`@component`) and their `@code`: an inspector, a tab, the rows of the navigators and the palette |
 | `icon/` | Den's icon, and the same with the margin the Mac's Dock expects |
 | `fonts/` | JetBrains Mono without ligatures, which code is written in, and its licence (SIL OFL 1.1) |
@@ -31,6 +31,12 @@ run it by its id (`@cmd.build`).
 What runs beside the window — a dialog, the toolchain — is awaited by a task
 and its answer put in a queue, which the frame loop polls: a store is only
 touched on the main thread.
+
+The debugger is in two halves. `DebugSession` (`Den.Toolchain`) is the
+session's states and its messages with `lldb-dap`, told what it hears and
+tested with no lldb; `DebugAdapter` is the process. `Debugger` (`Den`) owns
+both, with what is kept of debugging for the project, and `DenApp+Debug.sb`
+has its commands and what the editor shows.
 
 ## The commands
 

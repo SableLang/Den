@@ -1,0 +1,282 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Den.Toolchain
+import Den.Workspace
+import Platform
+
+// The `sable` command in the window: Run under the scheme chosen, the
+// schemes, the tests, a command typed in Quick Actions, Explain, Fix All,
+// Format, and New Package.
+extension DenApp {
+    fn registerToolchain() {
+        let app = self
+        let schemes = self.schemes
+        let isIdle = { !app.builder.isRunning && !app.debugger.isLive }
+
+        command("run", "Run", "Product", "Ctrl+R") { app.runProgram() }
+        commands.command("run")!.enablement = isIdle
+        product("test", "Test", "Ctrl+U") { .test(coverage: app.tests.measures.peek()) }
+        product("testCoverage", "Test with Coverage", "") { .test(coverage: true) }
+        product("analyze", "Analyze", "Ctrl+Shift+B") { .analyze(schemes.current.checkOptions) }
+        product("build", "Build", "Ctrl+B") { .build(schemes.current.buildOptions) }
+        product("clean", "Clean Build Folder", "Ctrl+Shift+K") { .clean() }
+        product("formatProject", "Format Project", "") { .format() }
+        command("fixAll", "Fix All Issues…", "Product") { app.fixAll() }
+        commands.command("fixAll")!.enablement = isIdle
+
+        command("chooseScheme", "Choose Scheme…", "Product", "Meta+Number0") { app.chooseScheme() }
+        command("editScheme", "Edit Scheme…", "Product", "Ctrl+Shift+Comma") { schemes.edit() }
+        command("newScheme", "New Scheme…", "Product") { schemes.edit(copy: true) }
+        command("formatOnSave", "Format on Save", "Editor") {
+            schemes.settings.formatsOnSave = !schemes.settings.formatsOnSave
+            schemes.keep()
+            app.console.write(schemes.settings.formatsOnSave ? "Sable files are formatted as they are saved" : "Files are saved as they are", kind: "info")
+        }
+
+        command("explainIssue", "Explain Issue", "Editor") { app.explainIssue() }
+        // While a build runs, its issues are being found again.
+        commands.command("explainIssue")!.enablement = { !app.builder.isRunning }
+        command("newPackage", "New Package…", "File", "Ctrl+Shift+N") { app.newPackage() }
+        command("newPackageHere", "New Package Here…", "File") { app.newPackageHere() }
+    }
+
+    // A command that runs the toolchain, every file saved first.
+    fn product(_ id: String, _ title: String, _ chord: String, _ make: @escaping () -> ToolchainCommand) {
+        let app = self
+        command(id, title, "Product", chord) {
+            if app.documents?.saveAll() ?? true {
+                app.builder.start(make())
+            }
+        }
+
+        commands.command(id)!.enablement = { !app.builder.isRunning && !app.debugger.isLive }
+    }
+
+    // ---- Run -------------------------------------------------------------------
+
+    // Builds the scheme's program, then runs it with its arguments, its
+    // environment and its folder, its output in the console as it comes, and
+    // the line typed under it its input.
+    fn runProgram() {
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        if project.tree == none && schemes.isAsking {
+            let app = self
+            schemes.waiting.append({ app.runProgram() })
+            return
+        }
+
+        guard let name = debugger.program else {
+            console.write("\(project.name) has no program to run: \(project.tree == none ? "the toolchain has not said what it builds yet" : "it builds none") (Product ▸ Test runs its tests)", kind: "error")
+            return
+        }
+
+        let scheme = schemes.current
+        let app = self
+        builder.start(.build(scheme.buildOptions)) { succeeded in
+            if succeeded {
+                app.builder.start(program: "\(app.debugger.built(name))", arguments: ShellWords.split(scheme.arguments), called: name, in: app.debugger.startsIn, environment: ShellWords.split(scheme.environment))
+            }
+        }
+    }
+
+    fn test(_ command: ToolchainCommand) {
+        if !isIdle() {
+            return
+        }
+
+        if documents?.saveAll() ?? true {
+            builder.start(command)
+        }
+    }
+
+    fn isIdle() -> Bool => !builder.isRunning && !debugger.isLive
+
+    // ---- Schemes -------------------------------------------------------------
+
+    // The schemes, to choose one; and to edit, add or remove one.
+    fn chooseScheme() {
+        let schemes = self.schemes
+        let chosen = schemes.current.name
+        var items: PaletteItem[>..] = []
+        for scheme in schemes.all {
+            let detail = [scheme.member, scheme.profile, scheme.features].filter { !$0.isEmpty }.joined(separator: " · ")
+            items.append(PaletteItem { title: scheme.name, detail: scheme.name == chosen ? "chosen · \(detail)" : detail, icon: "terminal", run: { schemes.choose(scheme.name) } })
+        }
+
+        items.append(PaletteItem { title: "Edit Scheme…", detail: chosen, icon: "edit", shortcut: shortcut(of: "editScheme"), run: { schemes.edit() } })
+        items.append(PaletteItem { title: "New Scheme…", detail: "Like \(chosen)", icon: "plus", run: { schemes.edit(copy: true) } })
+        if schemes.settings.schemes.contains(where: { $0.name == chosen }) {
+            items.append(PaletteItem { title: "Remove Scheme", detail: chosen, icon: "trash", run: { schemes.remove(chosen) } })
+        }
+
+        palette.toggle(items, placeholder: "Schemes")
+    }
+
+    // ---- What is typed ------------------------------------------------------
+
+    // A `sable` command typed in Quick Actions, as an item that runs it.
+    fn typedCommand(_ query: String) -> PaletteItem[>..] {
+        let wanted = query.trimmed()
+        guard wanted.hasPrefix("sable "), let command = ToolchainCommand.typed(wanted) else {
+            return []
+        }
+
+        let app = self
+        return [PaletteItem { title: "$ \(wanted)", detail: "Run in the console", icon: "terminal", run: {
+            if !command.writesFiles || (app.documents?.saveAll() ?? true) {
+                app.builder.start(command)
+                app.layout.debugAreaShown.value = true
+            }
+        } }]
+    }
+
+    // ---- Explain and Fix All ---------------------------------------------
+
+    // What the toolchain says of the code of the issue on the caret's line,
+    // in Quick Help; with none there, the codes of every issue, to choose.
+    fn explainIssue() {
+        let app = self
+        var codes: (String, String)[>..] = []
+        for issue in issues.items {
+            if !issue.code.isEmpty && !codes.contains(where: { $0.0 == issue.code }) {
+                codes.append((issue.code, issue.message))
+            }
+        }
+
+        if let shown = showing, let view = editor {
+            let line = view.caret.line + 1
+            if let here = issues.items.first(where: { $0.file == shown.path && $0.line == line && !$0.code.isEmpty }) {
+                explain(here.code)
+                return
+            }
+        }
+
+        if codes.isEmpty {
+            console.write("No issue with a code to explain: Product ▸ Analyze finds them", kind: "info")
+            return
+        }
+
+        var items: PaletteItem[>..] = []
+        for each in codes {
+            let code = each.0
+            items.append(PaletteItem { title: code, detail: each.1, icon: "info", run: { app.explain(code) } })
+        }
+
+        palette.toggle(items, placeholder: "Explain")
+    }
+
+    fn explain(_ code: String) {
+        sable.explain(code)
+        layout.inspectorsShown.value = true
+        layout.inspector.value = "help"
+    }
+
+    // The fixes the lints suggest, to look at, then to apply.
+    fn fixAll() {
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        let app = self
+        console.write("Finding what sable fix would change…", kind: "tool")
+        sable.run(["fix", "--check"]) { succeeded, lines in
+            let fixes = PlannedFix.read(lines)
+            if fixes.isEmpty {
+                app.console.write(succeeded ? "sable fix finds nothing to fix" : "sable fix --check failed: \(lines.last ?? ""), and it fixes only what compiles", kind: succeeded ? "info" : "error")
+                return
+            }
+
+            var items: PaletteItem[>..] = [PaletteItem { title: fixes.count == 1 ? "Apply the fix" : "Apply all \(fixes.count) fixes", detail: "sable fix", icon: "sparkle", run: { app.builder.start(.fix()) } }]
+            for fix in fixes {
+                let path = fix.file.hasPrefix("/") ? fix.file : "\(app.project.root.appending(fix.file))"
+                items.append(PaletteItem { title: fix.text, detail: "\(fix.file):\(fix.line)", icon: "edit", run: { app.open(path, line: fix.line, column: 1) } })
+            }
+
+            app.palette.toggle(items, placeholder: "Fix All")
+        }
+    }
+
+    // A Sable file just saved, formatted where that is asked for.
+    fn saved(_ document: OpenDocument) {
+        if !schemes.settings.formatsOnSave || !document.path.hasSuffix(".sb") {
+            return
+        }
+
+        let documents = self.documents
+        let console = self.console
+        sable.run(["fmt", document.path]) { succeeded, lines in
+            if succeeded {
+                documents?.check()
+            } else {
+                console.write("\(document.name) was not formatted: \(lines.last ?? "sable fmt failed")", kind: "warning")
+            }
+        }
+    }
+
+    // ---- New Package ---------------------------------------------------------
+
+    // A package in a new folder: the folder it goes in is chosen, then its
+    // name typed, as a program's or a library's.
+    fn newPackage() {
+        let app = self
+        var options = FileDialogOptions()
+        options.title = "The folder the new package goes in"
+        dialogs?.openFolder(options) { path in
+            if let parent = path {
+                app.namePackage(in: parent)
+            }
+        }
+    }
+
+    fn namePackage(in parent: String) {
+        let app = self
+        let palette = self.palette
+        palette.toggle([], placeholder: "Name the new package", search: { typed in
+            let name = typed.trimmed()
+            if name.isEmpty || name.contains(" ") || name.contains("/") {
+                return
+            }
+
+            palette.add(["--bin", "--lib"].map { kind in
+                PaletteItem { title: name, detail: kind == "--bin" ? "A program, in \(parent)" : "A library, in \(parent)", icon: "package", run: {
+                    app.sable.run(["new", name, kind], in: parent) { succeeded, lines in
+                        if succeeded {
+                            app.show(Project("\(parent)/\(name)"))
+                        } else {
+                            app.console.write("sable new \(name) failed: \(lines.last ?? "")", kind: "error")
+                        }
+                    }
+                } }
+            }, for: typed)
+        })
+    }
+
+    // A package in the project's folder, which has none.
+    fn newPackageHere() {
+        if project.isPackage || project.isWorkspace {
+            console.write("\(project.root) has a package already", kind: "warning")
+            return
+        }
+
+        let app = self
+        let make = (kind: String) => {
+            app.sable.run(["init", kind]) { succeeded, lines in
+                if succeeded {
+                    app.show(Project("\(app.project.root)"))
+                } else {
+                    app.console.write("sable init failed: \(lines.last ?? "")", kind: "error")
+                }
+            }
+        }
+
+        palette.toggle([
+            PaletteItem { title: "A program", detail: "sable init --bin in \(project.root.fileName ?? "")", icon: "terminal", run: { make("--bin") } },
+            PaletteItem { title: "A library", detail: "sable init --lib in \(project.root.fileName ?? "")", icon: "package", run: { make("--lib") } },
+        ], placeholder: "New Package Here")
+    }
+}

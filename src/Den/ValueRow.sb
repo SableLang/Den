@@ -1,0 +1,45 @@
+module Den
+
+import Den.Toolchain
+
+// A row of the variables view: a group of variables, a watch, a variable or
+// a part of one, and what is in it once it has been opened.
+final class ValueRow {
+    // "scope", "watch", "value", or "more" for the rest of a long one.
+    let kind: String
+
+    // Where it is in the tree, the same from one stop to the next.
+    let key: String
+    let depth: Int
+    var value: DebugValue
+
+    // What its value is set through: the group or the variable it is in; 0
+    // where it cannot be set.
+    var container: Int = 0
+    var children: ValueRow[>..] = []
+    var isOpen: Bool = false
+
+    // Whether its value is other than at the stop before; and whether the
+    // line that makes it has not run yet, when it holds nothing of its own.
+    var isChanged: Bool = false
+    var isUnset: Bool = false
+
+    // What made it, as the letter Xcode has for it: an argument or a local;
+    // empty for the rest.
+    var badge: String = ""
+
+    // Why there is no value.
+    var problem: String = ""
+
+    // The line it is declared at, from 1; 0 for not known.
+    var line: Int = 0
+
+    init(_ kind: String, key: String, depth: Int, _ value: DebugValue) {
+        self.kind = kind
+        self.key = key
+        self.depth = depth
+        self.value = value
+    }
+
+    var canOpen: Bool => value.reference > 0
+}

@@ -14,18 +14,19 @@ with the program.
 
 ## Status
 
-A skeleton: the window, its parts and the commands between them are there,
-and the parts that need a debugger are not.
+The window, its parts and the commands between them are there, and a program
+can be written, run and debugged; what is missing is in the table.
 
 | Part | Works | Not built yet |
 |---|---|---|
-| Toolbar | Run, Stop, the project and its branch, the activity view, issue counts | choosing a scheme or a destination |
-| Navigators | Project (tree, filter, follows the file shown), Find, Issues, Reports | Source Control, Bookmarks, Tests, Debug, Breakpoints |
-| Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition (the name under the pointer shown as a link while ⌘ is held), uses, rename, format, code actions, Quick Help on hover, a call's parameters as it is typed, back and forward by the mouse's side buttons | split editors |
-| Debug area | the console, with a filter | the debugger: variables and stepping |
-| Inspectors | File | History, Quick Help |
-| Product | Build, Run, Test, Analyze, Clean, Stop, through the `sable` command | schemes |
-| Open Quickly, Quick Actions | files and symbols by name; every command | |
+| Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project, its branch (pressed, the branches) and how far it is from its upstream, the activity view, issue counts | choosing a destination |
+| Navigators | Project (tree, filter, follows the file shown), Find, Issues, Tests (by module and case, run one or the failed, results as they come), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies and a workspace's members |
+| Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition (the name under the pointer shown as a link while ⌘ is held), uses, rename, format, format on save, code actions, Quick Help on hover, a call's parameters as it is typed, a chosen call's arguments as placeholders Tab goes round, back and forward by the mouse's side buttons, git's changes by the line numbers and who last changed the caret's line, a comparison with the last commit | split editors, a test's mark in the gutter, coverage in the gutter, a press on a change's bar |
+| Debug area | variables, watches, the console with a filter, and the debugger's bar | a terminal for the program |
+| Debugger | see [below](#debugging); seen on macOS only | stopping where an error is thrown, async callers, breakpoints for one thread, Linux and Windows |
+| Inspectors | File, Quick Help (an issue's code explained) | History, Quick Help for the name at the caret |
+| Product | Build, Run, Debug, Test (with coverage), Analyze, Clean, Stop, Fix All, Format Project, under the scheme chosen, through the `sable` command; New Package and New Package Here | adding and updating dependencies, searching the registry, toolchains |
+| Open Quickly, Quick Actions | files and symbols by name; every command; any `sable …` typed, run in the console | |
 | Projects | Open Recent Project (⌥⌘P) switches in place; each reopens the files it had open (kept in `~/.den/recents.json`) | more than one window |
 
 What the editor knows of Sable comes from the toolchain's own language server,
@@ -41,11 +42,75 @@ stays open as not saved, and the navigator, the branch and the language server
 keep up. A file from outside the project is looked at again when Den's window
 is come back to.
 
-A program run from Den has its output in the console and nothing to read: a
-terminal needs a pseudo-terminal
+What Den knows of the package — its members, programs, tests and
+dependencies — is what `sable tree --json` says, asked again when a manifest
+or `sable.lock` changes. A scheme is a program with its profile, features,
+arguments, environment and folder; they are kept for each project, outside
+it, with the breakpoints. Den finds `sable` in `SABLE`, else in
+`~/.sable/bin`, else on the path, and says how to install it where none is.
+
+Run builds the scheme's program, then starts it under the system's `script`,
+so that its output comes as it is written and the line typed under the console
+is its input ([SableLang/Den#54](https://github.com/SableLang/Den/issues/54));
+a terminal of its own needs a pseudo-terminal from Platform
 ([SableLang/Platform#115](https://github.com/SableLang/Platform/issues/115)).
+On Windows its output comes when it ends. One that is debugged reads the lines
+typed under the console too.
+## Source Control
+
+Den runs `git` itself, so the user's settings, hooks, signing and credentials
+work as in a terminal; every command it runs for the user, and what git said,
+is in the console. In the Source Control navigator, Changes lists what is in
+conflict, staged, not staged and untracked, each staged, unstaged or
+discarded by its buttons (discarding asks; an untracked file goes to the
+trash, [SableLang/Den#64](https://github.com/SableLang/Den/issues/64)), with
+the message, Amend and Sign off under it, and Commit or Commit and Push. A
+file pressed is compared in the editor area, the file as it is on the right,
+editable. History has the commits with their lanes, filtered by what is typed,
+of the branch or all; a commit chosen shows its message and its files, each
+compared with the commit before. A merge, rebase, cherry-pick or revert under
+way has a banner with Continue, Skip and Abort, and a file in conflict takes
+ours or theirs, or is edited and staged.
+
+The project navigator has git's letter by each changed file, a dot by its
+folders, and what git ignores greyed. In the editor, a bar by the numbers of
+the lines put in, changed or after some taken out, as it is typed, and at the
+end of the caret's line who changed it last; Stage and Discard Change at
+Caret, and Show Commit of Line, are in the Source Control menu, as a press on
+the bar needs [SableLang/Anbu#549](https://github.com/SableLang/Anbu/issues/549).
+The menu has the rest: Pull, Push (a new branch's upstream set; one refused
+offers to pull), Fetch, Stop; branches (switch, bringing or stashing the
+changes, new, rename, delete, a remote one, a tag), merge and rebase, said
+first what they do; stashes; the history of a file or of its selected lines;
+Show Authors; cherry-pick, revert, reset and tag the commit chosen; Create
+Repository, Clone Repository, and Set Author for a repository whose author is
+not set. Nothing that loses work happens unasked, and what can be brought back
+is said how. [SableLang/Den#24](https://github.com/SableLang/Den/issues/24) has
+what is not built.
+
 On macOS the menus are in the system's menu bar and the toolbar is the window's
 title bar; elsewhere the menus are in the window.
+
+## Debugging
+
+Den debugs through LLVM's `lldb-dap`, which comes with Xcode and its command
+line tools; `LLDB_DAP` names another. Debug builds the program with its debug
+information and starts it; a click beside a line's number, or `⌘\`, puts a
+breakpoint there.
+
+- A breakpoint may have a condition, a hit count, a message to say in place of
+  stopping, and another it waits for. They are kept for each project, outside
+  it, with the watches and the schemes.
+- Stopped, the line and why are shown in the editor with what its names hold.
+  The variables can be opened and set; the console evaluates, and takes lldb's
+  own commands after `lldb`.
+- A trap stops at the program's own line, with its message.
+- Also in the Debug menu: one test, a running process, a core dump, running to
+  the caret's line, stepping into one call of a line, the disassembly, and a
+  variable's memory.
+
+[SableLang/Den#11](https://github.com/SableLang/Den/issues/11) has what is
+left, and what has not been tried.
 
 ## Options
 
@@ -58,8 +123,12 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
   (`src/lib.sb:3:12`).
 - `--theme dark|light|system`: the appearance (dark by default).
 - `--navigator <name>`: the navigator to open on (`project`, `find`, `issues`, …).
-- `--do <command>`: a command to run once the window is open, by its id in
-  `src/Den/DenApp+Commands.sb` (`build`, `quickActions`, …).
+- `--do <commands>`: what to do once the window is open, with commas between,
+  each as soon as it can be: a command by its id in
+  `src/Den/DenApp+Commands.sb` or `DenApp+Debug.sb` (`build`, `debug`,
+  `stepOver`, …), `>text` to choose in the palette one opened, and `=text` or
+  `<text` to type a line under the console where the program is stopped, or
+  while it runs.
 - `--ui <folder>`: where Den's own view is read from.
 - `--ui-renderer gpu|software`, `--ui-size WxH`, and `--ui-capture <folder>`
   with `--ui-frames N`, which writes the last frame as `frame.png` with no
@@ -69,8 +138,9 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 
 | Module | Tier | What it is |
 |---|---|---|
-| `Den.Toolchain` | core | running `sable`, and reading what it says: actions, runs, issues, and its language server |
-| `Den.Workspace` | core | the project on disk: files, kinds, the manifest, searching |
+| `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
+| `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, the trash |
+| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, a change made into a patch |
 | `Den` | extension | the application: the stores and the window's wiring |
 
 A core module knows nothing of a window, so it is tested without one. The

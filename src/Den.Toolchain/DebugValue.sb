@@ -1,0 +1,101 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// A variable of a stopped program, a part of one, or what an expression
+/// came to.
+///
+/// ```sable
+/// assert(DebugValue(name: "s", type: "String", value: "0x0000000100028060 \"one\"").shown == "\"one\"")
+/// assert(DebugValue(name: "p", type: "Sample.Point", value: "Sample.Point @ 0x16fdfe460").shown == "Sample.Point")
+/// assert(DebugValue(name: "n", type: "Int", value: "3").shown == "3")
+/// ```
+@derive(Equatable, Debug)
+public struct DebugValue: Sendable {
+    public var name: String
+    public var type: String
+    public var value: String
+
+    /// What its parts are asked for by, while the program is stopped; 0 for
+    /// one with none.
+    public var reference: Int = 0
+
+    /// What evaluates to it; empty where nothing does.
+    public var expression: String = ""
+
+    /// Where in memory it is, as the debugger writes it; empty for nowhere.
+    public var memory: String = ""
+
+    /// What the place it is declared at is asked for by; 0 for none.
+    public var declaration: Int = 0
+
+    public init(name: String, type: String, value: String) {
+        self.name = name
+        self.type = type
+        self.value = value
+    }
+
+    /// It as it is shown: without the addresses lldb puts in.
+    public var shown: String {
+        get {
+            if type.hasPrefix("String") && value.hasPrefix("0x") {
+                let parts = value.split(" \"")
+                return parts.count > 1 ? String(value.dropFirst(parts[0].count + 1)) : value
+            }
+
+            return value.hasPrefix("\(type) @ 0x") ? type : value
+        }
+    }
+
+    static fn read(_ said: JsonValue) -> DebugValue {
+        var made = DebugValue(
+            name: BuildMessage.text(of: said, "name"),
+            type: BuildMessage.text(of: said, "type"),
+            value: BuildMessage.text(of: said, field(said, "result") != none ? "result" : "value")
+        )
+        made.reference = ServerRange.number(said, "variablesReference")
+        made.expression = BuildMessage.text(of: said, "evaluateName")
+        made.memory = BuildMessage.text(of: said, "memoryReference")
+        made.declaration = ServerRange.number(said, "declarationLocationReference")
+        return made
+    }
+
+    /// What Sable's formatters printed of an expression, for people to read:
+    /// `(Int) total = 3`, or `(Int) 3`; none for an error.
+    ///
+    /// ```sable
+    /// let read = DebugValue.read(printed: "((Int) -> Int) names.count = 3\n", of: "names.count")
+    /// assert(read?.type == "(Int) -> Int" && read?.value == "3")
+    /// assert(DebugValue.read(printed: "(Int) 3\n", of: "a.b")?.value == "3")
+    /// assert(DebugValue.read(printed: "error: no name x", of: "x") == none)
+    /// ```
+    public static fn read(printed said: String, of expression: String) -> DebugValue? {
+        let text = said.trimmed()
+        if !text.hasPrefix("(") {
+            return none
+        }
+
+        var depth = 0
+        var type = ""
+        var rest = ""
+        var isPast = false
+        for character in text {
+            if isPast {
+                rest += "\(character)"
+                continue
+            }
+
+            depth += character == '(' ? 1 : (character == ')' ? -1 : 0)
+            if depth == 0 {
+                isPast = true
+            } else if !(depth == 1 && type.isEmpty && character == '(') {
+                type += "\(character)"
+            }
+        }
+
+        rest = rest.trimmed()
+        let named = "\(expression) = "
+        return DebugValue(name: expression, type: type, value: rest.hasPrefix(named) ? String(rest.dropFirst(named.count)) : rest)
+    }
+}

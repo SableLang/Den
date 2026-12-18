@@ -1,0 +1,53 @@
+module Den.Workspace
+
+/// The words of a line as a shell takes it apart: at spaces, but for those
+/// in quotes or after a backslash. Nothing else a shell does is done.
+public enum ShellWords {
+    /// The words of a line.
+    ///
+    /// ```sable
+    /// assert(ShellWords.split("-v --name 'a b' \"c \\\" d\" e\\ f ''") == ["-v", "--name", "a b", "c \" d", "e f", ""])
+    /// assert(ShellWords.split("  ").isEmpty)
+    /// ```
+    public static fn split(_ line: String) -> String[>..] {
+        var words: String[>..] = []
+        var word = ""
+        var isWord = false
+        var isEscaped = false
+        var quote: Char? = none
+        for character in line {
+            if isEscaped {
+                word += "\(character)"
+                isEscaped = false
+            } else if character == '\\' && quote != '\'' {
+                isEscaped = true
+                isWord = true
+            } else if let open = quote {
+                if character == open {
+                    quote = none
+                } else {
+                    word += "\(character)"
+                }
+            } else if character == '\'' || character == '"' {
+                quote = character
+                isWord = true
+            } else if character == ' ' || character == '\t' || character == '\n' {
+                if isWord {
+                    words.append(word)
+                }
+
+                word = ""
+                isWord = false
+            } else {
+                word += "\(character)"
+                isWord = true
+            }
+        }
+
+        if isWord {
+            words.append(word)
+        }
+
+        return words
+    }
+}

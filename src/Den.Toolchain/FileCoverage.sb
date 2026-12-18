@@ -1,0 +1,60 @@
+module Den.Toolchain
+
+/// Which lines of a file the tests ran, as `sable test --coverage` writes
+/// them to `target/coverage/lcov.info`.
+///
+/// ```sable
+/// let files = FileCoverage.read("SF:src/a.sb\nDA:4,5\nDA:5,0\nDA:7,1\nLF:3\nLH:2\nend_of_record\nSF:src/b.sb\nDA:1,0\nend_of_record\n")
+/// assert(files.count == 2 && files[0].path == "src/a.sb")
+/// assert(files[0].ran == [4, 7] && files[0].missed == [5] && files[0].percent == 66)
+/// assert(files[1].percent == 0)
+/// assert(FileCoverage.read("").isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct FileCoverage: Sendable {
+    /// The file, as the report names it: from the package's folder, or whole.
+    public var path: String
+
+    /// The lines, from 1, that ran and that did not.
+    public var ran: Int[>..] = []
+    public var missed: Int[>..] = []
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    /// How much of it ran, in whole hundredths.
+    public var percent: Int {
+        get {
+            let all = ran.count + missed.count
+            return all == 0 ? 0 : ran.count * 100 / all
+        }
+    }
+
+    /// The files of an LCOV report.
+    public static fn read(_ report: String) -> FileCoverage[>..] {
+        var files: FileCoverage[>..] = []
+        var current: FileCoverage? = none
+        for line in report.lines() {
+            if line.hasPrefix("SF:") {
+                current = FileCoverage(path: String(line.dropFirst(3)))
+            } else if line.hasPrefix("DA:"), var file = current {
+                let parts = String(line.dropFirst(3)).split(",")
+                if parts.count >= 2, let number = try? Int.parse(parts[0]), let hits = try? Int.parse(parts[1]) {
+                    if hits > 0 {
+                        file.ran.append(number)
+                    } else {
+                        file.missed.append(number)
+                    }
+
+                    current = file
+                }
+            } else if line == "end_of_record", let file = current {
+                files.append(file)
+                current = none
+            }
+        }
+
+        return files
+    }
+}

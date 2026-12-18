@@ -1,0 +1,43 @@
+@component TestItem
+@tag test-item
+@param row: TestRow
+@event chosen: TestRow
+@event ran: TestRow
+<!-- A row of the tests navigator: a module, a test or a case, with how it
+     last went; pressed it opens where it is, and its button runs it. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<nav-row class="@classes" on:click="@open">
+    <test-indent class="@indent"/>
+    <Icon class="kind" name="@kindIcon"/>
+    <row-title>@title</row-title>
+    <row-detail>@detail</row-detail>
+    <test-space class="grow"/>
+    <test-run on:click="@runIt" use:help="Run"><Icon name="play"/></test-run>
+    <Icon class="status" name="@statusIcon"/>
+</nav-row>
+
+@code {
+    var title: String => row.title
+    var detail: String => row.detail
+    var classes: String => "test \(row.kind) \(row.status)"
+    var indent: String => "depth-\(row.depth)"
+    var kindIcon: String => row.kind == "suite" ? "package" : (row.kind == "case" ? "symbol-constant" : "test")
+    var statusIcon: String => match row.status {
+        case "passed"  => "check"
+        case "failed"  => "error"
+        case "skipped" => "dash"
+        case "running" => "clock"
+        case _         => "circle"
+    }
+
+    fn open() {
+        chosen(row)
+    }
+
+    fn runIt(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        ran(row)
+    }
+}

@@ -1,0 +1,184 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// What Den keeps of a project from one launch to the next, outside it: its
+/// schemes and the one chosen, and the debugger's breakpoints and watches.
+///
+/// ```sable
+/// var kept = ProjectSettings()
+/// var one = Breakpoint(1, path: "/p/src/main.sb", line: 12)
+/// one.condition = "n > 3"
+/// one.isEnabled = false
+/// kept.breakpoints = [one]
+/// kept.watches = ["n + 1"]
+/// var scheme = Scheme(program: "den")
+/// scheme.arguments = "--name 'a b'"
+/// scheme.profile = "release"
+/// kept.schemes = [scheme]
+/// kept.chosen = "den"
+/// assert(ProjectSettings.read(kept.written) == kept)
+/// assert(ProjectSettings.read("no JSON") == ProjectSettings())
+/// ```
+@derive(Equatable, Debug)
+public struct ProjectSettings: Sendable {
+    public var breakpoints: Breakpoint[>..] = []
+
+    /// Whether any of them stops.
+    public var areActive: Bool = true
+    public var watches: String[>..] = []
+
+    /// The schemes there are, and the name of the one chosen.
+    public var schemes: Scheme[>..] = []
+    public var chosen: String = ""
+
+    /// Whether a Sable file is formatted as it is saved.
+    public var formatsOnSave: Bool = false
+
+    public init() { }
+
+    /// The name of the file a project's are kept in: the project's, and a
+    /// number of its whole path, for two of one name.
+    ///
+    /// ```sable
+    /// assert(ProjectSettings.fileName(for: "/a/den") != ProjectSettings.fileName(for: "/b/den"))
+    /// assert(ProjectSettings.fileName(for: "/a/den").hasPrefix("den-"))
+    /// ```
+    public static fn fileName(for root: String) -> String {
+        // FNV-1a, which is the same in every run.
+        var hash: U64 = 14695981039346656037
+        for byte in root.utf8Bytes() {
+            hash = (hash ^ U64(byte)) &* 1099511628211
+        }
+
+        return "\(root.split("/").last ?? "")-\(hash).json"
+    }
+
+    /// The schemes there are to be for a project's programs: those kept, and
+    /// one more for each program none is of. A project with no program has
+    /// one with none, for its tests.
+    ///
+    /// ```sable
+    /// var kept = ProjectSettings()
+    /// var mine = Scheme(program: "den", name: "Den, fast")
+    /// mine.profile = "release"
+    /// kept.schemes = [mine]
+    /// let all = kept.schemes(for: ["den", "tool"])
+    /// assert(all.map { $0.name } == ["Den, fast", "tool"])
+    /// assert(ProjectSettings().schemes(for: []).count == 1)
+    /// ```
+    public fn schemes(for programs: String[>..]) -> Scheme[>..] {
+        var made = schemes
+        for program in programs {
+            if !made.contains(where: { $0.program == program }) {
+                made.append(Scheme(program: program))
+            }
+        }
+
+        if made.isEmpty {
+            made.append(Scheme(program: "", name: "Tests"))
+        }
+
+        return made
+    }
+
+    /// Them as JSON.
+    public var written: String {
+        get {
+            var listed: JsonValue[>..] = []
+            for each in breakpoints {
+                if !each.isPassing {
+                    listed.append(ProjectSettings.json(each))
+                }
+            }
+
+            return renderWith(object([
+                member("breakpoints", array(listed)),
+                member("breakpointsActive", boolean(areActive)),
+                member("watches", array(watches.map { text($0) })),
+                member("schemes", array(schemes.map { ProjectSettings.json($0) })),
+                member("chosen", text(chosen)),
+                member("formatOnSave", boolean(formatsOnSave)),
+            ]), pretty(2))
+        }
+    }
+
+    static fn json(_ scheme: Scheme) -> JsonValue {
+        return object([
+            member("name", text(scheme.name)),
+            member("member", text(scheme.member)),
+            member("program", text(scheme.program)),
+            member("profile", text(scheme.profile)),
+            member("features", text(scheme.features)),
+            member("arguments", text(scheme.arguments)),
+            member("environment", text(scheme.environment)),
+            member("folder", text(scheme.folder)),
+        ])
+    }
+
+    static fn json(_ one: Breakpoint) -> JsonValue {
+        var members: Member[>..] = [member("enabled", boolean(one.isEnabled))]
+        if one.line > 0 {
+            members.append(member("line", integer(one.line)))
+        }
+
+        for (key, value) in [("path", one.path), ("function", one.function), ("condition", one.condition), ("hitCount", one.hitCount), ("message", one.message), ("after", one.after)] {
+            if !value.isEmpty {
+                members.append(member(key, text(value)))
+            }
+        }
+
+        if one.isOnce {
+            members.append(member("once", boolean(true)))
+        }
+
+        return object(members)
+    }
+
+    /// Them as they were written; none of it for what is no such thing.
+    public static fn read(_ written: String) -> ProjectSettings {
+        var made = ProjectSettings()
+        guard let said = try? parse(written) else {
+            return made
+        }
+
+        let list = itemsOf(field(said, "breakpoints") ?? .Null)
+        var id = 1
+        for each in list {
+            var one = Breakpoint(id, path: word(each, "path"), line: field(each, "line").flatMap { asInteger($0, as: Int.self) } ?? 0)
+            one.function = word(each, "function")
+            one.isEnabled = flag(each, "enabled", otherwise: true)
+            one.condition = word(each, "condition")
+            one.hitCount = word(each, "hitCount")
+            one.message = word(each, "message")
+            one.after = word(each, "after")
+            one.isOnce = flag(each, "once", otherwise: false)
+            if !one.function.isEmpty || (!one.path.isEmpty && one.line > 0) {
+                made.breakpoints.append(one)
+                id += 1
+            }
+        }
+
+        made.areActive = flag(said, "breakpointsActive", otherwise: true)
+        made.watches = itemsOf(field(said, "watches") ?? .Null).map { asText($0) ?? "" }.filter { !$0.isEmpty }
+        for each in itemsOf(field(said, "schemes") ?? .Null) {
+            var scheme = Scheme(program: word(each, "program"), name: word(each, "name"))
+            scheme.member = word(each, "member")
+            scheme.profile = word(each, "profile").isEmpty ? "dev" : word(each, "profile")
+            scheme.features = word(each, "features")
+            scheme.arguments = word(each, "arguments")
+            scheme.environment = word(each, "environment")
+            scheme.folder = word(each, "folder")
+            made.schemes.append(scheme)
+        }
+
+        made.chosen = word(said, "chosen")
+        made.formatsOnSave = flag(said, "formatOnSave", otherwise: false)
+        return made
+    }
+
+    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    static fn flag(_ value: JsonValue, _ key: String, otherwise: Bool) -> Bool => field(value, key).flatMap { asBool($0) } ?? otherwise
+}

@@ -1,0 +1,92 @@
+@component ValueItem
+@tag value-item
+@param line: ValueLine
+@param state: String
+@event toggled: ValueRow
+@event changed: ValueChange
+@event watched: ValueRow
+@event removed: ValueRow
+<!-- A variable, a part of one, a watch, or a group of variables. Opened and
+     closed by a click, changed by a double click on its value, and stopped at
+     when it is next written to by the eye. -->
+<style>
+    :host { @apply flex flex-col shrink-0; }
+</style>
+<value-body class="@classes" on:click="@toggle">
+    <value-indent class="@indent"/>
+    <value-arrow><Icon name="@arrow"/></value-arrow>
+    @if (isWatch) {
+        <Icon class="watch-mark" name="search"/>
+    }
+    @if (hasBadge) {
+        <value-badge class="@badge">@badge</value-badge>
+    }
+    <value-name>@name</value-name>
+    @if (isEditing) {
+        <TextBox class="value-box grow" bind:value="@typed" on:submit="@accept" on:keydown="@key"/>
+    } else {
+        <value-type class="shrink overflow-hidden whitespace-nowrap">@type</value-type>
+        <value-text class="grow shrink min-w-0 overflow-hidden whitespace-nowrap text-ellipsis" on:dblclick="@edit">@text</value-text>
+    }
+    @if (canChange) {
+        <value-tool on:click="@edit" use:help="Change the value"><Icon name="chevron-right"/></value-tool>
+        <value-tool on:click="@watch" use:help="Stop when it is next written to"><Icon name="breakpoint"/></value-tool>
+    }
+    @if (isWatch) {
+        <value-tool on:click="@remove" use:help="Remove the watch"><Icon name="close"/></value-tool>
+    }
+</value-body>
+
+@code {
+    var isEditing = false
+    var typed = ""
+    var row: ValueRow => line.row
+    var isWatch: Bool => row.kind == "watch"
+    var badge: String => row.badge
+    var hasBadge: Bool => !row.badge.isEmpty
+    var name: String => row.value.name
+    var type: String => row.kind == "scope" || row.value.type.isEmpty ? "" : "(\(row.value.type))"
+    var text: String => row.isUnset ? "not set yet" : (row.problem.isEmpty ? (row.value.shown == row.value.type ? "" : row.value.shown) : row.problem)
+    var arrow: String => row.kind == "more" ? "plus" : (row.isOpen ? "chevron-down" : "chevron-right")
+    var indent: String => "d\(row.depth < 12 ? row.depth : 12)"
+    var canChange: Bool => state == "stopped" && row.container > 0 && !row.isUnset
+    var classes: String => "\(row.kind)\(row.canOpen || row.kind == "more" ? "" : " leaf")\(row.isChanged ? " changed" : "")\(row.isUnset || !row.problem.isEmpty ? " unset" : "")"
+
+    fn toggle() {
+        if !isEditing {
+            toggled(row)
+        }
+    }
+
+    fn edit(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        if canChange {
+            typed = row.value.shown
+            isEditing = true
+        }
+    }
+
+    fn accept() {
+        isEditing = false
+        if typed != row.value.shown {
+            changed(ValueChange { row: row, text: typed })
+        }
+    }
+
+    fn key(_ event: RoutedEvent<Anbu.Input.KeyEvent>) {
+        if event.args.key == .Escape {
+            isEditing = false
+            event.handled = true
+        }
+    }
+
+    fn watch(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        watched(row)
+    }
+
+    fn remove(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        removed(row)
+    }
+}

@@ -43,6 +43,9 @@ final class Documents {
     // Told of a document closed.
     var closed: ((OpenDocument) -> Void)? = none
 
+    // Told of a document written to its file.
+    var saved: ((OpenDocument) -> Void)? = none
+
     // Where the caret is in the shown document, and told to put it in a
     // place there: the editor's, which the trail's places are for.
     var caret: (() -> TextPosition)? = none
@@ -85,6 +88,25 @@ final class Documents {
         if let document = read(path) {
             add(document)
         }
+    }
+
+    // Shows text Den wrote, in the tab it was in before where there is one:
+    // `path` is the file it is said to be, empty for none.
+    fn show(generated text: String, called title: String, at path: String = "") {
+        var at = 0
+        while at < items.count {
+            if items[at].isGenerated && items[at].name == title && items[at].path == path {
+                items[at].take(text)
+                select(at)
+                return
+            }
+
+            at += 1
+        }
+
+        let made = OpenDocument(path: path, title: title, text: text)
+        made.isGenerated = true
+        add(made)
     }
 
     // A file's document, in a tab but not shown unless it is already: for an
@@ -296,6 +318,7 @@ final class Documents {
             document.dirty.value = false
             console.write("Saved \(document.path)")
             refresh()
+            saved?(document)
             return true
         } catch {
             console.write("Could not save \(document.path): \(error)", kind: "error")

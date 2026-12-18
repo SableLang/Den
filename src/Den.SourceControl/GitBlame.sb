@@ -1,0 +1,83 @@
+module Den.SourceControl
+
+/// Who last changed a line, as `git blame --porcelain` says it.
+///
+/// ```sable
+/// let said = "6a2cbb00 2 2 1\nauthor Ada\nauthor-mail <ada@x>\nauthor-time 1797548115\nsummary Make it twice\nprevious 5d1e00 f.txt\nfilename f.txt\n\tB\n"
+/// let lines = GitBlame.read(said)
+/// assert(lines.count == 1 && lines[0].line == 2 && lines[0].author == "Ada" && lines[0].summary == "Make it twice")
+/// assert(lines[0].previous == "5d1e00" && lines[0].previousPath == "f.txt" && !lines[0].isUncommitted)
+/// let unsaved = GitBlame.read("0000000000000000000000000000000000000000 3 3 1\nauthor External file (--contents)\nsummary Version\nfilename f.txt\n\tC\n")
+/// assert(unsaved[0].isUncommitted)
+/// ```
+@derive(Equatable, Debug)
+public struct GitBlame: Sendable {
+    public var commit: String
+
+    /// The line, from 1, in the text blamed.
+    public var line: Int
+    public var author: String = ""
+    public var time: Int = 0
+    public var summary: String = ""
+
+    /// The commit before it, and the file's path there, to look at the line
+    /// before that change.
+    public var previous: String = ""
+    public var previousPath: String = ""
+
+    public init(commit: String, line: Int) {
+        self.commit = commit
+        self.line = line
+    }
+
+    /// Whether the line is not committed yet.
+    public var isUncommitted: Bool => commit.allSatisfy({ $0 == '0' })
+
+    public static fn read(_ said: String) -> GitBlame[>..] {
+        var found: GitBlame[>..] = []
+        // A commit's details are given once, the first time it is named.
+        var known: [String: GitBlame] = [:]
+        var current: GitBlame? = none
+        for line in said.lines() {
+            if line.hasPrefix("\t") {
+                if let done = current {
+                    known[done.commit] = done
+                    found.append(done)
+                }
+
+                current = none
+                continue
+            }
+
+            let parts = line.split(" ")
+            if parts.count >= 3 && parts[0].count == 40 && current == none {
+                var made = GitBlame(commit: parts[0], line: (try? Int.parse(parts[2])) ?? 0)
+                if let seen = known[parts[0]] {
+                    made.author = seen.author
+                    made.time = seen.time
+                    made.summary = seen.summary
+                    made.previous = seen.previous
+                    made.previousPath = seen.previousPath
+                }
+
+                current = made
+            } else if var made = current {
+                let rest = String(line.dropFirst(parts[0].count + 1))
+                match parts[0] {
+                    case "author"      => made.author = rest
+                    case "author-time" => made.time = (try? Int.parse(rest)) ?? 0
+                    case "summary"     => made.summary = rest
+                    case "previous" => {
+                        made.previous = parts.count > 1 ? parts[1] : ""
+                        made.previousPath = parts.count > 2 ? parts[2...].toArray().joined(separator: " ") : ""
+                    }
+                    case _ => { }
+                }
+
+                current = made
+            }
+        }
+
+        return found
+    }
+}

@@ -7,6 +7,7 @@ import Anbu.Markup
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Anbu.Text
+import Den.SourceControl
 import Den.Toolchain
 import Den.Workspace
 import Platform
@@ -24,8 +25,9 @@ public final class DenApp {
     var uiRoot: FilePath
     var firstFile: String = ""
 
-    // A command to run once the window is open, by its id: `--do build`.
-    var firstCommand: String = ""
+    // What to do once the window is open, each as soon as it can be
+    // (`doNext`): `--do debug,stepOver`.
+    var todo: String[>..] = []
 
     var project: Project
 
@@ -46,12 +48,25 @@ public final class DenApp {
     let commands: CommandRegistry = CommandRegistry()
     let keys: KeyMap = KeyMap()
     let builder: Builder
+    let debugger: Debugger
+    let schemes: Schemes
+    let tests: TestNavigator
+    let sable: SableCommands
     let navigator: ProjectNavigator
     let finder: FindNavigator
 
     // What the toolbar and the bar under the editor say.
     let title: Signal<String> = Signal("")
-    let branch: Signal<String> = Signal("")
+
+    // Git: the repository, its marks in the editor, the comparison shown
+    // in the editor area in its place, and a clone under way.
+    let repository: Repository = Repository(branch: Signal(""))
+    var changeMarks: ChangeMarks
+    var diffEditor: CodeDiffEditor? = none
+    let comparing: Signal<Bool> = Signal(false)
+    let comparisonTitle: Signal<String> = Signal("")
+    var cloning: GitRun? = none
+    var clonedInto: String = ""
     let cursor: Signal<String> = Signal("Line: 1  Col: 1")
 
     // Made once the window is open (`start`); the last two only on a Mac.
@@ -76,6 +91,15 @@ public final class DenApp {
     // The editor's commands that are Den's too, under names of its own.
     var shownEditing: String[>..] = []
     var closing: Bool = false
+
+    // What the debugger marks in the editor, and whether it is to be worked
+    // out again; and whether Den ends once the program debugged has.
+    var marks: CodeDecorationSet? = none
+    var marksStale: Bool = true
+    var isLeaving: Bool = false
+
+    // Whether the stack was shown in this debugging session.
+    var showedStack: Bool = false
 
     // Whether the file shown was put in the editor since the last frame, and
     // in how many frames the caret's line is to be put in the middle.
@@ -103,7 +127,7 @@ public final class DenApp {
                 case "--open"      => firstFile = next
                 case "--theme"     => layout.theme.value = next
                 case "--navigator" => layout.navigator.value = next
-                case "--do"        => firstCommand = next
+                case "--do"        => todo = next.split(",")
                 case _ => {
                     if !argument.hasPrefix("--") {
                         folder = argument
@@ -118,6 +142,11 @@ public final class DenApp {
         let opened = Project(folder)
         project = opened
         builder = Builder(project: opened, console: console, issues: issues)
+        schemes = Schemes(project: opened, console: console)
+        debugger = Debugger(project: opened, console: console, builder: builder, schemes: schemes)
+        tests = TestNavigator(project: opened, console: console)
+        sable = SableCommands(project: opened, console: console)
+        changeMarks = ChangeMarks(repository: repository)
         navigator = ProjectNavigator(project: opened, icons: icons)
         finder = FindNavigator(project: opened)
     }
@@ -148,6 +177,7 @@ public final class DenApp {
         // However it ended: a program waits for the tasks that read what
         // it started.
         builder.stop()
+        debugger.kill()
         language?.stop()
         watcher?.stop()
         return code
@@ -182,7 +212,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -217,6 +247,7 @@ public final class DenApp {
         documents.caret = { app.editor?.caret ?? .start }
         documents.go = { position in app.reveal(position) }
         documents.closed = { document in language.forget(document) }
+        documents.saved = { document in app.saved(document) }
         language.checked = { app.diagnose() }
         language.changed = { app.serve() }
         language.uses = { found, name in
@@ -227,18 +258,38 @@ public final class DenApp {
         issues.changed = { () in app.diagnose() }
         issues.open = { path, line, column in app.open(path, line: line, column: column) }
         finder.open = { path, line, column in app.open(path, line: line, column: column) }
-        builder.began = { action in
-            if action == .Run || action == .Test {
+        builder.began = { run in
+            if run.isProgram || run.command.runsTests {
                 app.layout.debugAreaShown.value = true
+            }
+
+            if run.command.runsTests {
+                app.tests.began(run.command)
             }
         }
 
-        builder.ended = { action, succeeded in
+        builder.ended = { run, succeeded in
+            if run.command.runsTests {
+                app.tests.ended()
+            }
+
+            if run.command.writesFiles {
+                app.documents?.check()
+            }
+
             if !succeeded && !app.issues.items.isEmpty {
                 app.layout.show(navigator: "issues")
             }
         }
 
+        builder.tested = { event in app.tests.hear(event) }
+        schemes.described = { app.described() }
+        tests.open = { path, line in app.open(path, line: line, column: 1) }
+        tests.runs = { command in app.test(command) }
+        tests.covered = { app.marksStale = true }
+        wireSourceControl()
+
+        wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         show(project)
         memory.opened(project)
         if firstFile.isEmpty {
@@ -254,10 +305,6 @@ public final class DenApp {
             } else {
                 documents.open(firstFile)
             }
-        }
-
-        if !firstCommand.isEmpty {
-            commands.execute(firstCommand)
         }
 
         // The effects the build made run once before the first frame.
@@ -349,6 +396,12 @@ public final class DenApp {
         scope.set("console", console.scope())
         scope.set("issues", issues.scope())
         scope.set("build", builder.scope())
+        scope.set("debug", debugger.scope())
+        scope.set("options", schemes.editor.scope())
+        scope.set("schemes", schemes.scope())
+        scope.set("tests", tests.scope())
+        scope.set("sable", sable.scope())
+        scope.set("git", repository.scope())
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
         scope.set("docs", documents!.scope())
@@ -358,8 +411,13 @@ public final class DenApp {
         let window = MarkupScope()
         window.set("title", signal: title)
         window.set("project", signal: openProject)
-        window.set("branch", signal: branch)
+        window.set("branch", signal: repository.branch)
         window.set("cursor", signal: cursor)
+        window.set("comparing", signal: comparing)
+        window.set("comparisonTitle", signal: comparisonTitle)
+        let comparing = self.comparing
+        window.set("editorClass", signal: Computed { comparing.value ? "hidden" : "" })
+        window.set("diffClass", signal: Computed { comparing.value ? "" : "hidden" })
         window.set("language", signal: language!.status)
         scope.set("window", window)
         let documents = self.documents!
@@ -386,6 +444,13 @@ public final class DenApp {
             }
         }
 
+        let app = self
+        scope.on("openBreakpoint", taking: Breakpoint.self) { one in
+            if one.line > 0 {
+                app.open(one.path, line: one.line, column: 1)
+            }
+        }
+
         let cursor = self.cursor
         scope.on("caretMoved", taking: RoutedEvent<CaretMovedEvent>.self) { event in
             cursor.value = DenApp.place(event.args.caret)
@@ -404,6 +469,8 @@ public final class DenApp {
             view.isReadOnly = true
             useQuickActions(in: view)
             jumpByClick(in: view)
+            marks = view.createDecorations()
+            breakByClick(in: view)
             stepByButtons(document)
             caretMarks = CaretMarks(in: view)
             completionLook = CompletionLook(of: view, icons: icons)
@@ -419,6 +486,11 @@ public final class DenApp {
                 let place = event.args.location
                 app.documents?.jump(to: place.uri) { _ in place.range.start }
             }
+        }
+
+        if let diff = scope.element(named: "diffEditor") as? CodeDiffEditor {
+            diffEditor = diff
+            diff.hideUnchangedRegions = true
         }
 
         if let tree = scope.element(named: "tree") as? TreeView {
@@ -459,16 +531,21 @@ public final class DenApp {
 
     // Makes a project the one open.
     fn show(_ opened: Project) {
+        debugger.drop()
         project = opened
         openProject.value = opened
         builder.project = opened
         finder.project = opened
         issues.root = opened.root
+        debugger.show(opened)
+        schemes.show(opened)
+        tests.show(opened)
+        sable.project = opened
         language?.start(opened)
         navigator.show(opened)
         watch(opened)
         title.value = opened.name
-        branch.value = opened.branch ?? "No repository"
+        repository.show(opened)
         application?.window.title = opened.name
     }
 
@@ -484,6 +561,8 @@ public final class DenApp {
         }
 
         showing = shown
+        stopComparing()
+        marksStale = true
         justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
         guard let chosen = shown else {
@@ -641,19 +720,72 @@ public final class DenApp {
 
     // Ends, and what it is running with it.
     fn quit() {
+        // The program debugged first, which is asked and not waited for.
+        if debugger.isLive && !isLeaving {
+            isLeaving = true
+            debugger.stop()
+            return
+        }
+
         builder.stop()
         language?.stop()
         closing = true
         application?.stop()
     }
 
+    // Does the next thing `--do` asked for, once it can be: a command, by its
+    // id; `>text`, which chooses in the palette by what is typed; or `=text`
+    // and `<text`, a line typed under the console where the program is
+    // stopped and while it runs.
+    fn doNext() {
+        guard let wanted = todo.first else {
+            return
+        }
+
+        let text = String(wanted.dropFirst(1))
+        if wanted.hasPrefix(">") {
+            if !palette.isOpen.peek() {
+                return
+            }
+
+            palette.query.value = text
+            palette.search?(text)
+            palette.source.filter(text)
+            palette.choose()
+        } else if wanted.hasPrefix("=") || wanted.hasPrefix("<") {
+            if wanted.hasPrefix("=") ? !debugger.isStopped : !(debugger.isRunning || builder.runsProgram) {
+                return
+            }
+
+            debugger.entry.value = text
+            debugger.enter()
+        } else if commands.command(wanted)?.canExecute ?? true {
+            commands.execute(wanted)
+        } else {
+            return
+        }
+
+        todo.remove(at: 0)
+    }
+
     fn frame() {
+        doNext()
         systemMenu?.poll()
         systemWindow?.poll()
         dialogs?.poll()
         files?.poll()
         navigator.poll()
         builder.poll()
+        debugger.poll()
+        schemes.poll()
+        tests.poll()
+        sable.poll()
+        repository.poll()
+        pollClone()
+        if isLeaving && !debugger.isLive && !closing {
+            quit()
+        }
+
         follow()
         language?.poll()
         if let view = editor {
@@ -671,6 +803,7 @@ public final class DenApp {
         placeholders?.poll()
         centre()
         markRuler()
+        markDebugging()
         issues.publish()
         console.publish()
         EffectScheduler.shared.flush()

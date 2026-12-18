@@ -1,0 +1,58 @@
+module Den.SourceControl
+
+import Sable.Concurrency
+import Sable.Process
+import Sable.Text
+
+/// A git command running beside the caller, which polls it (`result`) and
+/// never waits. Run in the C locale, so that what it says can be read; with
+/// no terminal to ask in, so that one wanting a password fails at once; and
+/// without the optional locks, so that what Den runs by itself does not get
+/// in the way of the user's own commands.
+public final class GitRun {
+    let done: ConcurrentQueue<GitResult> = ConcurrentQueue()
+    var child: Child? = none
+
+    /// What git was given.
+    public let arguments: String[>..]
+
+    /// Starts git in a folder, with `input` on its standard input where
+    /// there is some; `program` is git.
+    public init(_ arguments: String[>..], in folder: String, input: String? = none, program: String = "git") {
+        self.arguments = arguments
+        let done = self.done
+        var command = Command(program).arguments(arguments).workingDirectory(folder)
+        command = command.environment("LC_ALL", "C").environment("GIT_TERMINAL_PROMPT", "0").environment("GIT_OPTIONAL_LOCKS", "0")
+        command = command.stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped)
+        do {
+            let started = try command.spawn()
+            child = started
+            _ = Task.spawn {
+                if let text = input, let into = started.stdin {
+                    try? await into.write(text)
+                    into.close()
+                }
+
+                let errors = Task.spawn { (try? await started.stderr?.readAll()) ?? [] }
+                let output = (try? await started.stdout?.readAll()) ?? []
+                let said = await errors.value
+                let status = try? await started.wait()
+                done.enqueue(GitResult(arguments: arguments, succeeded: status?.success ?? false, output: .fromUtf8Lossy(output ?? []), errors: .fromUtf8Lossy(said ?? [])))
+            }
+        } catch {
+            done.enqueue(GitResult(arguments: arguments, succeeded: false, output: "", errors: GitRun.missing))
+        }
+    }
+
+    /// What it did, once it has ended; none until then, and after it was
+    /// taken.
+    public fn result() -> GitResult? => done.dequeue()
+
+    /// Ends it.
+    public fn stop() {
+        child?.kill(tree: true)
+    }
+
+    /// What is said where git could not be started.
+    public static let missing: String = "git was not found: install it (on a Mac, xcode-select --install; elsewhere, the system's package manager), then come back to Den."
+}

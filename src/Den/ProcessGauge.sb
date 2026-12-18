@@ -1,0 +1,46 @@
+module Den
+
+import Anbu.Reactive
+
+// What the Debug navigator says of the program over its threads: how much of
+// a processor and of the memory it takes, as `ps` has it, and how that went.
+final class ProcessGauge {
+    // How many of the last readings are drawn.
+    static let kept: Int = 24
+
+    let name: String
+    let value: Signal<String> = Signal("")
+
+    // The last readings, as classes of a bar's height: "h0" to "h10".
+    let bars: Signal<(any Any)[>..]> = Rows.values()
+    var readings: F64[>..] = []
+
+    // The least that fills a bar, for a small change not to look like much.
+    let least: F64
+
+    init(_ name: String, least: F64) {
+        self.name = name
+        self.least = least
+    }
+
+    fn take(_ reading: F64, _ said: String) {
+        value.value = said
+        readings.append(reading)
+        if readings.count > ProcessGauge.kept {
+            readings.remove(at: 0)
+        }
+
+        var top = least
+        for each in readings {
+            top = each > top ? each : top
+        }
+
+        bars.value = Rows.boxed(readings.map { "h\(($0 * 10 / top) unchecked as Int)" })
+    }
+
+    fn clear() {
+        readings = []
+        value.value = ""
+        bars.value = []
+    }
+}

@@ -1,0 +1,117 @@
+module Den.Toolchain
+
+/// A `sable` command as Den runs it: its arguments, what the reports and
+/// the activity view call it, and whether it works on the package.
+///
+/// Product's commands ask for their diagnostics as JSON, a line each
+/// (`BuildMessage`); any other command can be run as it is typed
+/// (`typed`), its output shown as it comes.
+///
+/// ```sable
+/// assert(ToolchainCommand.build(["--release"]).arguments == ["build", "--message-format", "json", "--release"])
+/// assert(ToolchainCommand.analyze([]).name == "Analyze")
+/// let typed = ToolchainCommand.typed("explain  S3004")!
+/// assert(typed.arguments == ["explain", "S3004"] && typed.name == "sable explain" && !typed.touchesPackage)
+/// assert(ToolchainCommand.typed("sable tree --json")!.arguments == ["tree", "--json"])
+/// assert(ToolchainCommand.typed("  ") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct ToolchainCommand: Sendable {
+    /// What the reports call it: "Build", "sable explain".
+    public var name: String
+
+    /// What the activity view says while it goes on: "Building".
+    public var progress: String
+
+    /// What `sable` is given.
+    public var arguments: String[>..]
+
+    /// Whether it works on the package, so needs one, and its issues are
+    /// those it reports; `search` or `explain` do not.
+    public var touchesPackage: Bool = true
+
+    /// Whether it writes the package's files (`fix`, `fmt`, `add`): they are
+    /// all saved first, and read again after.
+    public var writesFiles: Bool = false
+
+    /// Whether its lines are the test runner's (`TestEvent`).
+    public var runsTests: Bool = false
+
+    public init(_ name: String, _ progress: String, _ arguments: String[>..]) {
+        self.name = name
+        self.progress = progress
+        self.arguments = arguments
+    }
+
+    // One of Product's, its diagnostics as JSON.
+    static fn product(_ name: String, _ progress: String, _ command: String, _ options: String[>..]) -> ToolchainCommand {
+        var arguments = [command, "--message-format", "json"] as String[>..]
+        arguments.append(contentsOf: options)
+        return ToolchainCommand(name, progress, arguments)
+    }
+
+    /// Compiles the package, with a scheme's options (`Scheme.buildOptions`).
+    public static fn build(_ options: String[>..]) -> ToolchainCommand => product("Build", "Building", "build", options)
+
+    /// Type-checks the package and runs the lints: Xcode's Analyze.
+    public static fn analyze(_ options: String[>..]) -> ToolchainCommand => product("Analyze", "Analyzing", "check", options)
+
+    /// Removes what was built.
+    public static fn clean() -> ToolchainCommand => product("Clean", "Cleaning", "clean", [])
+
+    /// Runs the tests a selection picks (all where it is empty): filters
+    /// and `--filter` expressions, as `sable test` takes them. Their results
+    /// come as JSON lines (`TestEvent`); with coverage where asked.
+    ///
+    /// ```sable
+    /// let one = ToolchainCommand.test(["--exact", "T.a", "T.b"])
+    /// assert(one.arguments == ["test", "--message-format", "json", "--json", "-", "--exact", "T.a", "T.b"] && one.runsTests)
+    /// assert(ToolchainCommand.test([], coverage: true).arguments.contains("--coverage"))
+    /// ```
+    public static fn test(_ selection: String[>..] = [], coverage: Bool = false) -> ToolchainCommand {
+        var options = ["--json", "-"] as String[>..]
+        if coverage {
+            options.append("--coverage")
+        }
+
+        options.append(contentsOf: selection)
+        var made = product(coverage ? "Test with Coverage" : "Test", "Testing", "test", options)
+        made.runsTests = true
+        return made
+    }
+
+    /// Whether it asked for coverage.
+    public var measuresCoverage: Bool => arguments.contains("--coverage")
+
+    /// Formats the package's files.
+    public static fn format() -> ToolchainCommand {
+        var made = ToolchainCommand("Format", "Formatting", ["fmt"])
+        made.writesFiles = true
+        return made
+    }
+
+    /// Applies the fixes the lints suggest; with `check`, says what they
+    /// would be (`PlannedFix`) and changes nothing.
+    public static fn fix(check: Bool = false) -> ToolchainCommand {
+        var made = ToolchainCommand(check ? "Fixes" : "Fix All", check ? "Finding fixes" : "Fixing", check ? ["fix", "--check"] : ["fix"])
+        made.writesFiles = !check
+        return made
+    }
+
+    /// A `sable` command as it was typed, with or without `sable` before it.
+    public static fn typed(_ line: String) -> ToolchainCommand? {
+        var words = line.splitWhitespace().map { String($0) }
+        if words.first == "sable" {
+            words.remove(at: 0)
+        }
+
+        guard let first = words.first else {
+            return none
+        }
+
+        var made = ToolchainCommand("sable \(first)", "Running sable \(first)", words)
+        made.touchesPackage = !["search", "explain", "help", "--help", "--version", "toolchain", "completions", "cache"].contains(first)
+        made.writesFiles = ["fix", "fmt", "add", "remove", "update", "init", "vendor"].contains(first)
+        return made
+    }
+}

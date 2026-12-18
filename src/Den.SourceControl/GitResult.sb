@@ -1,0 +1,41 @@
+module Den.SourceControl
+
+/// What a git command did: whether it went well, and what it wrote to its
+/// output and to its errors, which is what a refusal is said in.
+@derive(Equatable, Debug)
+public struct GitResult: Sendable {
+    /// What git was given.
+    public var arguments: String[>..]
+    public var succeeded: Bool
+    public var output: String
+    public var errors: String
+
+    public init(arguments: String[>..], succeeded: Bool, output: String, errors: String) {
+        self.arguments = arguments
+        self.succeeded = succeeded
+        self.output = output
+        self.errors = errors
+    }
+
+    /// Why it failed, in a line or more: git's errors, or its output where it
+    /// wrote none.
+    ///
+    /// ```sable
+    /// let refused = GitResult(arguments: ["push"], succeeded: false, output: "", errors: "To x\n ! [rejected]  main -> main (fetch first)\nerror: failed to push some refs\n")
+    /// assert(refused.reason == "To x\n ! [rejected]  main -> main (fetch first)\nerror: failed to push some refs")
+    /// ```
+    public var reason: String {
+        get {
+            let said = errors.trimmed().isEmpty ? output : errors
+            return said.trimmed()
+        }
+    }
+
+    /// Whether a push was refused for what the remote has that is not here.
+    ///
+    /// ```sable
+    /// assert(GitResult(arguments: ["push"], succeeded: false, output: "", errors: " ! [rejected] main -> main (fetch first)").wantsPull)
+    /// assert(GitResult(arguments: ["push"], succeeded: false, output: "", errors: " ! [rejected] main -> main (non-fast-forward)").wantsPull)
+    /// ```
+    public var wantsPull: Bool => !succeeded && (errors.contains("(fetch first)") || errors.contains("non-fast-forward"))
+}

@@ -1,0 +1,62 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+
+// The `sable` commands Den runs beside what Product runs, for what they
+// print and without clearing the console: `explain`, `fix --check`, `fmt` on a file
+// saved, `new` and `init`. And the explanation of a code, for Quick Help.
+final class SableCommands {
+    let console: Console
+    var project: Project
+    var chores: CommandOutput[>..] = []
+
+    // The code explained in Quick Help, and its explanation, a block each.
+    let code: Signal<String> = Signal("")
+    let explanation: Signal<(any Any)[>..]> = Rows.values()
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+    }
+
+    // Runs `sable` with arguments in a folder (the project's by default).
+    fn run(_ arguments: String[>..], in folder: String? = none, then: @escaping (Bool, String[>..]) -> Void) {
+        var command = ["sable"] as String[>..]
+        command.append(contentsOf: arguments)
+        chores.append(CommandOutput(command, in: folder ?? "\(project.root)", output: true, then: then))
+    }
+
+    fn poll() {
+        for chore in chores {
+            chore.poll()
+        }
+
+        chores = chores.filter { !$0.isOver }
+    }
+
+    // What the toolchain says of a diagnostic's code, in Quick Help.
+    fn explain(_ wanted: String) {
+        code.value = wanted
+        explanation.value = Rows.boxed([ExplanationBlock(kind: "paragraph", text: "Asking sable explain…")])
+        console.write("$ sable explain \(wanted)", kind: "tool")
+        let code = self.code
+        let explanation = self.explanation
+        run(["explain", wanted]) { succeeded, lines in
+            if code.peek() == wanted {
+                explanation.value = Rows.boxed(succeeded ? ExplanationBlock.read(lines) : [ExplanationBlock(kind: "paragraph", text: "sable explain \(wanted) said nothing of it: \(lines.last ?? "")")])
+            }
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("code", signal: code)
+        let code = self.code
+        scope.set("isExplained", signal: Computed { !code.value.isEmpty })
+        scope.set("explanation", signal: explanation)
+        return scope
+    }
+}

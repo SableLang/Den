@@ -4,7 +4,9 @@ import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
 import Anbu.Reactive
+import Den.SourceControl
 import Den.Workspace
+import Sable.IO
 
 // The project navigator: the project open, as a tree of `FileNode`s in the
 // `TreeView` its markup names (`ref="@tree"`), the project itself at the
@@ -16,6 +18,13 @@ final class ProjectNavigator {
     var tree: TreeView? = none
     let filter: Signal<String> = Signal("")
     var filtered: String = ""
+
+    // What git says of the files, by their whole paths: a letter by each
+    // changed one, a dot by each folder holding one, and what it ignores
+    // (a folder's path ends with "/").
+    var letters: [String: String] = [:]
+    var dotted: [String: Bool] = [:]
+    var ignored: String[>..] = []
 
     init(project: Project, icons: IconSet) {
         self.project = project
@@ -32,7 +41,12 @@ final class ProjectNavigator {
         view.multiSelect = false
         view.allowDrag = false
         let icons = self.icons
-        view.rowBound = { row, node in ProjectNavigator.dress(row, node, icons) }
+        let navigator = self
+        view.rowBound = { row, node in
+            ProjectNavigator.dress(row, node, icons)
+            navigator.label(row, node)
+        }
+
         fill()
     }
 
@@ -63,6 +77,69 @@ final class ProjectNavigator {
         }
 
         icon.addClass(kind.className)
+    }
+
+    // What git says of a row's file, at its end, as Xcode has it: M, A, ?,
+    // ! for a conflict; a dot by a folder; an ignored one greyed.
+    fn label(_ row: TreeRow, _ node: TreeNode) {
+        guard let file = node as? FileNode else {
+            return
+        }
+
+        var found: TextBlock? = none
+        for child in row.content.children {
+            if let text = child as? TextBlock, text.hasClass("git-status") {
+                found = text
+            }
+        }
+
+        let status = found ?? TextBlock("", classes: ["git-status"])
+        if found == none {
+            row.content.append(status)
+        }
+
+        let path = file.entry.path
+        let letter = letters[path] ?? (dotted[path] ?? false ? "•" : "")
+        status.text = letter
+        for kind in ["M", "A", "D", "R", "?", "!", "•"] {
+            status.removeClass(GitChange.className(kind))
+        }
+
+        if !letter.isEmpty {
+            status.addClass(GitChange.className(letter))
+        }
+
+        let isIgnored = ignored.contains(where: { path == $0 || "\(path)/" == $0 || path.hasPrefix($0) })
+        if isIgnored {
+            row.addClass("git-ignored")
+        } else {
+            row.removeClass("git-ignored")
+        }
+    }
+
+    // What git says, by the rows again.
+    fn mark(_ repository: Repository) {
+        letters = [:]
+        dotted = [:]
+        ignored = []
+        if let git = repository.git, git.exists {
+            for change in git.status.changes {
+                let whole = git.whole(change.path)
+                if change.isIgnored {
+                    ignored.append(whole)
+                    continue
+                }
+
+                letters[whole] = change.letter
+                var parent = FilePath(whole).parent
+                while let folder = parent, "\(folder)".count >= git.root.count {
+                    dotted["\(folder)"] = true
+                    parent = folder.parent
+                }
+            }
+        }
+
+        tree?.refresh()
     }
 
     // The tree again, as the filter says.

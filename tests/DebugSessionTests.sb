@@ -1,0 +1,174 @@
+module DebugSessionTests
+
+// DebugSession (Den.Toolchain): the states of a debugging session and what it
+// asks in each, with no debugger: the messages are those Xcode's lldb-dap
+// (lldb-2103) sent for a small program.
+
+import Den.Toolchain
+import Sable.Serialize.Json
+import Sable.Testing
+
+// What was asked, for the test to answer when it likes.
+final class Asked: DebugWire {
+    var commands: String[>..] = []
+    var arguments: JsonValue[>..] = []
+    var answers: ((DebugAnswer) -> Void)[>..] = []
+
+    fn request(_ command: String, _ arguments: JsonValue, _ answer: @escaping (DebugAnswer) -> Void) {
+        commands.append(command)
+        self.arguments.append(arguments)
+        answers.append(answer)
+    }
+
+    // The last one asked by a name, or -1.
+    fn last(_ command: String) -> Int {
+        var at = commands.count - 1
+        while at >= 0 && commands[at] != command {
+            at -= 1
+        }
+
+        return at
+    }
+
+    fn answer(_ command: String, _ body: String = "{}") {
+        let at = last(command)
+        if at < 0 {
+            expect(false, "\(command) was not asked")
+            return
+        }
+
+        answers[at](DebugAnswer(try! parse(body)))
+    }
+}
+
+fn launched(_ breakpoints: DebugBreakpoint[>..] = []) -> (DebugSession, Asked) {
+    let wire = Asked()
+    let session = DebugSession(DebugLaunch(program: "/p/target/dev/p", workingDirectory: "/p"), over: wire)
+    session.start(breakpoints)
+    wire.answer("initialize", "{\"supportsSetVariable\":true}")
+    session.hear("initialized", .Null)
+    return (session, wire)
+}
+
+let frames: String = """
+    {"stackFrames":[
+        {"id":1,"name":"P.add","line":16,"column":5,"instructionPointerReference":"0x10","source":{"path":"/p/src/main.sb"}},
+        {"id":2,"name":"P.main","line":33,"column":9,"instructionPointerReference":"0x20","source":{"path":"/p/src/main.sb"}},
+        {"id":3,"name":"start","line":1664,"column":1,"instructionPointerReference":"0x30","source":{"path":"/usr/lib/dyld`start"}}
+    ]}
+    """
+
+@test
+fn theBreakpointsAreGivenBeforeTheProgramRuns() {
+    let (session, wire) = launched([DebugBreakpoint(4, path: "/p/src/main.sb", line: 16)])
+    expect(wire.commands == ["initialize", "launch", "setBreakpoints", "setFunctionBreakpoints", "configurationDone"])
+    expect(session.state == .Running && session.can("supportsSetVariable"))
+    // The trap's is there whatever else is.
+    expect(render(wire.arguments[3]).contains(DebugSession.trap))
+}
+
+@test
+fn aBreakpointIsKnownByItsOwnersId() {
+    var placed: (Int, DebugPlacement)[>..] = []
+    let (session, wire) = launched([DebugBreakpoint(4, path: "/p/src/main.sb", line: 16)])
+    session.placed = { id, placement in placed.append((id, placement)) }
+    wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":false,\"line\":16}]}")
+    session.hear("breakpoint", try! parse("{\"breakpoint\":{\"id\":9,\"verified\":true,\"line\":17}}"))
+    expect(placed.count == 2 && placed[0].0 == 4 && !placed[0].1.isPlaced)
+    expect(placed[1].0 == 4 && placed[1].1 == DebugPlacement(isPlaced: true, line: 17))
+}
+
+@test
+fn stoppedItHasAStackAndTheVariablesOfAFrame() {
+    let (session, wire) = launched([DebugBreakpoint(4, path: "/p/src/main.sb", line: 16)])
+    var why: DebugStop? = none
+    session.stopped = { stop in why = stop }
+    wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
+    session.hear("stopped", try! parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[9],\"description\":\"breakpoint 1.1\"}"))
+    expect(session.state == .Stopped && why == none)
+    wire.answer("threads", "{\"threads\":[{\"id\":7,\"name\":\"Thread 1\"}]}")
+    wire.answer("stackTrace", frames)
+    expect(why == DebugStop(reason: "Breakpoint", breakpoints: [4]))
+    expect(session.frame?.title == "P.add" && session.threads.count == 1)
+    session.choose(1)
+    wire.answer("scopes", "{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":1}]}")
+    expect(session.frame?.line == 33 && session.scopes == [DebugScope(name: "Locals", reference: 1)])
+}
+
+@test
+fn anAnswerThatComesAfterTheProgramWentOnIsDropped() {
+    let (session, wire) = launched()
+    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    session.resume()
+    expect(session.state == .Running)
+    wire.answer("stackTrace", frames)
+    expect(session.frames.isEmpty && session.frame == none)
+}
+
+@test
+fn aTrapStopsAtTheProgramsOwnLine() {
+    let (session, wire) = launched()
+    var why: DebugStop? = none
+    session.stopped = { stop in why = stop }
+    session.hear("stopped", try! parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[1]}"))
+    wire.answer("stackTrace", """
+        {"stackFrames":[
+            {"id":1,"name":"sable_trap_at","line":1,"source":{"path":"/p/target/dev/p`sable_trap_at"}},
+            {"id":2,"name":"P.main","line":727,"instructionPointerReference":"0x20","source":{"path":"/p/target/dev/p`sable.P.main"}}
+        ]}
+        """)
+    wire.answer("evaluate", "{\"result\":\"0x0000000100021336 \\\"array index out of range\\\"\"}")
+    wire.answer("evaluate", "{\"result\":\"  LineEntry: [0x1-0x2): /p/src/main.sb:39:18\\n\"}")
+    expect(why == DebugStop(reason: "array index out of range", isFatal: true))
+    expect(session.frame?.path == "/p/src/main.sb" && session.frame?.line == 39)
+}
+
+@test
+fn onlyTheFilesWhoseBreakpointsChangedAreSentAgain() {
+    let one = DebugBreakpoint(1, path: "/p/a.sb", line: 1)
+    let two = DebugBreakpoint(2, path: "/p/b.sb", line: 2)
+    let (session, wire) = launched([one, two])
+    let before = wire.commands.count
+    session.set([one])
+    expect(wire.commands.count == before + 1)
+    expect(render(wire.arguments[before]).contains("/p/b.sb") && render(wire.arguments[before]).contains("\"breakpoints\":[]"))
+}
+
+@test
+fn itEndsWithTheProgramsExitCode() {
+    let (session, _) = launched()
+    var code: Int? = none
+    var ends = 0
+    session.ended = { exit, _ in
+        code = exit
+        ends += 1
+    }
+
+    session.hear("exited", try! parse("{\"exitCode\":3}"))
+    session.hear("terminated", .Null)
+    session.lost("gone")
+    expect(session.state == .Ended && code == 3 && ends == 1)
+}
+
+@test
+fn aProgramThatCannotBeStartedEndsIt() {
+    let wire = Asked()
+    let session = DebugSession(DebugLaunch(program: "/nowhere"), over: wire)
+    var said = ""
+    session.ended = { _, reason in said = reason }
+    session.start([])
+    wire.answer("initialize")
+    wire.answers[wire.last("launch")](DebugAnswer(refused: "no such file"))
+    expect(session.state == .Ended && said == "no such file")
+}
+
+@test
+fn aProgramAttachedToIsLeftRunning() {
+    let wire = Asked()
+    let session = DebugSession(DebugLaunch(attachTo: 12), over: wire)
+    session.start([])
+    wire.answer("initialize")
+    expect(wire.commands[1] == "attach")
+    session.end()
+    expect(render(wire.arguments[wire.last("disconnect")]).contains("\"terminateDebuggee\":false"))
+}

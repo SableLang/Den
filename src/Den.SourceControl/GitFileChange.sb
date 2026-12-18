@@ -1,0 +1,47 @@
+module Den.SourceControl
+
+/// A file a commit changed, as `git show --name-status -z --format=` lists
+/// them: its letter, its path, and where it was before a rename or a copy.
+///
+/// ```sable
+/// let files = GitFileChange.read("\nM\u{0}f.txt\u{0}R100\u{0}old name.txt\u{0}new.txt\u{0}A\u{0}n.txt\u{0}")
+/// assert(files.count == 3 && files[0].letter == "M" && files[0].path == "f.txt")
+/// assert(files[1].letter == "R" && files[1].from == "old name.txt" && files[1].path == "new.txt" && files[2].letter == "A")
+/// ```
+@derive(Equatable, Debug)
+public struct GitFileChange: Sendable {
+    public var letter: String
+    public var path: String
+    public var from: String = ""
+
+    public init(letter: String, path: String) {
+        self.letter = letter
+        self.path = path
+    }
+
+    public static fn read(_ said: String) -> GitFileChange[>..] {
+        var found: GitFileChange[>..] = []
+        let fields = said.split("\u{0}")
+        var at = 0
+        while at < fields.count {
+            let letters = fields[at].trimmed()
+            at += 1
+            if letters.isEmpty || at >= fields.count {
+                continue
+            }
+
+            let letter = String(letters.prefix(1))
+            if (letter == "R" || letter == "C") && at + 1 < fields.count {
+                var file = GitFileChange(letter: letter, path: fields[at + 1])
+                file.from = fields[at]
+                found.append(file)
+                at += 2
+            } else {
+                found.append(GitFileChange(letter: letter, path: fields[at]))
+                at += 1
+            }
+        }
+
+        return found
+    }
+}

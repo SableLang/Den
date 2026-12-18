@@ -1,0 +1,78 @@
+module Den.SourceControl
+
+/// A file git says is not as the last commit has it: in the index, in the
+/// working tree, or both; untracked, ignored, or in conflict.
+@derive(Equatable, Debug)
+public struct GitChange: Sendable {
+    /// The file, from the repository's root, and where it was before a
+    /// rename.
+    public var path: String
+    public var from: String = ""
+
+    /// What the index and the working tree have done to it, as git's
+    /// letters: `M` modified, `A` added, `D` deleted, `R` renamed, `C`
+    /// copied, `T` its type changed, `.` nothing; `?` untracked, `!`
+    /// ignored, `U` in conflict.
+    public var staged: String
+    public var unstaged: String
+
+    public init(path: String, staged: String, unstaged: String) {
+        self.path = path
+        self.staged = staged
+        self.unstaged = unstaged
+    }
+
+    public var isUntracked: Bool => staged == "?"
+    public var isIgnored: Bool => staged == "!"
+
+    /// Whether it is in conflict: both changed it, or one removed it.
+    public var isConflicted: Bool => staged == "U" || unstaged == "U" || (staged == "A" && unstaged == "A") || (staged == "D" && unstaged == "D")
+
+    public var isStaged: Bool => !isUntracked && !isIgnored && !isConflicted && staged != "."
+    public var isUnstaged: Bool => !isUntracked && !isIgnored && !isConflicted && unstaged != "."
+
+    /// A class named after a letter, as a stylesheet can name it: `M`
+    /// "modified", `?` "untracked", `!` "conflicted", …
+    ///
+    /// ```sable
+    /// assert(GitChange.className("M") == "git-modified" && GitChange.className("?") == "git-untracked")
+    /// ```
+    public static fn className(_ letter: String) -> String {
+        let named = match letter {
+            case "M"      => "modified"
+            case "A"      => "added"
+            case "D"      => "deleted"
+            case "R", "C" => "renamed"
+            case "T"      => "modified"
+            case "?"      => "untracked"
+            case "!", "U" => "conflicted"
+            case "•"      => "dot"
+            case _        => "none"
+        }
+
+        return "git-\(named)"
+    }
+
+    /// The letter the project navigator shows beside it: what the working
+    /// tree did, or else the index.
+    ///
+    /// ```sable
+    /// assert(GitChange(path: "a", staged: ".", unstaged: "M").letter == "M")
+    /// assert(GitChange(path: "a", staged: "A", unstaged: ".").letter == "A")
+    /// assert(GitChange(path: "a", staged: "?", unstaged: "?").letter == "?")
+    /// assert(GitChange(path: "a", staged: "U", unstaged: "U").letter == "!")
+    /// ```
+    public var letter: String {
+        get {
+            if isConflicted {
+                return "!"
+            }
+
+            if isUntracked || isIgnored {
+                return staged
+            }
+
+            return unstaged != "." ? unstaged : staged
+        }
+    }
+}
