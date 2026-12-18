@@ -1,0 +1,302 @@
+@component SourceControlPanel
+@tag source-panel
+@param git: Repository
+@param message: String
+@param amends: Bool
+@param signsOff: Bool
+@event changesShown
+@event historyShown
+@event chosen: ChangeRow
+@event staged: ChangeRow
+@event unstaged: ChangeRow
+@event discarded: ChangeRow
+@event tookOurs: ChangeRow
+@event tookTheirs: ChangeRow
+@event commitChosen: CommitRow
+@event committed
+@event committedAndPushed
+@event branchesToggled
+@event continued
+@event skipped
+@event aborted
+@event stopped
+<!-- The Source Control navigator: its changes, by section, to stage,
+     discard or resolve, and the commit's message under them; or its history,
+     filtered, with the commit chosen and its files. Over them, what git is
+     in the middle of; under them, what runs. The message, Amend and Sign off
+     are bound to the store, which the commands read. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<source-modes class="flex items-center shrink-0 gap-1 px-2 pt-1.5 pb-1 @mode">
+    <source-mode class="changes" on:click="@showChanges">Changes</source-mode>
+    <source-mode class="history" on:click="@showHistory">History</source-mode>
+    <source-space class="grow"/>
+    <source-sync class="text-[11px] text-muted">@sync</source-sync>
+</source-modes>
+@if (isOperating) {
+    <operation-banner class="flex flex-col shrink-0 gap-1.5 mx-2 mb-1 p-2 rounded-md">
+        <operation-text class="text-[11px]">@operation</operation-text>
+        <operation-actions class="flex gap-1.5">
+            <Button label="Continue" variant="Primary" on:click="@continueIt"/>
+            @if (canSkip) {
+                <Button label="Skip" on:click="@skipIt"/>
+            }
+            <Button label="Abort…" on:click="@abortIt"/>
+        </operation-actions>
+    </operation-banner>
+}
+@if (isChanges) {
+    <ScrollView class="grow min-h-0 py-1">
+        @for (var row in rows) {
+            <ChangeItem row="@row" on:chosen="@open" on:staged="@stage" on:unstaged="@unstage" on:discarded="@discard" on:ours="@takeOurs" on:theirs="@takeTheirs"/>
+        } @empty {
+            <Empty title="Source Control">@notice</Empty>
+        }
+    </ScrollView>
+    @if (exists) {
+        <commit-box class="flex flex-col shrink-0 gap-1.5 p-2 border-t border-line">
+            <TextArea class="commit-message" placeholder="A subject, then what changed and why" bind:value="@message"/>
+            <commit-subject class="text-[11px] text-muted">@subject</commit-subject>
+            <commit-options class="flex items-center gap-3">
+                <CheckBox label="Amend" bind:isChecked="@amends"/>
+                <CheckBox label="Sign off" bind:isChecked="@signsOff"/>
+            </commit-options>
+            <commit-actions class="flex gap-1.5">
+                <Button label="Commit" variant="Primary" on:click="@commit"/>
+                <Button label="Commit and Push" on:click="@commitAndPush"/>
+            </commit-actions>
+        </commit-box>
+    }
+} else {
+    @if (hasHistoryOf) {
+        <history-of class="flex items-center shrink-0 gap-1.5 px-3 py-1 text-[11px] text-muted"><Icon name="clock"/><history-title class="grow">@historyOf</history-title><source-mode on:click="@showHistory">All</source-mode></history-of>
+    }
+    <ScrollView class="grow min-h-0 py-1">
+        @for (var entry in commits) {
+            <CommitItem row="@entry" on:chosen="@chooseCommit"/>
+        } @empty {
+            <Empty title="No History">@notice</Empty>
+        }
+    </ScrollView>
+    @if (hasChosen) {
+        <commit-detail class="flex flex-col shrink-0 max-h-[45%] border-t border-line">
+            <commit-message-text class="shrink-0 px-3 pt-2 pb-1 text-[11px] whitespace-pre-wrap">@chosenTitle</commit-message-text>
+            <ScrollView class="min-h-0 pb-1">
+                @for (var file in commitFiles) {
+                    <ChangeItem row="@file" on:chosen="@open"/>
+                }
+            </ScrollView>
+        </commit-detail>
+    }
+    <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+        <SearchBox class="filter grow" placeholder="Filter by subject, author or commit" bind:value="@filter"/>
+        <tool-button class="small all-branches @allBranches" on:click="@toggleAllBranches" use:help="Every branch, or the one checked out"><Icon name="source-control"/></tool-button>
+    </nav-filter>
+}
+@if (isBusy) {
+    <git-busy class="flex items-center shrink-0 gap-1.5 px-3 py-1 border-t border-line text-[11px] text-muted">
+        <Icon name="clock"/><busy-text class="grow">@busy</busy-text>
+        <tool-button class="small" on:click="@stop" use:help="Stop"><Icon name="stop"/></tool-button>
+    </git-busy>
+}
+
+@code {
+    // What the history is filtered by, as typed.
+    var filter = ""
+
+    var mode: String => git.mode.value
+    var isChanges: Bool => mode == "changes"
+    var sync: String => git.sync.value
+    var exists: Bool => git.exists.value
+    var busy: String => git.busy.value
+    var isBusy: Bool => git.isBusy.value
+    var allBranches: String => git.allBranches.value ? "true" : "false"
+
+    // What the lists say where they are empty.
+    var notice: String {
+        get {
+            if !git.exists.value {
+                let failure = git.failure.value
+                if !failure.isEmpty {
+                    return failure
+                }
+
+                return git.isKnown.value ? "The project is in no git repository: Source Control ▸ Create Repository makes one." : "Asking git…"
+            }
+
+            return "No changes: the files are as the last commit has them."
+        }
+    }
+
+    // What git is in the middle of, as the banner says it.
+    var doing: String => git.operation.value
+    var isOperating: Bool => !doing.isEmpty
+    var canSkip: Bool => GitOperation.skips(doing)
+    var operation: String {
+        get {
+            if doing.isEmpty {
+                return ""
+            }
+
+            let conflicts = git.status.value.conflicts
+            return "A \(doing) is under way\(conflicts.isEmpty ? "" : ", with \(conflicts.count) file(s) in conflict"): resolve, then continue."
+        }
+    }
+
+    // The changes, by section: each section's title, then its files.
+    var rows: (any Any)[>..] {
+        get {
+            let status = git.status.value
+            let root = git.root.value
+            var made: ChangeRow[>..] = []
+            for (section, title, wanted) in [
+                ("conflicts", "Conflicts", (c: GitChange) => c.isConflicted),
+                ("staged", "Staged", (c: GitChange) => c.isStaged),
+                ("unstaged", "Not Staged", (c: GitChange) => c.isUnstaged),
+                ("untracked", "Untracked", (c: GitChange) => c.isUntracked),
+            ] {
+                let files = status.changes.filter(wanted)
+                if files.isEmpty {
+                    continue
+                }
+
+                made.append(ChangeRow(kind: "section", section: section, title: "\(title) (\(files.count))"))
+                for file in files {
+                    made.append(ChangeRow.of(section, file.path, letter: section == "staged" ? file.staged : (section == "unstaged" ? file.unstaged : file.letter), from: file.from, root: root))
+                }
+            }
+
+            return Rows.boxed(made)
+        }
+    }
+
+    // What is said of the subject's length.
+    var subject: String {
+        get {
+            let first = message.lines().first ?? ""
+            return first.isEmpty ? "" : "\(first.count) of 50 in the subject\(first.count > 50 ? ": shorter reads better" : "")"
+        }
+    }
+
+    // What the history is of: a file, or some of its lines.
+    var historyOf: String {
+        get {
+            let file = git.historyFile.value
+            if file.isEmpty {
+                return ""
+            }
+
+            let name = FilePath(file).fileName ?? file
+            let lines = git.historyLines.value
+            return lines.count == 2 ? "Lines \(lines[0])–\(lines[1]) of \(name)" : "History of \(name)"
+        }
+    }
+
+    var hasHistoryOf: Bool => !historyOf.isEmpty
+
+    // The commits the filter finds, each with its lane where nothing is
+    // filtered; the one chosen marked.
+    var commits: (any Any)[>..] {
+        get {
+            let history = git.history.value
+            let picked = git.chosen.value
+            let wanted = filter.lowercased()
+            let drawn = wanted.isEmpty && git.historyFile.value.isEmpty
+            let graph = GitGraph.rows(history)
+            let now = UtcDateTime.now().unixMilliseconds / 1000
+            var made: CommitRow[>..] = []
+            for (at, each) in history.enumerated() {
+                if !wanted.isEmpty && !"\(each.subject) \(each.author) \(each.id) \(each.refs.joined(separator: " "))".lowercased().contains(wanted) {
+                    continue
+                }
+
+                made.append(CommitRow(id: each.id, graph: drawn ? graph[at] : "●", subject: each.subject, detail: "\(each.author) · \(GitCommit.age(each.time, now: now)) · \(each.short)", refs: each.refs.map { $0.replacing("HEAD -> ", with: "") }.joined(separator: ", "), isChosen: each.id == picked))
+            }
+
+            return Rows.boxed(made)
+        }
+    }
+
+    var hasChosen: Bool => !git.chosen.value.isEmpty
+
+    // The commit chosen: its subject, who made it, and its body.
+    var chosenTitle: String {
+        get {
+            let id = git.chosen.value
+            let found = git.history.value.first(where: { $0.id == id })
+            return found.map { "\($0.subject)\n\($0.author) <\($0.email)> · \($0.short)\($0.body.isEmpty ? "" : "\n\n\($0.body)")" } ?? id
+        }
+    }
+
+    var commitFiles: (any Any)[>..] {
+        get {
+            let root = git.root.value
+            return Rows.boxed(git.commitFiles.value.map { ChangeRow.of("commit", $0.path, letter: $0.letter, from: $0.from, root: root) })
+        }
+    }
+
+    fn showChanges() {
+        changesShown()
+    }
+
+    fn showHistory() {
+        historyShown()
+    }
+
+    fn open(_ row: ChangeRow) {
+        chosen(row)
+    }
+
+    fn stage(_ row: ChangeRow) {
+        staged(row)
+    }
+
+    fn unstage(_ row: ChangeRow) {
+        unstaged(row)
+    }
+
+    fn discard(_ row: ChangeRow) {
+        discarded(row)
+    }
+
+    fn takeOurs(_ row: ChangeRow) {
+        tookOurs(row)
+    }
+
+    fn takeTheirs(_ row: ChangeRow) {
+        tookTheirs(row)
+    }
+
+    fn chooseCommit(_ row: CommitRow) {
+        commitChosen(row)
+    }
+
+    fn commit() {
+        committed()
+    }
+
+    fn commitAndPush() {
+        committedAndPushed()
+    }
+
+    fn toggleAllBranches() {
+        branchesToggled()
+    }
+
+    fn continueIt() {
+        continued()
+    }
+
+    fn skipIt() {
+        skipped()
+    }
+
+    fn abortIt() {
+        aborted()
+    }
+
+    fn stop() {
+        stopped()
+    }
+}

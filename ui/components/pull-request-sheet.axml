@@ -1,0 +1,56 @@
+@component PullRequestSheet
+@tag pull-view
+@param github: GitHub
+@param pullTitle: String
+@param pullBody: String
+@param pullBase: String
+@param pullReviewers: String
+@param pullLabels: String
+@param isDraft: Bool
+@event cancelled
+@event created
+<!-- The sheet that creates a pull request: what the branch's commits say,
+     or what went wrong; its title and description, the branch it goes into,
+     its reviewers and labels, and whether it is a draft. What is typed is
+     bound to the store, which fills it and reads it. -->
+<style>
+    :host { @apply flex flex-col gap-2 w-[560px]; }
+</style>
+<pull-note class="text-[11px] text-muted">@note</pull-note>
+@if (hasProblem) {
+    <packages-problem class="px-4 py-2 rounded-md text-[11px]">@problem</packages-problem>
+}
+<TextBox placeholder="Title" bind:value="@pullTitle"/>
+<TextArea class="h-[180px]" placeholder="What it changes and why" bind:value="@pullBody"/>
+<pull-row class="flex items-center gap-2">
+    <pull-label class="w-20 text-[12px] text-muted">Into</pull-label>
+    <TextBox class="grow" placeholder="The base branch" bind:value="@pullBase"/>
+</pull-row>
+<pull-row class="flex items-center gap-2">
+    <pull-label class="w-20 text-[12px] text-muted">Reviewers</pull-label>
+    <TextBox class="grow" placeholder="Their logins: ada, linus" bind:value="@pullReviewers"/>
+</pull-row>
+<pull-row class="flex items-center gap-2">
+    <pull-label class="w-20 text-[12px] text-muted">Labels</pull-label>
+    <TextBox class="grow" placeholder="bug, enhancement" bind:value="@pullLabels"/>
+</pull-row>
+<pull-bar class="flex items-center gap-2 pt-2">
+    <CheckBox label="Draft" bind:isChecked="@isDraft"/>
+    <pull-space class="grow"/>
+    <Button label="Cancel" on:click="@cancel"/>
+    <Button class="primary" label="Create Pull Request" on:click="@create"/>
+</pull-bar>
+
+@code {
+    var note: String => github.prNote.value
+    var problem: String => github.prProblem.value
+    var hasProblem: Bool => !problem.isEmpty
+
+    fn cancel() {
+        cancelled()
+    }
+
+    fn create() {
+        created()
+    }
+}

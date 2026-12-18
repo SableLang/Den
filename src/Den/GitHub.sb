@@ -25,27 +25,35 @@ final class GitHub {
     let settings: UserSettings
     let console: Console
 
-    // The toolbar: whether there is a remote on GitHub, what it says of the
-    // pull request and the checks, and a class for their colour.
+    // Whether there is a remote on GitHub, for the toolbar; whether a token
+    // is used; and how signing in went, for the Checks window.
     let hasRemote: Signal<Bool> = Signal(false)
-    let badge: Signal<String> = Signal("")
-    let state: Signal<String> = Signal("")
-    let help: Signal<String> = Signal("")
-
-    // The Checks window.
-    let isOpen: Signal<Bool> = Signal(false)
-    let heading: Signal<String> = Signal("")
+    let signedIn: Signal<Bool> = Signal(false)
     let account: Signal<String> = Signal("")
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let steps: Signal<(any Any)[>..]> = Rows.values()
-    let logRows: Signal<(any Any)[>..]> = Rows.values()
-    let logTitle: Signal<String> = Signal("")
-    let search: Signal<String> = Signal("")
-    let found: Signal<String> = Signal("")
+
+    // The branch checked out and its commit, whole as GitHub wants it; its
+    // pull request; the runs of the commit and their jobs. The toolbar's
+    // badge (PullBadge) and the Checks window (ChecksWindow) work out what
+    // they show from these.
+    let branch: Signal<String> = Signal("")
+    let commit: Signal<String> = Signal("")
+    let pull: Signal<PullRequest?> = Signal(none)
+    let runs: Signal<WorkflowRun[>..]> = Signal([])
+    let jobs: Signal<WorkflowJob[>..]> = Signal([])
+
+    // The Checks window: whether it is open; the job chosen, which the
+    // commands act on, and its log, or why there is none yet; what an action
+    // is doing, and what went wrong.
+    let isOpen: Signal<Bool> = Signal(false)
+    let chosen: Signal<Int> = Signal(0)
+    let log: Signal<JobLog?> = Signal(none)
+    let logSaid: Signal<String> = Signal("")
     let status: Signal<String> = Signal("")
     let problem: Signal<String> = Signal("")
 
-    // The Create Pull Request sheet.
+    // The Create Pull Request sheet: what is typed in it, which the store
+    // fills from the branch's commits and reads to make it, and what it says
+    // of it (PullRequestSheet).
     let isCreating: Signal<Bool> = Signal(false)
     let prTitle: Signal<String> = Signal("")
     let prBody: Signal<String> = Signal("")
@@ -74,20 +82,10 @@ final class GitHub {
     var base: GitHubRemote? = none
     var head: GitHubRemote? = none
     var root: String = ""
-    var branch: String = ""
 
-    // The commit checked out, whole as GitHub wants it, and as git's status
-    // gives it, short.
-    var commit: String = ""
+    // The commit checked out as git's status gives it, short.
     var short: String = ""
     var tracking: String = ""
-
-    var pull: PullRequest? = none
-    var runs: WorkflowRun[>..] = []
-    var jobs: [Int: WorkflowJob[>..]] = [:]
-    var chosen: Int = 0
-    var log: JobLog? = none
-    var folded: Int[>..] = []
     var annotated: String[>..] = []
     var defaultBranch: String = ""
 
@@ -96,7 +94,6 @@ final class GitHub {
     var wasRunning: Bool = false
     var readingRemotes: Bool = false
     var signing: CommandOutput? = none
-    var searched: String = ""
 
     init(settings: UserSettings, console: Console) {
         self.settings = settings
@@ -110,11 +107,6 @@ final class GitHub {
     // taken.
     fn poll() {
         _ = client.poll()
-        if search.peek() != searched {
-            searched = search.peek()
-            showLog()
-        }
-
         signing?.poll()
         if signing?.isOver ?? false {
             signing = none
@@ -129,8 +121,8 @@ final class GitHub {
             remotes = []
             base = none
             head = none
-            branch = ""
-            commit = ""
+            branch.value = ""
+            commit.value = ""
             readRemotes()
             return
         }
@@ -140,18 +132,18 @@ final class GitHub {
         }
 
         let status = repository.status
-        if status.branch != branch || status.commit != short || status.upstream != tracking {
-            let moved = status.branch != branch
-            branch = status.branch
+        if status.branch != branch.peek() || status.commit != short || status.upstream != tracking {
+            let moved = status.branch != branch.peek()
+            branch.value = status.branch
             short = status.commit
-            commit = ""
+            commit.value = ""
             tracking = status.upstream
             if moved {
-                pull = none
+                pull.value = none
             }
 
-            runs = []
-            jobs = [:]
+            runs.value = []
+            jobs.value = []
             annotated = []
             failed([])
 
@@ -160,7 +152,7 @@ final class GitHub {
             let asked = short
             repository.run(["rev-parse", "HEAD"], quietly: true) { result in
                 if github.short == asked {
-                    github.commit = result.succeeded ? result.output.trimmed() : ""
+                    github.commit.value = result.succeeded ? result.output.trimmed() : ""
                     github.refresh()
                 }
             }
@@ -168,7 +160,7 @@ final class GitHub {
             return
         }
 
-        let running = CheckState.all(runs.map { $0.state }) == .Running || pull?.checks == .Running
+        let running = CheckState.all(runs.peek().map { $0.state }) == .Running || pull.peek()?.checks == .Running
         let wait: Duration = running ? .seconds(15) : .seconds(120)
         if asking == 0 && Instant.now() - asked >= wait {
             refresh()
@@ -245,6 +237,7 @@ final class GitHub {
 
     fn use(_ given: String?, from: String) {
         client = GitHubClient(token: given)
+        signedIn.value = client.isSignedIn
         login = ""
         account.value = given == none ? "Not signed in" : "Signing in…"
         guard let remote = base else {
@@ -307,18 +300,18 @@ final class GitHub {
     // The branch's pull request, and the runs of its commit with their jobs.
     fn refresh() {
         asked = .now()
-        guard let to = base, let from = head, !commit.isEmpty else {
+        guard let to = base, let from = head, !commit.peek().isEmpty else {
             show()
             return
         }
 
         let github = self
-        if client.isSignedIn && !branch.isEmpty {
+        if client.isSignedIn && !branch.peek().isEmpty {
             asking += 1
-            client.graphql(to.graphql, query: PullRequest.query, variables: [("owner", to.owner), ("name", to.name), ("branch", branch)]) { answer in
+            client.graphql(to.graphql, query: PullRequest.query, variables: [("owner", to.owner), ("name", to.name), ("branch", branch.peek())]) { answer in
                 github.asking -= 1
                 if answer.isSuccess {
-                    github.pull = PullRequest.read(answer.text, headOwner: from.owner)
+                    github.pull.value = PullRequest.read(answer.text, headOwner: from.owner)
                 }
 
                 github.show()
@@ -334,7 +327,7 @@ final class GitHub {
         var left = places.count
         for place in places {
             asking += 1
-            client.get("\(place.api)\(place.path("actions/runs?head_sha=\(commit)&per_page=30"))") { answer in
+            client.get("\(place.api)\(place.path("actions/runs?head_sha=\(commit.peek())&per_page=30"))") { answer in
                 github.asking -= 1
                 left -= 1
                 if answer.isSuccess {
@@ -351,9 +344,9 @@ final class GitHub {
     }
 
     fn took(_ found: WorkflowRun[>..], from places: GitHubRemote[>..]) {
-        runs = found
+        runs.value = found
         if found.isEmpty {
-            jobs = [:]
+            jobs.value = []
         }
 
         show()
@@ -367,7 +360,9 @@ final class GitHub {
             client.get("\(place.api)\(place.path("actions/runs/\(run.id)/jobs?per_page=100"))") { answer in
                 github.asking -= 1
                 if answer.isSuccess {
-                    github.jobs[run.id] = WorkflowJob.read(answer.text)
+                    var all = github.jobs.peek().filter { $0.run != run.id }
+                    all.append(contentsOf: WorkflowJob.read(answer.text))
+                    github.jobs.value = all
                     github.show()
                     github.annotate(run, in: place)
                 }
@@ -382,7 +377,7 @@ final class GitHub {
     // job's once.
     fn annotate(_ run: WorkflowRun, in place: GitHubRemote) {
         let github = self
-        for job in jobs[run.id] ?? [] where job.state == .Failed && job.checkRun != 0 {
+        for job in jobs.peek() where job.run == run.id && job.state == .Failed && job.checkRun != 0 {
             let key = "\(job.id)"
             if annotated.contains(key) {
                 continue
@@ -416,7 +411,7 @@ final class GitHub {
             return
         }
 
-        let elsewhere = run.commit != commit ? " (checked at \(String(run.commit.prefix(7))), not the commit checked out)" : ""
+        let elsewhere = run.commit != commit.peek() ? " (checked at \(String(run.commit.prefix(7))), not the commit checked out)" : ""
         var made: Issue[>..] = []
         for (_, code, message, path, line, column, isError) in said {
             made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHub.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: "\(root)/\(path)", line: line, column: column))
@@ -429,71 +424,35 @@ final class GitHub {
     // The code of an issue a check found, where the toolchain gave none.
     static let code: String = "CI"
 
-    // ---- Shown ---------------------------------------------------------------------
+    // ---- Followed ------------------------------------------------------------------
 
+    // What the runs say, taken: a notice when the checks of the branch end,
+    // and in the Checks window the first job that failed chosen.
     fn show() {
-        let states = runs.map { $0.state }
-        var overall = CheckState.all(states)
-        if overall == .Unknown, let rolled = pull?.checks {
-            overall = rolled
-        }
-
-        state.value = overall.word
-        var said: String[>..] = []
-        if let request = pull {
-            said.append(request.badge)
-        }
-
-        if !runs.isEmpty {
-            let passed = runs.filter { $0.state == .Passed || $0.state == .Skipped }.count
-            said.append(overall == .Running ? "checks running" : "\(passed)/\(runs.count) passed")
-        }
-
-        badge.value = said.isEmpty ? (client.isSignedIn ? "No pull request" : "GitHub") : said.joined(separator: " · ")
-        var told = pull.map { "#\($0.number) \($0.title)\($0.held.isEmpty ? "" : " — \($0.held)")" } ?? "No pull request for \(branch)"
-        if !runs.isEmpty {
-            told += "; checks \(overall.word)"
-        }
-
-        help.value = told
-        heading.value = "\(branch) at \(String(commit.prefix(7)))\(pull.map { " · #\($0.number) \($0.title)" } ?? "")"
-
-        // A notice when the checks of the branch end.
+        let overall = ChecksSummary(pull: pull.peek(), runs: runs.peek()).overall
         if wasRunning && overall.isOver {
-            notice("The checks of \(branch) \(overall.word)")
+            notice("The checks of \(branch.peek()) \(overall.word)")
         }
 
         wasRunning = overall == .Running
-        showRows()
+        chooseFailed()
     }
 
-    fn showRows() {
-        var made: CheckRow[>..] = []
-        for run in runs {
-            made.append(.of(run))
-            for job in jobs[run.id] ?? [] {
-                made.append(.of(job, chosen: job.id == chosen))
-            }
-        }
-
-        rows.value = Rows.boxed(made)
-
-        // With the window open and no job chosen, the first that failed is,
-        // so that what went wrong is in front.
-        if isOpen.peek() && chosen == 0, let first = allJobs.first(where: { $0.state == .Failed }) {
+    // With the window open and no job chosen, the first that failed is, so
+    // that what went wrong is in front.
+    fn chooseFailed() {
+        if isOpen.peek() && chosen.peek() == 0, let first = allJobs.first(where: { $0.state == .Failed }) {
             choose(row: .of(first, chosen: true))
-            return
         }
-
-        let job = allJobs.first(where: { $0.id == chosen })
-        steps.value = Rows.boxed((job?.steps ?? []).map { CheckRow.of($0) })
     }
 
+    // The jobs of the runs, in their order.
     var allJobs: WorkflowJob[>..] {
         get {
+            let known = jobs.peek()
             var all: WorkflowJob[>..] = []
-            for run in runs {
-                all.append(contentsOf: jobs[run.id] ?? [])
+            for run in runs.peek() {
+                all.append(contentsOf: known.filter { $0.run == run.id })
             }
 
             return all
@@ -505,94 +464,44 @@ final class GitHub {
     fn open() {
         problem.value = base == none ? "This project has no remote on GitHub." : ""
         isOpen.value = true
-        showRows()
+        chooseFailed()
         refresh()
     }
 
-    // A job chosen: its steps, and its log fetched.
+    // A job chosen: its log fetched.
     fn choose(row: CheckRow) {
         if row.kind == "run" {
             return
         }
 
-        chosen = row.id
-        showRows()
+        chosen.value = row.id
         guard let job = allJobs.first(where: { $0.id == row.id }), let place = placeOf(run: job.run) else {
             return
         }
 
-        logTitle.value = "\(job.name): reading the log…"
-        log = none
-        folded = []
-        logRows.value = Rows.boxed(LogRow[>..]())
+        log.value = none
+        logSaid.value = ""
         let github = self
         client.get("\(place.api)\(place.path("actions/jobs/\(job.id)/logs"))") { answer in
-            guard github.chosen == job.id else {
+            guard github.chosen.peek() == job.id else {
                 return
             }
 
             if answer.isSuccess {
-                let read = JobLog(answer.text)
-                github.log = read
-                github.folded = Int[>..](0..<read.groups.count).filter { group in
-                    !read.lines.contains(where: { $0.group == group && $0.kind == "error" })
-                }
-
-                github.logTitle.value = "\(job.name)\(job.failedStep.isEmpty ? "" : ": \(job.failedStep) failed")"
-                github.showLog()
+                github.log.value = JobLog(answer.text)
+            } else if job.state == .Running {
+                github.logSaid.value = "the log is there once the job ends"
+            } else if !github.client.isSignedIn && (answer.status == 401 || answer.status == 403) {
+                github.logSaid.value = "sign in to GitHub to read its log (Source Control ▸ Sign In to GitHub…)"
             } else {
-                if job.state == .Running {
-                    github.logTitle.value = "\(job.name): the log is there once the job ends"
-                } else if !github.client.isSignedIn && (answer.status == 401 || answer.status == 403) {
-                    github.logTitle.value = "\(job.name): sign in to GitHub to read its log (Source Control ▸ Sign In to GitHub…)"
-                } else {
-                    github.logTitle.value = "\(job.name): no log. \(answer.said)"
-                }
+                github.logSaid.value = "no log. \(answer.said)"
             }
         }
     }
 
     fn placeOf(run id: Int) -> GitHubRemote? {
-        let run = runs.first(where: { $0.id == id })
+        let run = runs.peek().first(where: { $0.id == id })
         return [base, head].compactMap { $0 }.first(where: { place in run?.url.hasPrefix(place.web) ?? false }) ?? base
-    }
-
-    fn showLog() {
-        guard let read = log else {
-            return
-        }
-
-        let wanted = search.peek().trimmed()
-        let matches = wanted.isEmpty ? [] : read.matching(wanted)
-        found.value = wanted.isEmpty ? "" : "\(matches.count) found"
-        var made: LogRow[>..] = []
-        for (index, line) in read.lines.enumerated() {
-            let isMatch = matches.contains(index)
-            if line.kind != "group" && line.group >= 0 && folded.contains(line.group) && !isMatch {
-                continue
-            }
-
-            var row = LogRow(text: line.text, kind: line.kind, group: line.group)
-            row.isFolded = line.kind == "group" && folded.contains(line.group)
-            row.isMatch = isMatch
-            made.append(row)
-        }
-
-        logRows.value = Rows.boxed(made)
-    }
-
-    fn toggle(_ row: LogRow) {
-        guard row.kind == "group" else {
-            return
-        }
-
-        if folded.contains(row.group) {
-            folded = folded.filter { $0 != row.group }
-        } else {
-            folded.append(row.group)
-        }
-
-        showLog()
     }
 
     // Run again (all, or the failed jobs) or cancel the run of what is
@@ -611,8 +520,9 @@ final class GitHub {
             return
         }
 
-        let job = allJobs.first(where: { $0.id == chosen })
-        guard let run = runs.first(where: { $0.id == job?.run }) ?? runs.first(where: { verb == "cancel" ? $0.state == .Running : $0.state == .Failed }) ?? runs.first, let place = placeOf(run: run.id) else {
+        let job = allJobs.first(where: { $0.id == chosen.peek() })
+        let known = runs.peek()
+        guard let run = known.first(where: { $0.id == job?.run }) ?? known.first(where: { verb == "cancel" ? $0.state == .Running : $0.state == .Failed }) ?? known.first, let place = placeOf(run: run.id) else {
             problem.value = "There is no run to act on."
             return
         }
@@ -632,11 +542,11 @@ final class GitHub {
     }
 
     fn openChosen() {
-        if let row = allJobs.first(where: { $0.id == chosen }) {
+        if let row = allJobs.first(where: { $0.id == chosen.peek() }) {
             openLink(row.url)
-        } else if let request = pull {
+        } else if let request = pull.peek() {
             openLink(request.url)
-        } else if let first = runs.first {
+        } else if let first = runs.peek().first {
             openLink(first.url)
         }
     }
@@ -656,8 +566,8 @@ final class GitHub {
             return
         }
 
-        if let request = pull, request.state == "OPEN" {
-            console.write("\(branch) has a pull request already: #\(request.number) \(request.title)", kind: "info")
+        if let request = pull.peek(), request.state == "OPEN" {
+            console.write("\(branch.peek()) has a pull request already: #\(request.number) \(request.title)", kind: "info")
             openLink(request.url)
             return
         }
@@ -683,11 +593,11 @@ final class GitHub {
                     }
                 }
 
-                let draft = PullRequestDraft(branch: github.branch, commits: (String, String)[>..](commits.reversed()), template: github.template())
+                let draft = PullRequestDraft(branch: github.branch.peek(), commits: (String, String)[>..](commits.reversed()), template: github.template())
                 github.prTitle.value = draft.title
                 github.prBody.value = draft.body
                 let unpushed = repository.status.upstream.isEmpty || repository.status.ahead > 0
-                github.prNote.value = "\(commits.count) \(commits.count == 1 ? "commit" : "commits") on \(github.branch) not on \(against)\(unpushed ? "; the branch is pushed first" : "")"
+                github.prNote.value = "\(commits.count) \(commits.count == 1 ? "commit" : "commits") on \(github.branch.peek()) not on \(against)\(unpushed ? "; the branch is pushed first" : "")"
             }
         }
     }
@@ -710,7 +620,7 @@ final class GitHub {
             return
         }
 
-        var draft = PullRequestDraft(branch: branch, commits: [(prTitle.peek().trimmed(), prBody.peek())], template: "")
+        var draft = PullRequestDraft(branch: branch.peek(), commits: [(prTitle.peek().trimmed(), prBody.peek())], template: "")
         draft.isDraft = prDraft.peek()
         guard !draft.title.isEmpty else {
             prProblem.value = "A pull request needs a title."
@@ -720,7 +630,7 @@ final class GitHub {
         let github = self
         let unpushed = repository.status.upstream.isEmpty || repository.status.ahead > 0
         if unpushed {
-            prNote.value = "Pushing \(branch)…"
+            prNote.value = "Pushing \(branch.peek())…"
             push { pushed in
                 if pushed {
                     github.send(draft, to: to, from: from)
@@ -736,7 +646,7 @@ final class GitHub {
     }
 
     fn send(_ draft: PullRequestDraft, to: GitHubRemote, from: GitHubRemote) {
-        let headName = to.slug == from.slug ? branch : "\(from.owner):\(branch)"
+        let headName = to.slug == from.slug ? branch.peek() : "\(from.owner):\(branch.peek())"
         let baseName = prBase.peek().trimmed().isEmpty ? defaultBranch : prBase.peek().trimmed()
         let reviewers = GitHub.names(prReviewers.peek())
         let labels = GitHub.names(prLabels.peek())
@@ -783,11 +693,11 @@ final class GitHub {
     // The page of a file at the commit checked out, at its lines: none where
     // it is not in the repository or there is no remote on GitHub.
     fn link(to path: String, lines: ClosedRange<Int>) -> String? {
-        guard let remote = head ?? base, !commit.isEmpty, path.hasPrefix("\(root)/") else {
+        guard let remote = head ?? base, !commit.peek().isEmpty, path.hasPrefix("\(root)/") else {
             return none
         }
 
-        return remote.link(to: String(path.dropFirst(root.count + 1)), at: commit, lines: lines)
+        return remote.link(to: String(path.dropFirst(root.count + 1)), at: commit.peek(), lines: lines)
     }
 
     // As Den quits: the requests still waiting are let go.
@@ -795,10 +705,13 @@ final class GitHub {
         client.close()
     }
 
+    // The documents': the store itself, the toolbar's flag, what the dialogs
+    // bind, and what their events ask for.
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let github = self
-        for (name, signal) in [("badge", badge), ("state", state), ("help", help), ("heading", heading), ("account", account), ("logTitle", logTitle), ("search", search), ("found", found), ("status", status), ("problem", problem), ("prTitle", prTitle), ("prBody", prBody), ("prBase", prBase), ("prReviewers", prReviewers), ("prLabels", prLabels), ("prNote", prNote), ("prProblem", prProblem), ("token", token)] {
+        scope.set("model", self)
+        for (name, signal) in [("prTitle", prTitle), ("prBody", prBody), ("prBase", prBase), ("prReviewers", prReviewers), ("prLabels", prLabels), ("token", token)] {
             scope.set(name, signal: signal)
         }
 
@@ -806,15 +719,7 @@ final class GitHub {
             scope.set(name, signal: signal)
         }
 
-        scope.set("rows", signal: rows)
-        scope.set("steps", signal: steps)
-        scope.set("logRows", signal: logRows)
-        let problem = self.problem
-        scope.set("hasProblem", signal: Computed { !problem.value.isEmpty })
-        let prProblem = self.prProblem
-        scope.set("hasPrProblem", signal: Computed { !prProblem.value.isEmpty })
         scope.on("choose", taking: CheckRow.self) { row in github.choose(row: row) }
-        scope.on("toggle", taking: LogRow.self) { row in github.toggle(row) }
         scope.on("refresh") { github.refresh() }
         scope.on("rerun") { github.rerun(failedOnly: false) }
         scope.on("rerunFailed") { github.rerun(failedOnly: true) }

@@ -1,0 +1,214 @@
+@component ChecksWindow
+@tag checks-view
+@param github: GitHub
+@event chosen: CheckRow
+@event rerunFailed
+@event rerun
+@event cancelled
+@event refreshed
+@event opened
+<!-- The Checks window: the runs of the commit checked out and their jobs;
+     the steps of the job chosen and its log, searched, its groups folded
+     where nothing in them failed; buttons to run the checks again, cancel
+     them, read them again or open them on GitHub. -->
+<style>
+    :host { @apply flex flex-col w-[860px] h-[520px]; }
+</style>
+<checks-head class="flex items-center gap-2 pb-2">
+    <checks-heading class="grow truncate text-[12px] text-fg">@heading</checks-heading>
+    <checks-account class="text-[11px] text-muted">@account</checks-account>
+</checks-head>
+@if (hasProblem) {
+    <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@problem</packages-problem>
+}
+<checks-body class="flex grow min-h-0 gap-3">
+    <ScrollView class="w-[300px] shrink-0 min-h-0">
+        <checks-rows class="flex flex-col w-[290px]">
+            @for (var row in rows) {
+                <CheckItem row="@row" on:chosen="@choose"/>
+            } @empty {
+                <Empty title="No Checks">No workflow ran for this commit, or none has been read yet.</Empty>
+            }
+        </checks-rows>
+    </ScrollView>
+    <checks-job class="flex flex-col grow min-w-0 min-h-0">
+        <checks-steps class="flex flex-col pb-2">
+            @for (var step in steps) {
+                <CheckItem row="@step"/>
+            }
+        </checks-steps>
+        <checks-log-bar class="flex items-center gap-2 pb-2">
+            <checks-log-title class="grow truncate text-[11px] text-muted">@logTitle</checks-log-title>
+            <TextBox class="w-40" placeholder="Search the log" bind:value="@search"/>
+            <checks-found class="text-[11px] text-muted">@found</checks-found>
+        </checks-log-bar>
+        <ScrollView class="grow min-h-0 checks-log">
+            <checks-lines class="flex flex-col">
+                @for (var line in logRows) {
+                    <LogLine row="@line" on:toggled="@toggle"/>
+                } @empty {
+                    <Empty title="No Log">Choose a job to read its log.</Empty>
+                }
+            </checks-lines>
+        </ScrollView>
+    </checks-job>
+</checks-body>
+<checks-bar class="flex items-center gap-2 pt-3">
+    <Button label="Run Failed Again" on:click="@runFailedAgain"/>
+    <Button label="Run All Again" on:click="@runAgain"/>
+    <Button label="Cancel Run" on:click="@cancelRun"/>
+    <checks-status class="grow truncate text-[11px] text-muted">@status</checks-status>
+    <Button label="Refresh" on:click="@refresh"/>
+    <Button label="Open on GitHub" on:click="@openChosen"/>
+</checks-bar>
+
+@code {
+    // What the log is searched for, as typed.
+    var search = ""
+
+    // The groups of the log whose folding was pressed: a group folds at
+    // first where nothing in it failed.
+    var toggled: Int[>..] = []
+
+    var account: String => github.account.value
+    var status: String => github.status.value
+    var problem: String => github.problem.value
+    var hasProblem: Bool => !problem.isEmpty
+
+    var heading: String {
+        get {
+            let pull = github.pull.value
+            return "\(github.branch.value) at \(String(github.commit.value.prefix(7)))\(pull.map { " · #\($0.number) \($0.title)" } ?? "")"
+        }
+    }
+
+    // The runs, each with its jobs under it.
+    var rows: (any Any)[>..] {
+        get {
+            let picked = github.chosen.value
+            let jobs = github.jobs.value
+            var made: CheckRow[>..] = []
+            for run in github.runs.value {
+                made.append(.of(run))
+                for each in jobs where each.run == run.id {
+                    made.append(.of(each, chosen: each.id == picked))
+                }
+            }
+
+            return Rows.boxed(made)
+        }
+    }
+
+    // The job chosen, where it is among the runs'.
+    var job: WorkflowJob? {
+        get {
+            let picked = github.chosen.value
+            let runs = github.runs.value
+            return github.jobs.value.first(where: { each in each.id == picked && runs.contains(where: { $0.id == each.run }) })
+        }
+    }
+
+    var steps: (any Any)[>..] => Rows.boxed((job?.steps ?? []).map { CheckRow.of($0) })
+
+    var logTitle: String {
+        get {
+            guard let shown = job else {
+                return ""
+            }
+
+            if github.log.value != none {
+                return "\(shown.name)\(shown.failedStep.isEmpty ? "" : ": \(shown.failedStep) failed")"
+            }
+
+            let said = github.logSaid.value
+            return "\(shown.name): \(said.isEmpty ? "reading the log…" : said)"
+        }
+    }
+
+    var wanted: String => search.trimmed()
+    var matches: Int[>..] {
+        get {
+            guard let read = github.log.value, !wanted.isEmpty else {
+                return []
+            }
+
+            return read.matching(wanted)
+        }
+    }
+
+    var found: String => wanted.isEmpty || github.log.value == none ? "" : "\(matches.count) found"
+
+    // The lines of the log, those of a folded group left out but where the
+    // search finds them.
+    var logRows: (any Any)[>..] {
+        get {
+            guard let read = github.log.value else {
+                return Rows.boxed(LogRow[>..]())
+            }
+
+            let matched = matches
+            var folded: Int[>..] = []
+            for group in 0..<read.groups.count {
+                let failed = read.lines.contains(where: { $0.group == group && $0.kind == "error" })
+                if failed == toggled.contains(group) {
+                    folded.append(group)
+                }
+            }
+
+            var made: LogRow[>..] = []
+            for (index, line) in read.lines.enumerated() {
+                let isMatch = matched.contains(index)
+                if line.kind != "group" && line.group >= 0 && folded.contains(line.group) && !isMatch {
+                    continue
+                }
+
+                var row = LogRow(text: line.text, kind: line.kind, group: line.group)
+                row.isFolded = line.kind == "group" && folded.contains(line.group)
+                row.isMatch = isMatch
+                made.append(row)
+            }
+
+            return Rows.boxed(made)
+        }
+    }
+
+    fn choose(_ row: CheckRow) {
+        if row.kind != "run" {
+            toggled = []
+        }
+
+        chosen(row)
+    }
+
+    fn toggle(_ row: LogRow) {
+        guard row.kind == "group" else {
+            return
+        }
+
+        if toggled.contains(row.group) {
+            toggled = toggled.filter { $0 != row.group }
+        } else {
+            toggled.append(row.group)
+        }
+    }
+
+    fn runFailedAgain() {
+        rerunFailed()
+    }
+
+    fn runAgain() {
+        rerun()
+    }
+
+    fn cancelRun() {
+        cancelled()
+    }
+
+    fn refresh() {
+        refreshed()
+    }
+
+    fn openChosen() {
+        opened()
+    }
+}

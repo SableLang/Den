@@ -6,56 +6,56 @@ import Den.SourceControl
 import Den.Workspace
 import Platform
 import Sable.IO
-import Sable.Time
 
 // Source Control: the repository the project is in (`GitRepository`), and
-// what the Source Control navigator shows of it — its changes, to stage and
-// commit, and its history. What a command does that asks the user, or that
+// what the Source Control navigator (SourceControlPanel) shows of it — its
+// changes, to stage and commit, and its history. What a command does that asks the user, or that
 // opens something, it tells DenApp by the closures below.
 final class Repository {
     var git: GitRepository? = none
 
-    // "changes" or "history".
-    let mode: Signal<String> = Signal("changes")
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let notice: Signal<String> = Signal("Asking git…")
+    // What git says of the repository: whether there is one, whether git
+    // has said yet, why it could not, what it is in the middle of ("merge",
+    // "rebase", …), its root, and its status. The navigator
+    // (SourceControlPanel) works out its rows and its words from these.
     let exists: Signal<Bool> = Signal(false)
+    let isKnown: Signal<Bool> = Signal(false)
+    let failure: Signal<String> = Signal("")
+    let operation: Signal<String> = Signal("")
+    let root: Signal<String> = Signal("")
+    let status: Signal<GitStatus> = Signal(GitStatus())
+
+    // "changes" or "history", which the commands choose too.
+    let mode: Signal<String> = Signal("changes")
 
     // The commit's message, whether it amends the last, and whether it is
-    // signed off; what is said of the subject's length.
+    // signed off: bound to the navigator, read by the commands.
     let message: Signal<String> = Signal("")
     let amends: Signal<Bool> = Signal(false)
     let signsOff: Signal<Bool> = Signal(false)
-    let subject: Signal<String> = Signal("")
 
-    // What git is in the middle of, as the banner says it.
-    let operation: Signal<String> = Signal("")
-    let isOperating: Signal<Bool> = Signal(false)
-    let canSkip: Signal<Bool> = Signal(false)
-
-    // How far the branch is from its upstream, for the toolbar: "↑1 ↓2".
+    // How far the branch is from its upstream, for the toolbar and the
+    // navigator: "↑1 ↓2".
     let sync: Signal<String> = Signal("")
 
     // What runs that the user asked for, and whether anything does.
     let busy: Signal<String> = Signal("")
     let isBusy: Signal<Bool> = Signal(false)
 
-    // The history: its rows, the filter typed, what it is a history of,
-    // and the commit chosen with its files.
-    let commits: Signal<(any Any)[>..]> = Rows.values()
-    let historyFilter: Signal<String> = Signal("")
-    let historyOf: Signal<String> = Signal("")
+    // The history: its commits, of every branch or the one checked out, of
+    // a file (relative to the root) and of its lines (first and last, or
+    // none); the commit chosen, which the commands act on, and its files.
+    let history: Signal<GitCommit[>..]> = Signal([])
     let allBranches: Signal<Bool> = Signal(false)
+    let historyFile: Signal<String> = Signal("")
+    let historyLines: Signal<Int[>..]> = Signal([])
     let chosen: Signal<String> = Signal("")
-    let chosenTitle: Signal<String> = Signal("")
-    let commitFiles: Signal<(any Any)[>..]> = Rows.values()
+    let commitFiles: Signal<GitFileChange[>..]> = Signal([])
 
     // The branch, as the toolbar shows it.
     let branch: Signal<String>
 
-    var history: GitCommit[>..] = []
     var historyArguments: String[>..] = []
-    var shownFilter: String = ""
 
     // What it tells DenApp: a file to open, two versions to compare, a
     // line for the log, a question with a yes, that the state changed.
@@ -79,12 +79,12 @@ final class Repository {
         let store = self
         made.told = { result in store.tell(result) }
         git = made
-        history = []
+        history.value = []
         chosen.value = ""
         commitFiles.value = []
-        historyOf.value = ""
+        historyFile.value = ""
+        historyLines.value = []
         historyArguments = []
-        notice.value = "Asking git…"
         publish()
     }
 
@@ -102,20 +102,9 @@ final class Repository {
             }
         }
 
-        let message = self.message.peek()
-        let first = message.lines().first ?? ""
-        let said = first.isEmpty ? "" : "\(first.count) of 50 in the subject\(first.count > 50 ? ": shorter reads better" : "")"
-        if subject.peek() != said {
-            subject.value = said
-        }
-
         if repository.poll() {
             publish()
             changed?()
-        }
-
-        if shownFilter != historyFilter.peek() {
-            listHistory()
         }
     }
 
@@ -124,7 +113,7 @@ final class Repository {
         git?.refresh()
     }
 
-    // ---- What the navigator shows ------------------------------------
+    // ---- What git says ----------------------------------------------
 
     fn publish() {
         guard let repository = git else {
@@ -134,44 +123,12 @@ final class Repository {
         let status = repository.status
         branch.value = repository.title
         exists.value = repository.exists
+        isKnown.value = repository.isKnown
+        failure.value = repository.failure
+        operation.value = repository.operation
+        root.value = repository.root
+        self.status.value = status
         sync.value = !repository.exists || status.upstream.isEmpty ? "" : [status.ahead > 0 ? "↑\(status.ahead)" : "", status.behind > 0 ? "↓\(status.behind)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
-        let doing = repository.operation
-        isOperating.value = !doing.isEmpty
-        canSkip.value = GitOperation.skips(doing)
-        operation.value = doing.isEmpty ? "" : "A \(doing) is under way\(status.conflicts.isEmpty ? "" : ", with \(status.conflicts.count) file(s) in conflict"): resolve, then continue."
-        if !repository.failure.isEmpty && !repository.exists {
-            notice.value = repository.failure
-        } else if !repository.exists {
-            notice.value = repository.isKnown ? "The project is in no git repository: Source Control ▸ Create Repository makes one." : "Asking git…"
-        } else {
-            notice.value = "No changes: the files are as the last commit has them."
-        }
-
-        var made: ChangeRow[>..] = []
-        for (section, title, wanted) in [
-            ("conflicts", "Conflicts", (c: GitChange) => c.isConflicted),
-            ("staged", "Staged", (c: GitChange) => c.isStaged),
-            ("unstaged", "Not Staged", (c: GitChange) => c.isUnstaged),
-            ("untracked", "Untracked", (c: GitChange) => c.isUntracked),
-        ] {
-            let files = status.changes.filter(wanted)
-            if files.isEmpty {
-                continue
-            }
-
-            made.append(ChangeRow(kind: "section", section: section, title: "\(title) (\(files.count))"))
-            for file in files {
-                made.append(Repository.row(section, file.path, letter: section == "staged" ? file.staged : (section == "unstaged" ? file.unstaged : file.letter), from: file.from, root: repository.root))
-            }
-        }
-
-        rows.value = Rows.boxed(made)
-    }
-
-    static fn row(_ section: String, _ relative: String, letter: String, from: String, root: String) -> ChangeRow {
-        let path = FilePath(relative)
-        let folder = path.parent.map { "\($0)" } ?? ""
-        return ChangeRow(kind: "file", section: section, title: path.fileName ?? relative, folder: folder == "." ? "" : folder, path: "\(root)/\(relative)", relative: relative, letter: letter, from: from)
     }
 
     // ---- What is done to the changes -----------------------------------
@@ -480,31 +437,11 @@ final class Repository {
         arguments.append(contentsOf: historyArguments)
         let store = self
         repository.run(arguments, quietly: true) { result in
-            store.history = result.succeeded ? GitCommit.read(result.output) : []
+            store.history.value = result.succeeded ? GitCommit.read(result.output) : []
             if !result.succeeded {
                 store.log?(result.reason, "error")
             }
-
-            store.listHistory()
         }
-    }
-
-    fn listHistory() {
-        shownFilter = historyFilter.peek()
-        let wanted = shownFilter.lowercased()
-        let graph = GitGraph.rows(history)
-        let now = UtcDateTime.now().unixMilliseconds / 1000
-        var made: CommitRow[>..] = []
-        for (at, commit) in history.enumerated() {
-            if !wanted.isEmpty && !"\(commit.subject) \(commit.author) \(commit.id) \(commit.refs.joined(separator: " "))".lowercased().contains(wanted) {
-                continue
-            }
-
-            // A filtered history has no lanes to draw.
-            made.append(CommitRow(id: commit.id, graph: wanted.isEmpty && historyArguments.isEmpty ? graph[at] : "●", subject: commit.subject, detail: "\(commit.author) · \(GitCommit.age(commit.time, now: now)) · \(commit.short)", refs: commit.refs.map { $0.replacing("HEAD -> ", with: "") }.joined(separator: ", "), isChosen: commit.id == chosen.peek()))
-        }
-
-        commits.value = Rows.boxed(made)
     }
 
     // The history of everything, of a file (following renames), or of a
@@ -517,14 +454,16 @@ final class Repository {
         mode.value = "history"
         if path.isEmpty {
             historyArguments = []
-            historyOf.value = ""
+            historyFile.value = ""
+            historyLines.value = []
         } else if let inside = repository.relative(path) {
+            historyFile.value = inside
             if let (first, last) = lines {
                 historyArguments = ["-L", "\(first),\(last):\(inside)", "--no-patch"]
-                historyOf.value = "Lines \(first)–\(last) of \(FilePath(inside).fileName ?? inside)"
+                historyLines.value = [first, last]
             } else {
                 historyArguments = ["--follow", "--", inside]
-                historyOf.value = "History of \(FilePath(inside).fileName ?? inside)"
+                historyLines.value = []
             }
         }
 
@@ -538,39 +477,24 @@ final class Repository {
         }
 
         chosen.value = id
-        let found = history.first(where: { $0.id == id })
-        chosenTitle.value = found.map { "\($0.subject)\n\($0.author) <\($0.email)> · \($0.short)\($0.body.isEmpty ? "" : "\n\n\($0.body)")" } ?? id
-        listHistory()
         let store = self
         repository.run(["show", "--name-status", "-z", "--format=", "--first-parent", "-m", id], quietly: true) { result in
-            var made: ChangeRow[>..] = []
-            for file in GitFileChange.read(result.output) {
-                made.append(Repository.row("commit", file.path, letter: file.letter, from: file.from, root: repository.root))
-            }
-
-            store.commitFiles.value = Rows.boxed(made)
+            store.commitFiles.value = GitFileChange.read(result.output)
         }
     }
 
     // ---- Markup ----------------------------------------------------------
 
+    // The documents': the store itself, what the toolbar shows, what the
+    // navigator binds, and what its events ask for.
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        for (name, signal) in [("mode", mode), ("notice", notice), ("message", message), ("subject", subject), ("operation", operation), ("sync", sync), ("busy", busy), ("historyFilter", historyFilter), ("historyOf", historyOf), ("chosen", chosen), ("chosenTitle", chosenTitle)] {
-            scope.set(name, signal: signal)
-        }
-
-        for (name, signal) in [("exists", exists), ("amends", amends), ("signsOff", signsOff), ("isOperating", isOperating), ("canSkip", canSkip), ("isBusy", isBusy), ("allBranches", allBranches)] {
-            scope.set(name, signal: signal)
-        }
-
-        scope.set("rows", signal: rows)
-        scope.set("commits", signal: commits)
-        scope.set("commitFiles", signal: commitFiles)
         let store = self
-        scope.set("isChanges", signal: Computed { store.mode.value == "changes" })
-        scope.set("hasHistoryOf", signal: Computed { !store.historyOf.value.isEmpty })
-        scope.set("hasChosen", signal: Computed { !store.chosen.value.isEmpty })
+        scope.set("model", self)
+        scope.set("sync", signal: sync)
+        scope.set("message", signal: message)
+        scope.set("amends", signal: amends)
+        scope.set("signsOff", signal: signsOff)
         scope.on("showChanges") { store.mode.value = "changes" }
         scope.on("showHistory") { store.showHistory(of: "") }
         scope.on("toggleAllBranches") {
