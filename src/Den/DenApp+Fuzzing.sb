@@ -23,13 +23,12 @@ extension DenApp {
             }
         }
 
-        command("fuzzAgain", "Fuzz Again", "Product") { fuzzing.again() }
         command("fuzzReplay", "Replay Fuzz Inputs", "Product") { fuzzing.replay() }
         command("fuzzCleanFixed", "Clean Fixed Fuzz Inputs…", "Product") { fuzzing.clean(crashes: false) }
         command("fuzzCleanAll", "Delete Every Fuzz Input…", "Product") { fuzzing.clean(crashes: true) }
         command("fuzzResults", "Fuzzing Results…", "Product") { fuzzing.openWindow() }
         let idle = { app.hasProject && app.project.isPackage && !app.builder.isRunning && !app.debugger.isLive }
-        for id in ["fuzz", "fuzzAgain", "fuzzReplay", "fuzzCleanFixed", "fuzzCleanAll"] {
+        for id in ["fuzz", "fuzzReplay", "fuzzCleanFixed", "fuzzCleanAll"] {
             commands.command(id)!.enablement = idle
         }
 
@@ -85,6 +84,18 @@ extension DenApp {
         view.move(to: TextPosition(line: target.line - 1, column: 0))
         DenApp.item(in: menu, "Fuzz \(short)\(duration.isEmpty ? "" : " for \(duration)")", enabled: can("fuzz") && fuzzing.missing.peek().isEmpty) { fuzzing.fuzz(target.name) }
         DenApp.item(in: menu, "Replay Inputs of \(short)", enabled: can("fuzzReplay")) { fuzzing.replay(target.name) }
+        // Debugged on its failing input, the smallest; with none, there is
+        // no input that does anything worth stopping in.
+        let app = self
+        let index = fuzzing.targets.firstIndex(where: { $0.name == target.name }) ?? 0
+        if let first = failing.first {
+            DenApp.item(in: menu, "Debug \(short) on Its Failing Input", enabled: can("fuzzReplay")) {
+                app.debugWith { app.debugger.start(fuzz: target.name, index: index, input: first.smallest, environment: FuzzClang.environment()) }
+            }
+        } else {
+            DenApp.item(in: menu, "Debug \(short) (no failing input yet)", enabled: false) { }
+        }
+
         if let first = failing.first {
             DenApp.item(in: menu, "Show Failure") {
                 if !first.file.isEmpty {
@@ -100,7 +111,7 @@ extension DenApp {
         }
 
         menu.addSeparator()
-        for (id, label) in [("fuzz", "Fuzz All"), ("fuzzAgain", "Fuzz Again"), ("fuzzReplay", "Replay All Inputs"), ("fuzzResults", "Fuzzing Results…")] {
+        for (id, label) in [("fuzz", "Fuzz All"), ("fuzzReplay", "Replay All Inputs"), ("fuzzResults", "Fuzzing Results…")] {
             DenApp.item(in: menu, label, enabled: can(id)) { _ = registry.execute(id) }
         }
 

@@ -26,13 +26,14 @@ extension DenApp {
         let name = test.name.split(".").last ?? test.name
 
         DenApp.item(in: menu, "Run \(name)", enabled: idle) { tests.run(test: test) }
+        DenApp.item(in: menu, "Debug \(name)", enabled: idle) { app.debugWith { app.debugger.start(test: test.name) } }
         DenApp.item(in: menu, "Run \(name) with Coverage", enabled: idle) { tests.runs?(.test(["--exact", test.name], coverage: true)) }
         if let result = tests.results[test.name], result.isFailed, let (file, line, _) = result.failedAt {
             DenApp.item(in: menu, "Show Failure") { tests.open?(tests.whole(file), line) }
         }
 
         menu.addSeparator()
-        for (id, label) in [("testFile", "Test This File"), ("testFailed", "Test Failed"), ("testAgain", "Test Again")] {
+        for (id, label) in [("testFile", "Test This File"), ("testFailed", "Test Failed")] {
             let registry = commands
             DenApp.item(in: menu, label, enabled: registry.command(id)?.enablement?() ?? true) { _ = registry.execute(id) }
         }
@@ -48,6 +49,14 @@ extension DenApp {
         }
 
         menu.show(atX: x, y: y, in: document)
+    }
+
+    // Every file saved, the debug area shown, then a debugging started.
+    fn debugWith(_ start: () -> Void) {
+        if documents?.saveAll() ?? true {
+            beginDebugging()
+            start()
+        }
     }
 
     static fn item(in menu: ContextMenu, _ label: String, enabled: Bool = true, _ act: @escaping () -> Void) {

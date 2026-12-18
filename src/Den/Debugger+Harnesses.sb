@@ -1,0 +1,43 @@
+module Den
+
+import Den.Toolchain
+
+// Debugging a benchmark or a fuzz target's input, as one test is
+// (`start(test:)`): what `sable` builds to run it alone is built with debug
+// information, and started under the debugger.
+extension Debugger {
+    // The benchmarks a filter picks, once each and quickly, in the
+    // harness's own process, so that a breakpoint in one stops there.
+    fn start(bench filter: String, member: String) {
+        guard let place = folder else {
+            return
+        }
+
+        let harness = "\(place.appending("debug").appending("benches"))"
+        var arguments = ["bench", "--message-format", "json", "-g", "--harness-out", harness] as String[>..]
+        if !member.isEmpty {
+            arguments.append(contentsOf: ["-p", member])
+        }
+
+        builder.start(ToolchainCommand("Build Benchmarks", "Building the benchmarks of", arguments), then: [weak self] { succeeded in
+            if succeeded, let debugger = self {
+                debugger.begin(DebugLaunch(program: harness, arguments: [filter, "--quick", "--in-process"], workingDirectory: "\(debugger.project.root)"), called: filter)
+            }
+        })
+    }
+
+    // A fuzz target run on one input. Workaround: sable fuzz builds nothing
+    // documented to debug (Rikarin/Sable#1222); its replayer, which
+    // --replay builds with debug information, is started with the input
+    // and the target's place in sable fuzz --list (SableLang/Den#131).
+    fn start(fuzz target: String, index: Int, input: String, environment: String[>..]) {
+        builder.start(.fuzz([target, "--replay", input], called: "Build \(target) to debug"), environment: environment, then: [weak self] { _ in
+            guard let debugger = self else {
+                return
+            }
+
+            let replay = "\(debugger.project.root.appending("target").appending("fuzz").appending("build").appending("replay"))"
+            debugger.begin(DebugLaunch(program: replay, arguments: [input], environment: ["SABLE_FUZZ_TARGET=\(index)"], workingDirectory: "\(debugger.project.root)"), called: target)
+        })
+    }
+}

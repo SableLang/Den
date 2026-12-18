@@ -61,8 +61,13 @@ extension DenApp {
         // The commands that act on the caret's benchmark act on this one.
         view.move(to: TextPosition(line: line - 1, column: 0))
         DenApp.item(in: menu, "Run \(short)", enabled: can("benchmarkCaret")) { app.runBench(at: line, in: view) }
+        DenApp.item(in: menu, "Debug \(short)", enabled: can("benchmarkCaret")) {
+            let member = app.benchmarkedMember
+            app.debugWith { app.debugger.start(bench: name, member: member) }
+        }
+
         menu.addSeparator()
-        for (id, label) in [("benchmarkFile", "Benchmark This File"), ("benchmarkAgain", "Benchmark Again"), ("benchmarkQuick", "Quick Check of the Benchmarks"), ("benchmarkResults", "Benchmark Results…")] {
+        for (id, label) in [("benchmarkFile", "Benchmark This File"), ("benchmarkQuick", "Quick Check of the Benchmarks"), ("benchmarkResults", "Benchmark Results…")] {
             DenApp.item(in: menu, label, enabled: can(id)) { _ = registry.execute(id) }
         }
 
