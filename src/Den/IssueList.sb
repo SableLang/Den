@@ -69,6 +69,20 @@ final class IssueList {
         stale = true
     }
 
+    // What a check on GitHub found, kept with the rest; none takes away
+    // what the checks found before (their messages begin "CI, ").
+    fn checked(_ found: Issue[>..]) {
+        if found.isEmpty {
+            items = items.filter { !$0.message.hasPrefix("CI, ") }
+        } else {
+            for issue in found {
+                add(issue)
+            }
+        }
+
+        stale = true
+    }
+
     // A file formatted: what Check Formatting said of it is gone.
     fn formatted(_ file: String) {
         items = items.filter { $0.code != Issue.unformatted || $0.file != file }

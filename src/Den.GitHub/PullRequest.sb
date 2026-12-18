@@ -1,0 +1,118 @@
+module Den.GitHub
+
+import Sable.Serialize.Json
+
+/// A branch's pull request, as GraphQL answers `PullRequest.query`: its
+/// number, title and state, what holds a merge up, the review, and how its
+/// last commit's checks went.
+///
+/// ```sable
+/// let answer = "{\"data\": {\"repository\": {\"pullRequests\": {\"nodes\": [
+///   {\"number\": 9, \"title\": \"Theirs\", \"state\": \"OPEN\", \"isDraft\": false, \"url\": \"u9\", \"headRefOid\": \"b\", \"baseRefName\": \"master\", \"headRepositoryOwner\": {\"login\": \"else\"}},
+///   {\"number\": 12, \"title\": \"Fix it\", \"state\": \"OPEN\", \"isDraft\": true, \"url\": \"https://github.com/o/r/pull/12\", \"headRefOid\": \"abc\",
+///    \"baseRefName\": \"master\", \"mergeStateStatus\": \"BLOCKED\", \"reviewDecision\": \"REVIEW_REQUIRED\", \"headRepositoryOwner\": {\"login\": \"Me\"},
+///    \"commits\": {\"nodes\": [{\"commit\": {\"statusCheckRollup\": {\"state\": \"FAILURE\"}}}]}}]}}}}"
+/// let found = PullRequest.read(answer, headOwner: "me")!
+/// assert(found.number == 12 && found.isDraft && found.checks == .Failed && found.base == "master")
+/// assert(found.badge == "#12 draft" && found.held == "blocked: review required")
+/// assert(PullRequest.read("{\"data\": {\"repository\": {\"pullRequests\": {\"nodes\": []}}}}", headOwner: "me") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct PullRequest: Sendable {
+    public var number: Int = 0
+    public var title: String = ""
+
+    /// OPEN, CLOSED or MERGED.
+    public var state: String = ""
+    public var isDraft: Bool = false
+    public var url: String = ""
+    public var head: String = ""
+    public var base: String = ""
+
+    /// What GitHub says of merging it (`CLEAN`, `BLOCKED`, `BEHIND`,
+    /// `DIRTY`, …) and of its review (`APPROVED`, …), each empty where it
+    /// says nothing.
+    public var mergeState: String = ""
+    public var review: String = ""
+    public var checks: CheckState = .Unknown
+
+    public init() { }
+
+    /// The question for a branch's pull requests in a repository; variables
+    /// `owner`, `name` and `branch`.
+    public static let query: String = "query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { pullRequests(headRefName: $branch, first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title state isDraft url headRefOid baseRefName mergeStateStatus reviewDecision headRepositoryOwner { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }"
+
+    /// The newest pull request of the branch pushed by the owner, an open
+    /// one first; none where there is none.
+    public static fn read(_ answer: String, headOwner: String) -> PullRequest? {
+        guard let value = try? parse(answer) else {
+            return none
+        }
+
+        var found: PullRequest[>..] = []
+        for node in GitHubJson.items(value, "data", "repository", "pullRequests", "nodes") {
+            guard GitHubJson.text(node, "headRepositoryOwner", "login").lowercased() == headOwner.lowercased() else {
+                continue
+            }
+
+            var made = PullRequest()
+            made.number = GitHubJson.int(node, "number")
+            made.title = GitHubJson.text(node, "title")
+            made.state = GitHubJson.text(node, "state")
+            made.isDraft = GitHubJson.bool(node, "isDraft")
+            made.url = GitHubJson.text(node, "url")
+            made.head = GitHubJson.text(node, "headRefOid")
+            made.base = GitHubJson.text(node, "baseRefName")
+            made.mergeState = GitHubJson.text(node, "mergeStateStatus")
+            made.review = GitHubJson.text(node, "reviewDecision")
+            if let last = GitHubJson.items(node, "commits", "nodes").last {
+                made.checks = .rollup(GitHubJson.text(last, "commit", "statusCheckRollup", "state"))
+            }
+
+            found.append(made)
+        }
+
+        return found.first(where: { $0.state == "OPEN" }) ?? found.first
+    }
+
+    /// What the toolbar says of it: its number, and draft, merged or closed.
+    public var badge: String {
+        get {
+            if state == "MERGED" {
+                return "#\(number) merged"
+            }
+
+            if state == "CLOSED" {
+                return "#\(number) closed"
+            }
+
+            return isDraft ? "#\(number) draft" : "#\(number)"
+        }
+    }
+
+    /// What holds a merge up, in words; empty where nothing does.
+    public var held: String {
+        get {
+            let merge = match mergeState {
+                case "BLOCKED"  => "blocked"
+                case "BEHIND"   => "behind its base"
+                case "DIRTY"    => "in conflict with its base"
+                case "UNSTABLE" => "checks failing"
+                case "DRAFT"    => "a draft"
+                case _          => ""
+            }
+
+            let reviewed = match review {
+                case "REVIEW_REQUIRED"   => "review required"
+                case "CHANGES_REQUESTED" => "changes requested"
+                case _                   => ""
+            }
+
+            if merge.isEmpty {
+                return reviewed
+            }
+
+            return reviewed.isEmpty ? merge : "\(merge): \(reviewed)"
+        }
+    }
+}

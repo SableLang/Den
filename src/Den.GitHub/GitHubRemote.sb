@@ -1,0 +1,200 @@
+module Den.GitHub
+
+/// A repository on GitHub that a git remote names: its host, owner and
+/// name, and where its API and its pages are. A host other than github.com
+/// is taken only where it is named (GitHub Enterprise), its API under
+/// `/api/v3` and `/api/graphql`.
+///
+/// ```sable
+/// let origin = GitHubRemote.parse("git@github.com:SableLang/Den.git", remote: "origin")!
+/// assert(origin.owner == "SableLang" && origin.name == "Den" && origin.host == "github.com")
+/// assert(origin.api == "https://api.github.com/" && origin.web == "https://github.com/SableLang/Den")
+/// assert(GitHubRemote.parse("ssh://git@github.com:22/a/b/", remote: "x")!.slug == "a/b")
+/// assert(GitHubRemote.parse("https://token@github.com/a/b.git", remote: "x")!.slug == "a/b")
+/// let work = GitHubRemote.parse("https://git.example.com/team/tool", remote: "origin", hosts: ["git.example.com"])!
+/// assert(work.api == "https://git.example.com/api/v3/" && work.graphql == "https://git.example.com/api/graphql")
+/// assert(GitHubRemote.parse("https://gitlab.com/a/b.git", remote: "origin") == none)
+/// assert(GitHubRemote.parse("../elsewhere", remote: "origin") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct GitHubRemote: Sendable {
+    /// The git remote's name (`origin`), the host, and the repository.
+    public let remote: String
+    public let host: String
+    public let owner: String
+    public let name: String
+
+    public init(remote: String, host: String, owner: String, name: String) {
+        self.remote = remote
+        self.host = host
+        self.owner = owner
+        self.name = name
+    }
+
+    /// `owner/name`.
+    public var slug: String => "\(owner)/\(name)"
+
+    /// Whether it is github.com itself, not an Enterprise host.
+    public var isDotCom: Bool => host == "github.com"
+
+    /// The REST API's root, ending in `/`; GraphQL's address; the pages.
+    public var api: String => isDotCom ? "https://api.github.com/" : "https://\(host)/api/v3/"
+    public var graphql: String => isDotCom ? "https://api.github.com/graphql" : "https://\(host)/api/graphql"
+    public var web: String => "https://\(host)/\(slug)"
+
+    /// A REST path of the repository's, from the API's root.
+    public fn path(_ rest: String) -> String => "repos/\(slug)/\(rest)"
+
+    /// The repository a remote's address names, where it is on GitHub or on
+    /// one of the hosts; none otherwise.
+    public static fn parse(_ url: String, remote: String, hosts: String[>..] = []) -> GitHubRemote? {
+        var rest = url.trimmed()
+        var schemed = false
+        for scheme in ["https://", "http://", "ssh://", "git+ssh://", "git://"] {
+            if rest.hasPrefix(scheme) {
+                rest = String(rest.dropFirst(scheme.count))
+                schemed = true
+                break
+            }
+        }
+
+        // The authority, then the path: after the first `/` where there is a
+        // scheme, after the first `:` in scp's form (`git@host:owner/name`).
+        var authority = ""
+        var path = ""
+        if schemed {
+            guard let slash = rest.firstIndex(of: "/") else {
+                return none
+            }
+
+            authority = String(rest[..<slash])
+            path = String(rest[rest.index(after: slash)...])
+        } else {
+            guard let colon = rest.firstIndex(of: ":"), !rest.hasPrefix("/"), !rest.hasPrefix(".") else {
+                return none
+            }
+
+            authority = String(rest[..<colon])
+            path = String(rest[rest.index(after: colon)...])
+        }
+
+        if let at = authority.lastIndex(of: "@") {
+            authority = String(authority[authority.index(after: at)...])
+        }
+
+        if let colon = authority.firstIndex(of: ":") {
+            authority = String(authority[..<colon])
+        }
+
+        var host = authority.lowercased()
+        if host == "www.github.com" || host == "ssh.github.com" {
+            host = "github.com"
+        }
+
+        guard host == "github.com" || hosts.contains(host) else {
+            return none
+        }
+
+        while path.hasSuffix("/") {
+            path = String(path.dropLast(1))
+        }
+
+        if path.hasSuffix(".git") {
+            path = String(path.dropLast(4))
+        }
+
+        let parts = path.split("/").map { String($0) }.filter { !$0.isEmpty }
+        guard parts.count == 2 else {
+            return none
+        }
+
+        return GitHubRemote(remote: remote, host: host, owner: parts[0], name: parts[1])
+    }
+
+    /// The remotes on GitHub in what `git remote -v` writes, each once, in
+    /// the order written.
+    ///
+    /// ```sable
+    /// let listed = "origin\tgit@github.com:me/Den.git (fetch)\norigin\tgit@github.com:me/Den.git (push)\nupstream\thttps://github.com/SableLang/Den (fetch)\nmirror\t/srv/den.git (fetch)\n"
+    /// let remotes = GitHubRemote.read(listed)
+    /// assert(remotes.map { $0.remote } == ["origin", "upstream"])
+    /// ```
+    public static fn read(_ listed: String, hosts: String[>..] = []) -> GitHubRemote[>..] {
+        var found: GitHubRemote[>..] = []
+        for line in listed.split("\n") {
+            let fields = String(line).split("\t").map { String($0) }
+            guard fields.count >= 2 else {
+                continue
+            }
+
+            let address = String(fields[1].split(" ").first ?? "")
+            if found.contains(where: { $0.remote == fields[0] }) {
+                continue
+            }
+
+            if let remote = GitHubRemote.parse(address, remote: fields[0], hosts: hosts) {
+                found.append(remote)
+            }
+        }
+
+        return found
+    }
+
+    /// The remote a pull request goes to, and the one the branch is pushed
+    /// to: in a fork, `upstream` and `origin`. Where the branch has an
+    /// upstream, its remote is the one pushed to.
+    ///
+    /// ```sable
+    /// let fork = GitHubRemote.read("origin\tgit@github.com:me/Den.git (fetch)\nupstream\thttps://github.com/SableLang/Den (fetch)\n")
+    /// let (base, head) = GitHubRemote.choose(fork, tracking: "")!
+    /// assert(base.slug == "SableLang/Den" && head.slug == "me/Den")
+    /// let alone = GitHubRemote.read("origin\tgit@github.com:SableLang/Den.git (fetch)\n")
+    /// assert(GitHubRemote.choose(alone, tracking: "origin")!.0.slug == "SableLang/Den")
+    /// assert(GitHubRemote.choose([], tracking: "") == none)
+    /// ```
+    public static fn choose(_ remotes: GitHubRemote[:], tracking: String) -> (GitHubRemote, GitHubRemote)? {
+        guard !remotes.isEmpty else {
+            return none
+        }
+
+        let head = remotes.first(where: { $0.remote == tracking }) ?? remotes.first(where: { $0.remote == "origin" }) ?? remotes[0]
+        let base = remotes.first(where: { $0.remote == "upstream" }) ?? head
+        return (base, head)
+    }
+
+    /// The page of a file at a commit, at a line or lines: a link that stays
+    /// right as the branch moves on.
+    ///
+    /// ```sable
+    /// let den = GitHubRemote(remote: "origin", host: "github.com", owner: "SableLang", name: "Den")
+    /// assert(den.link(to: "src/lib.sb", at: "abc123", lines: 4...6) == "https://github.com/SableLang/Den/blob/abc123/src/lib.sb#L4-L6")
+    /// assert(den.link(to: "README.md", at: "abc123", lines: 2...2) == "https://github.com/SableLang/Den/blob/abc123/README.md#L2")
+    /// ```
+    public fn link(to file: String, at commit: String, lines: ClosedRange<Int>) -> String {
+        let place = lines.lowerBound == lines.upperBound ? "#L\(lines.lowerBound)" : "#L\(lines.lowerBound)-L\(lines.upperBound)"
+        return "\(web)/blob/\(commit)/\(file.split("/").map { GitHubRemote.escaped(String($0)) }.joined(separator: "/"))\(place)"
+    }
+
+    /// A part of a path, as a URL may carry it.
+    ///
+    /// ```sable
+    /// assert(GitHubRemote.escaped("a b#c.sb") == "a%20b%23c.sb")
+    /// ```
+    public static fn escaped(_ part: String) -> String {
+        var made = ""
+        let digits: String[>..] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+        for c in part {
+            if c.isAsciiAlphanumeric || c == '-' || c == '.' || c == '_' || c == '~' {
+                made += "\(c)"
+                continue
+            }
+
+            for byte in "\(c)".utf8 {
+                let v = byte as Int
+                made += "%\(digits[v >> 4])\(digits[v & 15])"
+            }
+        }
+
+        return made
+    }
+}

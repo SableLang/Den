@@ -1,0 +1,47 @@
+module Den
+
+import Den.GitHub
+
+// A row of the Checks window: a workflow's run, or one of its jobs under
+// it, or a step of the job chosen; with how it stands and how long it took.
+struct CheckRow: Sendable {
+    var id: Int = 0
+    var kind: String = "job"
+    var title: String = ""
+    var detail: String = ""
+    var state: CheckState = .Unknown
+    var isChosen: Bool = false
+
+    init() { }
+
+    static fn of(_ run: WorkflowRun) -> CheckRow {
+        var row = CheckRow()
+        row.id = run.id
+        row.kind = "run"
+        row.title = run.name
+        let attempt = run.attempt > 1 ? ", attempt \(run.attempt)" : ""
+        row.detail = "\(run.event)\(attempt)\(run.seconds.map { " · \(GitHubTime.length($0))" } ?? "")"
+        row.state = run.state
+        return row
+    }
+
+    static fn of(_ job: WorkflowJob, chosen: Bool) -> CheckRow {
+        var row = CheckRow()
+        row.id = job.id
+        row.title = job.name
+        row.detail = job.seconds.map { GitHubTime.length($0) } ?? (job.state == .Running ? "running" : "")
+        row.state = job.state
+        row.isChosen = chosen
+        return row
+    }
+
+    static fn of(_ step: WorkflowStep) -> CheckRow {
+        var row = CheckRow()
+        row.id = step.number
+        row.kind = "step"
+        row.title = step.name
+        row.detail = step.seconds.map { GitHubTime.length($0) } ?? ""
+        row.state = step.state
+        return row
+    }
+}

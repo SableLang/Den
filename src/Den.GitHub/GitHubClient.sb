@@ -1,0 +1,174 @@
+module Den.GitHub
+
+import Sable.Concurrency
+import Sable.Net
+import Sable.Net.Http
+import Sable.Time
+
+/// Asks GitHub's API, beside the caller, which polls it (`poll`) and never
+/// waits: each request is sent in a task, and what it is answered is given
+/// to its `then` on the next poll. A GET is sent with the ETag of its last
+/// answer, so that one not changed (304) is the last one again and does not
+/// count against the hour's requests.
+///
+/// The token goes in the requests' `Authorization` field and nowhere else:
+/// not into an answer or its failure, and not to another host a redirect
+/// leads to (the handler takes it off there).
+///
+/// ```sable
+/// import Sable.Net.Http
+/// let fake = FakeHttpHandler()
+/// fake.respond(.ok, headers: HttpHeaders([HttpField("ETag", "\"v1\""), HttpField("X-RateLimit-Remaining", "4999")]), text: "{\"login\": \"me\"}", to: .get, url: "/user")
+/// fake.respond(HttpStatus(code: 304), to: .get, url: "/user")
+/// let client = GitHubClient(token: "secret-token", through: fake)
+/// var said: GitHubAnswer[>..] = []
+/// client.get("https://api.github.com/user") { said.append($0) }
+/// await client.wait()
+/// client.get("https://api.github.com/user") { said.append($0) }
+/// await client.wait()
+/// assert(said.count == 2 && said[0].text == "{\"login\": \"me\"}" && !said[0].unchanged)
+/// assert(said[1].status == 200 && said[1].unchanged && said[1].text == said[0].text)
+/// assert(client.remaining == 4999)
+/// let sent = fake.requests
+/// assert(sent[0].headers["Authorization"] == "Bearer secret-token" && sent[1].headers["If-None-Match"] == "\"v1\"")
+/// assert(sent[0].headers["User-Agent"] == "Den" && sent[0].headers["X-GitHub-Api-Version"] == "2022-11-28")
+/// assert(!"\(said)".contains("secret-token"))
+/// ```
+public final class GitHubClient {
+    let http: HttpClient
+    let connections: HttpClientHandler?
+    let token: String?
+    let done: ConcurrentQueue<(Int, GitHubAnswer, String, String)> = ConcurrentQueue()
+    var waiting: [Int: (GitHubAnswer) -> Void] = [:]
+    var waitingUrls: [Int: String] = [:]
+    var next: Int = 0
+    var tags: [String: (String, String)] = [:]
+
+    /// The requests left this hour, as GitHub last said; none before it has.
+    public private(set) var remaining: Int? = none
+
+    /// A client sending the token, or none for a public repository's reading
+    /// (60 requests an hour).
+    public init(token: String?, through pipeline: any HttpHandler = HttpClientHandler()) {
+        self.token = token
+        connections = pipeline as? HttpClientHandler
+        http = HttpClient(pipeline, timeout: .seconds(30))
+    }
+
+    /// Closes the connections kept open, and with them the requests still
+    /// waiting on them: as the application quits, which then need not wait
+    /// for their answers.
+    public fn close() {
+        connections?.closeConnections()
+    }
+
+    public var isSignedIn: Bool => token != none
+
+    /// Whether requests are still unanswered.
+    public var isBusy: Bool => !waiting.isEmpty
+
+    public fn get(_ url: String, accept: String = "application/vnd.github+json", then: @escaping (GitHubAnswer) -> Void) {
+        send(.get, url, body: none, accept: accept, then: then)
+    }
+
+    public fn post(_ url: String, body: String, then: @escaping (GitHubAnswer) -> Void) {
+        send(.post, url, body: body, then: then)
+    }
+
+    /// A GraphQL question, its variables strings.
+    public fn graphql(_ url: String, query: String, variables: (String, String)[>..], then: @escaping (GitHubAnswer) -> Void) {
+        let given = variables.map { "\(GitHubJson.quoted($0.0)): \(GitHubJson.quoted($0.1))" }.joined(separator: ", ")
+        send(.post, url, body: "{\"query\": \(GitHubJson.quoted(query)), \"variables\": {\(given)}}", then: then)
+    }
+
+    public fn send(_ method: HttpMethod, _ url: String, body: String?, accept: String = "application/vnd.github+json", then: @escaping (GitHubAnswer) -> Void) {
+        next += 1
+        let id = next
+        waiting[id] = then
+        if method == .get {
+            waitingUrls[id] = url
+        }
+
+        var headers = HttpHeaders()
+        headers.set("Accept", accept)
+        headers.set("User-Agent", "Den")
+        headers.set("X-GitHub-Api-Version", "2022-11-28")
+        if let key = token {
+            headers.set("Authorization", "Bearer \(key)")
+        }
+
+        let tagged = method == .get ? tags[url] : none
+        if let (tag, _) = tagged {
+            headers.set("If-None-Match", tag)
+        }
+
+        let http = self.http
+        let done = self.done
+        let content = body
+        let sent = headers
+        _ = Task.spawn {
+            var answer = GitHubAnswer()
+            var tag = ""
+            var left = ""
+            guard let address = try? Url.parse(url) else {
+                answer.failure = "\(url) is no address"
+                done.enqueue((id, answer, tag, left))
+                return
+            }
+
+            do {
+                let request = HttpRequest(method, address, headers: sent, body: content.map { HttpBody(text: $0, contentType: "application/json") })
+                let response = try await http.send(request)
+                answer.status = response.status.code
+                answer.text = try await response.body.text(limit: 16 * 1024 * 1024)
+                tag = response.headers["ETag"] ?? ""
+                left = response.headers["X-RateLimit-Remaining"] ?? ""
+            } catch {
+                answer.failure = error.description()
+            }
+
+            done.enqueue((id, answer, tag, left))
+        }
+    }
+
+    /// Gives each answer that has come to its `then`: whether any had.
+    public fn poll() -> Bool {
+        var any = false
+        while let (id, given, etag, left) = done.dequeue() {
+            any = true
+            if let count = try? Int.parse(left) {
+                remaining = count
+            }
+
+            let url = waitingUrls[id] ?? ""
+            waitingUrls[id] = none
+            guard let then = waiting[id] else {
+                continue
+            }
+
+            waiting[id] = none
+
+            var answer = given
+            if answer.status == 304, let (_, text) = tags[url] {
+                answer.status = 200
+                answer.text = text
+                answer.unchanged = true
+            } else if answer.isSuccess && !etag.isEmpty && !url.isEmpty {
+                tags[url] = (etag, answer.text)
+            }
+
+            then(answer)
+        }
+
+        return any
+    }
+
+    /// Polls until nothing is waiting: for tests, never on the frame loop.
+    public fn wait() async {
+        while isBusy {
+            if !poll() {
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+    }
+}

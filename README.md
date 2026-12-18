@@ -19,7 +19,7 @@ can be written, run and debugged; what is missing is in the table.
 
 | Part | Works | Not built yet |
 |---|---|---|
-| Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project, its branch (pressed, the branches) and how far it is from its upstream, the activity view, issue counts | choosing a destination |
+| Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project, its branch (pressed, the branches) and how far it is from its upstream, its pull request on GitHub and its checks (pressed, the Checks window: see [below](#github)), the activity view, issue counts | choosing a destination |
 | Navigators | Project (tree, filter, follows the file shown, a workspace's members with their versions and kinds or what is wrong with them, or its folders, files made, renamed, moved, copied and deleted: see [below](#files)), Find (in the project or a folder), Issues, TODO (every TODO, FIXME, HACK and MARK in the comments, or the words Settings ▸ Editor names, by file, filtered, read again as files change), Tests (by module and case, filtered by name, tag or failed, run one or the failed, results as they come, listed again when a file with tests is saved), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies; for files, see [below](#files) |
 | Editor | tabs, jump bar (Go to Symbol lists the file's MARK and TODO notes among its declarations), highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition (the name under the pointer shown as a link while ⌘ is held), uses, rename, format a file or a selection, format on save (by Settings or for a project: the lines that differ replaced, one Undo, nothing typed meanwhile lost, a file that does not parse saved as it is), code actions, Quick Help on hover, a call's parameters as it is typed, a chosen call's arguments as placeholders Tab goes round, back and forward by the mouse's side buttons, git's changes by the line numbers and who last changed the caret's line, a comparison with the last commit, a mark in each test's line number, coloured as it last went, that runs it; a failed test's message at the line that failed; coverage by the line numbers (ran, not run, a branch taken one way only, said at the line's end), hidden on a file changed since and by Editor ▸ Show Code Coverage | split editors, a press on a change's bar |
 | Debug area | variables, watches, the console with a filter, and the debugger's bar; the REPL (`sable repl`, with the package's modules or none; an entry at a time, its values, errors and traps; Stop, which ends the session; Restart; Up and Down recall entries, kept in `target/den`; Editor ▸ Send Selection to REPL) | a terminal for the program; several lines and highlighting in the REPL's box, completion there |
@@ -135,8 +135,35 @@ first what they do; stashes; the history of a file or of its selected lines;
 Show Authors; cherry-pick, revert, reset and tag the commit chosen; Create
 Repository, Clone Repository, and Set Author for a repository whose author is
 not set. Nothing that loses work happens unasked, and what can be brought back
-is said how. [SableLang/Den#24](https://github.com/SableLang/Den/issues/24) has
+is said how. [SableLang/Den#127](https://github.com/SableLang/Den/issues/127) has
 what is not built.
+
+### GitHub
+
+Where the repository's remote is on GitHub (or on an Enterprise host named in
+Settings ▸ Source Control), the toolbar shows, beside the branch, its pull
+request and how the checks of the commit checked out went: running, passed or
+failed. Den asks GitHub's API itself, every 15 seconds while a check runs and
+every 2 minutes otherwise, an answer not changed costing no request. In a fork,
+the pull request is looked for in `upstream`, the branch in `origin`.
+
+Source Control ▸ Sign In to GitHub uses the account `gh` is signed in to, once
+chosen there, or a token pasted in, kept in the system's keychain and sent to
+GitHub alone; with neither, a public repository's checks are read. The Checks
+window (pressing the toolbar's badge) lists each run of the commit and its
+jobs; a job chosen shows its steps and its log, its groups folded but those
+with an error, searched as typed; its buttons run the failed jobs or all again,
+cancel the run, and open it on GitHub. A failed job's annotations at files,
+or else the toolchain's errors in its log, become issues in the Issues
+navigator, said to be the CI's and of which commit. Create Pull Request fills
+its title and description from the branch's commits and the repository's
+template, pushes the branch where it is not, and asks for the reviewers and
+labels typed; Open on GitHub and Copy Link to Line give the shown file's page at
+the commit, not the branch. A notice of checks that ended is in the console,
+until Platform can post one to the system
+([SableLang/Platform#146](https://github.com/SableLang/Platform/issues/146)).
+Pull requests and issues of their own are
+[SableLang/Den#25](https://github.com/SableLang/Den/issues/25)'s next stages.
 
 On macOS the menus are in the system's menu bar and the toolbar is the window's
 title bar; elsewhere the menus are in the window.
@@ -191,6 +218,7 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 | `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
 | `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, naming and moving files; the settings and their file |
 | `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, a change made into a patch |
+| `Den.GitHub` | core | asking GitHub's API, beside the frame loop and with ETags, and reading its answers: a remote's repository, a branch's pull request, runs, jobs and their steps, annotations, a job's log and the errors in it |
 | `Den` | extension | the application: the stores and the window's wiring |
 
 A core module knows nothing of a window, so it is tested without one. The

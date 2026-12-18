@@ -1,0 +1,43 @@
+module Den.GitHub
+
+/// What GitHub answered a request: its status and text, or why there was
+/// no answer. An answer of 304 to a request sent with the ETag of one
+/// before is that one's text again, `unchanged`.
+@derive(Equatable, Debug)
+public struct GitHubAnswer: Sendable {
+    /// The HTTP status; 0 where nothing was answered.
+    public var status: Int = 0
+    public var text: String = ""
+
+    /// Why it failed, in words: the network's error, or GitHub's message.
+    /// Never the token.
+    public var failure: String = ""
+    public var unchanged: Bool = false
+
+    public init() { }
+
+    public var isSuccess: Bool => status >= 200 && status < 300
+
+    /// What to say where it failed: GitHub's message with its status, or the
+    /// network's error.
+    ///
+    /// ```sable
+    /// var answer = GitHubAnswer()
+    /// answer.status = 401
+    /// answer.text = "{\"message\": \"Bad credentials\"}"
+    /// assert(answer.said == "GitHub answered 401: Bad credentials")
+    /// answer.status = 0
+    /// answer.failure = "no response within 30s"
+    /// assert(answer.said == "GitHub could not be reached: no response within 30s")
+    /// ```
+    public var said: String {
+        get {
+            if status == 0 {
+                return "GitHub could not be reached: \(failure)"
+            }
+
+            let message = GitHubJson.message(text)
+            return message.isEmpty ? "GitHub answered \(status)" : "GitHub answered \(status): \(message)"
+        }
+    }
+}

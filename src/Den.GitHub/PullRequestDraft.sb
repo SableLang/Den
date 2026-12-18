@@ -1,0 +1,44 @@
+module Den.GitHub
+
+/// A pull request to be made: its title and description from the branch's
+/// commits (one commit's subject and body; or the branch's name and a list
+/// of the subjects), with the repository's template after; and the JSON
+/// that `pulls` is sent.
+///
+/// ```sable
+/// let one = PullRequestDraft(branch: "fix-tabs", commits: [("Den: tabs keep their order", "They were sorted.")], template: "")
+/// assert(one.title == "Den: tabs keep their order" && one.body == "They were sorted.")
+/// let two = PullRequestDraft(branch: "github-checks", commits: [("A", ""), ("B", "")], template: "## Checklist\n")
+/// assert(two.title == "Github checks" && two.body == "- A\n- B\n\n## Checklist\n")
+/// var draft = one
+/// draft.isDraft = true
+/// assert(draft.json(head: "me:fix-tabs", base: "master") == "{\"title\": \"Den: tabs keep their order\", \"head\": \"me:fix-tabs\", \"base\": \"master\", \"body\": \"They were sorted.\", \"draft\": true}")
+/// ```
+public struct PullRequestDraft: Sendable {
+    public var title: String
+    public var body: String
+    public var isDraft: Bool = false
+
+    public init(branch: String, commits: (String, String)[:], template: String) {
+        if commits.count == 1 {
+            title = commits[0].0
+            body = commits[0].1.trimmed()
+        } else {
+            let words = branch.split("/").last.map { String($0) } ?? branch
+            let spaced = words.replacing("-", with: " ").replacing("_", with: " ")
+            title = spaced.isEmpty ? spaced : String(spaced.prefix(1)).uppercased() + String(spaced.dropFirst(1))
+            body = commits.map { "- \($0.0)" }.joined(separator: "\n")
+        }
+
+        let more = template.trimmed()
+        if !more.isEmpty {
+            body = body.isEmpty ? template : "\(body)\n\n\(template)"
+        }
+    }
+
+    /// What `POST repos/<owner>/<name>/pulls` is sent; `head` is
+    /// `owner:branch` where it is a fork's.
+    public fn json(head: String, base: String) -> String {
+        return "{\"title\": \(GitHubJson.quoted(title)), \"head\": \(GitHubJson.quoted(head)), \"base\": \(GitHubJson.quoted(base)), \"body\": \(GitHubJson.quoted(body)), \"draft\": \(isDraft)}"
+    }
+}

@@ -1,0 +1,833 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.GitHub
+import Den.SourceControl
+import Den.Toolchain
+import Sable.Crypto
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+import Sable.Time
+
+// GitHub for the branch checked out, where the project's remote is there:
+// its pull request and how the checks of its commit went, in the toolbar;
+// the Checks window with each run's jobs, their steps and logs, run again
+// or cancelled; what failed made issues at their lines; and Create Pull
+// Request. What GitHub answers is read by `Den.GitHub`.
+//
+// Den asks again every 15 seconds while a check runs and every 2 minutes
+// otherwise, and when the branch or its commit changes. The token is gh's
+// (`gh auth token`, once the user has said to use it) or one pasted in and
+// kept in the system's keychain; with none, a public repository is read.
+final class GitHub {
+    let settings: UserSettings
+    let console: Console
+
+    // The toolbar: whether there is a remote on GitHub, what it says of the
+    // pull request and the checks, and a class for their colour.
+    let hasRemote: Signal<Bool> = Signal(false)
+    let badge: Signal<String> = Signal("")
+    let state: Signal<String> = Signal("")
+    let help: Signal<String> = Signal("")
+
+    // The Checks window.
+    let isOpen: Signal<Bool> = Signal(false)
+    let heading: Signal<String> = Signal("")
+    let account: Signal<String> = Signal("")
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let steps: Signal<(any Any)[>..]> = Rows.values()
+    let logRows: Signal<(any Any)[>..]> = Rows.values()
+    let logTitle: Signal<String> = Signal("")
+    let search: Signal<String> = Signal("")
+    let found: Signal<String> = Signal("")
+    let status: Signal<String> = Signal("")
+    let problem: Signal<String> = Signal("")
+
+    // The Create Pull Request sheet.
+    let isCreating: Signal<Bool> = Signal(false)
+    let prTitle: Signal<String> = Signal("")
+    let prBody: Signal<String> = Signal("")
+    let prBase: Signal<String> = Signal("")
+    let prDraft: Signal<Bool> = Signal(false)
+    let prReviewers: Signal<String> = Signal("")
+    let prLabels: Signal<String> = Signal("")
+    let prNote: Signal<String> = Signal("")
+    let prProblem: Signal<String> = Signal("")
+
+    // The token pasted in.
+    let isPasting: Signal<Bool> = Signal(false)
+    let token: Signal<String> = Signal("")
+
+    // What DenApp does: the repository the project is in; push the branch;
+    // issues found by a check; a notice when a check ends; open a link.
+    var git: () -> GitRepository? = { none }
+    var push: (@escaping (Bool) -> Void) -> Void = { then in then(false) }
+    var failed: (Issue[>..]) -> Void = { _ in }
+    var notice: (String) -> Void = { _ in }
+    var openLink: (String) -> Void = { _ in }
+
+    var client: GitHubClient = GitHubClient(token: none)
+    var login: String = ""
+    var remotes: GitHubRemote[>..] = []
+    var base: GitHubRemote? = none
+    var head: GitHubRemote? = none
+    var root: String = ""
+    var branch: String = ""
+
+    // The commit checked out, whole as GitHub wants it, and as git's status
+    // gives it, short.
+    var commit: String = ""
+    var short: String = ""
+    var tracking: String = ""
+
+    var pull: PullRequest? = none
+    var runs: WorkflowRun[>..] = []
+    var jobs: [Int: WorkflowJob[>..]] = [:]
+    var chosen: Int = 0
+    var log: JobLog? = none
+    var folded: Int[>..] = []
+    var annotated: String[>..] = []
+    var defaultBranch: String = ""
+
+    var asked: Instant = .now()
+    var asking: Int = 0
+    var wasRunning: Bool = false
+    var readingRemotes: Bool = false
+    var signing: CommandOutput? = none
+    var searched: String = ""
+
+    init(settings: UserSettings, console: Console) {
+        self.settings = settings
+        self.console = console
+    }
+
+    // ---- Following the repository --------------------------------------------------
+
+    // Called each frame: the remotes read when the repository is known, the
+    // branch followed, GitHub asked again when it is time, and its answers
+    // taken.
+    fn poll() {
+        _ = client.poll()
+        if search.peek() != searched {
+            searched = search.peek()
+            showLog()
+        }
+
+        signing?.poll()
+        if signing?.isOver ?? false {
+            signing = none
+        }
+
+        guard let repository = git(), repository.isKnown else {
+            return
+        }
+
+        if repository.root != root {
+            root = repository.root
+            remotes = []
+            base = none
+            head = none
+            branch = ""
+            commit = ""
+            readRemotes()
+            return
+        }
+
+        guard base != none else {
+            return
+        }
+
+        let status = repository.status
+        if status.branch != branch || status.commit != short || status.upstream != tracking {
+            let moved = status.branch != branch
+            branch = status.branch
+            short = status.commit
+            commit = ""
+            tracking = status.upstream
+            if moved {
+                pull = none
+            }
+
+            runs = []
+            jobs = [:]
+            annotated = []
+            failed([])
+
+            choose()
+            let github = self
+            let asked = short
+            repository.run(["rev-parse", "HEAD"], quietly: true) { result in
+                if github.short == asked {
+                    github.commit = result.succeeded ? result.output.trimmed() : ""
+                    github.refresh()
+                }
+            }
+
+            return
+        }
+
+        let running = CheckState.all(runs.map { $0.state }) == .Running || pull?.checks == .Running
+        let wait: Duration = running ? .seconds(15) : .seconds(120)
+        if asking == 0 && Instant.now() - asked >= wait {
+            refresh()
+        }
+    }
+
+    fn readRemotes() {
+        guard let repository = git(), !readingRemotes else {
+            return
+        }
+
+        readingRemotes = true
+        let github = self
+        repository.run(["remote", "-v"], quietly: true) { result in
+            github.readingRemotes = false
+            github.remotes = result.succeeded ? GitHubRemote.read(result.output, hosts: github.hosts) : []
+            github.choose()
+            github.hasRemote.value = github.base != none
+            if github.base != none {
+                github.signIn(quietly: true)
+            }
+        }
+    }
+
+    // The Enterprise hosts the settings name.
+    var hosts: String[>..] => settings.value("github.hosts").split(",").map { String($0).trimmed().lowercased() }.filter { !$0.isEmpty }
+
+    fn choose() {
+        let tracked = tracking.split("/").first.map { String($0) } ?? ""
+        if let (to, from) = GitHubRemote.choose(remotes, tracking: tracked) {
+            base = to
+            head = from
+        } else {
+            base = none
+            head = none
+        }
+    }
+
+    // ---- Signing in ----------------------------------------------------------------
+
+    // The token: gh's where the user said to use it, else the keychain's,
+    // else none. `quietly` says nothing where there is none.
+    fn signIn(quietly: Bool) {
+        guard let remote = base else {
+            return
+        }
+
+        if settings.isOn("github.useGh") {
+            let github = self
+            signing = CommandOutput(["gh", "auth", "token", "--hostname", remote.host], in: root, output: true) { succeeded, lines in
+                let given = lines.first(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
+                if succeeded && !given.isEmpty {
+                    github.use(given, from: "gh")
+                } else {
+                    github.use(none, from: "")
+                    github.console.write("gh gave no token for \(remote.host): sign in with gh auth login, or paste a token (Source Control ▸ Sign In to GitHub…)", kind: "warning")
+                }
+            }
+
+            return
+        }
+
+        if let loaded = try? GitHub.store.load(account: remote.host), let saved = loaded, let text = try? String.fromUtf8(saved) {
+            use(text, from: "keychain")
+        } else {
+            use(none, from: "")
+            if !quietly {
+                console.write("Not signed in to \(remote.host): Source Control ▸ Sign In to GitHub…", kind: "info")
+            }
+        }
+    }
+
+    static let store: SecretStore = SecretStore(service: "Den GitHub")
+
+    fn use(_ given: String?, from: String) {
+        client = GitHubClient(token: given)
+        login = ""
+        account.value = given == none ? "Not signed in" : "Signing in…"
+        guard let remote = base else {
+            return
+        }
+
+        if given != none {
+            let github = self
+            client.get("\(remote.api)user") { answer in
+                if answer.isSuccess, let value = try? parse(answer.text) {
+                    github.login = GitHubJson.text(value, "login")
+                    github.account.value = "\(github.login) on \(remote.host)\(from == "gh" ? ", through gh" : "")"
+                } else {
+                    github.account.value = "Not signed in"
+                    github.console.write("Signing in to \(remote.host) failed. \(answer.said)", kind: "error")
+                }
+            }
+        }
+
+        refresh()
+    }
+
+    // Through gh, once the user has said so here.
+    fn useGh() {
+        settings.set("github.useGh", "true")
+        signIn(quietly: false)
+    }
+
+    // A token pasted in, kept in the keychain and never written elsewhere.
+    fn saveToken() {
+        let given = token.peek().trimmed()
+        token.value = ""
+        isPasting.value = false
+        guard let remote = base, !given.isEmpty else {
+            return
+        }
+
+        do {
+            try GitHub.store.save(given.utf8Bytes(), account: remote.host)
+        } catch {
+            console.write("The keychain would not keep the token (\(error.description())): it is used until Den quits", kind: "warning")
+        }
+
+        settings.set("github.useGh", "false")
+        use(given, from: "keychain")
+    }
+
+    fn signOut() {
+        if let remote = base {
+            try? GitHub.store.delete(account: remote.host)
+        }
+
+        settings.set("github.useGh", "false")
+        use(none, from: "")
+        console.write("Signed out of GitHub: the token kept in the keychain is gone; gh's own sign-in is as it was", kind: "info")
+    }
+
+    // ---- Asking --------------------------------------------------------------------
+
+    // The branch's pull request, and the runs of its commit with their jobs.
+    fn refresh() {
+        asked = .now()
+        guard let to = base, let from = head, !commit.isEmpty else {
+            show()
+            return
+        }
+
+        let github = self
+        if client.isSignedIn && !branch.isEmpty {
+            asking += 1
+            client.graphql(to.graphql, query: PullRequest.query, variables: [("owner", to.owner), ("name", to.name), ("branch", branch)]) { answer in
+                github.asking -= 1
+                if answer.isSuccess {
+                    github.pull = PullRequest.read(answer.text, headOwner: from.owner)
+                }
+
+                github.show()
+            }
+        }
+
+        var places: GitHubRemote[>..] = [to]
+        if from.slug != to.slug {
+            places.append(from)
+        }
+
+        var gathered: WorkflowRun[>..] = []
+        var left = places.count
+        for place in places {
+            asking += 1
+            client.get("\(place.api)\(place.path("actions/runs?head_sha=\(commit)&per_page=30"))") { answer in
+                github.asking -= 1
+                left -= 1
+                if answer.isSuccess {
+                    gathered.append(contentsOf: WorkflowRun.read(answer.text))
+                } else if answer.status != 404 {
+                    github.problem.value = answer.said
+                }
+
+                if left == 0 {
+                    github.took(WorkflowRun.latest(gathered), from: places)
+                }
+            }
+        }
+    }
+
+    fn took(_ found: WorkflowRun[>..], from places: GitHubRemote[>..]) {
+        runs = found
+        if found.isEmpty {
+            jobs = [:]
+        }
+
+        show()
+        let github = self
+        for run in found {
+            guard let place = places.first(where: { run.url.hasPrefix($0.web) }) ?? base else {
+                continue
+            }
+
+            asking += 1
+            client.get("\(place.api)\(place.path("actions/runs/\(run.id)/jobs?per_page=100"))") { answer in
+                github.asking -= 1
+                if answer.isSuccess {
+                    github.jobs[run.id] = WorkflowJob.read(answer.text)
+                    github.show()
+                    github.annotate(run, in: place)
+                }
+            }
+        }
+    }
+
+    // ---- What failed, as issues ----------------------------------------------------
+
+    // The failed jobs' annotations at files, made issues; where a job has
+    // none in the code, its log is read for the toolchain's errors. Each
+    // job's once.
+    fn annotate(_ run: WorkflowRun, in place: GitHubRemote) {
+        let github = self
+        for job in jobs[run.id] ?? [] where job.state == .Failed && job.checkRun != 0 {
+            let key = "\(job.id)"
+            if annotated.contains(key) {
+                continue
+            }
+
+            annotated.append(key)
+            client.get("\(place.api)\(place.path("check-runs/\(job.checkRun)/annotations?per_page=100"))") { answer in
+                let said = answer.isSuccess ? CheckAnnotation.read(answer.text).filter { $0.isInCode } : []
+                if !said.isEmpty {
+                    github.report(said.map { (true, "", $0.title.isEmpty ? $0.message : "\($0.title): \($0.message)", $0.path, $0.line, $0.column, $0.isError) }, job: job, run: run)
+                    return
+                }
+
+                github.client.get("\(place.api)\(place.path("actions/jobs/\(job.id)/logs"))", accept: "application/vnd.github+json") { logged in
+                    guard logged.isSuccess else {
+                        return
+                    }
+
+                    let problems = JobLog(logged.text).problems
+                    github.report(problems.map { (false, $0.code, $0.message, $0.file, $0.line, $0.column, $0.isError) }, job: job, run: run)
+                }
+            }
+        }
+    }
+
+    // Issues in the Issues navigator, marked as the CI's, of the paths from
+    // the repository's root; said where the commit checked is not the one
+    // checked out.
+    fn report(_ said: (Bool, String, String, String, Int, Int, Bool)[>..], job: WorkflowJob, run: WorkflowRun) {
+        guard !said.isEmpty else {
+            return
+        }
+
+        let elsewhere = run.commit != commit ? " (checked at \(String(run.commit.prefix(7))), not the commit checked out)" : ""
+        var made: Issue[>..] = []
+        for (_, code, message, path, line, column, isError) in said {
+            made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHub.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: "\(root)/\(path)", line: line, column: column))
+        }
+
+        failed(made)
+        console.write("\(run.name) ▸ \(job.name) failed: \(made.count) \(made.count == 1 ? "issue" : "issues") in the Issues navigator", kind: "error")
+    }
+
+    // The code of an issue a check found, where the toolchain gave none.
+    static let code: String = "CI"
+
+    // ---- Shown ---------------------------------------------------------------------
+
+    fn show() {
+        let states = runs.map { $0.state }
+        var overall = CheckState.all(states)
+        if overall == .Unknown, let rolled = pull?.checks {
+            overall = rolled
+        }
+
+        state.value = overall.word
+        var said: String[>..] = []
+        if let request = pull {
+            said.append(request.badge)
+        }
+
+        if !runs.isEmpty {
+            let passed = runs.filter { $0.state == .Passed || $0.state == .Skipped }.count
+            said.append(overall == .Running ? "checks running" : "\(passed)/\(runs.count) passed")
+        }
+
+        badge.value = said.isEmpty ? (client.isSignedIn ? "No pull request" : "GitHub") : said.joined(separator: " · ")
+        var told = pull.map { "#\($0.number) \($0.title)\($0.held.isEmpty ? "" : " — \($0.held)")" } ?? "No pull request for \(branch)"
+        if !runs.isEmpty {
+            told += "; checks \(overall.word)"
+        }
+
+        help.value = told
+        heading.value = "\(branch) at \(String(commit.prefix(7)))\(pull.map { " · #\($0.number) \($0.title)" } ?? "")"
+
+        // A notice when the checks of the branch end.
+        if wasRunning && overall.isOver {
+            notice("The checks of \(branch) \(overall.word)")
+        }
+
+        wasRunning = overall == .Running
+        showRows()
+    }
+
+    fn showRows() {
+        var made: CheckRow[>..] = []
+        for run in runs {
+            made.append(.of(run))
+            for job in jobs[run.id] ?? [] {
+                made.append(.of(job, chosen: job.id == chosen))
+            }
+        }
+
+        rows.value = Rows.boxed(made)
+
+        // With the window open and no job chosen, the first that failed is,
+        // so that what went wrong is in front.
+        if isOpen.peek() && chosen == 0, let first = allJobs.first(where: { $0.state == .Failed }) {
+            choose(row: .of(first, chosen: true))
+            return
+        }
+
+        let job = allJobs.first(where: { $0.id == chosen })
+        steps.value = Rows.boxed((job?.steps ?? []).map { CheckRow.of($0) })
+    }
+
+    var allJobs: WorkflowJob[>..] {
+        get {
+            var all: WorkflowJob[>..] = []
+            for run in runs {
+                all.append(contentsOf: jobs[run.id] ?? [])
+            }
+
+            return all
+        }
+    }
+
+    // ---- The Checks window ---------------------------------------------------------
+
+    fn open() {
+        problem.value = base == none ? "This project has no remote on GitHub." : ""
+        isOpen.value = true
+        showRows()
+        refresh()
+    }
+
+    // A job chosen: its steps, and its log fetched.
+    fn choose(row: CheckRow) {
+        if row.kind == "run" {
+            return
+        }
+
+        chosen = row.id
+        showRows()
+        guard let job = allJobs.first(where: { $0.id == row.id }), let place = placeOf(run: job.run) else {
+            return
+        }
+
+        logTitle.value = "\(job.name): reading the log…"
+        log = none
+        folded = []
+        logRows.value = Rows.boxed(LogRow[>..]())
+        let github = self
+        client.get("\(place.api)\(place.path("actions/jobs/\(job.id)/logs"))") { answer in
+            guard github.chosen == job.id else {
+                return
+            }
+
+            if answer.isSuccess {
+                let read = JobLog(answer.text)
+                github.log = read
+                github.folded = Int[>..](0..<read.groups.count).filter { group in
+                    !read.lines.contains(where: { $0.group == group && $0.kind == "error" })
+                }
+
+                github.logTitle.value = "\(job.name)\(job.failedStep.isEmpty ? "" : ": \(job.failedStep) failed")"
+                github.showLog()
+            } else {
+                if job.state == .Running {
+                    github.logTitle.value = "\(job.name): the log is there once the job ends"
+                } else if !github.client.isSignedIn && (answer.status == 401 || answer.status == 403) {
+                    github.logTitle.value = "\(job.name): sign in to GitHub to read its log (Source Control ▸ Sign In to GitHub…)"
+                } else {
+                    github.logTitle.value = "\(job.name): no log. \(answer.said)"
+                }
+            }
+        }
+    }
+
+    fn placeOf(run id: Int) -> GitHubRemote? {
+        let run = runs.first(where: { $0.id == id })
+        return [base, head].compactMap { $0 }.first(where: { place in run?.url.hasPrefix(place.web) ?? false }) ?? base
+    }
+
+    fn showLog() {
+        guard let read = log else {
+            return
+        }
+
+        let wanted = search.peek().trimmed()
+        let matches = wanted.isEmpty ? [] : read.matching(wanted)
+        found.value = wanted.isEmpty ? "" : "\(matches.count) found"
+        var made: LogRow[>..] = []
+        for (index, line) in read.lines.enumerated() {
+            let isMatch = matches.contains(index)
+            if line.kind != "group" && line.group >= 0 && folded.contains(line.group) && !isMatch {
+                continue
+            }
+
+            var row = LogRow(text: line.text, kind: line.kind, group: line.group)
+            row.isFolded = line.kind == "group" && folded.contains(line.group)
+            row.isMatch = isMatch
+            made.append(row)
+        }
+
+        logRows.value = Rows.boxed(made)
+    }
+
+    fn toggle(_ row: LogRow) {
+        guard row.kind == "group" else {
+            return
+        }
+
+        if folded.contains(row.group) {
+            folded = folded.filter { $0 != row.group }
+        } else {
+            folded.append(row.group)
+        }
+
+        showLog()
+    }
+
+    // Run again (all, or the failed jobs) or cancel the run of what is
+    // chosen; each changes what others see, so each is a button that says so.
+    fn rerun(failedOnly: Bool) {
+        act(failedOnly ? "rerun-failed-jobs" : "rerun", saying: failedOnly ? "Running the failed jobs again" : "Running the checks again")
+    }
+
+    fn cancel() {
+        act("cancel", saying: "Cancelling the run")
+    }
+
+    fn act(_ verb: String, saying: String) {
+        guard client.isSignedIn else {
+            problem.value = "Sign in to GitHub to run checks again or cancel them."
+            return
+        }
+
+        let job = allJobs.first(where: { $0.id == chosen })
+        guard let run = runs.first(where: { $0.id == job?.run }) ?? runs.first(where: { verb == "cancel" ? $0.state == .Running : $0.state == .Failed }) ?? runs.first, let place = placeOf(run: run.id) else {
+            problem.value = "There is no run to act on."
+            return
+        }
+
+        status.value = "\(saying): \(run.name)…"
+        let github = self
+        client.post("\(place.api)\(place.path("actions/runs/\(run.id)/\(verb)"))", body: "{}") { answer in
+            github.status.value = ""
+            if answer.isSuccess {
+                github.console.write("\(saying): \(run.name) (\(run.url))", kind: "info")
+                github.annotated = []
+                github.refresh()
+            } else {
+                github.problem.value = answer.said
+            }
+        }
+    }
+
+    fn openChosen() {
+        if let row = allJobs.first(where: { $0.id == chosen }) {
+            openLink(row.url)
+        } else if let request = pull {
+            openLink(request.url)
+        } else if let first = runs.first {
+            openLink(first.url)
+        }
+    }
+
+    // ---- Create Pull Request -------------------------------------------------------
+
+    // The sheet, filled from the branch's commits and the repository's
+    // template; the base is the repository's default branch.
+    fn startPullRequest() {
+        guard let to = base, let repository = git() else {
+            console.write("This project has no remote on GitHub", kind: "warning")
+            return
+        }
+
+        guard client.isSignedIn else {
+            console.write("Sign in to GitHub first: Source Control ▸ Sign In to GitHub…", kind: "warning")
+            return
+        }
+
+        if let request = pull, request.state == "OPEN" {
+            console.write("\(branch) has a pull request already: #\(request.number) \(request.title)", kind: "info")
+            openLink(request.url)
+            return
+        }
+
+        prProblem.value = ""
+        prNote.value = "Reading the commits…"
+        prDraft.value = false
+        prReviewers.value = ""
+        prLabels.value = ""
+        isCreating.value = true
+        let github = self
+        client.get("\(to.api)repos/\(to.slug)") { answer in
+            let named = (try? parse(answer.text)).map { GitHubJson.text($0, "default_branch") } ?? ""
+            github.defaultBranch = named.isEmpty ? "main" : named
+            github.prBase.value = github.defaultBranch
+            let against = "\(to.remote)/\(github.defaultBranch)"
+            repository.run(["log", "--format=%s%x1f%b%x1e", "\(against)..HEAD"], quietly: true) { result in
+                var commits: (String, String)[>..] = []
+                for record in result.output.split("\u{1E}") {
+                    let parts = String(record).trimmingPrefix("\n").split("\u{1F}").map { String($0) }
+                    if let subject = parts.first, !subject.trimmed().isEmpty {
+                        commits.append((subject, parts.count > 1 ? parts[1] : ""))
+                    }
+                }
+
+                let draft = PullRequestDraft(branch: github.branch, commits: (String, String)[>..](commits.reversed()), template: github.template())
+                github.prTitle.value = draft.title
+                github.prBody.value = draft.body
+                let unpushed = repository.status.upstream.isEmpty || repository.status.ahead > 0
+                github.prNote.value = "\(commits.count) \(commits.count == 1 ? "commit" : "commits") on \(github.branch) not on \(against)\(unpushed ? "; the branch is pushed first" : "")"
+            }
+        }
+    }
+
+    // The repository's pull request template, where it has one.
+    fn template() -> String {
+        for place in [".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/pull_request_template.md"] {
+            if let text = try? File.read(FilePath("\(root)/\(place)")) {
+                return text
+            }
+        }
+
+        return ""
+    }
+
+    // Pushes where the branch is not on its remote yet, then makes the pull
+    // request, then asks for its reviewers and labels.
+    fn createPullRequest() {
+        guard let to = base, let from = head, let repository = git() else {
+            return
+        }
+
+        var draft = PullRequestDraft(branch: branch, commits: [(prTitle.peek().trimmed(), prBody.peek())], template: "")
+        draft.isDraft = prDraft.peek()
+        guard !draft.title.isEmpty else {
+            prProblem.value = "A pull request needs a title."
+            return
+        }
+
+        let github = self
+        let unpushed = repository.status.upstream.isEmpty || repository.status.ahead > 0
+        if unpushed {
+            prNote.value = "Pushing \(branch)…"
+            push { pushed in
+                if pushed {
+                    github.send(draft, to: to, from: from)
+                } else {
+                    github.prProblem.value = "The push failed: the console says why."
+                }
+            }
+
+            return
+        }
+
+        send(draft, to: to, from: from)
+    }
+
+    fn send(_ draft: PullRequestDraft, to: GitHubRemote, from: GitHubRemote) {
+        let headName = to.slug == from.slug ? branch : "\(from.owner):\(branch)"
+        let baseName = prBase.peek().trimmed().isEmpty ? defaultBranch : prBase.peek().trimmed()
+        let reviewers = GitHub.names(prReviewers.peek())
+        let labels = GitHub.names(prLabels.peek())
+        prNote.value = "Creating the pull request…"
+        let github = self
+        client.post("\(to.api)\(to.path("pulls"))", body: draft.json(head: headName, base: baseName)) { answer in
+            guard answer.isSuccess, let value = try? parse(answer.text) else {
+                github.prNote.value = ""
+                github.prProblem.value = answer.said
+                return
+            }
+
+            let number = GitHubJson.int(value, "number")
+            let url = GitHubJson.text(value, "html_url")
+            github.isCreating.value = false
+            github.console.write("Pull request #\(number) created: \(url)", kind: "info")
+            if !reviewers.isEmpty {
+                github.client.post("\(to.api)\(to.path("pulls/\(number)/requested_reviewers"))", body: "{\"reviewers\": [\(reviewers.map { GitHubJson.quoted($0) }.joined(separator: ", "))]}") { asked in
+                    if !asked.isSuccess {
+                        github.console.write("The reviewers were not asked. \(asked.said)", kind: "warning")
+                    }
+                }
+            }
+
+            if !labels.isEmpty {
+                github.client.post("\(to.api)\(to.path("issues/\(number)/labels"))", body: "{\"labels\": [\(labels.map { GitHubJson.quoted($0) }.joined(separator: ", "))]}") { labelled in
+                    if !labelled.isSuccess {
+                        github.console.write("The labels were not added. \(labelled.said)", kind: "warning")
+                    }
+                }
+            }
+
+            github.refresh()
+        }
+    }
+
+    // Names typed with commas or spaces between them, without an `@`.
+    static fn names(_ typed: String) -> String[>..] {
+        return typed.replacing(",", with: " ").split(" ").map { String($0).trimmed() }.filter { !$0.isEmpty }.map { $0.hasPrefix("@") ? String($0.dropFirst(1)) : $0 }
+    }
+
+    // ---- Links ---------------------------------------------------------------------
+
+    // The page of a file at the commit checked out, at its lines: none where
+    // it is not in the repository or there is no remote on GitHub.
+    fn link(to path: String, lines: ClosedRange<Int>) -> String? {
+        guard let remote = head ?? base, !commit.isEmpty, path.hasPrefix("\(root)/") else {
+            return none
+        }
+
+        return remote.link(to: String(path.dropFirst(root.count + 1)), at: commit, lines: lines)
+    }
+
+    // As Den quits: the requests still waiting are let go.
+    fn close() {
+        client.close()
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let github = self
+        for (name, signal) in [("badge", badge), ("state", state), ("help", help), ("heading", heading), ("account", account), ("logTitle", logTitle), ("search", search), ("found", found), ("status", status), ("problem", problem), ("prTitle", prTitle), ("prBody", prBody), ("prBase", prBase), ("prReviewers", prReviewers), ("prLabels", prLabels), ("prNote", prNote), ("prProblem", prProblem), ("token", token)] {
+            scope.set(name, signal: signal)
+        }
+
+        for (name, signal) in [("hasRemote", hasRemote), ("isOpen", isOpen), ("isCreating", isCreating), ("prDraft", prDraft), ("isPasting", isPasting)] {
+            scope.set(name, signal: signal)
+        }
+
+        scope.set("rows", signal: rows)
+        scope.set("steps", signal: steps)
+        scope.set("logRows", signal: logRows)
+        let problem = self.problem
+        scope.set("hasProblem", signal: Computed { !problem.value.isEmpty })
+        let prProblem = self.prProblem
+        scope.set("hasPrProblem", signal: Computed { !prProblem.value.isEmpty })
+        scope.on("choose", taking: CheckRow.self) { row in github.choose(row: row) }
+        scope.on("toggle", taking: LogRow.self) { row in github.toggle(row) }
+        scope.on("refresh") { github.refresh() }
+        scope.on("rerun") { github.rerun(failedOnly: false) }
+        scope.on("rerunFailed") { github.rerun(failedOnly: true) }
+        scope.on("cancel") { github.cancel() }
+        scope.on("openChosen") { github.openChosen() }
+        scope.on("create") { github.createPullRequest() }
+        scope.on("closeCreate") { github.isCreating.value = false }
+        scope.on("saveToken") { github.saveToken() }
+        scope.on("closePaste") {
+            github.token.value = "";
+            github.isPasting.value = false
+        }
+
+        return scope
+    }
+}

@@ -1,0 +1,121 @@
+module Den
+
+import Den.GitHub
+import Den.Toolchain
+
+// GitHub in the window: signing in and out, the Checks window, Create Pull
+// Request, and links to the code on GitHub at the commit checked out.
+extension DenApp {
+    fn registerGitHub() {
+        let app = self
+        let github = self.github
+        let menu = "Source Control"
+        let made: (String, String, () -> Void)[>..] = [
+            ("signInGitHub", "Sign In to GitHub…", { app.signInGitHub() }),
+            ("signOutGitHub", "Sign Out of GitHub", { github.signOut() }),
+            ("showChecks", "Checks…", { github.open() }),
+            ("createPullRequest", "Create Pull Request…", { github.startPullRequest() }),
+            ("openOnGitHub", "Open on GitHub", { app.openOnGitHub(copying: false) }),
+            ("copyGitHubLink", "Copy Link to Line", { app.openOnGitHub(copying: true) }),
+            ("rerunChecks", "Run Checks Again", { github.rerun(failedOnly: false) }),
+            ("rerunFailedChecks", "Run Failed Checks Again", { github.rerun(failedOnly: true) }),
+            ("cancelChecks", "Cancel Checks", { github.cancel() }),
+            ("refreshGitHub", "Refresh from GitHub", { github.refresh() }),
+        ]
+
+        for (id, title, run) in made {
+            command(id, title, menu, "", run)
+            commands.command(id)!.enablement = { github.base != none }
+        }
+
+        commands.command("signOutGitHub")!.enablement = { github.base != none && github.client.isSignedIn }
+        for id in ["createPullRequest", "rerunChecks", "rerunFailedChecks", "cancelChecks"] {
+            commands.command(id)!.enablement = { github.base != none && github.client.isSignedIn }
+        }
+    }
+
+    // What the store asks of the window.
+    fn wireGitHub() {
+        let app = self
+        let repository = self.repository
+        github.git = { repository.git }
+        github.push = { then in repository.push(then: then) }
+        github.failed = { found in
+            let root = "\(app.project.root)/"
+            app.issues.checked(found.map { issue in
+                let file = issue.file.hasPrefix(root) ? String(issue.file.dropFirst(root.count)) : issue.file
+                return Issue(issue.severity, code: issue.code, message: issue.message, file: file, line: issue.line, column: issue.column)
+            })
+
+            app.issues.publish()
+        }
+
+        // No system notification can be posted yet (SableLang/Platform#146, workaround #128):
+        // the console says it, and the window asks for attention.
+        github.notice = { said in
+            app.console.write(said, kind: said.hasSuffix("failed") ? "error" : "info")
+            app.application?.window.requestAttention()
+        }
+
+        github.openLink = { url in
+            if !(app.application?.platform.openUrl(url) ?? false) {
+                app.console.write("The browser could not be opened at \(url)", kind: "warning")
+            }
+        }
+    }
+
+    // How to sign in: gh's account, after the user chooses it here, or a
+    // token pasted in.
+    fn signInGitHub() {
+        let github = self.github
+        guard let remote = github.base else {
+            return
+        }
+
+        let items: PaletteItem[>..] = [
+            PaletteItem { title: "Use the Account gh Is Signed In To", detail: "gh auth token --hostname \(remote.host), asked each time Den opens the project", icon: "terminal", run: { github.useGh() } },
+            PaletteItem { title: "Paste a Token…", detail: "A fine-grained or classic personal access token, kept in the system's keychain", icon: "lock", run: {
+                github.token.value = "";
+                github.isPasting.value = true
+            } },
+        ]
+
+        palette.toggle(items, placeholder: "Sign In to \(remote.host)")
+    }
+
+    // The shown file's page on GitHub at the commit checked out, at the
+    // lines selected; else the pull request's, else the repository's.
+    fn openOnGitHub(copying: Bool) {
+        var wanted: String? = none
+        if let view = editor, let shown = showing {
+            let range = view.selection
+            let first = range.start.line + 1
+            var last = range.end.line + 1
+            if range.end.line > range.start.line && range.end.column == 0 {
+                last -= 1
+            }
+
+            wanted = github.link(to: shown.path, lines: first...(last < first ? first : last))
+            if wanted == none {
+                console.write("\(shown.name) is not in the repository, or the repository has no remote on GitHub", kind: "warning")
+                return
+            }
+        }
+
+        if wanted == none && !copying {
+            wanted = github.pull?.url ?? (github.head ?? github.base)?.web
+        }
+
+        guard let link = wanted else {
+            console.write("Open a file to copy a link to its line", kind: "warning")
+            return
+        }
+
+        if copying {
+            application?.document.clipboard?.write(link)
+            console.write("Copied \(link)", kind: "info")
+        } else {
+            github.openLink(link)
+        }
+    }
+}

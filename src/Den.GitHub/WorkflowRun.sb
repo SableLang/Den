@@ -1,0 +1,70 @@
+module Den.GitHub
+
+import Sable.Serialize.Json
+
+/// A run of a workflow, as `actions/runs` answers: which workflow, for
+/// which commit, and how it stands.
+///
+/// ```sable
+/// let answer = "{\"total_count\": 2, \"workflow_runs\": [
+///   {\"id\": 5, \"name\": \"CI\", \"display_title\": \"Fix it\", \"status\": \"completed\", \"conclusion\": \"failure\", \"head_sha\": \"abc\", \"head_branch\": \"fix\",
+///    \"event\": \"push\", \"run_attempt\": 2, \"html_url\": \"https://github.com/o/r/actions/runs/5\", \"run_started_at\": \"2026-12-18T10:00:00Z\", \"updated_at\": \"2026-12-18T10:03:00Z\"},
+///   {\"id\": 6, \"name\": \"Docs\", \"status\": \"in_progress\", \"conclusion\": null, \"head_sha\": \"abc\", \"head_branch\": \"fix\", \"event\": \"push\", \"run_attempt\": 1, \"html_url\": \"u\"}]}"
+/// let runs = WorkflowRun.read(answer)
+/// assert(runs.map { $0.id } == [5, 6] && runs[0].state == .Failed && runs[1].state == .Running)
+/// assert(runs[0].attempt == 2 && runs[0].seconds == 180 && runs[0].commit == "abc")
+/// assert(WorkflowRun.latest(runs + [runs[0]]).count == 2)
+/// ```
+@derive(Equatable, Debug)
+public struct WorkflowRun: Sendable {
+    public var id: Int = 0
+    public var name: String = ""
+    public var title: String = ""
+    public var state: CheckState = .Unknown
+    public var commit: String = ""
+    public var branch: String = ""
+    public var event: String = ""
+    public var attempt: Int = 1
+    public var url: String = ""
+    public var seconds: Int? = none
+
+    public init() { }
+
+    public static fn read(_ answer: String) -> WorkflowRun[>..] {
+        guard let value = try? parse(answer) else {
+            return []
+        }
+
+        var found: WorkflowRun[>..] = []
+        for each in GitHubJson.items(value, "workflow_runs") {
+            var run = WorkflowRun()
+            run.id = GitHubJson.int(each, "id")
+            run.name = GitHubJson.text(each, "name")
+            run.title = GitHubJson.text(each, "display_title")
+            run.state = .of(status: GitHubJson.text(each, "status"), conclusion: GitHubJson.text(each, "conclusion"))
+            run.commit = GitHubJson.text(each, "head_sha")
+            run.branch = GitHubJson.text(each, "head_branch")
+            run.event = GitHubJson.text(each, "event")
+            run.attempt = GitHubJson.int(each, "run_attempt") < 1 ? 1 : GitHubJson.int(each, "run_attempt")
+            run.url = GitHubJson.text(each, "html_url")
+            if run.state.isOver {
+                run.seconds = WorkflowJob.between(GitHubJson.text(each, "run_started_at"), GitHubJson.text(each, "updated_at"))
+            }
+
+            found.append(run)
+        }
+
+        return found
+    }
+
+    /// Each run once, the first of each id kept: what two repositories, a
+    /// fork's and its upstream's, answer for one commit.
+    public static fn latest(_ runs: WorkflowRun[:]) -> WorkflowRun[>..] {
+        var kept: WorkflowRun[>..] = []
+        for run in runs where !kept.contains(where: { $0.id == run.id }) {
+            kept.append(run)
+        }
+
+        return kept
+    }
+}

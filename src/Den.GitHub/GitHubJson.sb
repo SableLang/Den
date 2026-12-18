@@ -1,0 +1,84 @@
+module Den.GitHub
+
+import Sable.Serialize.Json
+
+/// Reading GitHub's answers: a field's text, number or truth, none or empty
+/// where it is missing or null; and a string written as JSON.
+///
+/// ```sable
+/// import Sable.Serialize.Json
+/// let value = try! parse("{\"a\": \"x\", \"n\": 3, \"b\": true, \"o\": {\"c\": \"y\"}}")
+/// assert(GitHubJson.text(value, "a") == "x" && GitHubJson.int(value, "n") == 3 && GitHubJson.bool(value, "b"))
+/// assert(GitHubJson.text(value, "o", "c") == "y" && GitHubJson.text(value, "missing") == "")
+/// assert(GitHubJson.quoted("say \"hi\"\n") == "\"say \\\"hi\\\"\\n\"")
+/// ```
+public enum GitHubJson {
+    /// The value at the path of keys, or none.
+    public static fn at(_ value: JsonValue, _ keys: String[:]) -> JsonValue? {
+        var here = value
+        for key in keys {
+            guard let next = field(here, key) else {
+                return none
+            }
+
+            here = next
+        }
+
+        return isNull(here) ? none : here
+    }
+
+    public static fn text(_ value: JsonValue, _ keys: String...) -> String => at(value, keys).flatMap { asText($0) } ?? ""
+
+    public static fn int(_ value: JsonValue, _ keys: String...) -> Int => at(value, keys).flatMap { asNumber($0) }.map { Int($0) } ?? 0
+
+    public static fn bool(_ value: JsonValue, _ keys: String...) -> Bool => at(value, keys).flatMap { asBool($0) } ?? false
+
+    public static fn items(_ value: JsonValue, _ keys: String...) -> JsonValue[>..] => at(value, keys).map { itemsOf($0) } ?? []
+
+    /// The text as a JSON string, quoted.
+    public static fn quoted(_ text: String) -> String {
+        var made = "\""
+        let digits: String[>..] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+        for c in text {
+            if c == '"' {
+                made += "\\\""
+            } else if c == '\\' {
+                made += "\\\\"
+            } else if c == '\n' {
+                made += "\\n"
+            } else if c == '\r' {
+                made += "\\r"
+            } else if c == '\t' {
+                made += "\\t"
+            } else if c.codePoint < 0x20 {
+                let v = c.codePoint
+                made += "\\u00\(digits[v >> 4])\(digits[v & 15])"
+            } else {
+                made += "\(c)"
+            }
+        }
+
+        return made + "\""
+    }
+
+    /// The message of an error GitHub answered with (`{"message": …}`), or
+    /// GraphQL's first; empty where there is none.
+    ///
+    /// ```sable
+    /// assert(GitHubJson.message("{\"message\": \"Bad credentials\"}") == "Bad credentials")
+    /// assert(GitHubJson.message("{\"errors\": [{\"message\": \"No such field\"}]}") == "No such field")
+    /// assert(GitHubJson.message("not json") == "")
+    /// ```
+    public static fn message(_ answer: String) -> String {
+        guard let value = try? parse(answer) else {
+            return ""
+        }
+
+        let said = text(value, "message")
+        if !said.isEmpty {
+            return said
+        }
+
+        return items(value, "errors").first.map { text($0, "message") } ?? ""
+    }
+}

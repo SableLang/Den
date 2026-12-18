@@ -1,0 +1,84 @@
+module Den.GitHub
+
+/// How a check, a job or a run stands, as the toolbar shows it.
+///
+/// ```sable
+/// assert(CheckState.of(status: "completed", conclusion: "failure") == .Failed)
+/// assert(CheckState.of(status: "in_progress", conclusion: "") == .Running)
+/// assert(CheckState.of(status: "completed", conclusion: "skipped") == .Skipped)
+/// assert(CheckState.all([.Passed, .Running, .Skipped]) == .Running)
+/// assert(CheckState.all([.Passed, .Failed, .Running]) == .Failed)
+/// assert(CheckState.all([.Passed, .Skipped]) == .Passed && CheckState.all([]) == .Unknown)
+/// assert(CheckState.rollup("SUCCESS") == .Passed && CheckState.rollup("PENDING") == .Running)
+/// ```
+@derive(Equatable, Debug)
+public enum CheckState: Sendable {
+    Unknown
+    Running
+    Passed
+    Failed
+    Cancelled
+    Skipped
+
+    /// The state of REST's `status` and `conclusion`.
+    public static fn of(status: String, conclusion: String) -> CheckState {
+        if status != "completed" {
+            return status.isEmpty ? .Unknown : .Running
+        }
+
+        return match conclusion {
+            case "success"   => .Passed
+            case "neutral"   => .Passed
+            case "skipped"   => .Skipped
+            case "cancelled" => .Cancelled
+            case ""          => .Unknown
+            case _           => .Failed
+        }
+    }
+
+    /// The state of GraphQL's `statusCheckRollup.state`.
+    public static fn rollup(_ state: String) -> CheckState {
+        return match state {
+            case "SUCCESS"  => .Passed
+            case "FAILURE"  => .Failed
+            case "ERROR"    => .Failed
+            case "PENDING"  => .Running
+            case "EXPECTED" => .Running
+            case _          => .Unknown
+        }
+    }
+
+    /// Of several: failed where one failed, else running where one runs,
+    /// else passed where one passed.
+    public static fn all(_ states: CheckState[:]) -> CheckState {
+        if states.contains(.Failed) {
+            return .Failed
+        }
+
+        if states.contains(.Running) {
+            return .Running
+        }
+
+        if states.contains(.Cancelled) {
+            return .Cancelled
+        }
+
+        if states.contains(.Passed) {
+            return .Passed
+        }
+
+        return states.isEmpty ? .Unknown : .Skipped
+    }
+
+    /// A word for it, and the name of a class for its colour.
+    public var word: String => match self {
+        case .Unknown   => ""
+        case .Running   => "running"
+        case .Passed    => "passed"
+        case .Failed    => "failed"
+        case .Cancelled => "cancelled"
+        case .Skipped   => "skipped"
+    }
+
+    public var isOver: Bool => self != .Running && self != .Unknown
+}

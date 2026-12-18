@@ -1,0 +1,47 @@
+@component CheckItem
+@tag check-item
+@param row: CheckRow
+@event chosen: CheckRow
+<!-- A row of the Checks window: a workflow's run, a job under it, or a step
+     of the job chosen; with how it stands and how long it took. A job is
+     chosen by a press, which shows its steps and its log. -->
+<style>
+    :host { @apply flex flex-col; }
+    check-row { @apply flex items-center gap-2 px-2 py-1 rounded-md text-[12px] text-fg; }
+    check-row.run { @apply pt-2; font-weight: 600; }
+    check-row.job { @apply pl-5 cursor-pointer; }
+    check-row.job:hover { @apply bg-hover; }
+    check-row.chosen { @apply bg-accent text-on-accent; }
+    check-row.step { @apply py-0.5 text-[11px]; }
+    check-title { @apply grow truncate; }
+    check-detail { @apply shrink-0 text-[11px] text-muted; }
+    icon { @apply w-3.5 h-3.5 shrink-0; }
+    icon.passed { @apply text-ok; }
+    icon.failed { @apply text-danger; }
+    icon.running { @apply text-warning; }
+    icon.cancelled { @apply text-muted; }
+    icon.skipped { @apply text-muted; }
+</style>
+<check-row class="@classes" on:click="@press">
+    <Icon class="@stateClass" name="@icon"/>
+    <check-title>@title</check-title>
+    <check-detail>@detail</check-detail>
+</check-row>
+
+@code {
+    var title: String => row.title
+    var detail: String => row.detail
+    var stateClass: String => row.state.word
+    var classes: String => "\(row.kind)\(row.isChosen ? " chosen" : "")"
+    var icon: String => match row.state {
+        case .Passed    => "check"
+        case .Failed    => "error"
+        case .Running   => "clock"
+        case .Cancelled => "stop"
+        case _          => "dash"
+    }
+
+    fn press() {
+        chosen(row)
+    }
+}

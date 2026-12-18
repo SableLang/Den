@@ -1,0 +1,164 @@
+module Den.GitHub
+
+/// A job's log as `actions/jobs/<id>/logs` gives it, read: each line's time
+/// and terminal colours taken off, its groups (`##[group]`…`##[endgroup]`)
+/// numbered, its errors and warnings marked, and the toolchain's errors at
+/// their files found.
+///
+/// ```sable
+/// let text = "\u{FEFF}2026-12-18T10:00:00.1Z ##[group]Run sable test\n2026-12-18T10:00:00.2Z \u{1B}[36;1msable test\u{1B}[0m\n2026-12-18T10:00:00.3Z ##[endgroup]\n2026-12-18T10:00:01.0Z error[S3004]: expected 'Int', found 'String'\n2026-12-18T10:00:01.0Z   --> src/lib.sb:4:9\n2026-12-18T10:00:02.0Z ##[error]Process completed with exit code 1.\n"
+/// let log = JobLog(text)
+/// assert(log.lines.count == 5 && log.lines[0].kind == "group" && log.lines[1].text == "sable test" && log.lines[1].group == 0)
+/// assert(log.lines[4].kind == "error" && log.lines[4].text == "Process completed with exit code 1.")
+/// assert(log.groups == ["Run sable test"])
+/// let found = log.problems
+/// assert(found.count == 1 && found[0].code == "S3004" && found[0].file == "src/lib.sb" && found[0].line == 4 && found[0].column == 9)
+/// assert(log.matching("exit code") == [4])
+/// ```
+public struct JobLog: Sendable {
+    public private(set) var lines: JobLogLine[>..] = []
+    public private(set) var groups: String[>..] = []
+
+    public init(_ text: String) {
+        var inside = -1
+        for raw in text.split("\n") {
+            var line = JobLog.plain(JobLog.untimed(String(raw)))
+            if line.hasSuffix("\r") {
+                line = String(line.dropLast(1))
+            }
+
+            if line.hasPrefix("##[group]") {
+                groups.append(String(line.dropFirst(9)))
+                inside = groups.count - 1
+                lines.append(JobLogLine(String(line.dropFirst(9)), kind: "group", group: inside))
+            } else if line.hasPrefix("##[endgroup]") {
+                inside = -1
+            } else if line.hasPrefix("##[error]") {
+                lines.append(JobLogLine(String(line.dropFirst(9)), kind: "error", group: inside))
+            } else if line.hasPrefix("##[warning]") {
+                lines.append(JobLogLine(String(line.dropFirst(11)), kind: "warning", group: inside))
+            } else if line.hasPrefix("##[command]") {
+                lines.append(JobLogLine(String(line.dropFirst(11)), kind: "command", group: inside))
+            } else if line.hasPrefix("##[") {
+                if let close = line.firstIndex(of: "]") {
+                    lines.append(JobLogLine(String(line[line.index(after: close)...]), group: inside))
+                }
+            } else {
+                lines.append(JobLogLine(line, group: inside))
+            }
+        }
+    }
+
+    // The line without the time Actions puts before each.
+    static fn untimed(_ given: String) -> String {
+        // A log begins with a byte order mark.
+        let line = given.hasPrefix("\u{FEFF}") ? String(given.dropFirst(1)) : given
+        guard let space = line.firstIndex(of: " ") else {
+            return line
+        }
+
+        let first = String(line[..<space])
+        guard first.count >= 20, first.hasSuffix("Z"), first.contains("T"), GitHubTime.seconds(first) != none else {
+            return line
+        }
+
+        return String(line[line.index(after: space)...])
+    }
+
+    // The line without a terminal's escapes (`ESC [ … letter`).
+    static fn plain(_ line: String) -> String {
+        guard line.contains("\u{1B}") else {
+            return line
+        }
+
+        var made = ""
+        var escaping = false
+        var bracket = false
+        for c in line {
+            if escaping {
+                if !bracket && c == '[' {
+                    bracket = true
+                    continue
+                }
+
+                let v = c.codePoint
+                if !bracket || (v >= 0x40 && v <= 0x7E) {
+                    escaping = false
+                    bracket = false
+                }
+
+                continue
+            }
+
+            if c == '\u{1B}' {
+                escaping = true
+                continue
+            }
+
+            made += "\(c)"
+        }
+
+        return made
+    }
+
+    /// The toolchain's errors and warnings that name a file: a line
+    /// `error[code]: message` (or `warning`), and within the next three a
+    /// line `--> file:line:column`.
+    public var problems: LogProblem[>..] {
+        get {
+            var found: LogProblem[>..] = []
+            var index = 0
+            while index < lines.count {
+                let text = lines[index].text.trimmed()
+                let isError = text.hasPrefix("error")
+                if (isError || text.hasPrefix("warning")), let colon = text.firstIndex(of: ":") {
+                    let head = String(text[..<colon])
+                    var problem = LogProblem()
+                    problem.isError = isError
+                    if let open = head.firstIndex(of: "["), head.hasSuffix("]") {
+                        problem.code = String(head[head.index(after: open)..<head.index(before: head.endIndex)])
+                    }
+
+                    problem.message = String(text[text.index(after: colon)...]).trimmed()
+                    let named = head == "error" || head == "warning" || !problem.code.isEmpty
+                    var ahead = index + 1
+                    while named && ahead < lines.count && ahead < index + 4 {
+                        let next = lines[ahead].text.trimmed()
+                        if next.hasPrefix("--> ") {
+                            let place = String(next.dropFirst(4)).split(":").map { String($0) }
+                            if place.count >= 3, let line = try? Int.parse(place[place.count - 2]), let column = try? Int.parse(place[place.count - 1]) {
+                                problem.file = place[0..<(place.count - 2)].joined(separator: ":")
+                                problem.line = line
+                                problem.column = column
+                                found.append(problem)
+                            }
+
+                            break
+                        }
+
+                        ahead += 1
+                    }
+                }
+
+                index += 1
+            }
+
+            return found
+        }
+    }
+
+    /// The indexes of the lines that have the text, its case ignored.
+    public fn matching(_ wanted: String) -> Int[>..] {
+        let lowered = wanted.lowercased()
+        var found: Int[>..] = []
+        guard !lowered.isEmpty else {
+            return found
+        }
+
+        for (index, line) in lines.enumerated() where line.text.lowercased().contains(lowered) {
+            found.append(index)
+        }
+
+        return found
+    }
+}

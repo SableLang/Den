@@ -1,0 +1,53 @@
+module Den.GitHub
+
+import Sable.Serialize.Json
+
+/// What a check run says at a place in a file, as `check-runs/<id>/
+/// annotations` answers. Many say only that a process failed, at
+/// `.github`: those are no place in the code (`isInCode`).
+///
+/// ```sable
+/// let answer = "[{\"path\": \"src/lib.sb\", \"start_line\": 4, \"end_line\": 4, \"start_column\": 9, \"annotation_level\": \"failure\", \"title\": \"S3004\", \"message\": \"expected 'Int'\"},
+///   {\"path\": \".github\", \"start_line\": 1, \"end_line\": 1, \"annotation_level\": \"failure\", \"message\": \"Process completed with exit code 1.\"}]"
+/// let said = CheckAnnotation.read(answer)
+/// assert(said.count == 2 && said[0].isInCode && !said[1].isInCode)
+/// assert(said[0].line == 4 && said[0].column == 9 && said[0].isError && said[1].column == 1)
+/// ```
+@derive(Equatable, Debug)
+public struct CheckAnnotation: Sendable {
+    public var path: String = ""
+    public var line: Int = 1
+    public var column: Int = 1
+
+    /// failure, warning or notice.
+    public var level: String = ""
+    public var title: String = ""
+    public var message: String = ""
+
+    public init() { }
+
+    public static fn read(_ answer: String) -> CheckAnnotation[>..] {
+        guard let value = try? parse(answer) else {
+            return []
+        }
+
+        var found: CheckAnnotation[>..] = []
+        for each in itemsOf(value) {
+            var said = CheckAnnotation()
+            said.path = GitHubJson.text(each, "path")
+            said.line = GitHubJson.int(each, "start_line") < 1 ? 1 : GitHubJson.int(each, "start_line")
+            said.column = GitHubJson.int(each, "start_column") < 1 ? 1 : GitHubJson.int(each, "start_column")
+            said.level = GitHubJson.text(each, "annotation_level")
+            said.title = GitHubJson.text(each, "title")
+            said.message = GitHubJson.text(each, "message")
+            found.append(said)
+        }
+
+        return found
+    }
+
+    public var isError: Bool => level == "failure"
+
+    /// Whether it is at a file of the repository, not at `.github`.
+    public var isInCode: Bool => !path.isEmpty && path != ".github" && !path.hasPrefix(".github/")
+}

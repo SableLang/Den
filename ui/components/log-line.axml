@@ -1,0 +1,38 @@
+@component LogLine
+@tag log-line
+@param row: LogRow
+@event toggled: LogRow
+<!-- A line of a job's log in the Checks window: a group's title, pressed to
+     fold or unfold the lines under it; an error, a warning, a command run,
+     or plain text; marked where the search finds it. -->
+<style>
+    :host { @apply flex flex-col; }
+    log-text { @apply flex items-center gap-1 px-2 font-mono text-[11px] text-fg; white-space: pre; }
+    log-text.inside { @apply pl-6; }
+    log-text.group { @apply cursor-pointer text-muted; }
+    log-text.group:hover { @apply bg-hover; }
+    log-text.error { @apply text-danger; }
+    log-text.warning { @apply text-warning; }
+    log-text.command { @apply text-accent; }
+    log-text.match { @apply bg-field; }
+    log-fold { @apply w-3 shrink-0 text-muted; }
+</style>
+<log-text class="@classes" on:click="@press">
+    @if (isGroup) {
+        <log-fold>@fold</log-fold>
+    }
+    @text
+</log-text>
+
+@code {
+    var text: String => row.text.isEmpty ? " " : row.text
+    var isGroup: Bool => row.kind == "group"
+    var fold: String => row.isFolded ? "▸" : "▾"
+    var classes: String => "\(row.kind)\(row.group >= 0 && !isGroup ? " inside" : "")\(row.isMatch ? " match" : "")"
+
+    fn press() {
+        if isGroup {
+            toggled(row)
+        }
+    }
+}

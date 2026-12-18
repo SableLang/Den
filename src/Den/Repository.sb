@@ -414,7 +414,7 @@ final class Repository {
 
     // Pushes the branch; one with no upstream to the first remote, setting
     // it. One refused for what the remote has offers to pull first.
-    fn push() {
+    fn push(then: @escaping (Bool) -> Void = { _ in }) {
         guard let repository = git else {
             return
         }
@@ -422,6 +422,7 @@ final class Repository {
         let status = repository.status
         if status.branch.isEmpty {
             log?("No branch is checked out: make one to push", "warning")
+            then(false)
             return
         }
 
@@ -430,13 +431,20 @@ final class Repository {
             run(["remote"], doing: "Pushing…") { result in
                 guard let remote = result.output.lines().first, !remote.isEmpty else {
                     store.log?("The repository has no remote to push to: add one with git remote add", "warning")
+                    then(false)
                     return
                 }
 
-                store.run(["push", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in store.refused(pushed) }
+                store.run(["push", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in
+                    store.refused(pushed)
+                    then(pushed.succeeded)
+                }
             }
         } else {
-            run(["push"], doing: "Pushing…") { pushed in store.refused(pushed) }
+            run(["push"], doing: "Pushing…") { pushed in
+                store.refused(pushed)
+                then(pushed.succeeded)
+            }
         }
     }
 

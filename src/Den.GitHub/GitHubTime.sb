@@ -1,0 +1,59 @@
+module Den.GitHub
+
+/// The times GitHub writes (`2026-12-18T14:28:08Z`), as seconds since 1970;
+/// and a length of time as a person reads it.
+///
+/// ```sable
+/// assert(GitHubTime.seconds("1970-01-02T00:00:01Z") == 86401)
+/// assert(GitHubTime.seconds("2026-12-18T14:28:08Z")! - GitHubTime.seconds("2026-12-18T14:26:00Z")! == 128)
+/// assert(GitHubTime.seconds("2024-03-01T00:00:00Z")! - GitHubTime.seconds("2024-02-28T00:00:00Z")! == 2 * 86400)
+/// assert(GitHubTime.seconds("") == none)
+/// assert(GitHubTime.length(128) == "2m 8s" && GitHubTime.length(9) == "9s" && GitHubTime.length(3720) == "1h 2m")
+/// ```
+public enum GitHubTime {
+    public static fn seconds(_ written: String) -> Int? {
+        let parts = written.split("T").map { String($0) }
+        guard parts.count == 2 else {
+            return none
+        }
+
+        let date = parts[0].split("-").map { (try? Int.parse(String($0))) ?? -1 }
+        var clock = parts[1]
+        if clock.hasSuffix("Z") {
+            clock = String(clock.dropLast(1))
+        }
+
+        if let dot = clock.firstIndex(of: ".") {
+            clock = String(clock[..<dot])
+        }
+
+        let time = clock.split(":").map { (try? Int.parse(String($0))) ?? -1 }
+        guard date.count == 3, time.count == 3, !date.contains(-1), !time.contains(-1) else {
+            return none
+        }
+
+        return days(year: date[0], month: date[1], day: date[2]) * 86400 + time[0] * 3600 + time[1] * 60 + time[2]
+    }
+
+    // Days since 1970-01-01 of a date of the Gregorian calendar.
+    static fn days(year: Int, month: Int, day: Int) -> Int {
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yearOfEra = y - era * 400
+        let dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        return era * 146097 + dayOfEra - 719468
+    }
+
+    public static fn length(_ seconds: Int) -> String {
+        if seconds < 60 {
+            return "\(seconds)s"
+        }
+
+        if seconds < 3600 {
+            return "\(seconds / 60)m \(seconds % 60)s"
+        }
+
+        return "\(seconds / 3600)h \(seconds % 3600 / 60)m"
+    }
+}

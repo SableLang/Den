@@ -86,6 +86,7 @@ public final class DenApp {
     let todos: TodoNavigator
     let packages: Packages
     let toolchains: Toolchains
+    let github: GitHub
     let repl: Repl
     let scratches: Scratches
     let benchmarks: Benchmarks
@@ -202,6 +203,7 @@ public final class DenApp {
         todos = TodoNavigator(project: opened)
         packages = Packages(project: opened, sable: sable, console: console)
         toolchains = Toolchains(project: opened, sable: sable, console: console)
+        github = GitHub(settings: settings, console: console)
         repl = Repl(project: opened)
         scratches = Scratches(project: opened, console: console)
         benchmarks = Benchmarks(project: opened, console: console)
@@ -310,7 +312,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("toolchains.axml", "toolchainsHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -407,6 +409,7 @@ public final class DenApp {
         }
 
         wireSourceControl()
+        wireGitHub()
         wireFiles()
         wireSettings()
         wirePackages()
@@ -546,6 +549,7 @@ public final class DenApp {
         scope.set("welcome", welcome.scope())
         scope.set("packages", packages.scope())
         scope.set("toolchains", toolchains.scope())
+        scope.set("github", github.scope())
         scope.set("repl", repl.scope())
         scope.set("profiler", profiler.scope())
         scope.set("bench", benchmarks.scope())
@@ -930,6 +934,7 @@ public final class DenApp {
 
         builder.stop()
         language?.stop()
+        github.close()
         closing = true
         application?.stop()
     }
@@ -1040,6 +1045,7 @@ public final class DenApp {
         profiler.poll()
         benchmarks.poll()
         toolchains.poll()
+        github.poll()
         todos.poll()
         repl.poll()
         scratches.poll()

@@ -1,0 +1,78 @@
+module Den.GitHub
+
+import Sable.Serialize.Json
+
+/// A job of a workflow's run, with its steps, as `actions/runs/<id>/jobs`
+/// answers.
+///
+/// ```sable
+/// let answer = "{\"total_count\": 1, \"jobs\": [{\"id\": 77, \"run_id\": 5, \"name\": \"test (macos)\", \"status\": \"completed\", \"conclusion\": \"failure\",
+///   \"started_at\": \"2026-12-18T10:00:00Z\", \"completed_at\": \"2026-12-18T10:02:08Z\", \"html_url\": \"https://github.com/o/r/actions/runs/5/job/77\",
+///   \"check_run_url\": \"https://api.github.com/repos/o/r/check-runs/77\",
+///   \"steps\": [{\"name\": \"Set up job\", \"status\": \"completed\", \"conclusion\": \"success\", \"number\": 1, \"started_at\": \"2026-12-18T10:00:00Z\", \"completed_at\": \"2026-12-18T10:00:03Z\"},
+///             {\"name\": \"Test\", \"status\": \"completed\", \"conclusion\": \"failure\", \"number\": 2, \"started_at\": \"2026-12-18T10:00:03Z\", \"completed_at\": \"2026-12-18T10:02:08Z\"}]}]}"
+/// let jobs = WorkflowJob.read(answer)
+/// assert(jobs.count == 1 && jobs[0].id == 77 && jobs[0].state == .Failed && jobs[0].seconds == 128 && jobs[0].checkRun == 77)
+/// assert(jobs[0].steps.map { $0.name } == ["Set up job", "Test"] && jobs[0].steps[1].state == .Failed && jobs[0].steps[1].seconds == 125)
+/// assert(jobs[0].failedStep == "Test")
+/// ```
+@derive(Equatable, Debug)
+public struct WorkflowJob: Sendable {
+    public var id: Int = 0
+    public var run: Int = 0
+    public var name: String = ""
+    public var state: CheckState = .Unknown
+    public var seconds: Int? = none
+    public var url: String = ""
+
+    /// The id of its check run, which has its annotations.
+    public var checkRun: Int = 0
+    public var steps: WorkflowStep[>..] = []
+
+    public init() { }
+
+    public static fn read(_ answer: String) -> WorkflowJob[>..] {
+        guard let value = try? parse(answer) else {
+            return []
+        }
+
+        var found: WorkflowJob[>..] = []
+        for each in GitHubJson.items(value, "jobs") {
+            var job = WorkflowJob()
+            job.id = GitHubJson.int(each, "id")
+            job.run = GitHubJson.int(each, "run_id")
+            job.name = GitHubJson.text(each, "name")
+            job.state = .of(status: GitHubJson.text(each, "status"), conclusion: GitHubJson.text(each, "conclusion"))
+            job.seconds = WorkflowJob.between(GitHubJson.text(each, "started_at"), GitHubJson.text(each, "completed_at"))
+            job.url = GitHubJson.text(each, "html_url")
+            let checkRun = GitHubJson.text(each, "check_run_url")
+            if let slash = checkRun.lastIndex(of: "/") {
+                job.checkRun = (try? Int.parse(String(checkRun[checkRun.index(after: slash)...]))) ?? 0
+            }
+
+            for part in GitHubJson.items(each, "steps") {
+                var step = WorkflowStep()
+                step.number = GitHubJson.int(part, "number")
+                step.name = GitHubJson.text(part, "name")
+                step.state = .of(status: GitHubJson.text(part, "status"), conclusion: GitHubJson.text(part, "conclusion"))
+                step.seconds = WorkflowJob.between(GitHubJson.text(part, "started_at"), GitHubJson.text(part, "completed_at"))
+                job.steps.append(step)
+            }
+
+            found.append(job)
+        }
+
+        return found
+    }
+
+    static fn between(_ start: String, _ end: String) -> Int? {
+        guard let from = GitHubTime.seconds(start), let to = GitHubTime.seconds(end) else {
+            return none
+        }
+
+        return to - from
+    }
+
+    /// The first step that failed, or empty.
+    public var failedStep: String => steps.first(where: { $0.state == .Failed })?.name ?? ""
+}
