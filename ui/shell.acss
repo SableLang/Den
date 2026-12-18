@@ -18,8 +18,8 @@ nav-bar { @apply border-b border-line; box-sizing: border-box; }
 main-bar { border-bottom: 1px solid var(--den-divider); box-sizing: border-box; }
 shell.navigator nav-bar, shell.navigator navigator-area { @apply bg-side; border-right: 1px solid var(--den-divider); }
 navigator-area { box-sizing: border-box; }
-split-view.navigator-split > split-bar::before { background-color: transparent; }
-split-view.navigator-split > split-bar:hover::before { @apply bg-accent; }
+split-view.navigator-split > split-bar { background-color: transparent; }
+split-view.navigator-split > split-bar:hover { @apply bg-accent; }
 
 /* The parts are parted by the same dark line, drawn by the parts
    themselves where they meet: the debug area under the editor, the console
@@ -29,8 +29,8 @@ shell.debug-area debug-host { border-top: 1px solid var(--den-divider); }
 shell.inspectors inspectors-area { border-left: 1px solid var(--den-divider); }
 variables-view { border-right: 1px solid var(--den-divider); }
 debug-host, inspectors-area, variables-view { box-sizing: border-box; }
-split-view.debug-split > split-bar::before, split-view.inspectors-split > split-bar::before, split-view.debug-panes > split-bar::before { background-color: transparent; }
-split-view.debug-split > split-bar:hover::before, split-view.inspectors-split > split-bar:hover::before, split-view.debug-panes > split-bar:hover::before { @apply bg-accent; }
+split-view.debug-split > split-bar, split-view.inspectors-split > split-bar, split-view.debug-panes > split-bar { background-color: transparent; }
+split-view.debug-split > split-bar:hover, split-view.inspectors-split > split-bar:hover, split-view.debug-panes > split-bar:hover { @apply bg-accent; }
 
 /* The bars along the window's foot, the navigator's filter and the debug
    area's two, are one height, so their lines meet. */
@@ -46,15 +46,13 @@ menu-item { @apply flex gap-6; }
 menu-item shortcut { @apply grow justify-end text-muted; }
 menu-item:hover shortcut, menu-item:focus shortcut { @apply text-on-accent; }
 
-/* A line a pixel wide that is taken hold of from four to either side of it:
-   the bar is nine wide and its margins take eight of them back, over the
-   panes it is between, and the line is drawn in its middle. */
-split-bar { position: relative; z-index: 2; width: 9px; margin: 0px -4px; background-color: transparent; cursor: col-resize; }
-split-bar:hover, split-bar:focus-visible { background-color: transparent; }
-split-bar::before { @apply bg-line; content: ""; position: absolute; left: 4px; top: 0px; bottom: 0px; width: 1px; }
-split-view.vertical > split-bar { width: auto; height: 9px; margin: -4px 0px; cursor: row-resize; }
-split-view.vertical > split-bar::before { left: 0px; right: 0px; top: 4px; bottom: auto; width: auto; height: 1px; }
-split-bar:hover::before, split-bar:focus-visible::before { @apply bg-accent; }
+/* A line a pixel wide that is taken hold of from four to either side of it,
+   by a '::before' that wide over the panes it is between. */
+split-bar { @apply bg-line; position: relative; z-index: 2; width: 1px; }
+split-bar::before { content: ""; position: absolute; left: -4px; right: -4px; top: 0px; bottom: 0px; }
+split-view.vertical > split-bar { width: auto; height: 1px; }
+split-view.vertical > split-bar::before { left: 0px; right: 0px; top: -4px; bottom: -4px; }
+split-bar:hover, split-bar:focus-visible { @apply bg-accent; }
 
 /* A part that is shut, with its bar; the pane left alone has only its own
    share of the split, until told. */

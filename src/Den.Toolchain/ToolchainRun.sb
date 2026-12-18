@@ -27,12 +27,15 @@ public final class ToolchainRun {
         start(program, command.arguments, in: folder, environment)
     }
 
-    /// Starts a program: `name` is what the reports call it. Its lines go
-    /// through `ProgramLaunch.line`.
+    /// Starts a program: `name` is what the reports call it. Its output is
+    /// on a pipe, written as each line ends (`SABLE_LINE_BUFFERED`), and
+    /// its input a pipe `write` puts lines in.
     public init(program: String, arguments: String[>..], called name: String, in folder: String, environment: String[>..] = []) {
         command = ToolchainCommand("Run", "Running \(name)", arguments)
         isProgram = true
-        start(program, arguments, in: folder, environment)
+        var given = ["SABLE_LINE_BUFFERED=1"] as String[>..]
+        given.append(contentsOf: environment)
+        start(program, arguments, in: folder, given)
     }
 
     fn start(_ program: String, _ arguments: String[>..], in folder: String, _ environment: String[>..]) {
@@ -88,7 +91,7 @@ public final class ToolchainRun {
 
         do {
             for try await line in source.lines() {
-                events.enqueue(.Said(message: isProgram ? .Output(text: ProgramLaunch.line(line)) : .read(line)))
+                events.enqueue(.Said(message: isProgram ? .Output(text: line) : .read(line)))
             }
         } catch {
             events.enqueue(.Said(message: .Text(text: "Could not read the output: \(error)")))

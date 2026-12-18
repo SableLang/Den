@@ -344,14 +344,14 @@ extension DenApp {
         }
     }
 
-    // A press on a line's number or beside it puts a breakpoint there or
-    // takes it away, and with the second button shows its options. The
-    // gutter tells of no press itself, and folds the line on one
-    // (SableLang/Anbu#549, SableLang/Den#36): its arrow still does.
-    fn breakByClick(in view: CodeEditor) {
+    // A press on a line's number or its glyph puts a breakpoint there or
+    // takes it away, and with the second button shows its options; a press
+    // on a test's mark runs the test. The fold arrow is the editor's.
+    fn breakByPress(in view: CodeEditor) {
         let app = self
-        EventRouter.addHandler(PointerEvent.self, on: view.gutter) { _, event in
-            if event.args.phase != .Down || !app.canBreak {
+        EventRouter.addHandler(CodeGutterPressedEvent.self, on: view) { _, event in
+            let args = event.args
+            if args.phase != .Down || args.part == .Fold || !app.canBreak {
                 return
             }
 
@@ -359,34 +359,16 @@ extension DenApp {
                 return
             }
 
-            var walk: Element? = event.source
-            while let at = walk {
-                // A test's mark runs it.
-                if at.tag == "code-glyph" && at.classes.contains(where: { $0.hasPrefix("test-") }) {
-                    if let row = at.parent as? CodeGutterRow, row.index >= 0, event.args.button == .Primary {
-                        if let test = app.tests.cases(in: shown.path).first(where: { $0.line == row.index + 1 }) {
-                            app.tests.run(test: test)
-                            event.handled = true
-                            return
-                        }
-                    }
-                }
-
-                if let row = at as? CodeGutterRow {
-                    if row.index >= 0 {
-                        app.pressed(shown.path, row.index + 1, event.args.button)
-                        event.handled = true
-                    }
-
+            if args.part == .Glyph && args.button == .Primary {
+                if let test = app.tests.cases(in: shown.path).first(where: { $0.line == args.line + 1 }) {
+                    app.tests.run(test: test)
+                    event.handled = true
                     return
                 }
-
-                if at.tag == "icon" && !(at.parent?.hasClass("unfoldable") ?? true) {
-                    return
-                }
-
-                walk = at.parent
             }
+
+            app.pressed(shown.path, args.line + 1, args.button)
+            event.handled = true
         }
     }
 
@@ -423,9 +405,7 @@ extension DenApp {
             return
         }
 
-        // One with nothing to see, for the gutter to be as wide with a
-        // breakpoint as without.
-        var made: CodeDecoration[>..] = [CodeDecoration(range: TextRange(at: .start), glyphClass: "no-breakpoint")]
+        var made: CodeDecoration[>..] = []
         let list = debugger.breakpoints
         for each in list.items {
             if each.path == shown.path && !each.path.isEmpty && !each.isPassing && each.line <= view.buffer.lineCount {

@@ -33,7 +33,6 @@ final class FileActions {
     var namingKind: NewFileKind? = none
     var namingFolder: String = ""
     var namingSeen: Bool = false
-    var selectedStem: Bool = false
 
     // Files copied or cut, to paste.
     var held: String[>..] = []
@@ -123,7 +122,6 @@ final class FileActions {
         namingKind = kind
         namingFolder = folder
         namingSeen = false
-        selectedStem = false
         view.refresh()
         view.select(made)
         view.document?.focus(view)
@@ -190,7 +188,6 @@ final class FileActions {
             return
         }
 
-        selectedStem = false
         if let view = navigator.tree {
             // The field ends as the focus leaves it: it is in the tree.
             view.document?.focus(view)
@@ -498,19 +495,26 @@ final class FileActions {
         }
     }
 
-    // A node the tree moved by a drag: the file moved on the disk, and the
-    // tree read again as the disk is, as the tree has moved the node before
-    // it says so (SableLang/Anbu#551, SableLang/Den#73).
-    fn dragged(_ node: FileNode, to target: FileNode, into: Bool) {
-        let folder = into && target.entry.isFolder ? target.entry.path : (FilePath(target.entry.path).parent.map { "\($0)" } ?? "\(project.root)")
-        let from = FilePath(node.entry.path).parent.map { "\($0)" } ?? ""
-        if node.isProject {
-            navigator.sync([from, folder])
-            return
+    // Nodes dropped on a node: moved, or copied, into it where it is a
+    // folder, else into its folder, and both folders read again, so the tree
+    // is as the disk is, whether it worked or not. A project's own row is
+    // not moved.
+    fn dropped(_ nodes: FileNode[>..], on target: FileNode, copying: Bool) {
+        let folder = target.entry.isFolder ? target.entry.path : (FilePath(target.entry.path).parent.map { "\($0)" } ?? "\(project.root)")
+        var folders: String[>..] = [folder]
+        var paths: String[>..] = []
+        for node in nodes {
+            if !node.isProject {
+                folders.append(FilePath(node.entry.path).parent.map { "\($0)" } ?? "")
+                paths.append(node.entry.path)
+            }
         }
 
-        transfer([node.entry.path], into: folder, copying: false)
-        navigator.sync([from, folder])
+        if !paths.isEmpty {
+            transfer(paths, into: folder, copying: copying)
+        }
+
+        navigator.sync(folders)
     }
 
     // ---- Undo ------------------------------------------------------------------
@@ -644,14 +648,6 @@ final class FileActions {
             }
 
             return
-        }
-
-        // The name without its extension, as Finder selects it: the tree
-        // cannot be told what to select (SableLang/Anbu#551,
-        // SableLang/Den#73).
-        if !selectedStem && file !== naming {
-            selectedStem = true
-            field.select(from: 0, to: file.text == file.entry.name ? FileNaming.stemLength(file.text) : file.text.count)
         }
 
         let typed = field.value

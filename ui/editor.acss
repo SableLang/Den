@@ -28,31 +28,35 @@ step-body.last { @apply text-fg; }
 jump-arrow icon { @apply w-2 h-2; }
 
 code-editor.code { @apply border-0 rounded-none bg-editor font-mono font-medium; --row-height: 19px; caret-color: var(--accent); }
-code-editor.code code-gutter { @apply border-0; min-width: 64px; }
-/* Room for a glyph is always kept, as Xcode keeps it for breakpoints: the
-   editor makes it only while there is one, and the code actions' light bulb
-   comes and goes with the caret, which moved the numbers each time
-   (SableLang/Anbu#574, SableLang/Den#63). */
-code-editor.code code-metrics { padding-left: 27px; }
+code-editor.code code-gutter { @apply border-0; }
 editor-area:has(no-editor) code-editor.code, editor-area:has(no-editor) foot-text { @apply hidden; }
-/* The name a ⌘-click goes to the definition of (DefinitionLink). The margin
+/* The name a ⌘-click goes to the definition of, while the key is held: a
+   filled box, as Xcode's, not Anbu's underline. The margin
    takes the padding back, so that the text stays in its cells. */
-code-token.definition-link { @apply text-on-accent; margin: 0px -4px; padding: 0px 4px; border-radius: 4px; background-color: var(--den-link); cursor: pointer; }
+code-editor.following-definition code-token.code-link { text-decoration: none; @apply text-on-accent; margin: 0px -4px; padding: 0px 4px; border-radius: 4px; background-color: var(--den-link); cursor: pointer; }
 /* The caret and its line (CaretMarks). The line is lit by its rows, the
    number's among them, rather than by the editor, which lights the text's
-   side alone. The number's reaches past the gutter, which clips it, for want
-   of a radius for each corner (SableLang/Anbu#563, SableLang/Den#38). */
+   side alone; the number's is rounded on its left, the text's goes on from
+   it. */
 code-editor:focus code-line.caret-line { background-color: var(--den-caret-line); }
-code-editor:focus code-gutter-row.caret-line { @apply text-fg; left: 4px; right: -6px; padding-left: 0px; padding-right: 12px; border-radius: 5px; background-color: var(--den-caret-line); }
+code-editor:focus code-gutter-row.caret-line { @apply text-fg; left: 4px; padding-left: 0px; border-radius: 5px 0px 0px 5px; background-color: var(--den-caret-line); }
 /* Out a little faster than in. Two of one kind: going from one to the other
    starts the blink again. */
+@keyframes caret-blink { 0%, 45% { opacity: 1; } 58%, 76% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes caret-blink-again { 0%, 45% { opacity: 1; } 58%, 76% { opacity: 0; } 100% { opacity: 1; } }
 code-editor.code code-caret { animation: caret-blink 1060ms linear infinite; }
 code-editor.code.blink-again code-caret { animation-name: caret-blink-again; }
 /* The bracket matching the one the caret was put after: it pops up and fades
    out, over the second CaretMarks shows it for; its character to the colour
-   the text has. Its box fades apart, as a keyframe cannot name a token
-   (SableLang/Anbu#564, SableLang/Den#40). */
-code-token.bracket-flash { border-radius: 3px; background-color: var(--den-bracket-flash); animation: bracket-pop 1000ms linear, bracket-fade 300ms linear 700ms forwards; }
+   the text has, and its box fading over the last 300ms. */
+@keyframes bracket-pop {
+    0% { color: #000000; background-color: var(--den-bracket-flash); transform: scale(1); }
+    8% { transform: scale(1.35); }
+    20% { transform: scale(1); }
+    70% { color: #000000; background-color: var(--den-bracket-flash); }
+    100% { background-color: transparent; }
+}
+code-token.bracket-flash { border-radius: 3px; animation: bracket-pop 1000ms linear forwards; }
 /* Quick Help: the declaration in the editor's colours, where it is from, and
    its documentation. */
 tooltip.code-hover { @apply text-[12px]; border-radius: 8px; line-height: 1.45; }
@@ -73,46 +77,33 @@ matched-text.code-completion-label { flex-shrink: 0; }
 matched-text.code-completion-label { @apply text-fg; }
 matched-text.code-completion-label matched-run.match, code-completion-item.selected matched-text.code-completion-label matched-run.match { @apply text-accent; font-weight: 500; }
 code-completion-detail { display: none; }
-matched-text.completion-parameters { flex-shrink: 1; margin-left: -5px; }
-matched-text.completion-parameters matched-run.match, code-completion-item.selected matched-text.completion-parameters matched-run.match { @apply text-muted; opacity: 0.55; font-weight: 500; }
+code-completion-label-detail, code-completion-item.selected code-completion-label-detail { @apply text-muted; margin-left: -5px; }
 code-completion-details { @apply border-line text-muted; width: auto; margin-left: 0px; padding: 7px 15px 9px 15px; border-width: 1px 0px 0px 0px; border-radius: 0px; background-color: transparent; }
 code-completion-details-detail { display: none; }
 code-completion-details code-markup { gap: 3px; max-height: 120px; overflow: hidden; line-height: 1.35; }
 code-completion-details code-markup-run.code { background-color: transparent; }
 code-completion-details code-markup-code { @apply font-mono font-medium text-fg; white-space: pre-wrap; padding: 0px; background-color: transparent; }
 code-completion-details code-markup-code code-line, code-completion-details code-markup-code code-token { white-space: pre-wrap; }
-/* A call's arguments as completion puts them in (Placeholders): a pill each
-   until it is typed over, the one selected in the accent. The pill reaches
-   past its text as far as its margins take back, so the text stays in its
-   cells, and covers the selection under it. */
-code-token.den-placeholder, code-token.den-placeholder-chosen { margin: 0px -1px; padding: 1px 1px; border-radius: 5px; font-weight: 600; }
-code-token.den-placeholder { color: var(--den-placeholder-text); background-color: var(--den-placeholder); }
-code-token.den-placeholder-chosen { color: var(--accent-text); background-color: var(--accent); }
-code-editor.placeholder-chosen code-selection { color: transparent; }
-code-editor.placeholder-chosen code-caret { visibility: hidden; }
+/* A call's arguments as completion puts them in (the editor's
+   placeholders): a pill each until it is typed over, the one selected in the
+   accent. The pill reaches past its text as far as its margins take back, so
+   the text stays in its cells, and covers the selection under it. */
+code-token.code-placeholder, code-token.code-placeholder-selected { margin: 0px -1px; padding: 1px 1px; border-radius: 5px; font-weight: 600; }
+code-token.code-placeholder { color: var(--den-placeholder-text); background-color: var(--den-placeholder); }
+code-token.code-placeholder-selected { color: var(--accent-text); background-color: var(--accent); }
+code-editor:has(code-token.code-placeholder-selected) code-selection { color: transparent; }
+code-editor:has(code-token.code-placeholder-selected) code-caret { visibility: hidden; }
 editor-foot icon { @apply w-3.5 h-3.5; }
 foot-item:hover { @apply text-fg; }
 
-/* Its marks are far from their lines there (SableLang/Anbu#560, SableLang/Den#30). */
-.fits code-overview-ruler { display: none; }
 
-/* A breakpoint is a flag over its line's number, as Xcode's: the number on
-   the colour, rounded by 4px, and under its end the glyph, turned on its
-   corner for the point. The glyph's sides go on from the arcs of the number's
-   corners, which is what its size and its place are worked out from (a number
-   16px high): change one and the others are to change with it. In two parts, as Anbu
-   rounds all corners alike (SableLang/Anbu#563, SableLang/Den#41). One that
-   stops, one with options, one turned off, and one with no code at its line. */
-/* The number is lifted over its glyph within its row alone: without the
-   row's own stacking context it was lifted over a dialog too. */
-code-editor.code code-gutter-row { padding-right: 10px; isolation: isolate; }
-code-editor.code code-gutter-number { padding-right: 4px; position: relative; z-index: 1; }
+code-editor.code code-gutter-row { padding-right: 10px; }
+code-editor.code code-gutter-number { padding-right: 4px; }
 code-editor.code code-glyph {
     position: absolute; right: 6.75px; top: 50%; margin-top: -5.5px; width: 11.66px; height: 11.66px;
     border-radius: 2px; transform: rotate(45deg); background-color: var(--flag, transparent);
 }
-code-glyph.no-breakpoint { visibility: hidden; }
-/* A test's mark: the same diamond, by itself, coloured as it last went;
+/* A test's mark: a diamond, coloured as it last went;
    pressed, it runs the test. */
 code-glyph.test-none { --flag: var(--text-muted); }
 code-glyph.test-passed { --flag: var(--den-ok); }
@@ -126,8 +117,20 @@ code-gutter-row.break-options { --flag: var(--den-sable); }
 code-gutter-row.break-off { --flag: var(--den-break-off); }
 code-gutter-row.break-unplaced { --flag: var(--den-break-unplaced); }
 code-gutter-row.break-on, code-gutter-row.break-options, code-gutter-row.break-off, code-gutter-row.break-unplaced { color: #ffffff; }
+/* A breakpoint is a flag over its line's number, as Xcode's: one box on the
+   colour, its left corners rounded, its right end a point of 8px drawn by two
+   gradients. It reaches 6px into the row's padding, so the number stays where
+   the others are. One that stops, one with options, one turned off, and one
+   with no code at its line; their glyph is not drawn. */
 code-gutter-row.break-on code-gutter-number, code-gutter-row.break-options code-gutter-number,
-code-gutter-row.break-off code-gutter-number, code-gutter-row.break-unplaced code-gutter-number { line-height: 16px; border-radius: 4px; background-color: var(--flag); }
+code-gutter-row.break-off code-gutter-number, code-gutter-row.break-unplaced code-gutter-number {
+    line-height: 16px; margin-right: -6px; padding-right: 10px; border-radius: 4px 0px 0px 4px;
+    background-image: linear-gradient(var(--flag), var(--flag)), linear-gradient(to top right, var(--flag) 50%, transparent 50%), linear-gradient(to bottom right, var(--flag) 50%, transparent 50%);
+    background-size: calc(100% - 8px) 100%, 8px 50%, 8px 50%;
+    background-position: left top, right top, right bottom;
+    background-repeat: no-repeat;
+}
+code-glyph.break-on, code-glyph.break-options, code-glyph.break-off, code-glyph.break-unplaced { display: none; }
 
 /* The line the program is at, across the gutter too, and why it stopped at
    the right of it. */

@@ -201,7 +201,6 @@ extension LanguageSupport {
         let list = kindOf(answer) == "array" ? answer : field(answer, "items") ?? .Null
         var items: CompletionItem[>..] = []
         offered = [:]
-        callPlaces = [:]
         for each in itemsOf(list) {
             let item = completion(each)
             offered[item.sortKey] = each
@@ -220,30 +219,25 @@ extension LanguageSupport {
         let typed = edit ?? BuildMessage.text(of: said, "insertText")
         let isSnippet = field(said, "insertTextFormat").flatMap { asInteger($0, as: Int.self) } == 2
         // A call comes in whole, its arguments placeholders to Tab between,
-        // as Xcode puts it in (`Placeholders`): from the declaration, with
-        // the types, where there is one, else from the server's snippet.
+        // as Xcode puts it in: from the declaration, with the types, where
+        // there is one, else from the server's snippet. The editor keeps
+        // them until each is typed over (`keepsPlaceholders`).
         var inserted = typed
-        var holes: CallPlaceholder[>..] = []
+        var asSnippet = isSnippet
         if !shown.call.isEmpty {
-            inserted = "\(label)\(shown.call)"
-            holes = shown.placeholders.map { CallPlaceholder(start: $0.start + label.count, length: $0.length) }
-        } else if isSnippet {
-            (inserted, holes) = CompletionText.plain(snippet: typed)
-        }
-
-        if !holes.isEmpty {
-            callPlaces[inserted] = holes
+            inserted = CompletionText.snippet("\(label)\(shown.call)", holes: shown.placeholders.map { CallPlaceholder(start: $0.start + label.count, length: $0.length) })
+            asSnippet = true
         }
 
         return CompletionItem(
             label,
             kind: LanguageSupport.kind(field(said, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1),
-            detail: shown.parameters,
+            labelDetail: shown.parameters,
             documentation: described(said, shown),
             sortText: BuildMessage.text(of: said, "sortText"),
             filterText: BuildMessage.text(of: said, "filterText"),
             insertText: inserted,
-            isSnippet: false
+            isSnippet: asSnippet
         )
     }
 

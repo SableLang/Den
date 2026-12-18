@@ -14,8 +14,7 @@ import Sable.Time
 final class Memory {
     var folder: String = "."
 
-    // The process Den started, while the program runs; a Mac's and Linux's
-    // is `script`'s (ProgramLaunch), the program its child.
+    // The program Den started, while it runs.
     var started: () -> Int? = { none }
 
     let isOpen: Signal<Bool> = Signal(false)
@@ -67,18 +66,9 @@ final class Memory {
             return
         }
 
-        if first != resolvedFrom && chores.isEmpty {
+        if first != resolvedFrom {
             resolvedFrom = first
             process = first
-            let memory = self
-            run(["pgrep", "-P", "\(first)"]) { succeeded, lines in
-                if succeeded, let child = lines.first.flatMap({ try? Int.parse($0.trimmed()) }) {
-                    memory.process = child
-                } else if Sable.Core.Platform.operatingSystem != .Windows {
-                    // Not started yet: asked again.
-                    memory.resolvedFrom = 0
-                }
-            }
         }
 
         if query.peek() != filtered {

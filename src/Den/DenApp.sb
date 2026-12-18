@@ -43,9 +43,6 @@ public final class DenApp {
 
     var project: Project
 
-    // Whether the editor is marked as having all of its file in view.
-    var rulerHidden: Bool = false
-
     // Tells what happens to its files.
     var watcher: ProjectWatcher? = none
 
@@ -113,10 +110,8 @@ public final class DenApp {
     var documents: Documents? = none
     var language: LanguageSupport? = none
     var editor: CodeEditor? = none
-    var definitionLink: DefinitionLink? = none
     var caretMarks: CaretMarks? = none
     var completionLook: CompletionLook? = none
-    var placeholders: Placeholders? = none
 
     // The toolbar's part over the navigator, the navigator, and the width
     // last given the one from the other.
@@ -306,7 +301,7 @@ public final class DenApp {
         showIcon(in: window)
         loadFonts(document)
         applyTheme(document)
-        for sheet in ["theme.acss", "controls.acss", "shell.acss", "navigator.acss", "editor.acss", "motion.acss", "panels.acss"] {
+        for sheet in ["theme.acss", "controls.acss", "shell.acss", "navigator.acss", "editor.acss", "panels.acss"] {
             host.sheet(sheet)
         }
 
@@ -321,7 +316,6 @@ public final class DenApp {
         }
 
         wire(scope, document)
-        raiseContextMenus(document)
         closeDialogsByIcon(document)
         host.reportUtilities()
         host.watch()
@@ -593,12 +587,6 @@ public final class DenApp {
             }
         }
 
-        scope.on("moveNode", taking: RoutedEvent<NodeMovedEvent>.self) { event in
-            if let file = event.args.node as? FileNode, let target = event.args.target as? FileNode {
-                actions.dragged(file, to: target, into: event.args.position == .Into)
-            }
-        }
-
         // A file is shown as it is selected, as Xcode shows it; not where
         // several are.
         scope.on("selectNode", taking: RoutedEvent<SelectionChangedEvent>.self) { event in
@@ -639,19 +627,13 @@ public final class DenApp {
             editor = view
             view.isReadOnly = true
             useQuickActions(in: view)
-            jumpByClick(in: view)
-            eraseBack(in: view)
             marks = view.createDecorations()
-            breakByClick(in: view)
+            view.glyphMargin = true
+            breakByPress(in: view)
             stepByButtons(document)
             caretMarks = CaretMarks(in: view)
             completionLook = CompletionLook(of: view, icons: icons)
-            placeholders = Placeholders(in: view, calls: [weak self] { text in self?.language?.callPlaces[text] ?? [] })
-            if let support = language {
-                let link = DefinitionLink(in: view, of: support)
-                link.attach(to: document)
-                definitionLink = link
-            }
+            view.keepsPlaceholders = true
 
             let app = self
             EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
@@ -671,7 +653,7 @@ public final class DenApp {
 
         if let tree = scope.element(named: "tree") as? TreeView {
             navigator.attach(tree)
-            wireTree(tree)
+            wireTree(tree, menu: scope.element(named: "projectMenu") as? ContextMenu)
         }
 
         console.view = scope.element(named: "consoleView") as? ScrollView
@@ -826,23 +808,6 @@ public final class DenApp {
         }
     }
 
-    // Says whether the whole file is in view, where the marks down the
-    // editor's right are far from their lines (SableLang/Anbu#560,
-    // SableLang/Den#30).
-    fn markRuler() {
-        if let view = editor {
-            let fits = view.scroller.maximumTop <= 0
-            if fits != rulerHidden {
-                rulerHidden = fits
-                if fits {
-                    view.addClass("fits")
-                } else {
-                    view.removeClass("fits")
-                }
-            }
-        }
-    }
-
     // What the language server and the last build said is wrong with the file
     // shown, under the text it is about.
     fn diagnose() {
@@ -877,9 +842,6 @@ public final class DenApp {
             documents?.check()
         } else if event.kind == .ReopenRequested {
             reopen()
-        } else if event.kind == .WindowFocusLost {
-            // The key comes up in another window.
-            definitionLink?.isHeld = false
         }
     }
 
@@ -1035,7 +997,6 @@ public final class DenApp {
             language?.watchCompletion(view)
         }
 
-        definitionLink?.poll()
         caretMarks?.poll()
         if let open = documents, hasProject {
             memory.poll(project, open)
@@ -1051,10 +1012,8 @@ public final class DenApp {
         scratches.poll()
 
         completionLook?.poll()
-        placeholders?.poll()
         followNavigator()
         centre()
-        markRuler()
         if tests.marksKey != testsKey {
             testsKey = tests.marksKey
             marksStale = true

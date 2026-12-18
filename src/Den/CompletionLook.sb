@@ -1,38 +1,18 @@
 module Den
 
-import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 
-// What a row of the editor's completion list has in Xcode and not in
-// Anbu's: a letter for what the item is, where Anbu has one drawing for
-// several kinds, and its argument labels with the punctuation dimmer than
-// the names. ui/editor.acss has the looks, and puts the declaration under
-// the list. The editor makes its list when it first shows one, so it is
-// looked for once a frame.
+// The completion list's icons from Den's set, where its lettered badges are
+// registered under Anbu's names for the kinds (`DenIcons`). Anbu's rows look
+// them up in its standard set alone (SableLang/Anbu#601, SableLang/Den#129).
+// The editor makes its list when it first shows one, so it is looked for
+// once a frame.
 final class CompletionLook {
-    static let letters: [String: String] = [
-        "kind-method": "badge-m",
-        "kind-constructor": "badge-m",
-        "kind-function": "badge-f",
-        "kind-class": "badge-c",
-        "kind-struct": "badge-s",
-        "kind-interface": "badge-pr",
-        "kind-enum": "badge-e",
-        "kind-enum-member": "badge-k",
-        "kind-type-parameter": "badge-t",
-        "kind-property": "badge-p",
-        "kind-field": "badge-p",
-        "kind-variable": "badge-v",
-        "kind-constant": "badge-l",
-    ]
-
     let view: CodeEditor
     let icons: IconSet
     var isDone: Bool = false
 
-    // Its icons are Anbu's own unless given Den's, as the list is not made
-    // in the markup.
     init(of view: CodeEditor, icons: IconSet) {
         self.view = view
         self.icons = icons
@@ -51,49 +31,13 @@ final class CompletionLook {
         isDone = true
         let icons = self.icons
         list.bindRow = { row, item in
-            bind(row, item)
-            CompletionLook.dress(row, icons)
-        }
-
-        list.realise()
-    }
-
-    // A row's children are Anbu's: the icon, the name and the detail, which
-    // LanguageSupport gives the argument labels in.
-    static fn dress(_ row: Element, _ icons: IconSet) {
-        if row.childCount < 3 {
-            return
-        }
-
-        if let icon = row.child(at: 0) as? Icon {
-            if icon.icons !== icons {
+            if let icon = row.child(at: 0) as? Icon, icon.icons !== icons {
                 icon.icons = icons
             }
 
-            for worn in icon.classes {
-                if let letter = letters[worn] {
-                    icon.name = letter
-                }
-            }
+            bind(row, item)
         }
 
-        if row.childCount == 3 {
-            row.append(MatchedText(classes: ["completion-parameters"]))
-        }
-
-        if let parameters = row.child(at: 3) as? MatchedText {
-            let written = row.child(at: 2).text
-            var marks: Int[>..] = []
-            var at = 0
-            for character in written {
-                if character == '(' || character == ')' || character == ':' || character == '_' {
-                    marks.append(at)
-                }
-
-                at += 1
-            }
-
-            parameters.show(written, matches: marks)
-        }
+        list.realise()
     }
 }

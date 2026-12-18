@@ -48,9 +48,6 @@ final class LanguageSupport {
     // key, which is its own: an item is filled in by sending it back.
     var offered: [String: JsonValue] = [:]
 
-    // The arguments of each call the list offers, by the text it puts in.
-    var callPlaces: [String: CallPlaceholder[>..]] = [:]
-
     // Whether the code actions asked for next were asked for by the user,
     // not by the caret coming to a line.
     var wantsActions: Bool = false
@@ -288,13 +285,6 @@ final class LanguageSupport {
 
     fn take(_ parameters: JsonValue) {
         guard let path = FileUri.path(field(parameters, "uri").flatMap { asText($0) } ?? "") else {
-            return
-        }
-
-        // The server takes a dependency's file for a program of its own, and
-        // reports each name of its package's other files (Rikarin/Sable#1172,
-        // SableLang/Den#9).
-        if PackageFile.of(path) != none {
             return
         }
 

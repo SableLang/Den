@@ -81,24 +81,56 @@ extension DenApp {
         }
     }
 
-    // The tree's keys and presses, before the tree's own: a secondary press
-    // selects what it is on, for the menu to act on it; F2, and Enter on a
-    // Mac, rename; Delete puts in the trash; the editing keys act on files.
-    // A workaround until the tree serves a tree of files
-    // (SableLang/Anbu#551, SableLang/Den#73).
-    fn wireTree(_ tree: TreeView) {
+    // The tree's menu, told what it is on as it opens; a rename with the
+    // name selected without its extension, as Finder selects it; a drop
+    // carried out on the disk, which the tree then shows. And its keys,
+    // before the tree's own: F2, and Enter on a Mac, rename; Delete puts in
+    // the trash; the editing keys act on files.
+    fn wireTree(_ tree: TreeView, menu: ContextMenu?) {
         let actions = self.fileActions
         let isMac = EditingKeymap.current == .MacOs
-        EventRouter.addHandler(PointerEvent.self, on: tree, strategy: .Tunnel) { _, event in
-            if event.args.phase == .Down && event.args.button == .Secondary {
-                if let node = tree.node(atX: event.args.x, y: event.args.y) {
-                    if !tree.selection.contains(where: { $0 === node }) {
-                        tree.select(node)
-                    }
+        tree.contextMenu = menu
+        tree.contextMenuOpening = { _, _, _ in actions.restate() }
+        tree.renameSelection = { node in
+            guard let file = node as? FileNode, file.text == file.entry.name else {
+                return none
+            }
+
+            let stem = FileNaming.stemLength(file.text)
+            var bytes = 0
+            var at = 0
+            for character in file.text {
+                if at == stem {
+                    break
                 }
 
-                actions.restate()
+                bytes += "\(character)".utf8.count
+                at += 1
             }
+
+            return 0..<bytes
+        }
+
+        // A tree ordered by name takes a drop into a folder, or beside a
+        // file, which is into the file's folder.
+        EventRouter.addHandler(NodeDragOverEvent.self, on: tree) { _, event in
+            event.args.positions = .Into
+        }
+
+        EventRouter.addHandler(NodeDropEvent.self, on: tree) { _, event in
+            guard let target = event.args.target as? FileNode, !event.args.nodes.isEmpty else {
+                return
+            }
+
+            var files: FileNode[>..] = []
+            for node in event.args.nodes {
+                if let file = node as? FileNode {
+                    files.append(file)
+                }
+            }
+
+            actions.dropped(files, on: target, copying: event.args.copying)
+            event.handled = true
         }
 
         EventRouter.addHandler(KeyEvent.self, on: tree, strategy: .Tunnel) { _, event in

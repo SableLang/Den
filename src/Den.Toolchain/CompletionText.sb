@@ -165,71 +165,38 @@ public struct CompletionText: Sendable {
         return names.hasPrefix("_") ? ("", type) : ("\(names.split(" ")[0]): ", type)
     }
 
-    /// A snippet as plain text, and where its placeholders' texts are in
-    /// it: `${1:spec}` is `spec`, a placeholder; a bare `$1` or `$0`, and
-    /// one with nothing in it, is left out.
+    /// A call as a snippet: each hole's text a placeholder, numbered in
+    /// order, and the rest as it is, its `$`, `}` and `\\` escaped. A hole
+    /// of no length is left out.
     ///
     /// ```sable
-    /// let (text, holes) = CompletionText.plain(snippet: "format(${1:spec}, ${2:into})$0")
-    /// assert(text == "format(spec, into)" && holes == [CallPlaceholder(start: 7, length: 4), CallPlaceholder(start: 13, length: 4)])
-    /// assert(CompletionText.plain(snippet: "a\\$b").0 == "a$b")
+    /// let made = CompletionText.snippet("format(spec, into)", holes: [CallPlaceholder(start: 7, length: 4), CallPlaceholder(start: 13, length: 4)])
+    /// assert(made == "format(${1:spec}, ${2:into})")
+    /// assert(CompletionText.snippet("a$b", holes: []) == "a\\$b")
     /// ```
-    public static fn plain(snippet: String) -> (String, CallPlaceholder[>..]) {
-        let all = snippet.map { $0 }
+    public static fn snippet(_ text: String, holes: CallPlaceholder[>..]) -> String {
+        let kept = holes.filter { $0.length > 0 }
         var made = ""
-        var count = 0
-        var holes: CallPlaceholder[>..] = []
-        var start = -1
+        var next = 0
         var at = 0
-        while at < all.count {
-            let character = all[at]
-            if character == '\\' && at + 1 < all.count {
-                made += "\(all[at + 1])"
-                count += 1
-                at += 2
-                continue
+        for character in text {
+            if next < kept.count && at == kept[next].start {
+                made += "${\(next + 1):"
             }
 
-            if character == '$' && at + 1 < all.count && all[at + 1] == '{' {
-                // `${n:` opens a placeholder, `${n}` is a bare stop.
-                var close = at + 2
-                while close < all.count && all[close] != ':' && all[close] != '}' {
-                    close += 1
-                }
-
-                if close < all.count && all[close] == ':' {
-                    start = count
-                }
-
-                at = close + 1
-                continue
-            }
-
-            if character == '$' && at + 1 < all.count && CompletionText.isDigit(all[at + 1]) {
-                at += 1
-                while at < all.count && CompletionText.isDigit(all[at]) {
-                    at += 1
-                }
-
-                continue
-            }
-
-            if character == '}' && start >= 0 {
-                if count > start {
-                    holes.append(CallPlaceholder(start: start, length: count - start))
-                }
-
-                start = -1
-                at += 1
-                continue
+            if character == '$' || character == '}' || character == '\\' {
+                made += "\\"
             }
 
             made += "\(character)"
-            count += 1
             at += 1
+            if next < kept.count && at == kept[next].start + kept[next].length {
+                made += "}"
+                next += 1
+            }
         }
 
-        return (made, holes)
+        return made
     }
 
     // What a call says of a parameter: its label, and where it has none its
@@ -247,8 +214,6 @@ public struct CompletionText: Sendable {
 
         return "\(names.split(" ")[0]):"
     }
-
-    static fn isDigit(_ character: Char) -> Bool => character >= '0' && character <= '9'
 
     static fn opens(_ character: Char) -> Bool => character == '(' || character == '[' || character == '<' || character == '{'
 

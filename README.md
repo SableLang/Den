@@ -58,13 +58,12 @@ arguments, environment and folder; they are kept for each project, outside
 it, with the breakpoints. Den finds `sable` in `SABLE`, else in
 `~/.sable/bin`, else on the path, and says how to install it where none is.
 
-Run builds the scheme's program, then starts it under the system's `script`,
-so that its output comes as it is written and the line typed under the console
-is its input ([SableLang/Den#54](https://github.com/SableLang/Den/issues/54));
-a terminal of its own needs a pseudo-terminal from Platform
+Run builds the scheme's program, then starts it with its output on a pipe,
+written as each line ends (`SABLE_LINE_BUFFERED`), and the line typed under the
+console as its input. It has no terminal: a terminal of its own needs a
+pseudo-terminal from Platform
 ([SableLang/Platform#115](https://github.com/SableLang/Platform/issues/115)).
-On Windows its output comes when it ends. One that is debugged reads the lines
-typed under the console too.
+One that is debugged reads the lines typed under the console too.
 
 ## Files
 
