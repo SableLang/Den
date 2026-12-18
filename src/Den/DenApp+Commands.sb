@@ -100,11 +100,23 @@ extension DenApp {
 
         command("quit", "Quit Den", "File", "Ctrl+Q") { app.requestClose() }
 
-        command("undo", "Undo", "Edit") { _ = app.editor?.undo() }
+        command("undo", "Undo", "Edit") {
+            if app.inTree { app.fileActions.undo() } else { app.editor?.undo() }
+        }
+
         command("redo", "Redo", "Edit") { _ = app.editor?.redo() }
-        command("cut", "Cut", "Edit") { _ = app.editor?.cut() }
-        command("copy", "Copy", "Edit") { _ = app.editor?.copy() }
-        command("paste", "Paste", "Edit") { _ = app.editor?.paste() }
+        command("cut", "Cut", "Edit") {
+            if app.inTree { app.fileActions.copy(cut: true) } else { app.editor?.cut() }
+        }
+
+        command("copy", "Copy", "Edit") {
+            if app.inTree { app.fileActions.copy(cut: false) } else { app.editor?.copy() }
+        }
+
+        command("paste", "Paste", "Edit") {
+            if app.inTree { app.fileActions.paste() } else { app.editor?.paste() }
+        }
+
         command("selectAll", "Select All", "Edit") { app.editor?.selectAll() }
 
         // The document answers these itself (`EditingKeymap`): here they are
@@ -174,6 +186,7 @@ extension DenApp {
 
         registerToolchain()
         registerSourceControl()
+        registerFiles()
         command("stop", "Stop", "Product", "Ctrl+Period") {
             app.debugger.stop()
             app.builder.stop()

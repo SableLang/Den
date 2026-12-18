@@ -20,7 +20,7 @@ can be written, run and debugged; what is missing is in the table.
 | Part | Works | Not built yet |
 |---|---|---|
 | Toolbar | Run, Debug, Stop, the scheme (chosen, edited, added), the project, its branch (pressed, the branches) and how far it is from its upstream, the activity view, issue counts | choosing a destination |
-| Navigators | Project (tree, filter, follows the file shown), Find, Issues, Tests (by module and case, run one or the failed, results as they come), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies and a workspace's members |
+| Navigators | Project (tree, filter, follows the file shown, files made, renamed, moved, copied and deleted: see [below](#files)), Find (in the project or a folder), Issues, Tests (by module and case, run one or the failed, results as they come), Debug (gauges, threads, the stack), Breakpoints, Reports (each run's output kept), Source Control (see [below](#source-control)) | Bookmarks, dependencies and a workspace's members; for files, see [below](#files) |
 | Editor | tabs, jump bar, highlighting, minimap, find and replace, issues underlined as they are typed, completion, ⌘-click to a definition (the name under the pointer shown as a link while ⌘ is held), uses, rename, format, format on save, code actions, Quick Help on hover, a call's parameters as it is typed, a chosen call's arguments as placeholders Tab goes round, back and forward by the mouse's side buttons, git's changes by the line numbers and who last changed the caret's line, a comparison with the last commit | split editors, a test's mark in the gutter, coverage in the gutter, a press on a change's bar |
 | Debug area | variables, watches, the console with a filter, and the debugger's bar | a terminal for the program |
 | Debugger | see [below](#debugging); seen on macOS only | stopping where an error is thrown, async callers, breakpoints for one thread, Linux and Windows |
@@ -56,6 +56,47 @@ a terminal of its own needs a pseudo-terminal from Platform
 ([SableLang/Platform#115](https://github.com/SableLang/Platform/issues/115)).
 On Windows its output comes when it ends. One that is debugged reads the lines
 typed under the console too.
+
+## Files
+
+The project navigator's context menu makes, opens, renames and deletes what
+it is pressed on, a secondary press selecting it first:
+- **New File ▸ a kind** (Sable File, Type, Test, Anbu Markup, Component,
+  Stylesheet, Markdown, Empty File) and **New Folder** put a row where the
+  name is typed: into the folder selected, or beside the file. Enter makes it
+  and opens it; Escape leaves nothing. A kind gives the name its extension
+  and the file its first lines, with the module the folder's other files have
+  (or one made of the folders under `src`). `a/b/c.sb` makes the folders.
+- **Rename** (the menu, F2, or Enter on a Mac) selects the name without its
+  extension.
+- **A name that will not do** is said under the tree as it is typed: empty,
+  taken, characters refused, `.` or `..`. A change of case alone works.
+- **Delete** (the menu, ⌘⌫, Delete) moves to the system's trash and says how
+  many. It asks first where an open file has unsaved changes. Where there is
+  no trash it asks, and the deletion is for good.
+- **Cut, Copy, Paste** (⌘X, ⌘C, ⌘V with the tree focused) and **Duplicate**
+  (`name copy.sb`). Where a name is taken, Quick Actions offers Replace (what
+  is there goes to the trash), Keep Both or Skip, for one or all the rest.
+  Nothing is written over unasked. A folder is not moved into itself.
+- **Several at once** by Shift (⌘-click on a Mac waits on
+  [SableLang/Anbu#551](https://github.com/SableLang/Anbu/issues/551)); one at
+  a time by dragging it onto a folder.
+- **Undo File Change** (⌘Z in the tree) takes back the last of these:
+  what was made or copied goes to the trash, a move is moved back, and what
+  was deleted is put back from the trash.
+- **The rest of the menu:** Copy Path, Copy Relative Path, Show in Finder,
+  Find in Folder…, Collapse All.
+
+Open tabs follow a rename or a move, keeping their text and their undo, and
+the language server is told. Not yet:
+- the code that names a file following it
+  ([#74](https://github.com/SableLang/Den/issues/74));
+- dragging several, copying by drag, drops from outside, and Finder's
+  clipboard; a large copy as a task
+  ([#75](https://github.com/SableLang/Den/issues/75));
+- the rest of a file tree, and Open in Terminal
+  ([#76](https://github.com/SableLang/Den/issues/76)).
+
 ## Source Control
 
 Den runs `git` itself, so the user's settings, hooks, signing and credentials
@@ -63,7 +104,7 @@ work as in a terminal; every command it runs for the user, and what git said,
 is in the console. In the Source Control navigator, Changes lists what is in
 conflict, staged, not staged and untracked, each staged, unstaged or
 discarded by its buttons (discarding asks; an untracked file goes to the
-trash, [SableLang/Den#64](https://github.com/SableLang/Den/issues/64)), with
+trash), with
 the message, Amend and Sign off under it, and Commit or Commit and Push. A
 file pressed is compared in the editor area, the file as it is on the right,
 editable. History has the commits with their lanes, filtered by what is typed,

@@ -53,6 +53,7 @@ public final class DenApp {
     let tests: TestNavigator
     let sable: SableCommands
     let navigator: ProjectNavigator
+    let fileActions: FileActions
     let finder: FindNavigator
 
     // What the toolbar and the bar under the editor say.
@@ -148,6 +149,7 @@ public final class DenApp {
         sable = SableCommands(project: opened, console: console)
         changeMarks = ChangeMarks(repository: repository)
         navigator = ProjectNavigator(project: opened, icons: icons)
+        fileActions = FileActions(navigator: navigator, project: opened)
         finder = FindNavigator(project: opened)
     }
 
@@ -288,6 +290,7 @@ public final class DenApp {
         tests.runs = { command in app.test(command) }
         tests.covered = { app.marksStale = true }
         wireSourceControl()
+        wireFiles()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         show(project)
@@ -385,6 +388,8 @@ public final class DenApp {
         AdvancedTypes.register(into: &types)
         types.register(event: "caret", CaretMovedEvent.self)
         types.register(event: "activate", NodeActivatedEvent.self)
+        types.register(event: "noderenamed", NodeRenamedEvent.self)
+        types.register(event: "nodemoved", NodeMovedEvent.self)
         types.register(code: Views.markupCode())
         return types
     }
@@ -404,6 +409,7 @@ public final class DenApp {
         scope.set("git", repository.scope())
         scope.set("project", navigator.scope())
         scope.set("find", finder.scope())
+        scope.set("files", fileActions.scope())
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
@@ -433,10 +439,25 @@ public final class DenApp {
             }
         }
 
-        // A file is shown as it is selected, as Xcode shows it.
+        let actions = self.fileActions
+        scope.on("renameNode", taking: RoutedEvent<NodeRenamedEvent>.self) { event in
+            if let file = event.args.node as? FileNode {
+                actions.renamed(file, from: event.args.previous)
+            }
+        }
+
+        scope.on("moveNode", taking: RoutedEvent<NodeMovedEvent>.self) { event in
+            if let file = event.args.node as? FileNode, let target = event.args.target as? FileNode {
+                actions.dragged(file, to: target, into: event.args.position == .Into)
+            }
+        }
+
+        // A file is shown as it is selected, as Xcode shows it; not where
+        // several are.
         scope.on("selectNode", taking: RoutedEvent<SelectionChangedEvent>.self) { event in
-            if let tree = event.source as? TreeView {
-                if let file = tree.current as? FileNode {
+            actions.restate()
+            if let tree = event.source as? TreeView, tree.selection.count == 1 {
+                if let file = tree.current as? FileNode, !file.entry.path.hasSuffix("/") {
                     if file.entry.kind.isText && documents.active?.path != file.entry.path {
                         documents.open(file.entry.path)
                     }
@@ -495,6 +516,7 @@ public final class DenApp {
 
         if let tree = scope.element(named: "tree") as? TreeView {
             navigator.attach(tree)
+            wireTree(tree)
         }
 
         console.view = scope.element(named: "consoleView") as? ScrollView
@@ -775,6 +797,7 @@ public final class DenApp {
         dialogs?.poll()
         files?.poll()
         navigator.poll()
+        fileActions.poll()
         builder.poll()
         debugger.poll()
         schemes.poll()

@@ -1,0 +1,162 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// What the project navigator decides of names, before it touches the disk:
+/// whether one will do, the module a new Sable file is of, a free name for a
+/// copy.
+public enum FileNaming {
+    /// Why a name will not do in a folder, or none where it will. `renaming`
+    /// is the file's own name, which a change of case alone may keep; a name
+    /// may hold folders (`a/b/c.sb`), which are made with it. `exists` says
+    /// what is on the disk.
+    ///
+    /// ```sable
+    /// let taken = (path: String) => path == "/p/src/main.sb" || path == "/p/src"
+    /// assert(FileNaming.problem("", in: "/p", exists: taken) == "A name is needed")
+    /// assert(FileNaming.problem("main.sb", in: "/p/src", exists: taken) == "main.sb is in src already")
+    /// assert(FileNaming.problem("Main.sb", in: "/p/src", renaming: "main.sb", exists: taken) == none)
+    /// assert(FileNaming.problem("a:b", in: "/p", exists: taken) == "A name cannot hold :")
+    /// assert(FileNaming.problem("new/one.sb", in: "/p/src", exists: taken) == none)
+    /// assert(FileNaming.problem("a//b", in: "/p", exists: taken) == "A folder in the name is empty")
+    /// assert(FileNaming.problem("..", in: "/p", exists: taken) == "A name cannot be . or ..")
+    /// ```
+    public static fn problem(_ name: String, in folder: String, renaming: String = "", exists: (String) -> Bool) -> String? {
+        let typed = name.trimmed()
+        if typed.isEmpty {
+            return "A name is needed"
+        }
+
+        if typed != name {
+            return "A name cannot start or end with a space"
+        }
+
+        for refused in [":", "\\", "\u{0}", "<", ">", "\"", "|", "?", "*"] {
+            if name.contains(refused) {
+                return "A name cannot hold \(refused == "\u{0}" ? "a null" : refused)"
+            }
+        }
+
+        let parts = name.split("/")
+        if parts.contains(where: { $0.isEmpty }) {
+            return name.hasPrefix("/") || name.hasSuffix("/") ? "A name cannot start or end with /" : "A folder in the name is empty"
+        }
+
+        if parts.contains(where: { $0 == "." || $0 == ".." }) {
+            return "A name cannot be . or .."
+        }
+
+        if parts.contains(where: { $0.utf8.count > 255 }) {
+            return "A name is 255 bytes at most"
+        }
+
+        if !renaming.isEmpty && name.lowercased() == renaming.lowercased() {
+            return none
+        }
+
+        let whole = "\(folder)/\(name)"
+        if exists(whole) {
+            return "\(name) is in \(FilePath(folder).fileName ?? folder) already"
+        }
+
+        return none
+    }
+
+    /// The module a new Sable file in a folder is of: the one the folder's
+    /// other Sable files say, or else its name made of the folders from
+    /// `src` down (`src/Shapes.Draw`, or `src/Shapes/Draw` as `Shapes.Draw`),
+    /// the folder's name where it is not under `src`. `said` is what a
+    /// folder's Sable files say they are, in order.
+    ///
+    /// ```sable
+    /// assert(FileNaming.module(of: "/p/src/Shapes", root: "/p", said: ["Shapes"]) == "Shapes")
+    /// assert(FileNaming.module(of: "/p/src/Shapes/Draw", root: "/p", said: []) == "Shapes.Draw")
+    /// assert(FileNaming.module(of: "/p/tests", root: "/p", said: []) == "Tests")
+    /// assert(FileNaming.module(of: "/p", root: "/p", said: []) == "Main")
+    /// ```
+    public static fn module(of folder: String, root: String, said: String[:]) -> String {
+        if let first = said.first {
+            return first
+        }
+
+        let inside = folder == root ? "" : String(folder.dropFirst(root.count + 1))
+        var parts = inside.split("/").filter { !$0.isEmpty }
+        if parts.first == "src" {
+            parts.remove(at: 0)
+        }
+
+        if parts.isEmpty {
+            return "Main"
+        }
+
+        return parts.map { NewFileKind.upperFirst($0) }.joined(separator: ".")
+    }
+
+    /// What a Sable file says it is a module of: its `module` line.
+    ///
+    /// ```sable
+    /// assert(FileNaming.moduleLine("// A note\nmodule Shapes.Draw\n\nfn x() { }") == "Shapes.Draw")
+    /// assert(FileNaming.moduleLine("fn x() { }") == none)
+    /// ```
+    public static fn moduleLine(_ text: String) -> String? {
+        for line in text.lines() {
+            let trimmed = line.trimmed()
+            if trimmed.hasPrefix("module ") {
+                return String(trimmed.dropFirst(7)).trimmed()
+            }
+        }
+
+        return none
+    }
+
+    /// The module a new Sable file in a folder is of, read from the disk.
+    public static fn module(of folder: String, root: String) -> String {
+        var said: String[>..] = []
+        for entry in Project.entries(of: FilePath(folder)) {
+            if entry.path.hasSuffix(".sb") && !entry.isFolder, let text = try? File.read(FilePath(entry.path)), let named = FileNaming.moduleLine(text) {
+                said.append(named)
+                break
+            }
+        }
+
+        return FileNaming.module(of: folder, root: root, said: said)
+    }
+
+    /// A free name for a copy of a file in a folder: `name copy.sb`, then
+    /// `name copy 2.sb`, … A folder's copy is `name copy`.
+    ///
+    /// ```sable
+    /// let taken = (path: String) => path == "/p/a copy.sb"
+    /// assert(FileNaming.copy(of: "a.sb", in: "/p", exists: taken) == "/p/a copy 2.sb")
+    /// assert(FileNaming.copy(of: "b.sb", in: "/p", exists: taken) == "/p/b copy.sb")
+    /// assert(FileNaming.copy(of: "src", in: "/p", exists: taken) == "/p/src copy")
+    /// ```
+    public static fn copy(of name: String, in folder: String, exists: (String) -> Bool) -> String {
+        let dot = name.lastIndex(of: ".").map { name.distance(from: name.startIndex, to: $0) } ?? -1
+        let stem = dot > 0 ? String(name.prefix(dot)) : name
+        let ext = dot > 0 ? String(name.dropFirst(dot)) : ""
+        var number = 1
+        while true {
+            let tried = "\(folder)/\(stem) copy\(number == 1 ? "" : " \(number)")\(ext)"
+            if !exists(tried) {
+                return tried
+            }
+
+            number += 1
+        }
+    }
+
+    /// The part of a name before its extension, which a rename selects.
+    ///
+    /// ```sable
+    /// assert(FileNaming.stemLength("Circle.sb") == 6 && FileNaming.stemLength("Makefile") == 8 && FileNaming.stemLength(".gitignore") == 10)
+    /// ```
+    public static fn stemLength(_ name: String) -> Int {
+        guard let at = name.lastIndex(of: ".") else {
+            return name.count
+        }
+
+        let length = name.distance(from: name.startIndex, to: at)
+        return length > 0 ? length : name.count
+    }
+}
