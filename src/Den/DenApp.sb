@@ -32,6 +32,11 @@ public final class DenApp {
     var sizesToScreen: Bool = true
     var uiRoot: FilePath
     var firstFile: String = ""
+
+    // The menu bar's items that run a command, by it (`markCommandItems`),
+    // and the frames until they are looked at again.
+    var commandItems: (MenuItem, String)[>..] = []
+    var framesToCommandItems: Int = 0
     var offeredToolchain: String = ""
 
     // What to do once the window is open, each as soon as it can be
@@ -502,6 +507,7 @@ public final class DenApp {
         }
 
         if let bar = scope.element(named: "menuBar") as? MenuBar {
+            gatherCommandItems(in: bar)
             application.showMenuBar(bar)
         }
 
@@ -979,6 +985,7 @@ public final class DenApp {
 
     fn frame() {
         doNext()
+        markCommandItems()
         dialogs?.poll()
         files?.poll()
         navigator.poll()

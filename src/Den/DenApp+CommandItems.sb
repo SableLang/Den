@@ -1,0 +1,36 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+
+// A menu bar's item is greyed while its command cannot run now (stepping
+// while nothing is debugged, Stop while nothing runs): each item that runs a
+// command says which (`data-command` in ui/app.axml), and its command's
+// enablement is asked a few times a second, an item changed only where it
+// differs, so that the system's menu is told only then.
+extension DenApp {
+    fn gatherCommandItems(in element: Element) {
+        for child in element.children {
+            if let item = child as? MenuItem, let id = item.attribute("data-command"), commands.command(id) != none {
+                commandItems.append((item, id))
+            }
+
+            gatherCommandItems(in: child)
+        }
+    }
+
+    fn markCommandItems() {
+        if framesToCommandItems > 0 {
+            framesToCommandItems -= 1
+            return
+        }
+
+        framesToCommandItems = 15
+        for (item, id) in commandItems {
+            let off = !(commands.command(id)?.enablement?() ?? true)
+            if item.isDisabled != off {
+                item.isDisabled = off
+            }
+        }
+    }
+}
