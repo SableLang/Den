@@ -208,8 +208,10 @@ final class FileActions {
 
         let old = node.entry.path
         let folder = FilePath(old).parent.map { "\($0)" } ?? "\(project.root)"
-        let name = node.text
-        if let problem = FileNaming.problem(name, in: folder, renaming: previous, exists: FileActions.exists) {
+        // The tree shows a Sable file's name without its extension, and the
+        // field has that: the extension is kept.
+        let name = FileNaming.renamed(node.text, from: node.entry.name)
+        if let problem = FileNaming.problem(name, in: folder, renaming: node.entry.name, exists: FileActions.exists) {
             node.text = previous
             navigator.tree?.refresh()
             log?("\(problem): \(previous) keeps its name", "warning")
@@ -649,13 +651,13 @@ final class FileActions {
         // SableLang/Den#73).
         if !selectedStem && file !== naming {
             selectedStem = true
-            field.select(from: 0, to: FileNaming.stemLength(file.text))
+            field.select(from: 0, to: file.text == file.entry.name ? FileNaming.stemLength(file.text) : file.text.count)
         }
 
         let typed = field.value
         let folder = file === naming ? namingFolder : (FilePath(file.entry.path).parent.map { "\($0)" } ?? "")
-        let name = file === naming ? (namingKind?.named(typed) ?? typed) : typed
-        let problem = typed.isEmpty && file === naming ? none : FileNaming.problem(name, in: folder, renaming: file === naming ? "" : file.text, exists: FileActions.exists)
+        let name = file === naming ? (namingKind?.named(typed) ?? typed) : FileNaming.renamed(typed, from: file.entry.name)
+        let problem = typed.isEmpty && file === naming ? none : FileNaming.problem(name, in: folder, renaming: file === naming ? "" : file.entry.name, exists: FileActions.exists)
         let said = problem ?? ""
         if hint.peek() != said {
             hint.value = said

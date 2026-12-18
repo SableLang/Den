@@ -146,6 +146,27 @@ public enum FileNaming {
         }
     }
 
+    /// The whole name a file is renamed to, from what was typed where the
+    /// tree shows its name without the extension (`FileType.shown`): that
+    /// extension is kept, unless what was typed has one the tree hides too.
+    ///
+    /// ```sable
+    /// assert(FileNaming.renamed("bar", from: "foo.sb") == "bar.sb")
+    /// assert(FileNaming.renamed("Bar.sb", from: "foo.sb") == "Bar.sb")
+    /// assert(FileNaming.renamed("bar.axml", from: "foo.sb") == "bar.axml")
+    /// assert(FileNaming.renamed("bar.v2", from: "foo.sb") == "bar.v2.sb")
+    /// assert(FileNaming.renamed("Makefile2", from: "Makefile") == "Makefile2")
+    /// assert(FileNaming.renamed("b.txt", from: "a.txt") == "b.txt")
+    /// ```
+    public static fn renamed(_ typed: String, from name: String) -> String {
+        let shown = FileType.shown(name)
+        if shown == name || FileType.shown(typed) != typed {
+            return typed
+        }
+
+        return typed + String(name.dropFirst(shown.count))
+    }
+
     /// The part of a name before its extension, which a rename selects.
     ///
     /// ```sable

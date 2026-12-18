@@ -307,6 +307,61 @@ extension DenApp {
         }
     }
 
+    // A context menu written in markup opens inside the view it is written
+    // in, clipped by it and covered by what is drawn after, as Anbu raises
+    // it to the root only when it is in no tree: raised here as it opens,
+    // before `ContextMenu.show` places it. Den#85 undoes this once
+    // SableLang/Anbu#585 is in Den's Anbu.
+    fn raiseContextMenus(_ document: Document) {
+        EventRouter.addHandler(OpenChangedEvent.self, on: document.root) { _, event in
+            if event.args.isOpen, let menu = event.source as? ContextMenu {
+                menu.raiseToRoot()
+            }
+        }
+    }
+
+    // Backspace as Xcode's: between a pair the editor closed, both go; in
+    // an indent of spaces, back to the tab stop before. Anbu's editor takes
+    // one character (SableLang/Anbu#587): done here for one caret with
+    // nothing selected, until Den#86 removes it.
+    fn eraseBack(in view: CodeEditor) {
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: view, strategy: .Tunnel) { _, event in
+            let args = event.args
+            if args.phase != .Down || args.key != .Backspace || args.modifiers != .None || view.isReadOnly || view.hasSelection || view.selections.count > 1 {
+                return
+            }
+
+            let at = view.caret
+            if at.column == 0 {
+                return
+            }
+
+            var before: Char[>..] = []
+            var after: Char? = none
+            var column = 0
+            for character in view.buffer.line(at.line) {
+                if column < at.column {
+                    before.append(character)
+                } else if column == at.column {
+                    after = character
+                    break
+                }
+
+                column += 1
+            }
+
+            if let opener = before.last, let closer = view.language.autoClosing(of: opener), after == closer {
+                view.erase(forward: true)
+                view.erase(forward: false)
+                event.handled = true
+            } else if view.insertSpaces && view.tabSize > 1 && !before.contains(where: { $0 != ' ' }) {
+                view.move(to: at.at(column: (at.column - 1) / view.tabSize * view.tabSize), extending: true)
+                view.erase(forward: false)
+                event.handled = true
+            }
+        }
+    }
+
     // The mouse's fourth and fifth buttons go back and forward, as in a
     // browser and in most editors.
     fn stepByButtons(_ document: Document) {
