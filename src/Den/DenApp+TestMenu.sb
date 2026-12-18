@@ -1,0 +1,59 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Toolchain
+
+// The menu of a test's diamond in the gutter, pressed with the secondary
+// button: what Product ▸ Test has for one test and its file, where the test
+// is.
+extension DenApp {
+    fn showTestMenu(_ test: TestCase, in view: CodeEditor, atX x: F32, y: F32) {
+        guard let document = view.document else {
+            return
+        }
+
+        // One menu at a time: the last one shown is taken away.
+        for each in document.root.children.toArray() where each.hasClass("test-glyph-menu") {
+            document.root.remove(each)
+        }
+
+        let app = self
+        let tests = self.tests
+        let menu = ContextMenu(classes: ["test-glyph-menu"])
+        let idle = !builder.isRunning && !debugger.isLive
+        let name = test.name.split(".").last ?? test.name
+
+        DenApp.item(in: menu, "Run \(name)", enabled: idle) { tests.run(test: test) }
+        DenApp.item(in: menu, "Run \(name) with Coverage", enabled: idle) { tests.runs?(.test(["--exact", test.name], coverage: true)) }
+        if let result = tests.results[test.name], result.isFailed, let (file, line, _) = result.failedAt {
+            DenApp.item(in: menu, "Show Failure") { tests.open?(tests.whole(file), line) }
+        }
+
+        menu.addSeparator()
+        for (id, label) in [("testFile", "Test This File"), ("testFailed", "Test Failed"), ("testAgain", "Test Again")] {
+            let registry = commands
+            DenApp.item(in: menu, label, enabled: registry.command(id)?.enablement?() ?? true) { _ = registry.execute(id) }
+        }
+
+        menu.addSeparator()
+        DenApp.item(in: menu, "Show in Test Navigator") { app.layout.show(navigator: "tests") }
+
+        // What it was compiled to, of the function the caret is put in.
+        view.move(to: TextPosition(line: test.line - 1, column: 0))
+        addCompiledItems(to: menu)
+        if menu.children.last is Separator {
+            menu.remove(menu.children.last!)
+        }
+
+        menu.show(atX: x, y: y, in: document)
+    }
+
+    static fn item(in menu: ContextMenu, _ label: String, enabled: Bool = true, _ act: @escaping () -> Void) {
+        let made = MenuItem(label: label)
+        made.isDisabled = !enabled
+        EventRouter.addHandler(ClickEvent.self, on: made) { _, _ in act() }
+        menu.append(made)
+    }
+}

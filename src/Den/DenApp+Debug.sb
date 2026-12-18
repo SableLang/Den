@@ -359,9 +359,16 @@ extension DenApp {
                 return
             }
 
-            if args.part == .Glyph && args.button == .Primary {
-                if let test = app.tests.cases(in: shown.path).first(where: { $0.line == args.line + 1 }) {
+            // A test's diamond runs it, and its menu is the secondary button's.
+            if args.part == .Glyph, let test = app.tests.cases(in: shown.path).first(where: { $0.line == args.line + 1 }) {
+                if args.button == .Primary {
                     app.tests.run(test: test)
+                    event.handled = true
+                    return
+                }
+
+                if args.button == .Secondary {
+                    app.showTestMenu(test, in: view, atX: args.x, y: args.y)
                     event.handled = true
                     return
                 }
