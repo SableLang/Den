@@ -1,0 +1,35 @@
+module Den
+
+import Den.Workspace
+import Sable.IO
+
+// A project in the welcome window's list: its name, its folder as a person
+// writes it (`~/…`), the branch it is on, and whether it is still there.
+// `tint` is one of a few colours, the same for a name every time.
+@derive(Equatable, Debug)
+struct RecentRow {
+    var path: String
+    var name: String
+    var folder: String
+    var branch: String
+    var isMissing: Bool
+    var tint: Int
+
+    init(_ recent: RecentProject, home: String, branch: String, isMissing: Bool) {
+        path = recent.path
+        name = recent.name
+        let parent = FilePath(recent.path).parent.map { "\($0)" } ?? recent.path
+        folder = !home.isEmpty && parent.hasPrefix(home) ? "~\(parent.dropFirst(home.count))" : parent
+        self.branch = branch
+        self.isMissing = isMissing
+        var sum = 0
+        for unit in recent.name.utf8 {
+            sum = (sum * 31 + Int(unit)) % 9973
+        }
+
+        tint = sum % 6
+    }
+
+    // What the tile shows: the name's first letter.
+    var letter: String => name.isEmpty ? "?" : String(name.prefix(1)).uppercased()
+}

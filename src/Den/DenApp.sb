@@ -44,6 +44,18 @@ public final class DenApp {
     let console: Console = Console()
     let memory: ProjectMemory = ProjectMemory()
     let settings: UserSettings = UserSettings()
+    let welcome: Welcome = Welcome()
+
+    // Den's own version, as package.sb has it.
+    static let version: String = "0.1.0"
+
+    // Whether a project is open, and whether one was named on the command
+    // line; the project window's place and size while the welcome window
+    // is shown in it; and the toolbar, which the title bar has without it.
+    var hasProject: Bool = false
+    var folderNamed: Bool = false
+    var projectFrame: (Int2, Int2)? = none
+    var toolBar: Element? = none
 
     // Whether --theme chose the theme for this run, over the settings.
     var themeGiven: Bool = false
@@ -144,6 +156,7 @@ public final class DenApp {
                 case _ => {
                     if !argument.hasPrefix("--") {
                         folder = argument
+                        folderNamed = true
                     }
                 }
             }
@@ -225,7 +238,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -241,7 +254,14 @@ public final class DenApp {
         // work, and asked about instead.
         let app = self
         EventRouter.addHandler(CloseRequestEvent.self, on: document.root) { _, event in
-            if !app.closing && documents.anyDirty {
+            if app.closing {
+                return
+            }
+
+            if app.closesProject(event.args.reason) {
+                event.args.cancel()
+                app.closeProject()
+            } else if documents.anyDirty {
                 event.args.cancel()
                 app.requestClose()
             }
@@ -305,10 +325,18 @@ public final class DenApp {
         wireSettings()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
-        show(project)
-        memory.opened(project)
+        wireWelcome(document)
+        guard let first = startingProject(named: folderNamed || !firstFile.isEmpty) else {
+            showWelcome()
+            EffectScheduler.shared.flush()
+            joinSystem(scope)
+            return
+        }
+
+        show(first)
+        memory.opened(first)
         if firstFile.isEmpty && settings.isOn("general.reopenFiles") {
-            memory.restore(project, in: documents)
+            memory.restore(first, in: documents)
         } else {
             // With a place in it, as the toolchain writes one: file:3:12.
             let parts = firstFile.split(":")
@@ -384,7 +412,8 @@ public final class DenApp {
             application.showMenuBar(bar)
         }
 
-        application.showTitleBar(scope.element(named: "toolBar"))
+        toolBar = scope.element(named: "toolBar")
+        application.showTitleBar(welcome.isShown.peek() ? none : toolBar)
     }
 
     // The controls, with Den's icons, the advanced controls, the documents'
@@ -419,6 +448,7 @@ public final class DenApp {
         scope.set("find", finder.scope())
         scope.set("files", fileActions.scope())
         scope.set("settings", settings.scope())
+        scope.set("welcome", welcome.scope())
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
@@ -570,6 +600,7 @@ public final class DenApp {
     fn show(_ opened: Project) {
         debugger.drop()
         project = opened
+        hasProject = true
         openProject.value = opened
         builder.project = opened
         finder.project = opened
@@ -584,6 +615,7 @@ public final class DenApp {
         title.value = opened.name
         repository.show(opened)
         application?.window.title = opened.name
+        leaveWelcome()
     }
 
     // Puts a file in the editor, as it was left, coloured and edited as its
@@ -724,18 +756,25 @@ public final class DenApp {
 
     // Quits, asking first where something is unsaved.
     fn requestClose() {
+        let app = self
+        saveFirst("quitting") { app.quit() }
+    }
+
+    // Does something once what is unsaved is saved, or the person says to
+    // go on without it; or not, where they cancel.
+    fn saveFirst(_ doing: String, then: @escaping () -> Void) {
         guard let documents = self.documents, let dialogs = self.dialogs else {
             return
         }
 
         if !documents.anyDirty {
-            quit()
+            then()
             return
         }
 
         var options = MessageBoxOptions()
         options.title = "Unsaved changes"
-        options.message = "\(documents.countDirty()) file(s) have unsaved changes. Save them before quitting?"
+        options.message = "\(documents.countDirty()) file(s) have unsaved changes. Save them before \(doing)?"
         options.buttons = .YesNoCancel
         options.severity = .Warning
         let app = self
@@ -744,12 +783,12 @@ public final class DenApp {
                 case .Yes => {
                     _ = documents.saveAll()
                     if documents.anyDirty {
-                        app.console.write("Some files are still unsaved: save them one by one, or quit without saving", kind: "warning")
+                        app.console.write("Some files are still unsaved: save them one by one, or go on without saving", kind: "warning")
                     } else {
-                        app.quit()
+                        then()
                     }
                 }
-                case .No => app.quit()
+                case .No => then()
                 case _   => { }
             }
         }
@@ -868,9 +907,11 @@ public final class DenApp {
 
         definitionLink?.poll()
         caretMarks?.poll()
-        if let open = documents {
+        if let open = documents, hasProject {
             memory.poll(project, open)
         }
+
+        welcome.poll()
 
         completionLook?.poll()
         placeholders?.poll()

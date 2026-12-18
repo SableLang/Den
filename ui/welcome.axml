@@ -1,0 +1,42 @@
+<!-- The welcome window, with no project open: Den and ways to begin on the
+     left, the projects opened before on the right. It covers the shell,
+     and the window is made smaller for it. -->
+<welcome-view class="absolute inset-0 @welcome.shownClass">
+    <welcome-start class="flex flex-col items-center grow min-w-0 px-10 pt-14 pb-6 bg-surface">
+        <Image class="w-24 h-24" source="den-icon" description="Den"/>
+        <welcome-name class="mt-3 text-[30px] font-semibold text-fg">Den</welcome-name>
+        <welcome-version class="mt-1 text-[12px] text-muted">@welcome.toolchain</welcome-version>
+        <welcome-actions class="flex flex-col w-full mt-8 gap-1">
+            <welcome-action class="no-drag" on:click="@welcome.newProject">
+                <Icon name="plus"/>
+                <welcome-label>New Project…</welcome-label>
+            </welcome-action>
+            <welcome-action class="no-drag" on:click="@welcome.openProject">
+                <Icon name="folder"/>
+                <welcome-label>Open…</welcome-label>
+            </welcome-action>
+            <welcome-action class="no-drag" on:click="@welcome.clone">
+                <Icon name="source-control"/>
+                <welcome-label>Clone Repository…</welcome-label>
+            </welcome-action>
+        </welcome-actions>
+        <tool-space class="grow"/>
+        <CheckBox class="no-drag text-[12px]" label="Show this window when Den starts" isChecked="@welcome.startsHere" on:toggled="@welcome.toggleStart"/>
+    </welcome-start>
+    <welcome-recents class="flex flex-col shrink-0 w-[300px] pt-12 px-2 pb-2 bg-side border-l border-line">
+        <SearchBox class="no-drag w-[276px] mx-1 mb-2" placeholder="Filter" bind:value="@welcome.query" on:submit="@welcome.openFirst"/>
+        @if (welcome.isEmpty) {
+            <Empty title="No projects yet">A project opened or made here is listed, to go back to.</Empty>
+        }
+        @if (welcome.noMatch) {
+            <Empty title="No match">No project's name or folder has that in it.</Empty>
+        }
+        <ScrollView class="grow min-h-0">
+            <welcome-list class="flex flex-col w-[270px] gap-0.5">
+                @for (var row in welcome.rows) {
+                    <RecentItem class="no-drag" row="@row" on:opened="@welcome.open" on:forgotten="@welcome.forget"/>
+                }
+            </welcome-list>
+        </ScrollView>
+    </welcome-recents>
+</welcome-view>

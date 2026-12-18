@@ -1,0 +1,56 @@
+@component RecentItem
+@tag recent-item
+@param row: RecentRow
+@event opened: RecentRow
+@event forgotten: RecentRow
+<!-- A project in the welcome window's list: a tile in its own colour, its
+     name, where it is and its branch. One that is gone is greyed, and can
+     only be taken off the list. -->
+<style>
+    :host { @apply flex items-center gap-3 px-3 py-2 rounded-lg; }
+    :host:hover { @apply bg-hover; }
+    :host.missing { opacity: 0.5; }
+    recent-tile { @apply flex items-center justify-center shrink-0 w-8 h-8 rounded-lg text-[15px] font-semibold; color: var(--den-badge-text); }
+    recent-tile.tint-0 { background-color: var(--den-badge-type); }
+    recent-tile.tint-1 { background-color: var(--den-badge-call); }
+    recent-tile.tint-2 { background-color: var(--den-badge-value); }
+    recent-tile.tint-3 { background-color: var(--den-added); }
+    recent-tile.tint-4 { background-color: var(--warning); }
+    recent-tile.tint-5 { background-color: var(--den-removed); }
+    recent-text { @apply flex flex-col grow min-w-0; }
+    recent-name { @apply text-[13px] font-semibold text-fg truncate; }
+    recent-where { @apply flex gap-2 text-[11px] text-muted; }
+    recent-folder { @apply grow min-w-0 truncate; }
+    recent-branch { @apply shrink-0; }
+    recent-forget { @apply shrink-0 text-[11px] text-accent; }
+</style>
+<recent-tile class="@tileClass">@letter</recent-tile>
+<recent-text on:click="@openIt">
+    <recent-name>@name</recent-name>
+    <recent-where>
+        <recent-folder>@folder</recent-folder>
+        <recent-branch>@branch</recent-branch>
+    </recent-where>
+</recent-text>
+@if (isMissing) {
+    <recent-forget on:click="@forgetIt" use:help="Take it off the list; nothing is deleted">Remove</recent-forget>
+}
+
+@code {
+    var name: String => row.name
+    var letter: String => row.letter
+    var folder: String => row.folder
+    var branch: String => row.isMissing ? "missing" : row.branch
+    var isMissing: Bool => row.isMissing
+    var tileClass: String => "tint-\(row.tint)"
+
+    fn openIt() {
+        if !row.isMissing {
+            opened(row)
+        }
+    }
+
+    fn forgetIt() {
+        forgotten(row)
+    }
+}

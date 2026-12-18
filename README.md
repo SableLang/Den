@@ -27,7 +27,7 @@ can be written, run and debugged; what is missing is in the table.
 | Inspectors | File, Quick Help (an issue's code explained) | History, Quick Help for the name at the caret |
 | Product | Build, Run, Debug, Test (with coverage), Analyze, Clean, Stop, Fix All, Format Project, under the scheme chosen, through the `sable` command; New Package and New Package Here | adding and updating dependencies, searching the registry, toolchains |
 | Open Quickly, Quick Actions | files and symbols by name; every command; any `sable …` typed, run in the console | |
-| Projects | Open Recent Project (⌥⌘P) switches in place; each reopens the files it had open (kept in `~/.den/recents.json`) | more than one window |
+| Projects | Open Recent Project (⌥⌘P) switches in place; each reopens the files it had open (kept in `~/.den/recents.json`); the welcome window (⇧⌘1), shown when the project's window is closed (⇧⌘W) or Den starts with no folder named, as Settings say: New Project, Open, Clone, the projects opened before with their branch, filtered as typed | more than one window; in the welcome window: pinning, Show in Finder and Locate for a recent project, arrows to move in the list, a folder dropped on it, staying open with no window on a Mac ([#78](https://github.com/SableLang/Den/issues/78)) |
 | Settings | the window (⌘,): General, Appearance, Editor, Saving and Key Bindings, a search across them, Reset, Open as Text; kept in `~/.den/settings` and `~/.den/keys.yaml`, read again when changed by hand; ⌘+ and ⌘− for the editor's font | a project's own settings, `.editorconfig`, themes, the other pages of [#29](https://github.com/SableLang/Den/issues/29) |
 
 What the editor knows of Sable comes from the toolchain's own language server,

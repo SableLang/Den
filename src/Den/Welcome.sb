@@ -1,0 +1,100 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.SourceControl
+import Den.Workspace
+import Sable.IO
+
+// The welcome window, shown with no project open: Den, ways to begin, and
+// the projects opened before, filtered as typed. It fills Den's one window,
+// which is made smaller for it (DenApp+Welcome).
+final class Welcome {
+    let isShown: Signal<Bool> = Signal(false)
+    let query: Signal<String> = Signal("")
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let hasRows: Signal<Bool> = Signal(false)
+    let isEmpty: Signal<Bool> = Signal(false)
+    let startsHere: Signal<Bool> = Signal(false)
+    let toolchain: Signal<String> = Signal("")
+
+    // All the projects, as last read; what is shown is those the query
+    // matches.
+    var all: RecentRow[>..] = []
+
+    // What DenApp does for each.
+    var open: (String) -> Void = { _ in }
+    var forget: (String) -> Void = { _ in }
+    var begin: (String) -> Void = { _ in }
+    var startHere: (Bool) -> Void = { _ in }
+
+    // The list read again from what is remembered: names at once, branches
+    // read from each repository's HEAD.
+    fn show(_ recents: RecentProject[>..]) {
+        let home = Environment.variable("HOME") ?? ""
+        all = recents.map { recent in
+            let missing = !Directory.exists(FilePath(recent.path))
+            return RecentRow(recent, home: home, branch: missing ? "" : GitHead.branch(in: recent.path), isMissing: missing)
+        }
+
+        filter()
+        isEmpty.value = all.isEmpty
+        isShown.value = true
+    }
+
+    // Once a frame: the list again when the filter has changed.
+    var filtered: String = ""
+
+    fn poll() {
+        let wanted = query.peek()
+        if wanted != filtered && isShown.peek() {
+            filtered = wanted
+            filter()
+        }
+    }
+
+    fn filter() {
+        let wanted = query.peek().trimmed().lowercased()
+        let shown = wanted.isEmpty ? all : all.filter { $0.name.lowercased().contains(wanted) || $0.folder.lowercased().contains(wanted) }
+        rows.value = Rows.boxed(shown)
+        hasRows.value = !shown.isEmpty
+    }
+
+    // Enter in the filter: the first project it leaves.
+    fn openFirst() {
+        if let first = all.first(where: { row in
+            let wanted = query.peek().trimmed().lowercased()
+            return !row.isMissing && (wanted.isEmpty || row.name.lowercased().contains(wanted) || row.folder.lowercased().contains(wanted))
+        }) {
+            open(first.path)
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let welcome = self
+        scope.set("isShown", signal: isShown)
+        scope.set("query", signal: query)
+        scope.set("rows", signal: rows)
+        scope.set("hasRows", signal: hasRows)
+        scope.set("isEmpty", signal: isEmpty)
+        scope.set("startsHere", signal: startsHere)
+        scope.set("toolchain", signal: toolchain)
+        let isShown = self.isShown
+        scope.set("shownClass", signal: Computed { isShown.value ? "flex" : "hidden" })
+        let hasRows = self.hasRows
+        let isEmpty = self.isEmpty
+        scope.set("noMatch", signal: Computed { !hasRows.value && !isEmpty.value })
+        scope.on("filter") { welcome.filter() }
+        scope.on("openFirst") { welcome.openFirst() }
+        scope.on("open", taking: RecentRow.self) { row in welcome.open(row.path) }
+        scope.on("forget", taking: RecentRow.self) { row in welcome.forget(row.path) }
+        scope.on("newProject") { welcome.begin("newPackage") }
+        scope.on("openProject") { welcome.begin("openProject") }
+        scope.on("clone") { welcome.begin("cloneRepository") }
+        scope.on("toggleStart", taking: RoutedEvent<ValueChangedEvent<Bool>>.self) { event in welcome.startHere(event.args.value) }
+        return scope
+    }
+}

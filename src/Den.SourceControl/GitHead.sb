@@ -1,0 +1,49 @@
+module Den.SourceControl
+
+import Sable.IO
+
+/// The branch a folder's repository is on, read from its `.git/HEAD` and not
+/// by running git: for a list of projects, which wants it at once.
+///
+/// ```sable
+/// assert(GitHead.branch(head: "ref: refs/heads/main\n") == "main")
+/// assert(GitHead.branch(head: "ref: refs/heads/feature/x") == "feature/x")
+/// assert(GitHead.branch(head: "6a2cbb0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b\n") == "6a2cbb0")
+/// assert(GitHead.branch(head: "") == "")
+/// ```
+public enum GitHead {
+    /// The branch, a commit's short name where none is checked out, or
+    /// empty where the folder is no repository.
+    public static fn branch(in folder: String) -> String {
+        var git = FilePath(folder).appending(".git")
+        // A worktree's or a submodule's .git is a file naming the folder.
+        if File.exists(git) && !Directory.exists(git) {
+            guard let said = try? File.read(git), said.hasPrefix("gitdir:") else {
+                return ""
+            }
+
+            let named = String(said.dropFirst(7)).trimmed()
+            git = named.hasPrefix("/") ? FilePath(named) : FilePath(folder).appending(named)
+        }
+
+        guard let head = try? File.read(git.appending("HEAD")) else {
+            return ""
+        }
+
+        return GitHead.branch(head: head)
+    }
+
+    /// What a HEAD file says, as `branch(in:)` gives it.
+    public static fn branch(head: String) -> String {
+        let said = head.trimmed()
+        if said.hasPrefix("ref: refs/heads/") {
+            return String(said.dropFirst(16))
+        }
+
+        if said.hasPrefix("ref: ") {
+            return String(said.dropFirst(5))
+        }
+
+        return String(said.prefix(7))
+    }
+}

@@ -1,0 +1,146 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Den.Workspace
+import Platform
+import Platform.Ui
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+
+// The welcome window: what Den shows with no project open, in its one
+// window made smaller (SableLang/Platform#112 has a second window). Closing
+// the project's window closes the project and shows it; closing it quits.
+extension DenApp {
+    // The welcome window's size, as Xcode's.
+    static var welcomeSize: Int2 => Int2(800, 480)
+
+    fn registerWelcome() {
+        let app = self
+        command("closeProject", "Close Project", "File", "Ctrl+Shift+W") { app.closeProject() }
+        command("welcome", "Welcome to Den", "Window", "Ctrl+Shift+Number1") { app.showWelcome() }
+    }
+
+    fn wireWelcome(_ document: Document) {
+        let app = self
+        let welcome = self.welcome
+        welcome.open = { path in app.switchTo(Project(path)) }
+        welcome.forget = { path in
+            app.memory.forget(path)
+            welcome.show(app.memory.recents.projects)
+        }
+
+        welcome.begin = { id in app.commands.execute(id) }
+        welcome.startHere = { on in app.settings.set("general.startWith", on ? "welcome" : "last project") }
+        welcome.startsHere.value = settings.value("general.startWith") == "welcome"
+        welcome.toolchain.value = "Version \(DenApp.version)"
+        let home = Environment.variable("HOME") ?? "/"
+        sable.run(["--version"], in: home) { succeeded, lines in
+            if succeeded, let said = lines.last(where: { !$0.trimmed().isEmpty }) {
+                welcome.toolchain.value = "Version \(DenApp.version) · \(said.trimmed())"
+            } else {
+                welcome.toolchain.value = "Version \(DenApp.version) · no sable found"
+            }
+        }
+
+        // Den's icon, for the window's picture.
+        let file = besideUi("icon").appending("den.png")
+        if let bytes = try? File.readBytes(file) {
+            _ = try? document.images.add(encoded: bytes, named: "den-icon")
+        }
+    }
+
+    // Leaves the project for the welcome window, asking first about what is
+    // unsaved.
+    fn closeProject() {
+        if !hasProject {
+            return
+        }
+
+        let app = self
+        saveFirst("closing \(project.name)") { app.leaveProject() }
+    }
+
+    // Stops what the project runs and closes its files: none of it is left
+    // for the next.
+    fn leaveProject() {
+        builder.stop()
+        debugger.kill()
+        language?.stop()
+        watcher?.stop()
+        watcher = none
+        if let documents = self.documents {
+            while !documents.items.isEmpty {
+                documents.remove(documents.items[documents.items.count - 1])
+            }
+        }
+
+        hasProject = false
+        title.value = "Den"
+        showWelcome()
+    }
+
+    fn showWelcome() {
+        if welcome.isShown.peek() {
+            return
+        }
+
+        welcome.query.value = ""
+        welcome.show(memory.recents.projects)
+        application?.showTitleBar(none)
+        guard let window = application?.window else {
+            return
+        }
+
+        // The project's size and place, for when it comes back; the welcome
+        // window in the middle of where it was.
+        let size = window.clientSize
+        let place = window.position
+        projectFrame = (place, size)
+        var resized = window
+        resized.isResizable = false
+        resized.clientSize = DenApp.welcomeSize
+        resized.position = Int2(place.x + (size.x - DenApp.welcomeSize.x) / 2, place.y + (size.y - DenApp.welcomeSize.y) / 2)
+        resized.title = "Welcome to Den"
+    }
+
+    fn leaveWelcome() {
+        if !welcome.isShown.peek() {
+            return
+        }
+
+        welcome.isShown.value = false
+        application?.showTitleBar(toolBar)
+        guard var window = application?.window, let (place, size) = projectFrame else {
+            return
+        }
+
+        window.isResizable = true
+        window.clientSize = size
+        window.position = place
+        window.title = project.name
+    }
+
+    // The red button: on a project's window, the project closes; on the
+    // welcome window, Den does.
+    fn closesProject(_ reason: CloseRequestReason) -> Bool => reason == .WindowClosed && hasProject && !welcome.isShown.peek()
+
+    // Where Den starts with no folder named: the last project, or the
+    // welcome window as the settings say, or where there is none.
+    fn startingProject(named: Bool) -> Project? {
+        if named {
+            return project
+        }
+
+        if settings.value("general.startWith") == "welcome" {
+            return none
+        }
+
+        if let last = memory.recents.projects.first(where: { Directory.exists(FilePath($0.path)) }) {
+            return Project(last.path)
+        }
+
+        return none
+    }
+}

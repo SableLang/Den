@@ -188,6 +188,7 @@ extension DenApp {
         registerSourceControl()
         registerFiles()
         registerSettings()
+        registerWelcome()
         command("stop", "Stop", "Product", "Ctrl+Period") {
             app.debugger.stop()
             app.builder.stop()
@@ -249,20 +250,21 @@ extension DenApp {
         palette.toggle(items, placeholder: "Open Recent Project")
     }
 
-    // Leaves the project shown for another: its files are closed, and those
-    // the other had open are opened again. Unsaved work holds it back.
+    // Leaves the project shown, or the welcome window, for another: its
+    // files are closed, once what is unsaved is seen to, and those the
+    // other had open are opened again.
     fn switchTo(_ opened: Project) {
+        if hasProject && "\(opened.root)" == "\(project.root)" {
+            leaveWelcome()
+            return
+        }
+
+        let app = self
+        saveFirst("opening \(opened.name)") { app.enter(opened) }
+    }
+
+    fn enter(_ opened: Project) {
         guard let documents = self.documents else {
-            return
-        }
-
-        if "\(opened.root)" == "\(project.root)" {
-            return
-        }
-
-        if documents.anyDirty {
-            console.write("Save or revert the changed files before opening \(opened.name)", kind: "warning")
-            layout.debugAreaShown.value = true
             return
         }
 
