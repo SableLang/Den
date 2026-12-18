@@ -87,9 +87,7 @@ public final class DenApp {
     var navBar: Element? = none
     var navigatorArea: Element? = none
     var navWidth: F32 = -1
-    var textEntry: TextEntry? = none
-    var systemMenu: MacMenu? = none
-    var systemWindow: MacWindow? = none
+    var navButtons: F32 = -1
 
     // The file in the editor, and the chords of the editor's own commands.
     var showing: OpenDocument? = none
@@ -118,6 +116,7 @@ public final class DenApp {
     public init(arguments: String[:]) {
         uiRoot = DenApp.uiFolder()
         options.title = "Den"
+        options.titleBar = .DrawnTall
         options.size = Int2(1440, 900)
         options.organisation = "SableLang"
         options.application = "Den"
@@ -195,7 +194,6 @@ public final class DenApp {
 
     fn start(_ application: UiApplication) {
         self.application = application
-        textEntry = TextEntry(for: application)
         let platform = application.platform
         let window = application.window
         let dialogs = DialogRunner(platform: platform, window: window)
@@ -370,21 +368,15 @@ public final class DenApp {
     // On a Mac, the menu bar at the top of the screen and the toolbar in the
     // title bar; where there is neither, both as they are in the window.
     fn joinSystem(_ scope: MarkupScope) {
-        if let bar = scope.element(named: "menuBar") as? MenuBar {
-            systemMenu = MacMenu.install(bar)
-            layout.systemMenu.value = systemMenu != none
+        guard let application = self.application else {
+            return
         }
 
-        // With the menus still in the window there is no title bar to spare.
-        if let bar = scope.element(named: "toolBar"), systemMenu != none {
-            let layout = self.layout
-            systemWindow = MacWindow.install()
-            systemWindow?.attach(to: bar, except: ["tool-button", "issue-count"])
-            systemWindow?.changed = { full in layout.titleBar.value = !full }
-            layout.titleBar.value = systemWindow != none
-            let window = systemWindow
-            _ = Effect { window?.appear(dark: layout.scheme.value != "light") }
+        if let bar = scope.element(named: "menuBar") as? MenuBar {
+            application.showMenuBar(bar)
         }
+
+        application.showTitleBar(scope.element(named: "toolBar"))
     }
 
     // The controls, with Den's icons, the advanced controls, the documents'
@@ -805,12 +797,29 @@ public final class DenApp {
             return
         }
 
+        // The room the title bar leaves for the window's buttons: the part
+        // reaches under them, its colour to the window's corner.
+        var buttons: F32 = 0
+        if let window = application?.window {
+            let unit = window.contentScale <= 0 ? 1 : window.contentScale
+            buttons = window.titleBarArea.leading / unit
+        }
+
         let width = layout.navigatorShown.peek() ? area.bounds.width : 0
-        if width == navWidth {
+        if width == navWidth && buttons == navButtons {
             return
         }
 
         navWidth = width
+        navButtons = buttons
+        if buttons > 0 {
+            bar.setStyle("margin-left", "-\(Int(buttons))px")
+            bar.setStyle("padding-left", "\(Int(buttons) + 12)px")
+        } else {
+            bar.removeStyle("margin-left")
+            bar.removeStyle("padding-left")
+        }
+
         if width > 0 {
             bar.setStyle("width", "\(Int(width))px")
         } else {
@@ -820,8 +829,6 @@ public final class DenApp {
 
     fn frame() {
         doNext()
-        systemMenu?.poll()
-        systemWindow?.poll()
         dialogs?.poll()
         files?.poll()
         navigator.poll()
@@ -843,7 +850,6 @@ public final class DenApp {
             language?.watchCompletion(view)
         }
 
-        textEntry?.poll()
         definitionLink?.poll()
         caretMarks?.poll()
         if let open = documents {
