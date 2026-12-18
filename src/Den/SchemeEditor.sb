@@ -6,7 +6,9 @@ import Den.Workspace
 
 // The sheet a scheme is edited in: its name, the member and program it
 // builds, the profile and features it is built with, and what the program
-// is started with, by Run and by Debug alike.
+// is started with, by Run and by Debug alike. The fields are filled as it
+// opens and read as it is accepted; the sheet (SchemeForm) binds them, and
+// works out what it says of the programs and members there are.
 final class SchemeEditor {
     let isOpen: Signal<Bool> = Signal(false)
     let name: Signal<String> = Signal("")
@@ -18,9 +20,10 @@ final class SchemeEditor {
     let environment: Signal<String> = Signal("")
     let folder: Signal<String> = Signal("")
 
-    // What there is to choose from, for the labels.
-    let programs: Signal<String> = Signal("")
-    let members: Signal<String> = Signal("")
+    // What there is to choose from: the project's programs, and the
+    // members of a workspace.
+    let programs: Signal<String[>..]> = Signal([])
+    let members: Signal<String[>..]> = Signal([])
 
     // The name it had when it was opened, which it is kept under until it
     // is accepted.
@@ -39,9 +42,8 @@ final class SchemeEditor {
         arguments.value = scheme.arguments
         environment.value = scheme.environment
         folder.value = scheme.folder
-        programs.value = project.programs.joined(separator: ", ")
-        let members = project.tree?.members.map { $0.name } ?? []
-        self.members.value = members.count > 1 ? members.joined(separator: ", ") : ""
+        programs.value = project.programs
+        members.value = project.tree?.members.map { $0.name } ?? []
         isOpen.value = true
     }
 
@@ -64,17 +66,12 @@ final class SchemeEditor {
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
-        scope.set("name", signal: name)
-        scope.set("member", signal: member)
-        scope.set("program", signal: program)
-        scope.set("profile", signal: profile)
-        scope.set("features", signal: features)
-        scope.set("arguments", signal: arguments)
-        scope.set("environment", signal: environment)
-        scope.set("folder", signal: folder)
-        scope.set("programs", signal: programs)
-        scope.set("members", signal: members)
+        for (named, signal) in [("name", name), ("member", member), ("program", program), ("profile", profile), ("features", features), ("arguments", arguments), ("environment", environment), ("folder", folder)] {
+            scope.set(named, signal: signal)
+        }
+
         let editor = self
         scope.on("cancel") { editor.isOpen.value = false }
         scope.on("accept") {

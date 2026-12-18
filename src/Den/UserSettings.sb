@@ -6,10 +6,13 @@ import Den.Workspace
 import Sable.IO
 
 // The user's settings: ~/.den/settings, read at the start and again when it
-// changes on the disk, written whole as one changes. The Settings window's
-// state is here too: it is shown, the page, the search.
+// changes on the disk, written whole as one changes. Whether the Settings
+// window is shown, its page and its search are here too, as the commands
+// that open it say them; the window (SettingsWindow) works out what it
+// shows from them and the file.
 final class UserSettings {
-    var file: SettingsFile = SettingsFile()
+    let saved: Signal<SettingsFile> = Signal(SettingsFile())
+    var file: SettingsFile => saved.peek()
     let path: FilePath?
     var written: String = ""
     var frames: Int = 0
@@ -17,10 +20,6 @@ final class UserSettings {
     let isOpen: Signal<Bool> = Signal(false)
     let page: Signal<String> = Signal("General")
     let query: Signal<String> = Signal("")
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let pages: Signal<(any Any)[>..]> = Rows.values()
-    let isKeys: Signal<Bool> = Signal(false)
-    let problems: Signal<String> = Signal("")
 
     // Told of a setting changed, by its key; of all of them with "".
     var changed: ((String) -> Void)? = none
@@ -36,9 +35,7 @@ final class UserSettings {
     fn load() {
         let text = path.flatMap { try? File.read($0) } ?? ""
         written = text
-        file = SettingsFile(text)
-        problems.value = file.problems.joined(separator: "\n")
-        show()
+        saved.value = SettingsFile(text)
     }
 
     fn value(_ key: String) -> String => file.value(key)
@@ -50,7 +47,6 @@ final class UserSettings {
     fn set(_ key: String, _ value: String) {
         guard let setting = SettingCatalog.setting(key), setting.accepts(value) else {
             log?("\(value) will not do for \(key)", "warning")
-            show()
             return
         }
 
@@ -58,11 +54,9 @@ final class UserSettings {
         var next = SettingsFile(disk)
         next.set(key, value)
         if write(next.text) {
-            file = next
-            problems.value = file.problems.joined(separator: "\n")
+            saved.value = next
         }
 
-        show()
         changed?(key)
     }
 
@@ -128,52 +122,26 @@ final class UserSettings {
 
     // ---- The window -------------------------------------------------------------
 
-    fn show() {
-        let wanted = query.peek().trimmed()
-        let chosen = page.peek()
-        var shown: SettingRow[>..] = []
-        for setting in SettingCatalog.all {
-            if wanted.isEmpty ? setting.page == chosen : setting.matches(wanted) {
-                shown.append(SettingRow(setting, file))
-            }
-        }
-
-        rows.value = Rows.boxed(shown)
-        pages.value = Rows.boxed(SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) })
-        isKeys.value = wanted.isEmpty && chosen == "Key Bindings"
-    }
-
     fn open(page wanted: String = "") {
         if !wanted.isEmpty {
             page.value = wanted
         }
 
         query.value = ""
-        show()
         isOpen.value = true
     }
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let settings = self
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
         scope.set("query", signal: query)
-        scope.set("rows", signal: rows)
-        scope.set("pages", signal: pages)
-        scope.set("isKeys", signal: isKeys)
-        scope.set("problems", signal: problems)
-        let problems = self.problems
-        scope.set("hasProblems", signal: Computed { !problems.value.isEmpty })
-        let isKeys = self.isKeys
-        scope.set("isList", signal: Computed { !isKeys.value })
-        scope.set("keysClass", signal: Computed { isKeys.value ? "flex" : "hidden" })
-        scope.on("search") { settings.show() }
         scope.on("close") { settings.isOpen.value = false }
         scope.on("openAsText") { settings.openAsText() }
         scope.on("choosePage", taking: String.self) { name in
             settings.query.value = ""
             settings.page.value = name
-            settings.show()
         }
 
         scope.on("change", taking: SettingRow.self) { row in settings.set(row.key, row.value) }
