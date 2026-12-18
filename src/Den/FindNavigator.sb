@@ -5,16 +5,23 @@ import Anbu.Reactive
 import Den.Workspace
 
 // The find navigator: a text looked for in the project's files when Enter is
-// pressed, and its matches by file.
+// pressed, and its matches by file. What it says of them is worked out by
+// its view (FindStatus).
 final class FindNavigator {
     var project: Project
+
+    // The text typed, which Enter looks for: the find box's, which commands
+    // put the focus in.
     let query: Signal<String> = Signal("")
-    let summary: Signal<String> = Signal("")
+
+    // What was found; the text it was found for, empty where nothing was
+    // looked for; and the name whose uses they are, for Find Uses.
     let matches: Signal<TextMatch[>..]> = Signal([])
+    let searched: Signal<String> = Signal("")
+    let usesOf: Signal<String> = Signal("")
 
     // The folder looked in, by Find in Folder; empty for the whole project.
     let folder: Signal<String> = Signal("")
-    let scoped: Signal<String> = Signal("")
 
     // Told to show a place in a file: its path, line and column, from 1.
     var open: ((String, Int, Int) -> Void)? = none
@@ -28,23 +35,22 @@ final class FindNavigator {
     fn show(_ opened: Project) {
         project = opened
         query.value = ""
-        summary.value = ""
+        searched.value = ""
+        usesOf.value = ""
         matches.value = []
         folder.value = ""
-        scoped.value = ""
     }
 
     fn search() {
-        let found = TextSearch.matches(of: query.peek(), in: project, under: folder.peek())
-        let files = show(found)
-        summary.value = query.peek().isEmpty ? "" : "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results in \(files) \(files == 1 ? "file" : "files")"
+        let wanted = query.peek()
+        matches.value = TextSearch.matches(of: wanted, in: project, under: folder.peek())
+        searched.value = wanted
+        usesOf.value = ""
     }
 
     // Looks in one folder alone, or the whole project again.
     fn look(in wanted: String) {
-        let root = "\(project.root)"
-        folder.value = wanted == root ? "" : wanted
-        scoped.value = folder.peek().isEmpty ? "" : "In \(String(folder.peek().dropFirst(root.count + 1)))"
+        folder.value = wanted == "\(project.root)" ? "" : wanted
         if !query.peek().isEmpty {
             search()
         }
@@ -53,34 +59,18 @@ final class FindNavigator {
     // Lists the uses of a name, which the language server found.
     fn show(uses found: TextMatch[>..], of name: String) {
         query.value = ""
-        let files = show(found)
-        summary.value = "\(found.count) uses of \(name) in \(files) \(files == 1 ? "file" : "files")"
-    }
-
-    // Lists matches; how many files they are in.
-    fn show(_ found: TextMatch[>..]) -> Int {
+        searched.value = ""
         matches.value = found
-        var files: String[>..] = []
-        for hit in found {
-            if !files.contains(hit.path) {
-                files.append(hit.path)
-            }
-        }
-
-        return files.count
+        usesOf.value = name
     }
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
+        scope.set("model", self)
         scope.set("query", signal: query)
-        scope.set("summary", signal: summary)
-        scope.set("scoped", signal: scoped)
-        let scoped = self.scoped
-        scope.set("isScoped", signal: Computed { !scoped.value.isEmpty })
-        let finder = self
-        scope.on("wholeProject") { finder.look(in: "\(finder.project.root)") }
         scope.set("matches", signal: matches)
         let navigator = self
+        scope.on("wholeProject") { navigator.look(in: "\(navigator.project.root)") }
         scope.on("search") { navigator.search() }
         scope.on("open", taking: TextMatch.self) { hit in
             if let show = navigator.open {

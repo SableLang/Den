@@ -1,27 +1,8 @@
-<!-- The editor: Open Quickly, Back and Forward, and a tab for each open
-     file, as Xcode's; the jump bar, the steps to the file; one CodeEditor whose buffer is the active
-     file's — DenApp swaps it as the tab changes — and the bar under it.
-     With nothing open, "No Editor". -->
+<!-- The editor: its tabs and jump bar (EditorHead), or "No Editor"; one
+     CodeEditor whose buffer is the active file's — DenApp swaps it as the
+     tab changes — and the bar under it. -->
 <editor-area class="flex flex-col grow min-h-0 bg-editor">
-    @if (docs.hasDocuments) {
-        <editor-tabs class="flex shrink-0 h-[28px] overflow-hidden bg-tab border-b border-line">
-            <tabs-lead class="flex items-center shrink-0 gap-1.5 pl-2 text-muted">
-                <jump-button on:click="@cmd.openQuickly" use:help="Open Quickly"><Icon name="related"/></jump-button>
-                <tab-rule/>
-                <jump-button on:click="@cmd.back" use:help="Go back"><Icon name="chevron-left"/></jump-button>
-                <jump-button on:click="@cmd.forward" use:help="Go forward"><Icon name="chevron-right"/></jump-button>
-                <tab-rule/>
-            </tabs-lead>
-            @for (var tab in docs.tabs) {
-                <EditorTab document="@tab" on:selected="@docs.select" on:closed="@docs.close"/>
-            }
-        </editor-tabs>
-        <jump-bar class="flex items-center shrink-0 h-[26px] px-3 gap-1 overflow-hidden border-b border-line text-[12px] text-muted">
-            <JumpPath document="@docs.shown" project="@window.project"/>
-        </jump-bar>
-    } else {
-        <no-editor class="flex grow items-center justify-center text-[22px] text-muted">No Editor</no-editor>
-    }
+    <EditorHead docs="@docs.model" project="@window.project" on:selected="@docs.select" on:closed="@docs.close" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
     @if (window.comparing) {
         <comparison-bar class="flex items-center shrink-0 h-[26px] px-3 gap-2 border-b border-line text-[12px]">
             <Icon name="source-control"/><comparison-title class="grow">@window.comparisonTitle</comparison-title>
@@ -30,10 +11,5 @@
     }
     <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @window.diffClass"/>
     <CodeEditor ref="@editor" class="code grow min-h-0 @window.editorClass" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
-    <editor-foot class="flex items-center shrink-0 h-[24px] px-3 gap-3 border-t border-line text-[11px] text-muted">
-        <foot-item on:click="@cmd.toggleDebugArea" use:help="Show or hide the debug area"><Icon name="panel"/></foot-item>
-        <foot-space class="grow"/>
-        <foot-text>@window.language</foot-text>
-        <foot-text>@window.cursor</foot-text>
-    </editor-foot>
+    <EditorFoot caret="@window.caret" language="@window.language" on:debugAreaToggled="@cmd.toggleDebugArea"/>
 </editor-area>

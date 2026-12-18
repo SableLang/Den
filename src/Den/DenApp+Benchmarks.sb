@@ -103,18 +103,9 @@ extension DenApp {
 
         // The Tests navigator lists them, with their last times.
         let tests = self.tests
-        benchmarks.listed = { cases in
-            tests.benches = cases
-            tests.publish()
-        }
-
+        benchmarks.listed = { cases in tests.list(benches: cases) }
         benchmarks.measured = {
-            for result in benchmarks.current {
-                tests.benchTimes[result.name] = result.isCompared ? "\(result.time) \(result.change)" : result.time
-                tests.benchStatus[result.name] = result.isSlower ? "slower" : (result.isFaster ? "faster" : "measured")
-            }
-
-            tests.publish()
+            tests.measured(benchmarks.current)
             app.marksStale = true
         }
 

@@ -1,0 +1,35 @@
+@component PaletteList
+@tag palette-list
+@param palette: Palette
+@event chosen: PaletteItem
+<!-- The palette's items that the query leaves, the one chosen marked. -->
+<style>
+    :host { @apply flex flex-col overflow-hidden; }
+</style>
+@for (var item, i in rows) {
+    <PaletteRow item="@item" index="@i" selected="@selected" on:chosen="@choose"/>
+} @empty {
+    <palette-empty class="px-2 py-1 text-muted">No Matches</palette-empty>
+}
+
+@code {
+    // The items each word typed is in, with what was found for it: filtered
+    // again as the query changes, and as more is found.
+    var rows: (any Any)[>..] {
+        get {
+            if !palette.isOpen.value {
+                return []
+            }
+
+            _ = palette.finds.value
+            palette.source.filter(palette.query.value)
+            return Rows.boxed(palette.source.matches)
+        }
+    }
+
+    var selected: Int => palette.selected.value
+
+    fn choose(_ item: PaletteItem) {
+        chosen(item)
+    }
+}

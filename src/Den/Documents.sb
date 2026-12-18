@@ -18,10 +18,11 @@ final class Documents {
     var items: OpenDocument[>..] = []
     var untitled: Int = 0
 
-    let tabs: Signal<(any Any)[>..]> = Rows.values()
+    // The documents in tab order, as the editor's tabs (EditorHead) show
+    // them: set again as a tab is added, removed or renamed. A document is a
+    // class, changed inside, so a list set again is always another.
+    let listed: Signal<OpenDocument[>..]> = Signal([], in: .shared, equals: (a, b) => false)
     let activeIndex: Signal<Int> = Signal(-1)
-    let count: Signal<Int> = Signal(0)
-    let hasDocuments: Computed<Bool>
 
     // The one in the editor, for what is said of it.
     let current: Signal<OpenDocument?> = Signal(none, in: .shared, equals: (a, b) => a === b)
@@ -30,7 +31,7 @@ final class Documents {
     // them the one shown is.
     var trail: TrailPlace[>..] = []
     var place: Int = -1
-    let dirtyCount: Signal<Int> = Signal(0)
+    var dirtyCount: Int = 0
 
     // The one whose unsaved changes are being asked about, its file having
     // been changed elsewhere; and those to be asked about after it.
@@ -54,8 +55,6 @@ final class Documents {
     init(dialogs: DialogRunner, console: Console) {
         self.dialogs = dialogs
         self.console = console
-        let count = self.count
-        hasDocuments = Computed { count.value > 0 }
     }
 
     var active: OpenDocument? {
@@ -146,7 +145,7 @@ final class Documents {
         let documents = self
         // After the document's own observer, which marks it dirty.
         document.buffer.observe { _ in
-            if documents.dirtyCount.peek() != documents.countDirty() {
+            if documents.dirtyCount != documents.countDirty() {
                 documents.refresh()
             }
         }
@@ -270,18 +269,8 @@ final class Documents {
     }
 
     fn refresh() {
-        var made: (any Any)[>..] = []
-        var dirty = 0
-        for document in items {
-            made.append(document)
-            if document.dirty.peek() {
-                dirty += 1
-            }
-        }
-
-        tabs.value = made
-        count.value = items.count
-        dirtyCount.value = dirty
+        listed.value = items
+        dirtyCount = countDirty()
     }
 
     // Writes a document where it came from, or where the save picker says
@@ -497,14 +486,11 @@ final class Documents {
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("tabs", signal: tabs)
-        scope.set("count", signal: count)
-        scope.set("hasDocuments", signal: hasDocuments)
+        scope.set("model", self)
         scope.set("shown", signal: current)
         let documents = self
         scope.on("select", taking: OpenDocument.self) { document in documents.select(documents.index(of: document)) }
         scope.on("close", taking: OpenDocument.self) { document in documents.close(documents.index(of: document)) }
-        scope.set("dirtyCount", signal: dirtyCount)
         return scope
     }
 }

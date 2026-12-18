@@ -20,11 +20,16 @@ final class Builder {
     var project: Project
 
     // What the activity view says, its time, and its class: "idle",
-    // "working", "succeeded" or "failed".
+    // "working", "succeeded" or "failed". The debugger says what it does
+    // there too (`say`).
     let activity: Signal<String> = Signal("Ready")
     let detail: Signal<String> = Signal("")
     let state: Signal<String> = Signal("idle")
-    let reports: Signal<(any Any)[>..]> = Rows.values()
+
+    // What has ended, newest first: the report navigator (ReportList) lists
+    // them. A report is never changed once made, so a new list is always
+    // another.
+    let reports: Signal<BuildReport[>..]> = Signal([], in: .shared, equals: (a, b) => false)
 
     var running: ToolchainRun? = none
     var started: Instant = .now()
@@ -249,7 +254,7 @@ final class Builder {
         scope.set("activity", signal: activity)
         scope.set("detail", signal: detail)
         scope.set("state", signal: state)
-        scope.set("reports", signal: reports)
+        scope.set("model", self)
         let builder = self
         scope.on("showReport", taking: BuildReport.self) { report in builder.show(report) }
         return scope

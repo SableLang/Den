@@ -7,19 +7,13 @@ import Sable.Concurrency
 import Sable.IO
 
 // The TODO navigator: every TODO, FIXME, HACK and MARK note in the project's
-// comments (the words Settings names), by file, filtered as typed. The
-// project is read in a task, polled once a frame; a file saved or changed
-// outside Den is read again by itself.
+// comments (the words Settings names), by file. The project is read in a
+// task, polled once a frame; a file saved or changed outside Den is read
+// again by itself. Its view (TodoList) filters them as typed and counts them.
 final class TodoNavigator {
     var project: Project
     var words: String[>..] = TodoNote.words
-    var notes: TodoNote[>..] = []
-
-    let filter: Signal<String> = Signal("")
-    let matches: Signal<TextMatch[>..]> = Signal([])
-    let summary: Signal<String> = Signal("")
-    let hasNotes: Signal<Bool> = Signal(false)
-    var shownFilter: String = ""
+    let listed: Signal<TodoNote[>..]> = Signal([])
 
     // What a task read, with the project it was for: one read is kept.
     let read: ConcurrentQueue<(String, TodoNote[>..])> = ConcurrentQueue()
@@ -34,8 +28,7 @@ final class TodoNavigator {
 
     fn show(_ opened: Project) {
         project = opened
-        notes = []
-        publish()
+        listed.value = []
         refresh()
     }
 
@@ -66,17 +59,18 @@ final class TodoNavigator {
         }
 
         // A file's notes are together: the new ones go where the old were.
-        let at = notes.firstIndex(where: { $0.path == path }) ?? notes.count
-        notes = notes.filter { $0.path != path }
+        let all = listed.peek()
+        let at = all.firstIndex(where: { $0.path == path }) ?? all.count
+        var kept = all.filter { $0.path != path }
         if let text = try? File.read(FilePath(path)) {
-            var place = at > notes.count ? notes.count : at
+            var place = at > kept.count ? kept.count : at
             for note in TodoNote.find(in: text, path: path, words: words) {
-                notes.insert(note, at: place)
+                kept.insert(note, at: place)
                 place += 1
             }
         }
 
-        publish()
+        listed.value = kept
     }
 
     fn follow(_ changes: ProjectChange[>..]) {
@@ -104,8 +98,7 @@ final class TodoNavigator {
         while let (root, found) = read.dequeue() {
             reading = false
             if root == "\(project.root)" {
-                notes = found
-                publish()
+                listed.value = found
             }
 
             if again {
@@ -113,32 +106,6 @@ final class TodoNavigator {
                 refresh()
             }
         }
-
-        if filter.peek() != shownFilter {
-            publish()
-        }
-    }
-
-    fn publish() {
-        shownFilter = filter.peek()
-        let wanted = shownFilter.lowercased()
-        let shown = wanted.isEmpty ? notes : notes.filter { "\($0.word) \($0.text)".lowercased().contains(wanted) || $0.path.lowercased().contains(wanted) }
-        matches.value = shown.map { $0.found }
-        hasNotes.value = !shown.isEmpty
-        var files: String[>..] = []
-        for note in shown where !files.contains(note.path) {
-            files.append(note.path)
-        }
-
-        var counts: String[>..] = []
-        for word in words {
-            let count = shown.filter { $0.word == word }.count
-            if count > 0 {
-                counts.append("\(count) \(word)")
-            }
-        }
-
-        summary.value = shown.isEmpty ? "" : "\(counts.joined(separator: ", ")) in \(files.count) \(files.count == 1 ? "file" : "files")"
     }
 
     // The notes of one file, for the jump bar's list.
@@ -147,10 +114,7 @@ final class TodoNavigator {
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let navigator = self
-        scope.set("filter", signal: filter)
-        scope.set("matches", signal: matches)
-        scope.set("summary", signal: summary)
-        scope.set("hasNotes", signal: hasNotes)
+        scope.set("model", self)
         scope.on("refresh") { navigator.refresh() }
         scope.on("open", taking: TextMatch.self) { found in navigator.open?(found.path, found.line, found.column) }
         return scope

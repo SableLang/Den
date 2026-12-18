@@ -1,0 +1,71 @@
+@component TestList
+@tag tests-view
+@param tests: TestNavigator
+@event chosen: TestRow
+@event ran: TestRow
+@event allRun
+@event failedRun
+@event reportOpened
+@event coverageToggled
+<!-- The tests navigator: how the last run went, the tests by module and
+     the benchmarks after them, as the filter has them, the failed alone
+     where asked; and the buttons that run them. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<test-summary class="shrink-0 px-3 pt-1.5 pb-1 text-[11px] text-muted">@summary</test-summary>
+<ScrollView class="grow min-h-0 py-1">
+    @for (var row in rows) {
+        <TestItem row="@row" on:chosen="@choose" on:ran="@run"/>
+    } @empty {
+        <Empty title="No Tests">@notice</Empty>
+    }
+</ScrollView>
+<nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+    <SearchBox class="filter grow" placeholder="Filter by name or tag" bind:value="@filter"/>
+    <tool-button class="small" on:click="@runAll" use:help="Run all"><Icon name="play"/></tool-button>
+    <tool-button class="small" on:click="@runFailed" use:help="Run those that failed"><Icon name="refresh"/></tool-button>
+    <tool-button class="small failed-only @onlyFailed" on:click="@toggleFailed" use:help="Show only those that failed"><Icon name="error"/></tool-button>
+    <tool-button class="small" on:click="@openReport" use:help="Code coverage"><Icon name="coverage"/></tool-button>
+    <tool-button class="small coverage @measures" on:click="@toggleCoverage" use:help="Measure coverage as they run"><Icon name="eye"/></tool-button>
+</nav-filter>
+
+@code {
+    // What is typed in the filter (in a test's name, or a tag whole), and
+    // whether only the tests that failed are shown.
+    var filter = ""
+    var onlyFailed = false
+
+    var rows: (any Any)[>..] => Rows.boxed(TestRow.outline(tests.listed.value, results: tests.results.value, current: tests.current.value, benches: tests.benches.value, times: tests.benchTimes.value, statuses: tests.benchStatus.value, filter: filter, onlyFailed: onlyFailed))
+    var summary: String => tests.progress.value.said(tests: tests.listed.value.count)
+    var notice: String => tests.notice.value
+    var measures: Bool => tests.measures.value
+
+    fn choose(_ row: TestRow) {
+        chosen(row)
+    }
+
+    fn run(_ row: TestRow) {
+        ran(row)
+    }
+
+    fn runAll() {
+        allRun()
+    }
+
+    fn runFailed() {
+        failedRun()
+    }
+
+    fn toggleFailed() {
+        onlyFailed = !onlyFailed
+    }
+
+    fn openReport() {
+        reportOpened()
+    }
+
+    fn toggleCoverage() {
+        coverageToggled()
+    }
+}

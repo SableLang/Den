@@ -1,0 +1,21 @@
+@component ReportList
+@tag report-list
+@param build: Builder
+@event chosen: BuildReport
+<!-- The report navigator's list: what Product ran, newest first. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+@for (var report in reports) {
+    <ReportRow report="@report" on:chosen="@choose"/>
+} @empty {
+    <Empty title="No Reports">What Product runs is listed here.</Empty>
+}
+
+@code {
+    var reports: (any Any)[>..] => Rows.boxed(build.reports.value)
+
+    fn choose(_ report: BuildReport) {
+        chosen(report)
+    }
+}

@@ -1,0 +1,61 @@
+@component EditorHead
+@tag editor-head
+@param docs: Documents
+@param project: Project?
+@event selected: OpenDocument
+@event closed: OpenDocument
+@event quickly
+@event back
+@event forward
+<!-- Over the editor: Open Quickly, Back and Forward, and a tab for each
+     open file, as Xcode's; the jump bar, the steps to the file shown. With
+     nothing open, "No Editor" (ui/editor.acss hides the editor then). -->
+<style>
+    :host { @apply flex flex-col shrink-0; }
+</style>
+@if (hasDocuments) {
+    <editor-tabs class="flex shrink-0 h-[28px] overflow-hidden bg-tab border-b border-line">
+        <tabs-lead class="flex items-center shrink-0 gap-1.5 pl-2 text-muted">
+            <jump-button on:click="@openQuickly" use:help="Open Quickly"><Icon name="related"/></jump-button>
+            <tab-rule/>
+            <jump-button on:click="@goBack" use:help="Go back"><Icon name="chevron-left"/></jump-button>
+            <jump-button on:click="@goForward" use:help="Go forward"><Icon name="chevron-right"/></jump-button>
+            <tab-rule/>
+        </tabs-lead>
+        @for (var tab in tabs) {
+            <EditorTab document="@tab" on:selected="@select" on:closed="@close"/>
+        }
+    </editor-tabs>
+    <jump-bar class="flex items-center shrink-0 h-[26px] px-3 gap-1 overflow-hidden border-b border-line text-[12px] text-muted">
+        <JumpPath document="@shown" project="@project"/>
+    </jump-bar>
+} else {
+    <no-editor class="flex grow items-center justify-center text-[22px] text-muted">No Editor</no-editor>
+}
+
+@code {
+    var open: OpenDocument[>..] => docs.listed.value
+    var hasDocuments: Bool => !open.isEmpty
+    var tabs: (any Any)[>..] => Rows.boxed(open)
+    var shown: OpenDocument? => docs.current.value
+
+    fn select(_ document: OpenDocument) {
+        selected(document)
+    }
+
+    fn close(_ document: OpenDocument) {
+        closed(document)
+    }
+
+    fn openQuickly() {
+        quickly()
+    }
+
+    fn goBack() {
+        back()
+    }
+
+    fn goForward() {
+        forward()
+    }
+}

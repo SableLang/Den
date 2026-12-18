@@ -17,9 +17,10 @@ final class SableCommands {
     // again with it is not sent again.
     var formatted: [String: String] = [:]
 
-    // The code explained in Quick Help, and its explanation, a block each.
+    // The code explained in Quick Help, and its explanation, a block each:
+    // Quick Help (QuickHelp) shows them.
     let code: Signal<String> = Signal("")
-    let explanation: Signal<(any Any)[>..]> = Rows.values()
+    let explanation: Signal<ExplanationBlock[>..]> = Signal([])
 
     init(project: Project, console: Console) {
         self.project = project
@@ -53,23 +54,20 @@ final class SableCommands {
     // What the toolchain says of a diagnostic's code, in Quick Help.
     fn explain(_ wanted: String) {
         code.value = wanted
-        explanation.value = Rows.boxed([ExplanationBlock(kind: "paragraph", text: "Asking sable explain…")])
+        explanation.value = [ExplanationBlock(kind: "paragraph", text: "Asking sable explain…")]
         console.write("$ sable explain \(wanted)", kind: "tool")
         let code = self.code
         let explanation = self.explanation
         run(["explain", wanted]) { succeeded, lines in
             if code.peek() == wanted {
-                explanation.value = Rows.boxed(succeeded ? ExplanationBlock.read(lines) : [ExplanationBlock(kind: "paragraph", text: "sable explain \(wanted) said nothing of it: \(lines.last ?? "")")])
+                explanation.value = succeeded ? ExplanationBlock.read(lines) : [ExplanationBlock(kind: "paragraph", text: "sable explain \(wanted) said nothing of it: \(lines.last ?? "")")]
             }
         }
     }
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("code", signal: code)
-        let code = self.code
-        scope.set("isExplained", signal: Computed { !code.value.isEmpty })
-        scope.set("explanation", signal: explanation)
+        scope.set("model", self)
         return scope
     }
 }

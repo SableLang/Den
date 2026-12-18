@@ -1,0 +1,70 @@
+module Den.Toolchain
+
+/// How far a run of `sable test` has got, as its events (`TestEvent`) say,
+/// and the share of lines it ran where it measured coverage: what the tests
+/// navigator says over its list. Before a run, or after one that ran none,
+/// it says how many tests there are.
+///
+/// ```sable
+/// var progress = TestProgress()
+/// assert(progress.said(tests: 0) == "")
+/// assert(progress.said(tests: 12) == "12 tests")
+/// progress.began()
+/// assert(progress.said(tests: 12) == "Testing…")
+/// progress.running(3)
+/// assert(progress.said(tests: 12) == "Running 3 tests…")
+/// progress.ended(passed: 2, failed: 1, skipped: 0)
+/// assert(progress.said(tests: 12) == "2 passed, 1 failed")
+/// progress.covered = 75
+/// assert(progress.said(tests: 12) == "2 passed, 1 failed · 75% of lines ran")
+/// progress.ended(passed: 2, failed: 0, skipped: 1)
+/// assert(progress.said(tests: 12) == "2 passed, 0 failed, 1 skipped · 75% of lines ran")
+/// ```
+@derive(Equatable, Debug)
+public struct TestProgress: Sendable {
+    /// "" before a run, "testing" once it began, "running" once it said how
+    /// many it runs, "ended" once it said how they went.
+    public var stage: String = ""
+    public var count: Int = 0
+    public var passed: Int = 0
+    public var failed: Int = 0
+    public var skipped: Int = 0
+
+    /// The share of lines the run ran, in percent, where it measured it.
+    public var covered: Int? = none
+
+    public init() { }
+
+    public mutating fn began() {
+        self = TestProgress()
+        stage = "testing"
+    }
+
+    public mutating fn running(_ tests: Int) {
+        stage = "running"
+        count = tests
+    }
+
+    public mutating fn ended(passed: Int, failed: Int, skipped: Int) {
+        stage = "ended"
+        self.passed = passed
+        self.failed = failed
+        self.skipped = skipped
+    }
+
+    /// What it says, of a package with `tests` tests.
+    public fn said(tests: Int) -> String {
+        let done = match stage {
+            case "testing" => "Testing…"
+            case "running" => "Running \(count) tests…"
+            case "ended"   => "\(passed) passed, \(failed) failed\(skipped > 0 ? ", \(skipped) skipped" : "")"
+            case _         => tests == 0 ? "" : "\(tests) tests"
+        }
+
+        if stage.isEmpty {
+            return done
+        }
+
+        return covered.map { "\(done) · \($0)% of lines ran" } ?? done
+    }
+}
