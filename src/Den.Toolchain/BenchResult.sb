@@ -1,0 +1,246 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A benchmark's result, as `sable bench --json <file>` writes it: its time
+/// an operation in nanoseconds, how sure that is, what it allocated, and,
+/// where it was compared with a baseline or a commit, the change and
+/// `sable`'s verdict on it.
+///
+/// ```sable
+/// let results = BenchResult.read("""
+///     {"format": 1, "metric": "wall", "benchmarks": [
+///       {"name": "SpeedBench.sums(\\"1000\\")", "job": "", "location": "benches/SpeedBench.sb:12",
+///        "mean": 33264.88, "margin": 374.9, "median": 33260.87, "minimum": 32665.5, "maximum": 34080.3,
+///        "samples": 20, "outliers": 1, "wall": [33000.0, 33500.0], "allocations": 2.0, "allocatedBytes": 64.0,
+///        "retains": 0.0, "releases": 0.0, "ratio": 158.35, "p": 6.8e-08, "verdict": "REGRESSED"},
+///       {"name": "SpeedBench.signs", "job": "", "location": "benches/SpeedBench.sb:7",
+///        "mean": 0.5, "margin": 0.1, "median": 0.5, "samples": 3, "ratio": 1.0, "p": 0.5, "verdict": "within noise"},
+///       {"name": "SpeedBench.alone", "location": "benches/SpeedBench.sb:20", "mean": 1200000.0, "median": 1250000.0, "samples": 15}]}
+///     """)!
+/// assert(results.count == 3 && results[0].file == "benches/SpeedBench.sb" && results[0].line == 12)
+/// assert(results[0].function == "SpeedBench.sums" && results[0].isSlower && !results[0].isFaster)
+/// assert(results[0].time == "33.26 µs" && results[0].margin == "± 374.90 ns" && results[0].change == "+15735%")
+/// assert(results[0].allocated == "2 (64 B)" && results[0].samples.count == 2)
+/// assert(results[1].isCompared && !results[1].isSlower && results[1].change == "+0.0%" && results[1].verdict == "within noise")
+/// assert(!results[2].isCompared && results[2].change == "" && results[2].time == "1.25 ms")
+/// assert(BenchResult.read("not JSON") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct BenchResult: Sendable {
+    /// `Module.function`, with its arguments where it has several cases:
+    /// `SpeedBench.sums("10")`.
+    public var name: String
+
+    /// The way it was built or run (`--job`); empty for the only one.
+    public var job: String = ""
+
+    /// The file, from the package's folder, and the line it is declared at.
+    public var file: String = ""
+    public var line: Int = 0
+
+    /// Nanoseconds an operation: the median, the mean and its margin, the
+    /// least and the most.
+    public var median: F64 = 0
+    public var mean: F64 = 0
+    public var marginNanoseconds: F64 = 0
+    public var minimum: F64 = 0
+    public var maximum: F64 = 0
+
+    /// Each sample's time an operation, in order.
+    public var samples: F64[>..] = []
+    public var outliers: Int = 0
+
+    /// Allocations an operation, and their bytes; retains and releases.
+    public var allocations: F64 = 0
+    public var allocatedBytes: F64 = 0
+    public var retains: F64 = 0
+    public var releases: F64 = 0
+
+    /// Where it was compared: this median over the other's, the test's p,
+    /// and what `sable` makes of it ("REGRESSED", "within noise", …).
+    public var ratio: F64? = none
+    public var p: F64? = none
+    public var verdict: String = ""
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// The results in what `--json` wrote; none where it is no such thing.
+    public static fn read(_ written: String) -> BenchResult[>..]? {
+        guard let said = try? parse(written), let listed = field(said, "benchmarks") else {
+            return none
+        }
+
+        var found: BenchResult[>..] = []
+        for each in itemsOf(listed) {
+            var result = BenchResult(name: text(each, "name"))
+            result.job = text(each, "job")
+            let location = text(each, "location")
+            if let colon = location.lastIndex(of: ":") {
+                result.file = String(location[..<colon])
+                result.line = (try? Int.parse(String(location[location.index(after: colon)...]))) ?? 0
+            } else {
+                result.file = location
+            }
+
+            result.median = number(each, "median") ?? 0
+            result.mean = number(each, "mean") ?? 0
+            result.marginNanoseconds = number(each, "margin") ?? 0
+            result.minimum = number(each, "minimum") ?? 0
+            result.maximum = number(each, "maximum") ?? 0
+            result.outliers = Int(number(each, "outliers") ?? 0)
+            result.samples = itemsOf(field(each, "wall") ?? .Null).map { asNumber($0) ?? 0 }
+            result.allocations = number(each, "allocations") ?? 0
+            result.allocatedBytes = number(each, "allocatedBytes") ?? 0
+            result.retains = number(each, "retains") ?? 0
+            result.releases = number(each, "releases") ?? 0
+            result.ratio = number(each, "ratio")
+            result.p = number(each, "p")
+            result.verdict = text(each, "verdict")
+            found.append(result)
+        }
+
+        return found
+    }
+
+    static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    static fn number(_ value: JsonValue, _ key: String) -> F64? => field(value, key).flatMap { asNumber($0) }
+
+    /// The benchmark declared at a line or the nearest above it, as a
+    /// filter names it (`Module.function`); none where there is none.
+    ///
+    /// ```sable
+    /// let lines = ["module SpeedBench", "", "@bench", "fn signs(_ b: Bencher) {", "    b.iterate { 1 }", "}",
+    ///              "", "@bench(arguments: [\"10\"])", "fn sums(_ b: Bencher, _ n: String) {", "}"]
+    /// assert(BenchResult.declared(in: lines, at: 5) == "SpeedBench.signs")
+    /// assert(BenchResult.declared(in: lines, at: 10) == "SpeedBench.sums")
+    /// assert(BenchResult.declared(in: lines, at: 2) == none)
+    /// ```
+    public static fn declared(in lines: String[>..], at line: Int) -> String? {
+        var named = ""
+        for each in lines {
+            let trimmed = each.trimmed()
+            if trimmed.hasPrefix("module ") {
+                named = String(trimmed.dropFirst(7)).trimmed()
+                break
+            }
+        }
+
+        var at = (line < lines.count ? line : lines.count) - 1
+        while at > 0 {
+            let trimmed = lines[at].trimmed()
+            let declaration = trimmed.hasPrefix("public fn ") ? String(trimmed.dropFirst(7)) : trimmed
+            if declaration.hasPrefix("fn "), lines[at - 1].trimmed().hasPrefix("@bench") {
+                let name = String(declaration.dropFirst(3)).split("(").first.map { String($0).trimmed() } ?? ""
+                return named.isEmpty ? name : "\(named).\(name)"
+            }
+
+            at -= 1
+        }
+
+        return none
+    }
+
+    // ---- As it is shown ----------------------------------------------------------
+
+    /// The function it measures, without the arguments of its case.
+    public var function: String {
+        get {
+            if let open = name.firstIndex(of: "(") {
+                return String(name[..<open])
+            }
+
+            return name
+        }
+    }
+
+    /// Whether it was compared with something.
+    public var isCompared: Bool => ratio != none
+
+    /// Whether `sable` judged it slower, or faster, than what it was
+    /// compared with; Den has no rule of its own.
+    public var isSlower: Bool => verdict.uppercased().contains("REGRESS")
+    public var isFaster: Bool => verdict.uppercased().contains("IMPROV") || verdict.uppercased().contains("FASTER")
+
+    /// The median, as `sable` writes a time.
+    public var time: String => BenchResult.duration(median)
+
+    public var margin: String => "± \(BenchResult.duration(marginNanoseconds))"
+
+    /// The change from what it was compared with, in percent; empty where it
+    /// was not compared.
+    public var change: String {
+        get {
+            guard let by = ratio else {
+                return ""
+            }
+
+            let percent = (by - 1) * 100
+            let sign = percent >= 0 ? "+" : "−"
+            let size = percent < 0 ? -percent : percent
+            return size >= 100 ? "\(sign)\(Int(size + 0.5))%" : "\(sign)\(BenchResult.fixed(size, 1))%"
+        }
+    }
+
+    /// Its allocations an operation, and their bytes.
+    public var allocated: String => "\(BenchResult.fixed(allocations, allocations == F64(Int(allocations)) ? 0 : 2)) (\(BenchResult.bytes(allocatedBytes)))"
+
+    /// A time in nanoseconds, in the unit that suits it.
+    ///
+    /// ```sable
+    /// assert(BenchResult.duration(0.5) == "0.50 ns" && BenchResult.duration(211) == "211 ns")
+    /// assert(BenchResult.duration(33260.87) == "33.26 µs" && BenchResult.duration(2.5e9) == "2.50 s")
+    /// ```
+    public static fn duration(_ nanoseconds: F64) -> String {
+        if nanoseconds >= 1e9 {
+            return "\(fixed(nanoseconds / 1e9, 2)) s"
+        }
+
+        if nanoseconds >= 1e6 {
+            return "\(fixed(nanoseconds / 1e6, 2)) ms"
+        }
+
+        if nanoseconds >= 1e3 {
+            return "\(fixed(nanoseconds / 1e3, 2)) µs"
+        }
+
+        return nanoseconds >= 100 ? "\(Int(nanoseconds + 0.5)) ns" : "\(fixed(nanoseconds, 2)) ns"
+    }
+
+    static fn bytes(_ count: F64) -> String {
+        if count >= 1_048_576 {
+            return "\(fixed(count / 1_048_576, 1)) MiB"
+        }
+
+        if count >= 1024 {
+            return "\(fixed(count / 1024, 1)) KiB"
+        }
+
+        return "\(Int(count + 0.5)) B"
+    }
+
+    /// A number with so many digits after the point.
+    static fn fixed(_ value: F64, _ digits: Int) -> String {
+        var scale: F64 = 1
+        for _ in 0..<digits {
+            scale *= 10
+        }
+
+        let whole = Int(value * scale + (value < 0 ? -0.5 : 0.5))
+        if digits == 0 {
+            return "\(whole)"
+        }
+
+        let size = whole < 0 ? -whole : whole
+        let integral = size / Int(scale)
+        var fraction = "\(size % Int(scale))"
+        while fraction.count < digits {
+            fraction = "0\(fraction)"
+        }
+
+        return "\(whole < 0 ? "-" : "")\(integral).\(fraction)"
+    }
+}

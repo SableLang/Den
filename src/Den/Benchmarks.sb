@@ -1,0 +1,207 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The package's benchmarks: run by `sable bench` through the builder, so
+// that nothing else starts while they measure, their results read from the
+// JSON it writes, and shown in the Benchmarks window with what they were
+// compared with. Baselines are kept by `sable` in `target/bench`.
+final class Benchmarks {
+    let console: Console
+    var project: Project
+
+    // The last results, what they were compared with, and the baselines
+    // kept.
+    let rows: Signal<(any Any)[>..]> = Rows.values()
+    let summary: Signal<String> = Signal("")
+    let compared: Signal<String> = Signal("")
+    let baselines: Signal<(any Any)[>..]> = Rows.values()
+    let hasBaselines: Signal<Bool> = Signal(false)
+    let isOpen: Signal<Bool> = Signal(false)
+
+    // Told to run a command, and when it ends; to open a file at a line; to
+    // ask before something is removed.
+    var runs: ((ToolchainCommand, @escaping (Bool) -> Void) -> Void)? = none
+    var open: ((String, Int) -> Void)? = none
+    var confirm: ((String, @escaping () -> Void) -> Void)? = none
+
+    // The member a workspace's benchmarks are of: `sable bench` wants one.
+    var member: () -> String = { "" }
+
+    // The last run's options, to run it again.
+    var last: (String[>..], String, String)? = none
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        rows.value = []
+        summary.value = ""
+        compared.value = ""
+        listBaselines()
+    }
+
+    var folder: FilePath => project.root.appending("target").appending("bench")
+    var written: FilePath => folder.appending("den-results.json")
+
+    // ---- Running ------------------------------------------------------------------
+
+    // Runs the benchmarks a selection picks, as `sable bench` takes it,
+    // `against` saying what they are compared with.
+    fn run(_ selection: String[>..], called name: String = "Benchmark", against: String = "") {
+        last = (selection, name, against)
+        _ = try? Directory.create(folder, recursive: true)
+        _ = try? File.remove(written)
+        var options = ["--json", "\(written)"] as String[>..]
+        let of = member()
+        if !of.isEmpty {
+            options.append(contentsOf: ["-p", of])
+        }
+
+        options.append(contentsOf: selection)
+        let benchmarks = self
+        runs?(.bench(options, called: name)) { succeeded in
+            benchmarks.finished(succeeded, against: against)
+        }
+    }
+
+    fn runAgain() {
+        if let (selection, name, against) = last {
+            run(selection, called: name, against: against)
+        } else {
+            run([])
+        }
+    }
+
+    fn run(file path: String) {
+        let base = self.base
+        let inside = path.hasPrefix("\(base)/") ? String(path.dropFirst(base.count + 1)) : project.shortened(path)
+        run(["--filter", "file:\(inside)"], called: "Benchmark This File")
+    }
+
+    // The benchmark declared at a line of a file, or above it.
+    fn run(at line: Int, in lines: String[>..]) {
+        guard let name = BenchResult.declared(in: lines, at: line) else {
+            console.write("No benchmark (@bench) is declared at or above line \(line)", kind: "info")
+            return
+        }
+
+        run([name], called: "Benchmark \(name)")
+    }
+
+    fn compare(with reference: String) {
+        run(["--compare", reference], called: "Compare with \(reference)", against: reference)
+    }
+
+    fn compare(baseline name: String) {
+        run(["--baseline", name], called: "Compare with Baseline", against: "baseline \(name)")
+    }
+
+    fn keep(as name: String) {
+        run(["--save-baseline", name], called: "Keep as Baseline")
+    }
+
+    fn quick() {
+        run(["--quick"], called: "Quick Check")
+    }
+
+    // Reads what the run wrote; a run stopped or broken wrote nothing.
+    fn finished(_ succeeded: Bool, against: String) {
+        listBaselines()
+        guard let text = try? File.read(written), let read = BenchResult.read(text) else {
+            if succeeded {
+                console.write("sable bench wrote no results", kind: "warning")
+            }
+
+            return
+        }
+
+        rows.value = Rows.boxed(read)
+        let compared = read.contains(where: { $0.isCompared })
+        let slower = read.filter { $0.isSlower }.count
+        let faster = read.filter { $0.isFaster }.count
+        var said = "\(read.count) benchmark\(read.count == 1 ? "" : "s")"
+        if compared {
+            said += ": \(slower) slower, \(faster) faster"
+        }
+
+        summary.value = said
+        // With no comparison asked for, `sable` compares with a baseline
+        // called default where one is kept.
+        self.compared.value = !compared ? "Compared with nothing: Keep as Baseline keeps these" : (against.isEmpty ? "Compared with baseline default" : "Compared with \(against)")
+        if !read.isEmpty {
+            isOpen.value = true
+        }
+    }
+
+    // ---- Baselines ----------------------------------------------------------------
+
+    fn listBaselines() {
+        var names: String[>..] = []
+        for name in (try? Directory.list(folder)) ?? [] {
+            if name.hasSuffix(".txt") {
+                names.append(String(name.dropLast(4)))
+            }
+        }
+
+        names.sort()
+        baselines.value = Rows.boxed(names)
+        hasBaselines.value = !names.isEmpty
+    }
+
+    fn remove(baseline name: String) {
+        let file = folder.appending("\(name).txt")
+        let benchmarks = self
+        confirm?("Remove the baseline \(name)? Its file, \(project.shortened("\(file)")), is deleted.") {
+            do {
+                try File.remove(file)
+            } catch {
+                benchmarks.console.write("\(file) could not be removed: \(error)", kind: "error")
+            }
+
+            benchmarks.listBaselines()
+        }
+    }
+
+    // The folder its files are named from: the member's in a workspace.
+    var base: String {
+        get {
+            let of = member()
+            return project.tree?.members.first(where: { $0.name == of })?.directory ?? "\(project.root)"
+        }
+    }
+
+    fn openWindow() {
+        listBaselines()
+        isOpen.value = true
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("rows", signal: rows)
+        scope.set("summary", signal: summary)
+        scope.set("compared", signal: compared)
+        scope.set("baselines", signal: baselines)
+        scope.set("hasBaselines", signal: hasBaselines)
+        scope.set("isOpen", signal: isOpen)
+        let benchmarks = self
+        scope.on("chosen", taking: BenchResult.self) { result in
+            if !result.file.isEmpty {
+                benchmarks.isOpen.value = false
+                benchmarks.open?(result.file.hasPrefix("/") ? result.file : "\(benchmarks.base)/\(result.file)", result.line)
+            }
+        }
+
+        scope.on("compareBaseline", taking: String.self) { name in benchmarks.compare(baseline: name) }
+        scope.on("removeBaseline", taking: String.self) { name in benchmarks.remove(baseline: name) }
+        scope.on("runAgain") { benchmarks.runAgain() }
+        return scope
+    }
+}

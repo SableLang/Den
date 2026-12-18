@@ -1,0 +1,39 @@
+<!-- The Benchmarks window: the last run's results, each with its median
+     time, margin and allocations, and the change from what it was compared
+     with, as `sable bench` judged it; the baselines kept, each to compare
+     with or remove. A benchmark opens at its declaration. -->
+<Dialog class="bench-dialog" title="Benchmarks" bind:isOpen="@bench.isOpen">
+    <bench-view class="flex flex-col w-[820px] h-[500px] gap-2">
+        <bench-header class="flex items-center gap-3 px-4">
+            <bench-summary class="text-[12px] font-semibold">@bench.summary</bench-summary>
+            <bench-compared class="grow truncate text-[11px] text-muted">@bench.compared</bench-compared>
+            <Button label="Run Again" on:click="@bench.runAgain"/>
+            <Button label="Keep as Baseline…" on:click="@cmd.keepBaseline"/>
+            <Button label="Compare with…" on:click="@cmd.benchmarkCompare"/>
+        </bench-header>
+        <bench-columns class="flex gap-3 px-4 text-[11px] text-muted">
+            <bench-heading class="grow">Benchmark</bench-heading>
+            <bench-heading class="w-24 text-right">Median</bench-heading>
+            <bench-heading class="w-24 text-right">Margin</bench-heading>
+            <bench-heading class="w-28 text-right">Allocations</bench-heading>
+            <bench-heading class="w-40 text-right">Change</bench-heading>
+        </bench-columns>
+        <ScrollView class="grow min-h-0">
+            <bench-rows class="flex flex-col w-[800px]">
+                @for (var result in bench.rows) {
+                    <BenchItem result="@result" on:chosen="@bench.chosen"/>
+                } @empty {
+                    <Empty title="No Results">Product ▸ Benchmark runs the package's benchmarks, the functions marked bench under benches/.</Empty>
+                }
+            </bench-rows>
+        </ScrollView>
+        <bench-baselines class="flex items-center flex-wrap gap-2 px-4 py-2 border-t border-line text-[11px]">
+            <bench-label class="text-muted">Baselines</bench-label>
+            @for (var name in bench.baselines) {
+                <BaselineItem name="@name" on:compared="@bench.compareBaseline" on:removed="@bench.removeBaseline"/>
+            } @empty {
+                <bench-none class="text-muted">none kept in target/bench</bench-none>
+            }
+        </bench-baselines>
+    </bench-view>
+</Dialog>

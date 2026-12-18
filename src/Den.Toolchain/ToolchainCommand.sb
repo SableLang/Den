@@ -83,6 +83,15 @@ public struct ToolchainCommand: Sendable {
     /// Whether it asked for coverage.
     public var measuresCoverage: Bool => arguments.contains("--coverage")
 
+    /// Runs the benchmarks, optimised, with what `sable bench` takes
+    /// (`--json`, `--baseline`, `--compare`, filters).
+    ///
+    /// ```sable
+    /// let made = ToolchainCommand.bench(["--quick"], called: "Quick Check")
+    /// assert(made.arguments == ["bench", "--message-format", "json", "--quick"] && made.name == "Quick Check")
+    /// ```
+    public static fn bench(_ options: String[>..], called name: String = "Benchmark") -> ToolchainCommand => product(name, "Benchmarking", "bench", options)
+
     /// Formats the package's files.
     public static fn format() -> ToolchainCommand {
         var made = ToolchainCommand("Format", "Formatting", ["fmt"])

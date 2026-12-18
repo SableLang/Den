@@ -1,0 +1,98 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Den.Toolchain
+import Den.Workspace
+import Platform
+import Platform.Ui
+
+// Product ▸ Benchmark: `sable bench` run through the builder (`Benchmarks`),
+// its results in the Benchmarks window.
+extension DenApp {
+    fn registerBenchmarks() {
+        let app = self
+        let benchmarks = self.benchmarks
+        command("benchmark", "Benchmark", "Product", "Ctrl+Alt+B") { benchmarks.run([]) }
+        command("benchmarkFile", "Benchmark This File", "Product") {
+            if let shown = app.showing {
+                benchmarks.run(file: shown.path)
+            }
+        }
+
+        command("benchmarkCaret", "Benchmark Under the Caret", "Product") {
+            if let (_, line) = app.caretLine, let view = app.editor {
+                benchmarks.run(at: line, in: view.buffer.lines)
+            }
+        }
+
+        command("benchmarkAgain", "Benchmark Again", "Product") { benchmarks.runAgain() }
+        command("benchmarkQuick", "Quick Check of the Benchmarks", "Product") { benchmarks.quick() }
+        command("benchmarkCompare", "Compare Benchmarks with a Branch or Commit…", "Product") {
+            app.ask("A branch, tag or commit to compare the benchmarks with", { reference in
+                ("Compare with \(reference)", "sable bench --compare \(reference): built as they are there, and run in turn")
+            }) { reference in benchmarks.compare(with: reference) }
+        }
+
+        command("keepBaseline", "Keep Benchmarks as Baseline…", "Product") {
+            app.ask("Name the baseline (default is compared with every run)", { name in
+                name.contains("/") || name.contains(" ") ? none : ("Keep as \(name)", "sable bench --save-baseline \(name), in target/bench")
+            }) { name in benchmarks.keep(as: name) }
+        }
+
+        command("benchmarkResults", "Benchmark Results…", "Product") { benchmarks.openWindow() }
+        for id in ["benchmark", "benchmarkFile", "benchmarkCaret", "benchmarkAgain", "benchmarkQuick", "benchmarkCompare", "keepBaseline"] {
+            commands.command(id)!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) && !app.builder.isRunning && !app.debugger.isLive }
+        }
+
+        commands.command("benchmarkFile")!.enablement = { app.hasProject && !app.builder.isRunning && (app.showing?.path.hasSuffix(".sb") ?? false) }
+        commands.command("benchmarkCaret")!.enablement = { app.hasProject && !app.builder.isRunning && app.caretLine != none }
+    }
+
+    fn wireBenchmarks() {
+        let app = self
+        let benchmarks = self.benchmarks
+        // Every file saved first; the builder runs nothing else meanwhile.
+        benchmarks.runs = { command, then in
+            if app.documents?.saveAll() ?? true {
+                app.builder.start(command, then: then)
+            }
+        }
+
+        benchmarks.open = { path, line in app.open(path, line: line, column: 1) }
+        benchmarks.member = { app.benchmarkedMember }
+        benchmarks.confirm = { question, then in
+            var options = MessageBoxOptions()
+            options.title = "Benchmarks"
+            options.message = question
+            options.buttons = .OkCancel
+            options.severity = .Warning
+            app.dialogs?.message(options) { answer in
+                if answer == .Ok {
+                    then()
+                }
+            }
+        }
+    }
+
+    // In a workspace, the member `sable bench` is given: the scheme's, else
+    // the one the file shown is in, else the first with benchmarks.
+    var benchmarkedMember: String {
+        get {
+            guard let tree = project.tree, tree.isWorkspace else {
+                return ""
+            }
+
+            let chosen = schemes.current.member
+            if !chosen.isEmpty {
+                return chosen
+            }
+
+            if let path = showing?.path, let member = tree.member(holding: path) {
+                return member.name
+            }
+
+            return tree.members.first(where: { $0.targets.contains(where: { $0.kind == "benches" }) })?.name ?? tree.members.first?.name ?? ""
+        }
+    }
+}

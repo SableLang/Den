@@ -82,6 +82,7 @@ public final class DenApp {
     let fileActions: FileActions
     let finder: FindNavigator
     let packages: Packages
+    let benchmarks: Benchmarks
     let profiler: Memory = Memory()
 
     // What the toolbar and the bar under the editor say.
@@ -193,6 +194,7 @@ public final class DenApp {
         fileActions = FileActions(navigator: navigator, project: opened)
         finder = FindNavigator(project: opened)
         packages = Packages(project: opened, sable: sable, console: console)
+        benchmarks = Benchmarks(project: opened, console: console)
     }
 
     // Where Den's own view is: the `ui` folder beside the program or above
@@ -298,7 +300,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -396,6 +398,7 @@ public final class DenApp {
         wireFiles()
         wireSettings()
         wirePackages()
+        wireBenchmarks()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         wireWelcome(document)
@@ -529,6 +532,7 @@ public final class DenApp {
         scope.set("welcome", welcome.scope())
         scope.set("packages", packages.scope())
         scope.set("profiler", profiler.scope())
+        scope.set("bench", benchmarks.scope())
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
@@ -706,6 +710,7 @@ public final class DenApp {
         sable.project = opened
         packages.project = opened
         profiler.folder = "\(opened.root)"
+        benchmarks.show(opened)
         language?.start(opened)
         navigator.show(opened)
         watch(opened)

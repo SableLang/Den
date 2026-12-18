@@ -1,0 +1,47 @@
+@component BenchItem
+@tag bench-item
+@param result: BenchResult
+@event chosen: BenchResult
+<!-- A benchmark's result: its median, margin and allocations, and the
+     change from what it was compared with, marked slower or faster as
+     `sable bench` judged it. It opens at its declaration. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-1 border-b border-line text-[12px]; }
+    bench-name { @apply grow min-w-0 flex items-center gap-2; }
+    bench-title { @apply truncate text-fg; }
+    bench-job { @apply shrink-0 text-[11px] text-muted; }
+    bench-number { @apply w-24 shrink-0 text-right font-mono text-[11px]; }
+    bench-number.margin, bench-number.allocated { @apply text-muted; }
+    bench-number.allocated { @apply w-28; }
+    bench-change { @apply w-40 shrink-0 flex justify-end gap-1.5 font-mono text-[11px] text-muted; }
+    bench-change.slower { color: var(--den-removed); }
+    bench-change.faster { color: var(--den-added); }
+    bench-verdict { @apply font-sans; }
+</style>
+<bench-name on:click="@open">
+    <Icon name="clock"/>
+    <bench-title>@title</bench-title>
+    <bench-job>@job</bench-job>
+</bench-name>
+<bench-number>@time</bench-number>
+<bench-number class="margin">@margin</bench-number>
+<bench-number class="allocated">@allocated</bench-number>
+<bench-change class="@changeClass">
+    <bench-percent>@change</bench-percent>
+    <bench-verdict>@verdict</bench-verdict>
+</bench-change>
+
+@code {
+    var title: String => result.name
+    var job: String => result.job
+    var time: String => result.time
+    var margin: String => result.margin
+    var allocated: String => result.allocated
+    var change: String => result.change
+    var changeClass: String => result.isSlower ? "slower" : (result.isFaster ? "faster" : "")
+    var verdict: String => result.isSlower ? "slower" : (result.isFaster ? "faster" : result.verdict)
+
+    fn open() {
+        chosen(result)
+    }
+}
