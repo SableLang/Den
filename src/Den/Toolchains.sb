@@ -17,19 +17,23 @@ final class Toolchains {
     let sable: SableCommands
     let console: Console
 
+    // The window is open, and its page, as the commands that open it say;
+    // the toolchains as last read, and each one's size on disk, by version;
+    // the sysroots there are; what `sable cache list` said, once read; the
+    // version typed to install, cleared once it is; and the last command's
+    // state. The window (ToolchainsWindow) works out what it shows from
+    // these.
     let isOpen: Signal<Bool> = Signal(false)
     let tab: Signal<String> = Signal("toolchains")
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let targets: Signal<(any Any)[>..]> = Rows.values()
-    let cache: Signal<String> = Signal("")
-    let cacheOthers: Signal<String> = Signal("")
+    let installed: Signal<InstalledToolchain[>..]> = Signal([])
+    let sizes: Signal<[String: String]> = Signal([:])
+    let targets: Signal<SysrootTarget[>..]> = Signal([])
+    let cache: Signal<String[>..]> = Signal([])
+    let isCacheRead: Signal<Bool> = Signal(false)
     let version: Signal<String> = Signal("")
     let status: Signal<String> = Signal("")
     let problem: Signal<String> = Signal("")
 
-    // What was last read, and each toolchain's size on disk, by version.
-    var installed: InstalledToolchain[>..] = []
-    var sizes: [String: String] = [:]
     var measuring: CommandOutput[>..] = []
 
     // What DenApp does: a run with its output in the console and Stop
@@ -78,32 +82,28 @@ final class Toolchains {
                 return
             }
 
-            toolchains.installed = InstalledToolchain.read(lines)
-            toolchains.show()
+            toolchains.installed.value = InstalledToolchain.read(lines)
             toolchains.measure()
         }
-    }
-
-    fn show() {
-        rows.value = Rows.boxed(installed.map { ToolchainRow($0, size: sizes[$0.version] ?? "") })
     }
 
     static var home: String => Environment.variable("HOME") ?? Environment.variable("USERPROFILE") ?? "/"
 
     // The project's folder, where its pin is read; or the home folder.
     var folder: String => project.isPackage || project.isWorkspace ? "\(project.root)" : Toolchains.home
-    var pinned: String? => installed.first(where: { $0.isPinned })?.version
+    var pinned: String? => installed.peek().first(where: { $0.isPinned })?.version
 
     // The size of each installed one, as `du` says it, off the frame loop.
     fn measure() {
         let toolchains = self
-        for each in installed where each.isInstalled && sizes[each.version] == none {
+        for each in installed.peek() where each.isInstalled && sizes.peek()[each.version] == none {
             let place = each.folder.isEmpty ? "\(Toolchains.home)/.sable/toolchains/\(each.version)" : each.folder
             let version = each.version
             measuring.append(CommandOutput(["du", "-sk", place], in: Toolchains.home, output: true) { succeeded, lines in
                 if succeeded, let first = lines.first, let kilobytes = try? Int.parse(String(first.split("\t").first ?? "")) {
-                    toolchains.sizes[version] = Memory.size(kilobytes * 1024)
-                    toolchains.show()
+                    var measured = toolchains.sizes.peek()
+                    measured[version] = Memory.size(kilobytes * 1024)
+                    toolchains.sizes.value = measured
                 }
             })
         }
@@ -154,7 +154,9 @@ final class Toolchains {
         let toolchains = self
         confirm("Remove Sable \(row.version) from this computer?\(pins)") {
             toolchains.change(["toolchain", "uninstall", row.version], saying: "Removing Sable \(row.version)…") {
-                toolchains.sizes[row.version] = none
+                var measured = toolchains.sizes.peek()
+                measured[row.version] = none
+                toolchains.sizes.value = measured
             }
         }
     }
@@ -187,7 +189,7 @@ final class Toolchains {
     fn listTargets() {
         let toolchains = self
         sable.run(["target", "list"], in: folder) { _, lines in
-            toolchains.targets.value = Rows.boxed(SysrootTarget.read(lines))
+            toolchains.targets.value = SysrootTarget.read(lines)
         }
     }
 
@@ -207,12 +209,10 @@ final class Toolchains {
 
     fn listCache() {
         let toolchains = self
-        cache.value = "Reading the cache…"
-        cacheOthers.value = ""
-        sable.run(["cache", "list"], in: folder) { succeeded, lines in
-            let summary = CacheSummary.read(lines)
-            toolchains.cache.value = summary.folder.isEmpty ? (lines.last ?? "The cache could not be read.") : "\(summary.size) in \(summary.entries) build entries, \(summary.packages), in \(summary.folder)"
-            toolchains.cacheOthers.value = summary.others == 0 ? "" : "\(summary.others) of them, \(summary.othersSize), were built by another toolchain than this one."
+        isCacheRead.value = false
+        sable.run(["cache", "list"], in: folder) { _, lines in
+            toolchains.cache.value = lines
+            toolchains.isCacheRead.value = true
         }
     }
 
@@ -233,22 +233,10 @@ final class Toolchains {
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let toolchains = self
-        for (name, signal) in [("cache", cache), ("cacheOthers", cacheOthers), ("version", version), ("status", status), ("problem", problem)] {
-            scope.set(name, signal: signal)
-        }
-
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
-        scope.set("rows", signal: rows)
-        scope.set("targets", signal: targets)
-        let problem = self.problem
-        scope.set("hasProblem", signal: Computed { !problem.value.isEmpty })
-        let tab = self.tab
-        for (named, event) in [("toolchains", "showToolchains"), ("targets", "showTargets"), ("cache", "showCache")] {
-            scope.set("\(named)Class", signal: Computed { tab.value == named ? "flex" : "hidden" })
-            scope.set("\(named)Tab", signal: Computed { tab.value == named ? "chosen" : "" })
-            scope.on(event) { toolchains.open(tab: named) }
-        }
-
+        scope.set("version", signal: version)
+        scope.on("showTab", taking: String.self) { named in toolchains.open(tab: named) }
         scope.on("install") { toolchains.install() }
         scope.on("refresh") { toolchains.list() }
         scope.on("makeDefault", taking: ToolchainRow.self) { row in toolchains.makeDefault(row) }

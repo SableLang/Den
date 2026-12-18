@@ -1,0 +1,57 @@
+@component SchemeForm
+@tag launch-form
+@param editor: SchemeEditor
+@param name: String
+@param program: String
+@param member: String
+@param profile: String
+@param features: String
+@param arguments: String
+@param environment: String
+@param folder: String
+<!-- The scheme sheet's fields: its name, the program and member it builds,
+     the profile and features, and what the program is started with. Each
+     field is the parent's (`bind:`); the program's and member's say what
+     there is to choose from. -->
+<style>
+    :host { @apply flex flex-col gap-1.5 w-[520px]; }
+</style>
+<option-name>Name</option-name>
+<TextBox class="w-full" bind:value="@name"/>
+<option-group class="flex gap-3">
+    <option-field class="flex flex-col gap-1.5 grow">
+        <option-name>Program, the package's first where empty</option-name>
+        <TextBox class="w-full" bind:value="@program" placeholder="@programs"/>
+    </option-field>
+    <option-field class="flex flex-col gap-1.5 w-40">
+        <option-name>Member of the workspace</option-name>
+        <TextBox class="w-full" bind:value="@member" placeholder="@members"/>
+    </option-field>
+</option-group>
+<option-group class="flex gap-3">
+    <option-field class="flex flex-col gap-1.5 w-40">
+        <option-name>Profile</option-name>
+        <TextBox class="w-full" bind:value="@profile" placeholder="dev, release"/>
+    </option-field>
+    <option-field class="flex flex-col gap-1.5 grow">
+        <option-name>Features</option-name>
+        <TextBox class="w-full" bind:value="@features" placeholder="metal, gpu"/>
+    </option-field>
+</option-group>
+<option-name>Arguments, as a shell takes them</option-name>
+<TextBox class="w-full" bind:value="@arguments" placeholder="--name 'two words' -v"/>
+<option-name>Environment</option-name>
+<TextBox class="w-full" bind:value="@environment" placeholder="LEVEL=2 NAME='two words'"/>
+<option-name>Folder it starts in, from the project's</option-name>
+<TextBox class="w-full" bind:value="@folder"/>
+
+@code {
+    // The programs there are; the members, only in a workspace of several.
+    var programs: String => editor.programs.value.joined(separator: ", ")
+    var members: String {
+        get {
+            let names = editor.members.value
+            return names.count > 1 ? names.joined(separator: ", ") : ""
+        }
+    }
+}

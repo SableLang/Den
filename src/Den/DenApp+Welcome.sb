@@ -34,13 +34,12 @@ extension DenApp {
         welcome.begin = { id in app.commands.execute(id) }
         welcome.startHere = { on in app.settings.set("general.startWith", on ? "welcome" : "last project") }
         welcome.startsHere.value = settings.value("general.startWith") == "welcome"
-        welcome.toolchain.value = "Version \(DenApp.version)"
         let home = Environment.variable("HOME") ?? "/"
         sable.run(["--version"], in: home) { succeeded, lines in
             if succeeded, let said = lines.last(where: { !$0.trimmed().isEmpty }) {
-                welcome.toolchain.value = "Version \(DenApp.version) · \(said.trimmed())"
+                welcome.sable.value = said.trimmed()
             } else {
-                welcome.toolchain.value = "Version \(DenApp.version) · no sable found"
+                welcome.hasSable.value = false
             }
         }
 

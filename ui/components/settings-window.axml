@@ -1,0 +1,91 @@
+@component SettingsWindow
+@tag settings-view
+@param settings: UserSettings
+@param query: String
+@event pageChosen: String
+@event changed: SettingRow
+@event reset: SettingRow
+@event textOpened
+<!-- The Settings window: the pages and a search on the left, the page on
+     the right, each setting of it, or of the search, with its control. The
+     search typed is the parent's (`bind:query`), which the commands that
+     open the window clear; Enter searches. What is in the tag is the Key
+     Bindings page, shown in place of the list. -->
+<style>
+    :host { @apply flex w-[820px] h-[520px] -mx-1; }
+</style>
+<settings-pages class="flex flex-col shrink-0 w-48 gap-0.5 pr-3 border-r border-line">
+    <SearchBox class="w-full mb-2" placeholder="Search" bind:value="@query" on:submit="@search"/>
+    @for (var one in pages) {
+        <PageItem page="@one" on:chosen="@choosePage"/>
+    }
+    <tool-space class="grow"/>
+    <settings-text class="text-[11px] text-accent px-2 py-1" on:click="@openAsText">Open as Text</settings-text>
+</settings-pages>
+<settings-page class="flex flex-col grow min-w-0 pl-3">
+    @if (hasProblems) {
+        <settings-problems class="px-4 py-2 mb-2 rounded-md text-[11px]">@problems</settings-problems>
+    }
+    @if (isList) {
+        <ScrollView class="grow min-h-0">
+            <settings-rows class="flex flex-col w-[600px]">
+                @for (var row in rows) {
+                    <SettingItem row="@row" on:changed="@change" on:reset="@resetRow"/>
+                }
+            </settings-rows>
+        </ScrollView>
+    }
+    <settings-keys class="@keysClass"><slot class="flex flex-col grow min-h-0"/></settings-keys>
+</settings-page>
+
+@code {
+    // What was searched for, with Enter; nothing once the search is empty.
+    var searched = ""
+    var wanted: String => settings.query.value.trimmed().isEmpty ? "" : searched
+
+    var chosen: String => settings.page.value
+    var file: SettingsFile => settings.saved.value
+
+    // The settings of the page chosen, or those the search matches.
+    var shown: SettingRow[>..] {
+        get {
+            var made: SettingRow[>..] = []
+            for setting in SettingCatalog.all {
+                if wanted.isEmpty ? setting.page == chosen : setting.matches(wanted) {
+                    made.append(SettingRow(setting, file))
+                }
+            }
+
+            return made
+        }
+    }
+
+    var rows: (any Any)[>..] => Rows.boxed(shown)
+    var pages: (any Any)[>..] => Rows.boxed(SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) })
+    var isKeys: Bool => wanted.isEmpty && chosen == "Key Bindings"
+    var isList: Bool => !isKeys
+    var keysClass: String => isKeys ? "flex flex-col grow min-h-0" : "hidden"
+    var problems: String => file.problems.joined(separator: "\n")
+    var hasProblems: Bool => !problems.isEmpty
+
+    fn search() {
+        searched = settings.query.value.trimmed()
+    }
+
+    fn choosePage(_ name: String) {
+        searched = ""
+        pageChosen(name)
+    }
+
+    fn change(_ row: SettingRow) {
+        changed(row)
+    }
+
+    fn resetRow(_ row: SettingRow) {
+        reset(row)
+    }
+
+    fn openAsText() {
+        textOpened()
+    }
+}

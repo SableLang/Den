@@ -1,0 +1,210 @@
+@component PackagesWindow
+@tag packages-window
+@param packages: Packages
+@event tabChosen: String
+@event updated: DependencyRow
+@event removed: DependencyRow
+@event updatedAll
+@event searched: String
+@event added: DependencyRequest
+@event folderAdded: DependencyRequest
+@event uninstalled: InstalledProgram
+@event toolsListed
+@event closed
+<!-- The Packages window: the dependencies, adding one, the programs
+     installed for the user, and the package's tools, a tab each; under
+     them what the last command said, and Done. What is typed to add a
+     package is kept here. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<packages-view class="flex flex-col w-[720px] h-[460px]">
+    <packages-tabs class="flex gap-1 pb-3">
+        <packages-tab class="@dependenciesTab" on:click="@showDependencies">Dependencies</packages-tab>
+        <packages-tab class="@addTab" on:click="@showAdd">Add</packages-tab>
+        <packages-tab class="@installedTab" on:click="@showInstalled">Installed Programs</packages-tab>
+        <packages-tab class="@toolsTab" on:click="@showTools">Tools</packages-tab>
+    </packages-tabs>
+    @if (hasProblem) {
+        <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@problem</packages-problem>
+    }
+    <packages-page class="flex-col grow min-h-0 @dependenciesClass">
+        @if (noRows) {
+            <Empty title="No dependencies">Add one from the registry or a folder.</Empty>
+        }
+        <ScrollView class="grow min-h-0">
+            <packages-rows class="flex flex-col w-[700px]">
+                @for (var row in rows) {
+                    <DependencyItem row="@row" on:updated="@update" on:removed="@remove"/>
+                }
+            </packages-rows>
+        </ScrollView>
+        <packages-bar class="flex justify-end gap-2 pt-2">
+            <Button label="Update All" on:click="@updateAll"/>
+        </packages-bar>
+    </packages-page>
+    <packages-page class="flex-col grow min-h-0 gap-2 @addClass">
+        <packages-bar class="flex items-center gap-2">
+            <SearchBox class="grow" placeholder="Search the registry, then Enter" bind:value="@query" on:submit="@search"/>
+            <TextBox class="w-28" placeholder="Version: newest" bind:value="@requirement"/>
+            <CheckBox label="Development only" bind:isChecked="@isDevelopment"/>
+        </packages-bar>
+        @if (isWorkspace) {
+            <packages-bar class="flex items-center gap-2 text-[12px] text-muted">
+                For the member
+                <Select class="w-48" value="@chosenMember" on:chosen="@chooseMember">
+                    @for (var name in memberNames) {
+                        <Option value="@name" label="@name"/>
+                    }
+                </Select>
+            </packages-bar>
+        }
+        <ScrollView class="grow min-h-0">
+            <packages-rows class="flex flex-col w-[700px]">
+                @for (var found in results) {
+                    <RegistryItem found="@found" on:added="@add"/>
+                }
+            </packages-rows>
+        </ScrollView>
+        <packages-bar class="flex justify-between items-center gap-2 pt-2">
+            <packages-note class="text-[11px] text-muted">A package runs its own code when it is built: add only what you trust.</packages-note>
+            <Button label="Add a Folder…" on:click="@addFolder"/>
+        </packages-bar>
+    </packages-page>
+    <packages-page class="flex-col grow min-h-0 @installedClass">
+        <ScrollView class="grow min-h-0">
+            <packages-rows class="flex flex-col w-[700px]">
+                @for (var program in installed) {
+                    <InstalledItem program="@program" on:removed="@uninstall"/>
+                }
+            </packages-rows>
+        </ScrollView>
+        <packages-note class="pt-2 text-[11px] text-muted">Installed with sable install, into ~/.sable/bin.</packages-note>
+    </packages-page>
+    <packages-page class="flex-col grow min-h-0 @toolsClass">
+        <ScrollView class="grow min-h-0">
+            <packages-tools class="px-4 py-2 font-mono text-[12px] text-fg whitespace-pre">@tools</packages-tools>
+        </ScrollView>
+        <packages-bar class="flex justify-between items-center gap-2 pt-2">
+            <packages-note class="text-[11px] text-muted">Tools are named in the manifest's tools:, by hand; run one with sable tool run, in Quick Actions.</packages-note>
+            <Button label="List Again" on:click="@listTools"/>
+        </packages-bar>
+    </packages-page>
+</packages-view>
+<form-buttons class="flex justify-between items-center gap-2 pt-3">
+    <packages-status class="text-[11px] text-muted truncate">@status</packages-status>
+    <Button label="Done" variant="Primary" on:click="@close"/>
+</form-buttons>
+
+@code {
+    // What is typed to add a package: the search, the version wanted,
+    // whether only for development, and the member of a workspace it is
+    // for, the first where none was chosen.
+    var query = ""
+    var requirement = ""
+    var isDevelopment = false
+    var member = ""
+
+    var tab: String => packages.tab.value
+    var dependenciesTab: String => tab == "dependencies" ? "chosen" : ""
+    var addTab: String => tab == "add" ? "chosen" : ""
+    var installedTab: String => tab == "installed" ? "chosen" : ""
+    var toolsTab: String => tab == "tools" ? "chosen" : ""
+    var dependenciesClass: String => tab == "dependencies" ? "flex" : "hidden"
+    var addClass: String => tab == "add" ? "flex" : "hidden"
+    var installedClass: String => tab == "installed" ? "flex" : "hidden"
+    var toolsClass: String => tab == "tools" ? "flex" : "hidden"
+
+    var problem: String => packages.problem.value
+    var hasProblem: Bool => !problem.isEmpty
+    var status: String => packages.status.value
+    var tools: String => packages.tools.value
+
+    // Each member's dependencies, the member named where there are several.
+    var members: PackageMember[>..] => packages.members.value
+    var isWorkspace: Bool => members.count > 1
+    var dependencies: DependencyRow[>..] {
+        get {
+            var made: DependencyRow[>..] = []
+            for each in members {
+                for needed in each.dependencies {
+                    made.append(DependencyRow(needed, of: each.name, shown: isWorkspace))
+                }
+            }
+
+            return made
+        }
+    }
+
+    var rows: (any Any)[>..] => Rows.boxed(dependencies)
+    var noRows: Bool => dependencies.isEmpty
+    var memberNames: (any Any)[>..] => Rows.boxed(members.map { $0.name })
+    var chosenMember: String => members.contains(where: { $0.name == member }) ? member : (members.first?.name ?? "")
+    var results: (any Any)[>..] => Rows.boxed(packages.results.value)
+    var installed: (any Any)[>..] => Rows.boxed(packages.installed.value)
+
+    // What is asked of a package to add: the member only in a workspace.
+    fn asked(_ name: String) -> DependencyRequest {
+        var wanted = DependencyRequest(name: name)
+        wanted.requirement = requirement.trimmed()
+        wanted.isDevelopment = isDevelopment
+        wanted.member = isWorkspace ? chosenMember : ""
+        return wanted
+    }
+
+    fn showDependencies() {
+        tabChosen("dependencies")
+    }
+
+    fn showAdd() {
+        tabChosen("add")
+    }
+
+    fn showInstalled() {
+        tabChosen("installed")
+    }
+
+    fn showTools() {
+        tabChosen("tools")
+    }
+
+    fn chooseMember(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        member = event.args.value
+    }
+
+    fn update(_ row: DependencyRow) {
+        updated(row)
+    }
+
+    fn remove(_ row: DependencyRow) {
+        removed(row)
+    }
+
+    fn updateAll() {
+        updatedAll()
+    }
+
+    fn search() {
+        searched(query)
+    }
+
+    fn add(_ found: RegistryPackage) {
+        added(asked(found.name))
+    }
+
+    fn addFolder() {
+        folderAdded(asked(""))
+    }
+
+    fn uninstall(_ program: InstalledProgram) {
+        uninstalled(program)
+    }
+
+    fn listTools() {
+        toolsListed()
+    }
+
+    fn close() {
+        closed()
+    }
+}

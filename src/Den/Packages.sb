@@ -16,18 +16,16 @@ final class Packages {
     let sable: SableCommands
     let console: Console
 
+    // The window is open, and its page, as the commands that open it say;
+    // the project's members, whose dependencies it lists; what the registry
+    // found; the programs installed; what `sable tool list` said; and the
+    // last command's state. The window (PackagesWindow) works out what it
+    // shows from these, and keeps what is typed in it.
     let isOpen: Signal<Bool> = Signal(false)
     let tab: Signal<String> = Signal("dependencies")
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let hasRows: Signal<Bool> = Signal(false)
-    let query: Signal<String> = Signal("")
-    let results: Signal<(any Any)[>..]> = Rows.values()
-    let requirement: Signal<String> = Signal("")
-    let isDevelopment: Signal<Bool> = Signal(false)
-    let member: Signal<String> = Signal("")
-    let members: Signal<(any Any)[>..]> = Rows.values()
-    let isWorkspace: Signal<Bool> = Signal(false)
-    let installed: Signal<(any Any)[>..]> = Rows.values()
+    let members: Signal<PackageMember[>..]> = Signal([])
+    let results: Signal<RegistryPackage[>..]> = Signal([])
+    let installed: Signal<InstalledProgram[>..]> = Signal([])
     let tools: Signal<String> = Signal("")
     let status: Signal<String> = Signal("")
     let problem: Signal<String> = Signal("")
@@ -60,28 +58,7 @@ final class Packages {
 
     // The dependencies again, as the project's tree says them.
     fn show() {
-        guard let tree = project.tree else {
-            rows.value = []
-            hasRows.value = false
-            isWorkspace.value = false
-            return
-        }
-
-        let several = tree.members.count > 1
-        var made: DependencyRow[>..] = []
-        for each in tree.members {
-            for needed in each.dependencies {
-                made.append(DependencyRow(needed, of: each.name, shown: several))
-            }
-        }
-
-        rows.value = Rows.boxed(made)
-        hasRows.value = !made.isEmpty
-        isWorkspace.value = several
-        members.value = Rows.boxed(tree.members.map { $0.name })
-        if several && member.peek().isEmpty {
-            member.value = tree.members[0].name
-        }
+        members.value = project.tree?.members ?? []
     }
 
     // Runs `sable` with arguments, saying so, and then what it said.
@@ -121,35 +98,31 @@ final class Packages {
         }
     }
 
-    fn search() {
-        let words = query.peek().trimmed()
+    fn search(_ typed: String) {
+        let words = typed.trimmed()
         let packages = self
         run(["search", words, "--json"], saying: "Searching…", changes: false) { succeeded, lines in
             let first = lines.firstIndex(where: { $0.hasPrefix("[") }) ?? lines.count
             let found = RegistryPackage.read(lines[first...].toArray().joined(separator: "\n"))
-            packages.results.value = Rows.boxed(found)
+            packages.results.value = found
             if succeeded {
                 packages.status.value = found.isEmpty ? "Nothing in the registry has \(words) in it" : "\(found.count) found"
             }
         }
     }
 
-    fn add(_ found: RegistryPackage) {
-        var wanted = DependencyRequest(name: found.name)
-        wanted.requirement = requirement.peek().trimmed()
-        wanted.isDevelopment = isDevelopment.peek()
-        wanted.member = isWorkspace.peek() ? member.peek() : ""
-        run(wanted.arguments, saying: "Adding \(found.name) from the registry…")
+    fn add(_ wanted: DependencyRequest) {
+        run(wanted.arguments, saying: "Adding \(wanted.name) from the registry…")
     }
 
-    // A package in a folder on disk, named by its folder.
-    fn addFolder() {
+    // A package in a folder on disk, named by its folder, for the member
+    // and as the window asks (`like`).
+    fn addFolder(like asked: DependencyRequest) {
         let packages = self
         chooseFolder { folder in
-            var wanted = DependencyRequest(name: FilePath(folder).fileName ?? folder)
+            var wanted = asked
+            wanted.name = FilePath(folder).fileName ?? folder
             wanted.path = folder
-            wanted.isDevelopment = packages.isDevelopment.peek()
-            wanted.member = packages.isWorkspace.peek() ? packages.member.peek() : ""
             packages.run(wanted.arguments, saying: "Adding \(wanted.name) from \(folder)…")
         }
     }
@@ -172,7 +145,7 @@ final class Packages {
     fn listInstalled() {
         let packages = self
         run(["install", "--list"], saying: "Reading what is installed…", changes: false) { _, lines in
-            packages.installed.value = Rows.boxed(InstalledProgram.read(lines.joined(separator: "\n")))
+            packages.installed.value = InstalledProgram.read(lines.joined(separator: "\n"))
         }
     }
 
@@ -194,36 +167,16 @@ final class Packages {
     fn scope() -> MarkupScope {
         let scope = MarkupScope()
         let packages = self
-        for (name, signal) in [("query", query), ("requirement", requirement), ("member", member), ("tools", tools), ("status", status), ("problem", problem)] {
-            scope.set(name, signal: signal)
-        }
-
+        scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
-        scope.set("rows", signal: rows)
-        scope.set("results", signal: results)
-        scope.set("members", signal: members)
-        scope.set("installed", signal: installed)
-        scope.set("hasRows", signal: hasRows)
-        scope.set("isWorkspace", signal: isWorkspace)
-        scope.set("isDevelopment", signal: isDevelopment)
-        let hasRows = self.hasRows
-        scope.set("noRows", signal: Computed { !hasRows.value })
-        let problem = self.problem
-        scope.set("hasProblem", signal: Computed { !problem.value.isEmpty })
-        let tab = self.tab
-        for (named, event) in [("dependencies", "showDependencies"), ("add", "showAdd"), ("installed", "showInstalled"), ("tools", "showTools")] {
-            scope.set("\(named)Class", signal: Computed { tab.value == named ? "flex" : "hidden" })
-            scope.set("\(named)Tab", signal: Computed { tab.value == named ? "chosen" : "" })
-            scope.on(event) { packages.open(tab: named) }
-        }
-
+        scope.on("showTab", taking: String.self) { named in packages.open(tab: named) }
         scope.on("close") { packages.isOpen.value = false }
-        scope.on("search") { packages.search() }
+        scope.on("search", taking: String.self) { words in packages.search(words) }
         scope.on("updateAll") { packages.update(none) }
-        scope.on("addFolder") { packages.addFolder() }
+        scope.on("addFolder", taking: DependencyRequest.self) { asked in packages.addFolder(like: asked) }
         scope.on("update", taking: DependencyRow.self) { row in packages.update(row) }
         scope.on("remove", taking: DependencyRow.self) { row in packages.remove(row) }
-        scope.on("add", taking: RegistryPackage.self) { found in packages.add(found) }
+        scope.on("add", taking: DependencyRequest.self) { wanted in packages.add(wanted) }
         scope.on("uninstall", taking: InstalledProgram.self) { program in packages.uninstall(program) }
         scope.on("listTools") { packages.listTools() }
         return scope
