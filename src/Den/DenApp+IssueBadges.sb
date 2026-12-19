@@ -9,28 +9,72 @@ import Anbu.Input
 // and a badge with how many there are and the worst one's message. A click
 // on the badge lists them with the fixes the language server offers.
 extension DenApp {
+    // The caret's line has the issues' full badge and is tinted, as Xcode
+    // has the issue in hand; another line's badge is quiet. The mark is a
+    // dot where the language server has a fix, and "!" where it has none.
     fn showIssueBadges(_ marks: CodeDiagnostic[>..], in view: CodeEditor) {
         guard let set = issueBadges else {
             return
         }
 
+        badgeMarks = marks
+        badgeCaret = view.caret.line
         var lines: Int[>..] = []
         for each in marks where !lines.contains(each.range.start.line) {
             lines.append(each.range.start.line)
         }
+
+        askFixes(lines, marks, in: view)
 
         var made: CodeDecoration[>..] = []
         let count = view.buffer.lineCount
         for line in lines where line < count {
             let here = DenApp.worstFirst(marks.filter { $0.range.start.line == line })
             let kind = DenApp.kind(of: here[0].severity)
+            let focused = line == badgeCaret
+            let quiet = focused ? "" : "-quiet"
+            let fixed = fixedLines.contains(line)
             let end = TextRange(at: TextPosition(line: line, column: view.buffer.lines[line].count))
-            let message = DenApp.plain(here[0].message)
-            made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineClass: "issue-line-\(kind)"))
-            made.append(CodeDecoration(range: end, inlineClass: "issue-badge-\(kind)", inlay: here.count > 1 ? " \(here.count)  │ \(message) " : " \(message) "))
+            if focused {
+                made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineClass: "issue-line-\(kind)"))
+            }
+
+            made.append(CodeDecoration(range: end, inlineClass: "issue-gap", inlay: " "))
+            made.append(CodeDecoration(range: end, inlineClass: focused ? "issue-count-\(kind)" : "issue-count-quiet", inlay: here.count > 1 ? " \(here.count)" : ""))
+            made.append(CodeDecoration(range: end, inlineClass: "issue-mark-\(kind)\(fixed ? "-fix" : "")\(quiet)", inlay: fixed ? "●" : "!"))
+            made.append(CodeDecoration(range: end, inlineClass: focused ? "issue-badge-\(kind)" : "issue-badge-quiet", inlay: " \(DenApp.plain(here[0].message)) "))
         }
 
         set.set(made)
+    }
+
+    // Asks the language server which of the lines it has a fix for, once
+    // for each set of issues, and shows the badges again with the answers.
+    fn askFixes(_ lines: Int[>..], _ marks: CodeDiagnostic[>..], in view: CodeEditor) {
+        guard let support = language, let shown = showing else {
+            return
+        }
+
+        var key = shown.path
+        for each in marks {
+            key += "|\(each.range.start.line):\(each.message)"
+        }
+
+        if key == fixesAskedOf {
+            return
+        }
+
+        fixesAskedOf = key
+        fixedLines = []
+        let app = self
+        for line in lines.prefix(40) {
+            support.fixes(of: shown, line: line) { fixes in
+                if app.fixesAskedOf == key && !fixes.isEmpty && !app.fixedLines.contains(line) {
+                    app.fixedLines.append(line)
+                    app.showIssueBadges(app.badgeMarks, in: view)
+                }
+            }
+        }
     }
 
     // A message's first line, without the code before it ("S2002: …").
@@ -60,7 +104,8 @@ extension DenApp {
         EventRouter.addHandler(PointerEvent.self, on: view.parent ?? view, strategy: .Tunnel) { _, event in
             let args = event.args
             let source = event.source
-            if args.phase != .Down || args.button != .Primary || !(source.hasClass("issue-badge-error") || source.hasClass("issue-badge-warning") || source.hasClass("issue-badge-note")) {
+            let isBadge = source.classes.contains(where: { $0.hasPrefix("issue-count") || $0.hasPrefix("issue-mark") || $0.hasPrefix("issue-badge") })
+            if args.phase != .Down || args.button != .Primary || !isBadge {
                 return
             }
 
