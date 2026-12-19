@@ -16,7 +16,7 @@ module Den.SourceControl
 /// let root = GitCommit(id: "o")
 /// let rows = GitGraph.rows([merge, a, b, root])
 /// // The merge: its dot, its line down, and across to b's new lane.
-/// assert(rows[0][0].dot == 0 && rows[0][0].down == 0 && rows[0][0].right == 1)
+/// assert(rows[0][0].dot == 0 && rows[0][0].down == 0 && rows[0][0].right == 1 && rows[0][0].isMerge)
 /// assert(rows[0][1].left == 1 && rows[0][1].down == 1 && rows[0][1].up == none)
 /// // a, with b's lane going past it; then b in its own lane.
 /// assert(rows[1][0].dot == 0 && rows[1][1].up == 1 && rows[1][1].down == 1)
@@ -77,6 +77,7 @@ public enum GitGraph {
             }
 
             cells[column].dot = colour[column]
+            cells[column].isMerge = commit.parents.count > 1
             if let first = commit.parents.first {
                 waiting[column] = first
                 cells[column].down = colour[column]
