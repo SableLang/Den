@@ -1,0 +1,77 @@
+@component BreakpointEditor
+@tag breakpoint-editor
+@param breakpoint: Breakpoint
+@event changed: Breakpoint
+<!-- Edit Breakpoint, as Xcode's popover has it: whether it stops, where
+     it holds, how many hits it lets by, what it says in place of stopping,
+     the one it waits for, and whether it goes once stopped at. Each change
+     is kept as it is made. -->
+<style>
+    :host { @apply flex flex-col gap-2.5 px-4 py-3.5 text-[12px]; width: 460px; }
+    break-field { @apply flex items-center gap-2.5; }
+    field-name { @apply shrink-0 text-right text-muted; width: 72px; }
+    field-note, field-hint { @apply text-muted text-[11px]; }
+    field-hint { margin-left: 82px; margin-top: -4px; }
+    checkbox.break-enable { @apply font-semibold; }
+</style>
+<CheckBox class="break-enable" label="@heading" bind:isChecked="@isEnabled" on:toggled="@save"/>
+<break-field>
+    <field-name>Condition</field-name>
+    <TextBox class="grow" bind:value="@condition" on:submit="@save" on:blur="@save"/>
+</break-field>
+<break-field>
+    <field-name>Ignore</field-name>
+    <TextBox class="w-[56px]" bind:value="@ignored" placeholder="0" on:submit="@save" on:blur="@save"/>
+    <field-note>times before stopping</field-note>
+</break-field>
+@if (isLine) {
+    <break-field>
+        <field-name>Log</field-name>
+        <TextBox class="grow" bind:value="@message" on:submit="@save" on:blur="@save"/>
+    </break-field>
+    <field-hint>Said in the console in place of stopping, as “n is {n}”.</field-hint>
+}
+<break-field>
+    <field-name>After</field-name>
+    <TextBox class="grow" bind:value="@after" on:submit="@save" on:blur="@save"/>
+</break-field>
+<field-hint>A breakpoint, as main.sb:12, that must be stopped at first.</field-hint>
+<break-field>
+    <field-name>Options</field-name>
+    <CheckBox label="Remove once stopped at" bind:isChecked="@isOnce" on:toggled="@save"/>
+</break-field>
+
+@code {
+    var isEnabled = true
+    var condition = ""
+    var ignored = ""
+    var message = ""
+    var after = ""
+    var isOnce = false
+
+    var isLine: Bool => breakpoint.function.isEmpty
+    var heading: String => "Enable Breakpoint \(isLine ? "in" : "at") \(breakpoint.title)"
+
+    // The fields start as the breakpoint is; each opening makes this anew.
+    fn appeared(_ link: MarkupCodeLink) {
+        isEnabled = breakpoint.isEnabled
+        condition = breakpoint.condition
+        ignored = (try? Int.parse(breakpoint.hitCount)).map { $0 > 1 ? "\($0 - 1)" : "" } ?? ""
+        message = breakpoint.message
+        after = breakpoint.after
+        isOnce = breakpoint.isOnce
+        link.refresh()
+    }
+
+    // Ignoring n times is stopping only from hit n + 1.
+    fn save() {
+        var made = breakpoint
+        made.isEnabled = isEnabled
+        made.condition = condition.trimmed()
+        made.hitCount = (try? Int.parse(ignored.trimmed())).map { $0 > 0 ? "\($0 + 1)" : "" } ?? ""
+        made.message = message
+        made.after = after.trimmed()
+        made.isOnce = isOnce
+        changed(made)
+    }
+}

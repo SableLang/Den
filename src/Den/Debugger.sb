@@ -99,6 +99,9 @@ final class Debugger {
     var chose: (() -> Void)? = none
     var marked: (() -> Void)? = none
 
+    // Asked to open Edit Breakpoint's popover, from the navigator.
+    var editBreakpoint: ((BreakpointPlace) -> Void)? = none
+
     init(project: Project, console: Console, builder: Builder, schemes: Schemes) {
         self.schemes = schemes
         self.project = project
@@ -720,7 +723,7 @@ final class Debugger {
         scope.set("entry", signal: entry)
         scope.set("values", signal: values.rows)
         scope.set("breakpoints", signal: breakpoints.rows)
-        scope.set("editing", signal: breakpoints.editing)
+        scope.set("edited", signal: breakpoints.edited)
         scope.set("areOff", signal: breakpoints.isOff)
         let debugger = self
         scope.on("enter") { debugger.enter() }
@@ -739,10 +742,7 @@ final class Debugger {
         scope.on("choose", taking: FrameRow.self) { row in debugger.choose(row) }
         scope.on("change", taking: Breakpoint.self) { one in debugger.breakpoints.change(one) }
         scope.on("remove", taking: Breakpoint.self) { one in debugger.breakpoints.remove(one.id) }
-        scope.on("edit", taking: Breakpoint.self) { one in
-            let editing = debugger.breakpoints.editing
-            editing.value = editing.peek() == one.id ? 0 : one.id
-        }
+        scope.on("edit", taking: BreakpointPlace.self) { place in debugger.editBreakpoint?(place) }
 
         return scope
     }

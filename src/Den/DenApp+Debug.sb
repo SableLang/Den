@@ -98,6 +98,14 @@ extension DenApp {
             }
         }
 
+        debugging("editBreakpoint", "Edit Breakpoint at Current Line…", when: { app.caretLine.map { debugger.breakpoints.at($0.0, $0.1) != none } ?? false }) {
+            if let (path, line) = app.caretLine, let one = debugger.breakpoints.at(path, line), let view = app.editor {
+                // Under the line, by its number.
+                let caret = view.caretArea
+                app.editBreakpoint(one, atX: view.bounds.x + 40, y: caret.y + caret.height)
+            }
+        }
+
         // Control and Y is Redo elsewhere.
         debugging("activateBreakpoints", "Turn Breakpoints On or Off", EditingKeymap.current == .MacOs ? "Ctrl+Y" : "", when: { true }) { debugger.breakpoints.setActive(!debugger.breakpoints.areActive) }
         debugging("removeBreakpoints", "Remove All Breakpoints", when: { !debugger.breakpoints.items.isEmpty }) { debugger.breakpoints.removeAll() }
@@ -345,8 +353,8 @@ extension DenApp {
     }
 
     // A press on a line's number or its glyph puts a breakpoint there or
-    // takes it away, and with the second button shows its options; a press
-    // on a test's mark runs the test. The fold arrow is the editor's.
+    // turns it on and off, and with the second button shows its menu; a
+    // press on a test's mark runs the test. The fold arrow is the editor's.
     fn breakByPress(in view: CodeEditor) {
         let app = self
         EventRouter.addHandler(CodeGutterPressedEvent.self, on: view) { _, event in
@@ -404,22 +412,19 @@ extension DenApp {
                 }
             }
 
-            app.pressed(shown.path, args.line + 1, args.button)
+            app.pressed(shown.path, args.line + 1, args.button, in: view, atX: args.x, y: args.y)
             event.handled = true
         }
     }
 
-    fn pressed(_ path: String, _ line: Int, _ button: PointerButton?) {
+    // A click puts one there or turns the one there on and off; the
+    // secondary button opens the menu of the one there.
+    fn pressed(_ path: String, _ line: Int, _ button: PointerButton?, in view: CodeEditor, atX x: F32, y: F32) {
         let list = debugger.breakpoints
         if button == .Primary {
-            list.toggle(path, line)
-        } else if button == .Secondary {
-            if list.at(path, line) == none {
-                list.toggle(path, line)
-            }
-
-            list.editing.value = list.at(path, line)?.id ?? 0
-            layout.show(navigator: "breakpoints")
+            list.press(path, line)
+        } else if button == .Secondary, let one = list.at(path, line) {
+            showBreakpointMenu(one, in: view, atX: x, y: y)
         }
     }
 

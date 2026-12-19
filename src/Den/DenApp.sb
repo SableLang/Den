@@ -144,6 +144,10 @@ public final class DenApp {
     // What the debugger marks in the editor, and whether it is to be worked
     // out again; and whether Den ends once the program debugged has.
     var marks: CodeDecorationSet? = none
+
+    // Edit Breakpoint's popover, and the point it is put under.
+    var breakPopover: Popover? = none
+    var breakAnchor: Element? = none
     var marksStale: Bool = true
     var isLeaving: Bool = false
 
@@ -322,7 +326,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -640,6 +644,7 @@ public final class DenApp {
     // What the markup handed back by `ref`, given what only code can give it.
     fn wire(_ scope: MarkupScope, _ document: Document) {
         navBar = scope.element(named: "navBar")
+        wireBreakpoints(scope)
         navigatorArea = scope.element(named: "navigatorHost")
         if let view = scope.element(named: "editor") as? CodeEditor {
             editor = view

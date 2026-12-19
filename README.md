@@ -174,9 +174,15 @@ line tools; `LLDB_DAP` names another. Debug builds the program with its debug
 information and starts it; a click beside a line's number, or `⌘\`, puts a
 breakpoint there.
 
-- A breakpoint may have a condition, a hit count, a message to say in place of
-  stopping, and another it waits for. They are kept for each project, outside
-  it, with the watches and the schemes.
+- As in Xcode, a click on a breakpoint turns it off and on. Its menu (the
+  secondary button) has Edit Breakpoint, Enable or Disable, Disable Other
+  Breakpoints, Delete and Reveal in Breakpoint Navigator.
+- Edit Breakpoint is a popover under the breakpoint, from the menu or the
+  navigator's row. In it a breakpoint may have a condition, hits to ignore,
+  a message to log in place of stopping, another it waits for, and whether it
+  goes once stopped at. They are kept for each project, outside it, with the
+  watches and the schemes. A breakpoint has no name, and logging is its only
+  action.
 - Stopped, the line and why are shown in the editor with what its names hold.
   The variables can be opened and set; the console evaluates, and takes lldb's
   own commands after `lldb`.

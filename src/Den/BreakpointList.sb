@@ -21,10 +21,10 @@ final class BreakpointList {
     // The places in the open files' text that the lines move with.
     var tracked: [Int: (CodeBuffer, TrackedRange)] = [:]
 
-    // What the navigator lists, the one whose options are open there, and
-    // how many there are.
+    // What the navigator lists, and the one Edit Breakpoint's popover shows
+    // (none or one: made anew at each opening).
     let rows: Signal<(any Any)[>..]> = Rows.values()
-    let editing: Signal<Int> = Signal(0)
+    let edited: Signal<(any Any)[>..]> = Rows.values()
     let isOff: Signal<Bool> = Signal(false)
 
     // Told that they changed: `true` where it is to be kept and the debugger
@@ -92,6 +92,31 @@ final class BreakpointList {
 
     fn index(of id: Int) -> Int? => items.firstIndex(where: { $0.id == id })
 
+    // Puts one at a line, from 1, or turns the one there on or off, as a
+    // click beside the line's number does in Xcode.
+    fn press(_ path: String, _ line: Int) {
+        if var there = at(path, line) {
+            there.isEnabled = !there.isEnabled
+            change(there)
+        } else {
+            add(Breakpoint(nextId, path: path, line: line))
+        }
+    }
+
+    // Turns off every one but this, which is turned on.
+    fn disableOthers(_ id: Int) {
+        var at = 0
+        while at < items.count {
+            if !items[at].isPassing {
+                items[at].isEnabled = items[at].id == id
+            }
+
+            at += 1
+        }
+
+        tell()
+    }
+
     // Puts one at a line, from 1, or takes away the one there.
     fn toggle(_ path: String, _ line: Int) {
         if let there = at(path, line) {
@@ -141,10 +166,15 @@ final class BreakpointList {
     }
 
     // Puts one in the place of the one it is, as its options are changed.
+    // Its line is the list's: it may have moved while the options were open.
     fn change(_ one: Breakpoint) {
-        if let at = index(of: one.id), items[at] != one {
-            items[at] = one
-            tell()
+        if let at = index(of: one.id) {
+            var made = one
+            made.line = items[at].line
+            if items[at] != made {
+                items[at] = made
+                tell()
+            }
         }
     }
 

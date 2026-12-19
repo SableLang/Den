@@ -1,0 +1,62 @@
+module Den
+
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup
+import Anbu.Markup.Core
+import Sable.Drawing
+import Den.Workspace
+
+// A breakpoint in the editor, as Xcode has it: a click beside a line's
+// number puts one there or turns the one there on and off; the secondary
+// button's menu edits, turns, deletes and finds it; Edit Breakpoint is a
+// popover under where it was asked for.
+extension DenApp {
+    fn wireBreakpoints(_ scope: MarkupScope) {
+        breakAnchor = scope.element(named: "breakAnchor")
+        breakPopover = scope.element(named: "breakPopover") as? Popover
+        let app = self
+        debugger.editBreakpoint = { place in app.editBreakpoint(place.breakpoint, atX: place.x, y: place.y) }
+    }
+
+    // Opens Edit Breakpoint's popover under a point of the window.
+    fn editBreakpoint(_ one: Breakpoint, atX x: F32, y: F32) {
+        guard let popover = breakPopover, let anchor = breakAnchor else {
+            return
+        }
+
+        // Made anew, so that its fields start as the breakpoint is now.
+        popover.close()
+        debugger.breakpoints.edited.value = [one]
+        anchor.offset = PointF(x: x - 24, y: y)
+        popover.show(at: anchor)
+    }
+
+    // The menu of a breakpoint's flag in the gutter.
+    fn showBreakpointMenu(_ one: Breakpoint, in view: CodeEditor, atX x: F32, y: F32) {
+        guard let document = view.document else {
+            return
+        }
+
+        for each in document.root.children.toArray() where each.hasClass("breakpoint-menu") {
+            document.root.remove(each)
+        }
+
+        let app = self
+        let list = debugger.breakpoints
+        let menu = ContextMenu(classes: ["breakpoint-menu"])
+        let others = list.items.contains(where: { $0.id != one.id && !$0.isPassing && $0.isEnabled })
+        DenApp.item(in: menu, "Edit Breakpoint…") { app.editBreakpoint(one, atX: x, y: y) }
+        DenApp.item(in: menu, one.isEnabled ? "Disable Breakpoint" : "Enable Breakpoint") {
+            var made = one
+            made.isEnabled = !one.isEnabled
+            list.change(made)
+        }
+
+        DenApp.item(in: menu, "Disable Other Breakpoints", enabled: others) { list.disableOthers(one.id) }
+        DenApp.item(in: menu, "Delete Breakpoint") { list.remove(one.id) }
+        menu.addSeparator()
+        DenApp.item(in: menu, "Reveal in Breakpoint Navigator") { app.layout.show(navigator: "breakpoints") }
+        menu.show(atX: x, y: y, in: document)
+    }
+}
