@@ -13,25 +13,40 @@ extension LanguageSupport {
 
     // Where the name at a place is declared. Each is named by its path, in
     // this file too, so that `DenApp` goes there and Back comes back. At the
-    // declaration itself, lists its uses instead.
+    // declaration itself, that is where it is too, noted, so that opening it
+    // lists its uses (`opened`); asking does nothing else, as holding ⌘ asks.
     fn define(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeLocation[>..]>) {
         let support = self
         let here = place(query.position, in: buffer)
         ask("textDocument/definition", buffer, reply, [at(query.position, buffer)], otherwise: []) { answer, document in
             let all = ServerLocation.all(in: answer)
-            for each in all {
+            let found = all.map { CodeLocation(support.range($0.range, in: support.buffer(of: $0.path)), in: $0.path) }
+            for (index, each) in all.enumerated() {
                 let range = each.range
                 if each.path == document.path && range.start.line == here.line && range.start.unit <= here.unit && here.unit <= range.end.unit {
-                    if !reply.isCancelled {
-                        support.findUses(of: query.position, in: document)
-                    }
-
-                    return []
+                    support.declaredAt = (found[index], document, query.position)
+                    return [found[index]]
                 }
             }
 
-            return all.map { CodeLocation(support.range($0.range, in: support.buffer(of: $0.path)), in: $0.path) }
+            return found
         }
+    }
+
+    // A place gone to, as ⌘-click goes: the declaration under the pointer
+    // lists its uses in place of going to itself; whether it was that.
+    fn opened(_ location: CodeLocation) -> Bool {
+        guard let (declaration, document, position) = declaredAt else {
+            return false
+        }
+
+        if location.uri != declaration.uri || location.range != declaration.range {
+            return false
+        }
+
+        declaredAt = none
+        findUses(of: position, in: document)
+        return true
     }
 
     // A place as the editor takes one: named by its path where it is in
