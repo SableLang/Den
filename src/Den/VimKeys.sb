@@ -109,25 +109,21 @@ final class VimKeys {
         }
 
         let mode = engine.mode
-        view.wantsTextInput = mode == .Insert
+        // Text input stays on in every mode, the keys of a command read
+        // from it: with it off, Platform turns the platform's text input
+        // off and no letter comes at all. Works round SableLang/Platform#148;
+        // SableLang/Den#133 lists what to undo.
+        view.wantsTextInput = true
         view.modeCursorStyle = mode == .Insert ? none : (mode == .Replace ? .Underline : .Block)
         view.caretInsideSelection = mode == .Visual || mode == .VisualLine
         said.value = engine.status
         pending.value = engine.pending
     }
 
-    // Whether the keys are the editor's: it has the focus, not a field.
+    // Whether the keys are the editor's own: it has the focus, not its find
+    // widget, palette or a field of its, which are inside it.
     fn isOurs(_ source: Element) -> Bool {
-        var at: Element? = source
-        while let element = at {
-            if element === view {
-                return true
-            }
-
-            at = element.parent
-        }
-
-        return false
+        return source === view
     }
 
     // A key's name as Vim writes it, for keys that type nothing; none for
@@ -213,7 +209,8 @@ final class VimKeys {
             }
         }
 
-        if took {
+        // Outside insert mode no text is the editor's, known or not.
+        if took || engine.mode != .Insert {
             event.handled = true
         }
 
