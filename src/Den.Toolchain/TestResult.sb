@@ -37,6 +37,8 @@ public struct TestResult: Sendable {
     /// result.errors = ""
     /// result.message = "    timed out after 5 s"
     /// assert(result.failure == "timed out after 5 s")
+    /// result.errors = "assertion failed: the values differ (tests/a.sb:12)\n   left: 3\n  right: 4\n"
+    /// assert(result.failure == "assertion failed: the values differ")
     /// ```
     public var failure: String {
         get {
@@ -47,7 +49,7 @@ public struct TestResult: Sendable {
                 }
 
                 if !text.isEmpty && !text.hasPrefix("at ") {
-                    return text
+                    return TestResult.place(in: text).map { String(text.dropLast($0.2)).trimmed() } ?? text
                 }
             }
 
@@ -55,12 +57,99 @@ public struct TestResult: Sendable {
         }
     }
 
+    /// The two values of a failed comparison, as the runner wrote them on
+    /// its `left:` and `right:` lines; none where it compared nothing.
+    ///
+    /// ```sable
+    /// var result = TestResult(name: "T.a", outcome: "failed")
+    /// result.errors = "expectation failed: a + 1 == 4 (tests/a.sb:18)\n    the values differ\n       left: 3\n      right: 4\n             ^ first difference at character 0\n"
+    /// assert(result.compared! == ("3", "4"))
+    /// result.errors = "assertion failed: the condition was false (tests/a.sb:3)\n"
+    /// assert(result.compared == none)
+    /// ```
+    public var compared: (String, String)? {
+        get {
+            var left: String? = none
+            for line in (errors.isEmpty ? message : errors).lines() {
+                let text = line.trimmed()
+                if text.hasPrefix("left: ") && left == none {
+                    left = String(text.dropFirst("left: ".count))
+                } else if text.hasPrefix("right: "), let value = left {
+                    return (value, String(text.dropFirst("right: ".count)))
+                }
+            }
+
+            return none
+        }
+    }
+
+    /// What `sable test` is given to make a property test's failing case
+    /// again (`--seed 42`, and `--cases-scale` where it was), from the
+    /// failure's "'sable test --seed 42' runs it again"; none where it did
+    /// not say.
+    ///
+    /// ```sable
+    /// var result = TestResult(name: "T.a", outcome: "failed")
+    /// result.errors = "assertion failed\n    case 3 of 100, of seed 42: 'sable test --seed 42' runs it again\n"
+    /// assert(result.seed == ["--seed", "42"])
+    /// result.errors = "assertion failed\n"
+    /// assert(result.seed == none)
+    /// ```
+    public var seed: String[>..]? {
+        get {
+            let text = errors.isEmpty ? message : errors
+            let parts = text.split("'sable test ")
+            if parts.count < 2 {
+                return none
+            }
+
+            let said = parts[1].split("'")[0]
+            if !said.hasPrefix("--seed ") {
+                return none
+            }
+
+            return said.split(" ").filter { !$0.isEmpty }
+        }
+    }
+
+    // The place a failure's line ends with, "(tests/a.sb:12)": the file,
+    // its line, and how many characters it takes.
+    static fn place(in text: String) -> (String, Int, Int)? {
+        if !text.hasSuffix(")") {
+            return none
+        }
+
+        let parts = text.split(" (")
+        if parts.count < 2 {
+            return none
+        }
+
+        let inside = String(parts[parts.count - 1].dropLast(1))
+        let pieces = inside.split(":")
+        guard pieces.count >= 2, let line = try? Int.parse(pieces[pieces.count - 1]) else {
+            return none
+        }
+
+        return (pieces[0..<(pieces.count - 1)].toArray().joined(separator: ":"), line, inside.count + 3)
+    }
+
     /// Where it failed: the file, from the package's folder, its line and
-    /// its column; none where it does not say.
+    /// its column; none where it does not say. A trap says it on an
+    /// `at` line, an assertion at the end of its first.
+    ///
+    /// ```sable
+    /// var result = TestResult(name: "T.a", outcome: "failed")
+    /// result.errors = "assertion failed: the values differ (tests/a.sb:12)\n"
+    /// assert(result.failedAt! == ("tests/a.sb", 12, 1))
+    /// ```
     public var failedAt: (String, Int, Int)? {
         get {
             for line in (errors.isEmpty ? message : errors).lines() {
                 let text = line.trimmed()
+                if let (file, row, _) = TestResult.place(in: text) {
+                    return (file, row, 1)
+                }
+
                 if text.hasPrefix("at ") {
                     let parts = String(text.dropFirst(3)).split(":")
                     if parts.count >= 3, let row = try? Int.parse(parts[parts.count - 2]), let column = try? Int.parse(parts[parts.count - 1]) {

@@ -56,6 +56,9 @@ final class TestNavigator {
     // Told of a test that failed where it says, as an issue at that line.
     var failed: ((Issue) -> Void)? = none
 
+    // A row's menu is asked for (`DenApp.showTestRowMenu`).
+    var menuWanted: ((TestRowPlace) -> Void)? = none
+
     init(project: Project, console: Console) {
         self.project = project
         self.console = console
@@ -123,7 +126,8 @@ final class TestNavigator {
                 results.value = all
                 current.value = ""
                 if result.isFailed, let (file, line, column) = result.failedAt {
-                    failed?(Issue(.Error, code: Issue.testFailed, message: "\(result.name) failed: \(result.failure)", file: file, line: line, column: column))
+                    let values = result.compared.map { ": left \($0.0), right \($0.1)" } ?? ""
+                    failed?(Issue(.Error, code: Issue.testFailed, message: "\(result.name) failed: \(result.failure)\(values)", file: file, line: line, column: column))
                 }
 
                 if !cases.contains(where: { $0.name == result.name }) {
@@ -357,6 +361,14 @@ final class TestNavigator {
             return
         }
 
+        // What it printed, under the run in the console.
+        if let result = results.peek()[row.name], !result.output.trimmed().isEmpty {
+            console.write("What \(row.name) printed:", kind: "tool")
+            for line in result.output.lines() {
+                console.write("  \(line)", kind: "output")
+            }
+        }
+
         if let result = results.peek()[row.name], result.isFailed, let (file, line, _) = result.failedAt {
             open?(whole(file), line)
         } else if !row.file.isEmpty {
@@ -410,6 +422,7 @@ final class TestNavigator {
         }
 
         scope.on("run", taking: TestRow.self) { row in navigator.run(row) }
+        scope.on("menu", taking: TestRowPlace.self) { place in navigator.menuWanted?(place) }
         scope.on("choose", taking: TestRow.self) { row in navigator.choose(row) }
         return scope
     }

@@ -37,6 +37,10 @@ final class Builder {
     var written: (String, String)[>..] = []
     var count: Int = 0
 
+    // The tests of the run that passed and failed, for the activity view.
+    var passed: Int = 0
+    var failed: Int = 0
+
     // Told when a command begins and when it has ended, and whether well.
     var began: ((ToolchainRun) -> Void)? = none
     var ended: ((ToolchainRun, Bool) -> Void)? = none
@@ -128,6 +132,8 @@ final class Builder {
         state.value = "working"
         started = .now()
         stopped = false
+        passed = 0
+        failed = 0
         self.then = then
     }
 
@@ -202,8 +208,17 @@ final class Builder {
     // A test's result, a line in the console; a failure's with why; and
     // under it what the test printed, passed or failed, as Xcode shows it.
     fn hear(_ result: TestResult) {
+        passed += result.outcome == "passed" ? 1 : 0
+        failed += result.isFailed ? 1 : 0
         if result.isFailed {
             write("✗ \(result.name): \(result.failure)", "error")
+            // Under it, what the runner said after its first line: a
+            // comparison's two values one above the other, the difference
+            // marked, and how to make a case again.
+            let said = (result.errors.isEmpty ? result.message : result.errors).lines().toArray()
+            for line in said.dropFirst(1) where !line.trimmed().isEmpty {
+                write("  \(line)", "error")
+            }
         } else if result.outcome == "skipped" {
             write("– \(result.name) skipped\(result.reason.isEmpty ? "" : ": \(result.reason)")", "warning")
         } else {
@@ -222,7 +237,9 @@ final class Builder {
         let time = LocalDateTime.now().format(pattern: "HH:mm")
         let name = run.isProgram ? "Run" : run.command.name
         activity.value = "\(name) \(outcome.name)"
-        detail.value = "Today at \(time)"
+        // A run of tests says how many passed and failed, as Xcode's does.
+        let counted = passed + failed > 0 ? "\(passed) passed\(failed > 0 ? ", \(failed) failed" : "") · " : ""
+        detail.value = "\(counted)Today at \(time)"
         state.value = outcome.className
         write("\(name) \(outcome.name.lowercased()) after \(seconds) s", stopped ? "warning" : (succeeded ? "tool" : "error"))
         count += 1

@@ -32,6 +32,13 @@ extension DenApp {
             DenApp.item(in: menu, "Show Failure") { tests.open?(tests.whole(file), line) }
         }
 
+        // A property test's failing case, made again by its seed.
+        if let result = tests.results.peek()[test.name], result.isFailed, let seed = result.seed {
+            var options = ["--exact", test.name] as String[>..]
+            options.append(contentsOf: seed)
+            DenApp.item(in: menu, "Run \(name) Again with \(seed.joined(separator: " "))", enabled: idle) { tests.runs?(.test(options)) }
+        }
+
         menu.addSeparator()
         for (id, label) in [("testFile", "Test This File"), ("testFailed", "Test Failed")] {
             let registry = commands
@@ -64,5 +71,43 @@ extension DenApp {
         made.isDisabled = !enabled
         EventRouter.addHandler(ClickEvent.self, on: made) { _, _ in act() }
         menu.append(made)
+    }
+
+    // The menu of a row of the tests navigator, pressed with the secondary
+    // button: a test's Run, Debug, with Coverage, its failure and its seed;
+    // a module's or a benchmark's Run.
+    fn showTestRowMenu(_ place: TestRowPlace) {
+        guard let document = breakAnchor?.document else {
+            return
+        }
+
+        for each in document.root.children.toArray() where each.hasClass("test-glyph-menu") {
+            document.root.remove(each)
+        }
+
+        let app = self
+        let tests = self.tests
+        let row = place.row
+        let menu = ContextMenu(classes: ["test-glyph-menu"])
+        let idle = !builder.isRunning && !debugger.isLive
+        let isTest = row.kind == "test" || row.kind == "case"
+        DenApp.item(in: menu, row.kind.hasPrefix("bench") ? "Benchmark \(row.title)" : "Run \(row.title)", enabled: idle) { tests.run(row) }
+        if isTest {
+            DenApp.item(in: menu, "Debug \(row.title)", enabled: idle) { app.debugWith { app.debugger.start(test: row.name) } }
+            DenApp.item(in: menu, "Run \(row.title) with Coverage", enabled: idle) { tests.runs?(.test(["--exact", row.name], coverage: true)) }
+            if let result = tests.results.peek()[row.name], result.isFailed {
+                if let (file, line, _) = result.failedAt {
+                    DenApp.item(in: menu, "Show Failure") { tests.open?(tests.whole(file), line) }
+                }
+
+                if let seed = result.seed {
+                    var options = ["--exact", row.name] as String[>..]
+                    options.append(contentsOf: seed)
+                    DenApp.item(in: menu, "Run Again with \(seed.joined(separator: " "))", enabled: idle) { tests.runs?(.test(options)) }
+                }
+            }
+        }
+
+        menu.show(atX: place.x, y: place.y, in: document)
     }
 }

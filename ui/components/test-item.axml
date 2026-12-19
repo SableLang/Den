@@ -3,12 +3,13 @@
 @param row: TestRow
 @event chosen: TestRow
 @event ran: TestRow
+@event menu: TestRowPlace
 <!-- A row of the tests navigator: a module, a test or a case, with how it
      last went; pressed it opens where it is, and its button runs it. -->
 <style>
     :host { @apply flex flex-col; }
 </style>
-<nav-row class="@classes" on:click="@open">
+<nav-row class="@classes" on:click="@open" on:pointerdown="@press">
     <test-indent class="@indent"/>
     <Icon class="kind" name="@kindIcon"/>
     <row-title>@title</row-title>
@@ -46,6 +47,14 @@
 
     fn open() {
         chosen(row)
+    }
+
+    // The secondary button: its menu, of what it can be run with.
+    fn press(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button == .Secondary {
+            event.handled = true
+            menu(TestRowPlace { row: row, x: event.args.x, y: event.args.y })
+        }
     }
 
     fn runIt(_ event: RoutedEvent<ClickEvent>) {

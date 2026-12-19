@@ -38,11 +38,11 @@ public struct CompiledFunction {
     /// `Main` where the file says none. None where there is none above.
     ///
     /// ```sable
-    /// let lines = ["module Shapes", "", "struct Box {", "    var side: Int", "", "    public mutating fn grow(by n: Int) {", "        side += n", "    }", "}"]
+    /// let lines: String[>..] = ["module Shapes", "", "struct Box {", "    var side: Int", "", "    public mutating fn grow(by n: Int) {", "        side += n", "    }", "}"]
     /// let found = CompiledFunction.at(7, in: lines, file: "Box.sb")!
     /// assert(found.name == "Shapes.Box.grow" && found.line == 6)
     /// assert(CompiledFunction.at(3, in: lines, file: "Box.sb") == none)
-    /// assert(CompiledFunction.at(2, in: ["@test fn adds() {", "}"], file: "t.sb")!.name == "Main.adds")
+    /// assert(CompiledFunction.at(2, in: ["@test fn adds() {", "}"] as String[>..], file: "t.sb")!.name == "Main.adds")
     /// ```
     public static fn at(_ line: Int, in lines: String[>..], file: String) -> CompiledFunction? {
         var named = "Main"
@@ -168,7 +168,7 @@ public struct CompiledFunction {
     /// declares left out. Empty where it is not there.
     ///
     /// ```sable
-    /// let printed = ["sil_struct Main.Box { side: $Int }", "", "sil @Main.square : $(Int) -> Int {", "bb0(%0 : $Int):", "  return %0", "}", "", "sil @Main.squares : $() -> () {", "}"]
+    /// let printed: String[>..] = ["sil_struct Main.Box { side: $Int }", "", "sil @Main.square : $(Int) -> Int {", "bb0(%0 : $Int):", "  return %0", "}", "", "sil @Main.squares : $() -> () {", "}"]
     /// let found = CompiledFunction(name: "Main.square", file: "main.sb", line: 1).sil(in: printed)
     /// assert(found.count == 4 && found[0].hasPrefix("sil @Main.square :"))
     /// ```
@@ -184,7 +184,7 @@ public struct CompiledFunction {
     /// harness, reached by no test.
     ///
     /// ```sable
-    /// let printed = ["declare void @abort()", "define internal i64 @\"sable.Q.add\"(i64 %p0) nounwind {", "bb0:", "  ret i64 %p0", "}", "define internal i64 @\"sable.Q.adds\"() {", "}"]
+    /// let printed: String[>..] = ["declare void @abort()", "define internal i64 @\"sable.Q.add\"(i64 %p0) nounwind {", "bb0:", "  ret i64 %p0", "}", "define internal i64 @\"sable.Q.adds\"() {", "}"]
     /// let found = CompiledFunction(name: "Q.add", file: "Add.sb", line: 1).ir(in: printed)
     /// assert(found.count == 4 && found[3] == "}")
     /// ```
