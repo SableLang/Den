@@ -280,7 +280,8 @@ extension DenApp {
         }
     }
 
-    // Open Quickly: the project's files, by name and folder.
+    // Open Quickly: the project's files, by name and folder, and the
+    // scratch files after them.
     fn openQuickly() {
         let app = self
         var items: PaletteItem[>..] = []
@@ -288,6 +289,11 @@ extension DenApp {
             if file.kind.isText {
                 items.append(PaletteItem { title: FileType.shown(file.name), detail: project.shortened(file.path), icon: file.kind.icon, run: { app.documents?.open(file.path) } })
             }
+        }
+
+        for path in Scratches.all() {
+            let name = path.split("/").last ?? path
+            items.append(PaletteItem { title: FileType.shown(name), detail: "Scratch File", icon: FileType.of(path).icon, run: { app.documents?.open(path) } })
         }
 
         // And what the project declares, as it is typed.

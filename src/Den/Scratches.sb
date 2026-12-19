@@ -40,6 +40,17 @@ final class Scratches {
 
     static fn isScratch(_ path: String) -> Bool => path.hasPrefix("\(Scratches.folder)/") && path.hasSuffix(".sb")
 
+    // The scratch files kept, by name.
+    static fn all() -> String[>..] {
+        let names = (try? Directory.list(Scratches.folder)) ?? []
+        var found: String[>..] = []
+        for name in names where name.hasSuffix(".sb") {
+            found.append("\(Scratches.folder)/\(name)")
+        }
+
+        return found
+    }
+
     // A new scratch file, opened: scratch.sb, scratch-2.sb and so on.
     fn make() {
         _ = try? Directory.create(Scratches.folder, recursive: true)
@@ -72,7 +83,10 @@ final class Scratches {
             return
         }
 
-        let package = project.isPackage || project.isWorkspace
+        // Workaround: the package only where the file imports from it, as
+        // an entry takes about 5 s with it (Rikarin/Sable#1185); undone
+        // with SableLang/Den#134.
+        let package = (project.isPackage || project.isWorkspace) && ScratchEntry.importsPackage(entries)
         let started = ReplSession(in: package ? "\(project.root)" : Scratches.folder, package: package)
         if started.isOver {
             console.write("The scratch file could not be run: \(started.refusal.isEmpty ? SableProgram.advice : started.refusal)", kind: "error")
@@ -98,6 +112,8 @@ final class Scratches {
         var any = false
         while let line = running.next() {
             said[line.tag, default: []].append(line.isValue ? line.shown : line.text.trimmed())
+            // The limit is an entry's: each answer starts it again.
+            started = .now()
             if line.isError || line.isTrap {
                 failed[line.tag] = true
             }
@@ -111,7 +127,7 @@ final class Scratches {
             console.write("The scratch file ran", kind: "info")
         } else if Instant.now() - started > Scratches.limit {
             stop(saying: false)
-            console.write("The scratch file was stopped after \(Scratches.limit.inSeconds) s; the entries not finished show nothing", kind: "warning")
+            console.write("The scratch file was stopped: an entry ran longer than \(Scratches.limit.inSeconds) s; those after it show nothing", kind: "warning")
         }
 
         if any {
