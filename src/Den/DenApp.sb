@@ -16,6 +16,7 @@ import Platform.Ui
 import Platform.Ui.Desktop
 import Sable.Drawing
 import Sable.IO
+import Sable.Time
 import Sable.Math.Geometry
 
 /// The application: the stores, the markup and stylesheets they are shown
@@ -154,6 +155,13 @@ public final class DenApp {
     var badgeCaret: Int = -1
     var fixedLines: Int[>..] = []
     var fixesAskedOf: String = ""
+
+    // Whether the marks are held, greyed, while the file is checked again;
+    // and the version of the file seen last, and when it was edited.
+    var issuesHeld: Bool = false
+    var seenPath: String = ""
+    var seenVersion: Int = -1
+    var editedAt: Instant = .now()
 
     // Edit Breakpoint's popover, and the point it is put under.
     var breakPopover: Popover? = none
@@ -856,7 +864,7 @@ public final class DenApp {
     // What the language server and the last build said is wrong with the file
     // shown, under the text it is about.
     fn diagnose() {
-        guard let view = editor, let shown = showing, let support = language else {
+        guard let view = editor, let shown = showing, let support = language, !issuesHeld else {
             return
         }
 

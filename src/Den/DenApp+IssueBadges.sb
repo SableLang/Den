@@ -4,13 +4,14 @@ import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Input
+import Sable.Time
 
 // What is wrong on a line, at its end, as Xcode shows it: the line tinted,
 // and a badge with how many there are and the worst one's message. A click
 // on the badge lists them with the fixes the language server offers.
 extension DenApp {
-    // The caret's line has the issues' full badge and is tinted, as Xcode
-    // has the issue in hand; another line's badge is quiet. The mark is a
+    // Every line with issues is tinted; the caret's has the full badge, as
+    // Xcode has the issue in hand, and another line's badge is quiet. The mark is a
     // dot where the language server has a fix, and "!" where it has none.
     fn showIssueBadges(_ marks: CodeDiagnostic[>..], in view: CodeEditor) {
         guard let set = issueBadges else {
@@ -35,9 +36,7 @@ extension DenApp {
             let quiet = focused ? "" : "-quiet"
             let fixed = fixedLines.contains(line)
             let end = TextRange(at: TextPosition(line: line, column: view.buffer.lines[line].count))
-            if focused {
-                made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineClass: "issue-line-\(kind)"))
-            }
+            made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineClass: "issue-line-\(kind)"))
 
             made.append(CodeDecoration(range: end, inlineClass: "issue-gap", inlay: " "))
             made.append(CodeDecoration(range: end, inlineClass: focused ? "issue-count-\(kind)" : "issue-count-quiet", inlay: here.count > 1 ? " \(here.count)" : ""))
@@ -46,6 +45,35 @@ extension DenApp {
         }
 
         set.set(made)
+    }
+
+    // While the file is edited and until the server has checked it as it
+    // is, its marks stay where they are, greyed, rather than going and
+    // coming back as each half-typed version is checked; then they swap.
+    fn holdIssues(_ shown: OpenDocument, in view: CodeEditor) {
+        let now = Instant.now()
+        if shown.path != seenPath {
+            seenPath = shown.path
+            seenVersion = view.buffer.version
+        } else if view.buffer.version != seenVersion {
+            seenVersion = view.buffer.version
+            editedAt = now
+        }
+
+        // A file the server does not check is never behind it.
+        let behind = language.map { $0.isRunning && $0.serves(shown) && $0.isBehind(shown) } ?? false
+        let checking = behind || now - editedAt < .milliseconds(600)
+        if checking == issuesHeld {
+            return
+        }
+
+        issuesHeld = checking
+        if checking {
+            view.addClass("issues-checking")
+        } else {
+            view.removeClass("issues-checking")
+            diagnose()
+        }
     }
 
     // Asks the language server which of the lines it has a fix for, once
