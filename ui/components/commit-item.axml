@@ -8,7 +8,11 @@
     :host { @apply flex flex-col; }
 </style>
 <commit-row class="@classes" on:click="@choose">
-    <commit-graph>@graph</commit-graph>
+    <commit-graph>
+        @for (var cell in cells) {
+            <GraphCell cell="@cell"/>
+        }
+    </commit-graph>
     <commit-text class="flex flex-col min-w-0 grow">
         <commit-subject-line class="flex items-center gap-1.5 min-w-0">
             @if (hasRefs) {
@@ -21,7 +25,7 @@
 </commit-row>
 
 @code {
-    var graph: String => row.graph
+    var cells: (any Any)[>..] => Rows.boxed(row.graph)
     var subject: String => row.subject
     var detail: String => row.detail
     var refs: String => row.refs

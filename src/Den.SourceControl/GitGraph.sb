@@ -1,8 +1,10 @@
 module Den.SourceControl
 
-/// The lanes of a history, as a line of text for each commit (`commits` in
-/// the topological order `log --topo-order` gives): `●` where the commit
-/// is, `│` for each other line of history going past it.
+/// The graph of a history, a row of lanes for each commit (`commits` in the
+/// topological order `log --topo-order` gives). A line of history keeps its
+/// lane and its colour from the commit that starts it to its parent; a merge
+/// is drawn across from the commit to its other parent's lane, and lines
+/// that wait for one parent are drawn across to it where it is.
 ///
 /// ```sable
 /// var merge = GitCommit(id: "m")
@@ -12,63 +14,128 @@ module Den.SourceControl
 /// var b = GitCommit(id: "b")
 /// b.parents = ["o"]
 /// let root = GitCommit(id: "o")
-/// assert(GitGraph.rows([merge, a, b, root]) == ["●", "● │", "│ ●", "●"])
+/// let rows = GitGraph.rows([merge, a, b, root])
+/// // The merge: its dot, its line down, and across to b's new lane.
+/// assert(rows[0][0].dot == 0 && rows[0][0].down == 0 && rows[0][0].right == 1)
+/// assert(rows[0][1].left == 1 && rows[0][1].down == 1 && rows[0][1].up == none)
+/// // a, with b's lane going past it; then b in its own lane.
+/// assert(rows[1][0].dot == 0 && rows[1][1].up == 1 && rows[1][1].down == 1)
+/// assert(rows[2][1].dot == 1 && rows[2][0].up == 0 && rows[2][0].down == 0)
+/// // The root: b's lane comes across to it and ends.
+/// assert(rows[3][0].dot == 0 && rows[3][0].right == 1 && rows[3][1].up == 1 && rows[3][1].left == 1)
+/// assert(rows[3][0].down == none && rows[3][1].down == none)
 /// ```
 public enum GitGraph {
-    public static fn rows(_ commits: GitCommit[:]) -> String[>..] {
-        // The commit each lane waits for.
-        var lanes: String[>..] = []
-        var rows: String[>..] = []
+    /// How many colours the lanes take in turn.
+    public static let colours: Int = 8
+
+    /// A commit's dot alone, where the history is filtered.
+    public static var alone: GitGraphCell[>..] {
+        get {
+            var cell = GitGraphCell()
+            cell.dot = 0
+            return [cell]
+        }
+    }
+
+    public static fn rows(_ commits: GitCommit[:]) -> GitGraphCell[>..][>..] {
+        // The commit each lane waits for ("" where it is free), and its colour.
+        var waiting: String[>..] = []
+        var colour: Int[>..] = []
+        var used = 0
+        var rows: GitGraphCell[>..][>..] = []
         for commit in commits {
-            var column = -1
-            for (at, waited) in lanes.enumerated() {
-                if waited == commit.id {
-                    column = at
-                    break
+            var cells: GitGraphCell[>..] = []
+            for _ in 0..<waiting.count {
+                cells.append(GitGraphCell())
+            }
+
+            var column = waiting.firstIndex(of: commit.id) ?? -1
+            let isNew = column < 0
+            if isNew {
+                column = GitGraph.free(&waiting, &colour, &cells)
+                waiting[column] = commit.id
+                colour[column] = used % GitGraph.colours
+                used += 1
+            }
+
+            for at in 0..<waiting.count where !waiting[at].isEmpty {
+                if waiting[at] == commit.id {
+                    // Lines that come to it: its own from above, the others
+                    // across, and they end here.
+                    if at != column {
+                        cells[at].up = colour[at]
+                        GitGraph.across(&cells, from: at, to: column, colour[at])
+                        waiting[at] = ""
+                    } else if !isNew {
+                        cells[at].up = colour[at]
+                    }
+                } else {
+                    cells[at].up = colour[at]
+                    cells[at].down = colour[at]
                 }
             }
 
-            if column < 0 {
-                lanes.append(commit.id)
-                column = lanes.count - 1
-            }
-
-            var drawn: String[>..] = []
-            for at in 0..<lanes.count {
-                drawn.append(at == column ? "●" : (lanes[at].isEmpty ? " " : "│"))
-            }
-
-            while let last = drawn.last, last == " " {
-                drawn.removeLast()
-            }
-
-            rows.append(drawn.joined(separator: " "))
-            // Lanes that waited for it too end here.
-            for at in 0..<lanes.count {
-                if lanes[at] == commit.id {
-                    lanes[at] = ""
-                }
-            }
-
+            cells[column].dot = colour[column]
             if let first = commit.parents.first {
-                lanes[column] = first
+                waiting[column] = first
+                cells[column].down = colour[column]
+            } else {
+                waiting[column] = ""
             }
 
             for parent in commit.parents.dropFirst(1) {
-                if !lanes.contains(parent) {
-                    if let free = lanes.firstIndex(of: "") {
-                        lanes[free] = parent
-                    } else {
-                        lanes.append(parent)
-                    }
+                if let lane = waiting.firstIndex(of: parent), lane != column {
+                    GitGraph.across(&cells, from: column, to: lane, colour[lane])
+                } else {
+                    let lane = GitGraph.free(&waiting, &colour, &cells)
+                    waiting[lane] = parent
+                    colour[lane] = used % GitGraph.colours
+                    used += 1
+                    GitGraph.across(&cells, from: column, to: lane, colour[lane])
+                    cells[lane].down = colour[lane]
                 }
             }
 
-            while let last = lanes.last, last.isEmpty {
-                lanes.removeLast()
+            while let last = waiting.last, last.isEmpty {
+                waiting.removeLast()
+                colour.removeLast()
             }
+
+            while let last = cells.last, last.isEmpty {
+                cells.removeLast()
+            }
+
+            rows.append(cells)
         }
 
         return rows
+    }
+
+    // The first free lane, or a new one.
+    static fn free(_ waiting: inout String[>..], _ colour: inout Int[>..], _ cells: inout GitGraphCell[>..]) -> Int {
+        if let lane = waiting.firstIndex(of: "") {
+            return lane
+        }
+
+        waiting.append("")
+        colour.append(0)
+        while cells.count < waiting.count {
+            cells.append(GitGraphCell())
+        }
+
+        return waiting.count - 1
+    }
+
+    // A line across the middle of the row, from one lane to another.
+    static fn across(_ cells: inout GitGraphCell[>..], from: Int, to: Int, _ colour: Int) {
+        let low = from < to ? from : to
+        let high = from < to ? to : from
+        cells[low].right = colour
+        cells[high].left = colour
+        for at in (low + 1)..<high {
+            cells[at].left = colour
+            cells[at].right = colour
+        }
     }
 }
