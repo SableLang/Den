@@ -67,11 +67,12 @@ extension LanguageSupport {
             member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
             at(position, document.buffer),
             LanguageSupport.declared,
-        ])) { answer in support.list(ServerLocation.all(in: answer ?? .Null), of: word) }
+        ])) { answer in support.list(ServerLocation.all(in: answer ?? .Null), as: "uses of \(word)") }
     }
 
-    // Lists uses in the find navigator.
-    fn list(_ found: ServerLocation[>..], of name: String) {
+    // Lists places in the find navigator, under what they are; none found
+    // is said too.
+    fn list(_ found: ServerLocation[>..], as title: String) {
         var matches: TextMatch[>..] = []
         var texts: [String: CodeBuffer] = [:]
         for each in found {
@@ -81,8 +82,8 @@ extension LanguageSupport {
             matches.append(TextMatch(path: each.path, line: place.start.line + 1, column: place.start.column + 1, text: known.line(place.start.line).trimmed()))
         }
 
-        if let tell = uses, !matches.isEmpty {
-            tell(matches, name)
+        if let tell = uses {
+            tell(matches, title)
         }
     }
 

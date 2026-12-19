@@ -1,0 +1,116 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Sable.Serialize.Json
+
+// What the code means, asked of the language server at the caret: the
+// implementations of a name, who calls it and what it calls, its supertypes
+// and subtypes, each listed in the find navigator; the uses of the name in
+// the file, marked; and the syntax around the caret, for Expand Selection.
+extension LanguageSupport {
+    // Says where there is no server to ask, rather than nothing.
+    fn asking(_ what: String) -> Bool {
+        if server == none {
+            console.write("\(what) needs the language server, which is not running: Editor ▸ Restart Language Server starts it", kind: "warning")
+            return false
+        }
+
+        return true
+    }
+
+    fn whereIs(_ position: TextPosition, in document: OpenDocument) -> JsonValue {
+        return object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            at(position, document.buffer),
+        ])
+    }
+
+    // Jump to Implementation: there, where there is one; listed, where
+    // there are several.
+    fn implementations(at position: TextPosition, in document: OpenDocument) {
+        guard asking("Jump to Implementation"), let running = server else {
+            return
+        }
+
+        let support = self
+        let name = word(at: position, in: document.buffer)
+        tell(document)
+        running.request("textDocument/implementation", whereIs(position, in: document)) { answer in
+            let found = ServerLocation.all(in: answer ?? .Null)
+            if found.count == 1 {
+                support.go(to: found[0])
+            } else {
+                support.list(found, as: "implementations of \(name)")
+            }
+        }
+    }
+
+    // Find Callers and Find Callees: the item at the caret, then its calls.
+    fn calls(incoming: Bool, at position: TextPosition, in document: OpenDocument) {
+        guard asking(incoming ? "Find Callers" : "Find Callees"), let running = server else {
+            return
+        }
+
+        let support = self
+        let name = word(at: position, in: document.buffer)
+        let title = incoming ? "callers of \(name)" : "callees of \(name)"
+        tell(document)
+        running.request("textDocument/prepareCallHierarchy", whereIs(position, in: document)) { prepared in
+            let items = itemsOf(prepared ?? .Null)
+            guard let item = items.first else {
+                support.list([], as: title)
+                return
+            }
+
+            running.request(incoming ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls", object([member("item", item)])) { answer in
+                let said = answer ?? .Null
+                support.list(incoming ? ServerLocation.callers(in: said) : ServerLocation.callees(in: said), as: title)
+            }
+        }
+    }
+
+    // Find Supertypes and Find Subtypes of the type at the caret.
+    fn types(up: Bool, at position: TextPosition, in document: OpenDocument) {
+        guard asking(up ? "Find Supertypes" : "Find Subtypes"), let running = server else {
+            return
+        }
+
+        let support = self
+        let name = word(at: position, in: document.buffer)
+        let title = up ? "supertypes of \(name)" : "subtypes of \(name)"
+        tell(document)
+        running.request("textDocument/prepareTypeHierarchy", whereIs(position, in: document)) { prepared in
+            guard let item = itemsOf(prepared ?? .Null).first else {
+                support.list([], as: title)
+                return
+            }
+
+            running.request(up ? "typeHierarchy/supertypes" : "typeHierarchy/subtypes", object([member("item", item)])) { answer in
+                support.list(ServerLocation.items(in: itemsOf(answer ?? .Null)), as: title)
+            }
+        }
+    }
+
+    // The uses of the name at the caret, in its file, read and written.
+    fn highlight(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeHighlight[>..]>) {
+        let support = self
+        ask("textDocument/documentHighlight", buffer, reply, [at(query.position, buffer)], otherwise: []) { answer, document in
+            itemsOf(answer).map { each in
+                let level = field(each, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1
+                return CodeHighlight(range: support.range(.read(field(each, "range")), in: document.buffer), kind: level == 3 ? .Write : (level == 2 ? .Read : .Text))
+            }
+        }
+    }
+
+    // The syntax around each caret, each range inside the next.
+    fn surround(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<TextRange[>..][>..]>) {
+        let support = self
+        let places = query.positions.map { support.place($0, in: buffer).json }
+        ask("textDocument/selectionRange", buffer, reply, [member("positions", array(places))], otherwise: []) { answer, document in
+            ServerRange.chains(in: answer).map { chain in
+                chain.map { support.range($0, in: document.buffer) }
+            }
+        }
+    }
+}

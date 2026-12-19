@@ -10,6 +10,16 @@ import Sable.Serialize.Json
 /// let found = ServerLocation.all(in: said)
 /// assert(found.count == 1 && found[0].path == "/a.sb" && found[0].range.start.line == 3)
 /// assert(ServerLocation.all(in: .Null).isEmpty)
+///
+/// let link = try! parse("[{\"targetUri\":\"file:///b.sb\",\"targetSelectionRange\":{\"start\":{\"line\":7,\"character\":0},\"end\":{\"line\":7,\"character\":2}}}]")
+/// assert(ServerLocation.all(in: link)[0].path == "/b.sb" && ServerLocation.all(in: link)[0].range.start.line == 7)
+///
+/// let incoming = try! parse("[{\"from\":{\"name\":\"f\",\"uri\":\"file:///c.sb\",\"selectionRange\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":1}}},\"fromRanges\":[{\"start\":{\"line\":4,\"character\":2},\"end\":{\"line\":4,\"character\":3}},{\"start\":{\"line\":9,\"character\":2},\"end\":{\"line\":9,\"character\":3}}]}]")
+/// assert(ServerLocation.callers(in: incoming).map { $0.range.start.line } == [4, 9])
+///
+/// let outgoing = try! parse("[{\"to\":{\"name\":\"g\",\"uri\":\"file:///d.sb\",\"selectionRange\":{\"start\":{\"line\":2,\"character\":3},\"end\":{\"line\":2,\"character\":4}}},\"fromRanges\":[]}]")
+/// assert(ServerLocation.callees(in: outgoing)[0].path == "/d.sb" && ServerLocation.callees(in: outgoing)[0].range.start.line == 2)
+/// assert(ServerLocation.items(in: itemsOf(outgoing).map { field($0, "to")! })[0].range.start.unit == 3)
 /// ```
 @derive(Equatable, Debug)
 public struct ServerLocation: Sendable {
@@ -25,9 +35,46 @@ public struct ServerLocation: Sendable {
     public static fn all(in value: JsonValue) -> ServerLocation[>..] {
         var made: ServerLocation[>..] = []
         for each in kindOf(value) == "array" ? itemsOf(value) : [value] {
-            let uri = field(each, "uri").flatMap { asText($0) } ?? ""
-            if let path = FileUri.path(uri) {
+            // A location, or a link to one.
+            if let uri = field(each, "uri").flatMap({ asText($0) }), let path = FileUri.path(uri) {
                 made.append(ServerLocation(path: path, range: .read(field(each, "range"))))
+            } else if let uri = field(each, "targetUri").flatMap({ asText($0) }), let path = FileUri.path(uri) {
+                made.append(ServerLocation(path: path, range: .read(field(each, "targetSelectionRange") ?? field(each, "targetRange"))))
+            }
+        }
+
+        return made
+    }
+
+    /// Where each call is, of an answer to `callHierarchy/incomingCalls`:
+    /// every one of each caller's `fromRanges`, in the caller's file.
+    public static fn callers(in value: JsonValue) -> ServerLocation[>..] {
+        var made: ServerLocation[>..] = []
+        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
+            guard let from = field(each, "from"), let path = field(from, "uri").flatMap({ asText($0) }).flatMap({ FileUri.path($0) }) else {
+                continue
+            }
+
+            for range in field(each, "fromRanges").map({ itemsOf($0) }) ?? [] {
+                made.append(ServerLocation(path: path, range: .read(range)))
+            }
+        }
+
+        return made
+    }
+
+    /// The functions called, of an answer to `callHierarchy/outgoingCalls`:
+    /// each one's name where it is declared.
+    public static fn callees(in value: JsonValue) -> ServerLocation[>..] {
+        return items(in: (kindOf(value) == "array" ? itemsOf(value) : []).compactMap { field($0, "to") })
+    }
+
+    /// Where each item of a call or type hierarchy is named.
+    public static fn items(in values: JsonValue[>..]) -> ServerLocation[>..] {
+        var made: ServerLocation[>..] = []
+        for each in values {
+            if let path = field(each, "uri").flatMap({ asText($0) }).flatMap({ FileUri.path($0) }) {
+                made.append(ServerLocation(path: path, range: .read(field(each, "selectionRange") ?? field(each, "range"))))
             }
         }
 

@@ -42,6 +42,19 @@ extension DenApp {
         shownEditing.append(named)
     }
 
+    // A command that asks the language server about the name at the caret
+    // of the file shown, and lists or goes to what it says.
+    fn atCaret(_ id: String, _ title: String, _ chord: String, _ run: @escaping (LanguageSupport, TextPosition, OpenDocument) -> Void) {
+        let app = self
+        command(id, title, "Navigate", chord) {
+            if let view = app.editor, let shown = app.showing, let support = app.language {
+                run(support, view.caret, shown)
+            }
+        }
+
+        commands.command(id)!.enablement = { app.editor != none && app.showing != none }
+    }
+
     // The chord a command is run by, as its own or the editor's key map says.
     fn chord(for id: String) -> KeyChord => (shownChords[id] ?? keys.chord(for: id)).forPlatform(.current)
 
@@ -157,6 +170,13 @@ extension DenApp {
 
         editing("jumpToDefinition", "Jump to Definition", "Navigate", CodeEditorCommands.goToDefinition)
         editing("findUses", "Find Uses of Name", "Navigate", CodeEditorCommands.goToReferences)
+        atCaret("jumpToImplementation", "Jump to Implementation", "Ctrl+Alt+B") { support, at, document in support.implementations(at: at, in: document) }
+        atCaret("findCallers", "Find Callers", "Ctrl+Meta+Shift+H") { support, at, document in support.calls(incoming: true, at: at, in: document) }
+        atCaret("findCallees", "Find Callees", "") { support, at, document in support.calls(incoming: false, at: at, in: document) }
+        atCaret("findSupertypes", "Find Supertypes", "") { support, at, document in support.types(up: true, at: at, in: document) }
+        atCaret("findSubtypes", "Find Subtypes", "") { support, at, document in support.types(up: false, at: at, in: document) }
+        editing("nextUse", "Next Use in File", "Navigate", CodeEditorCommands.nextHighlight)
+        editing("previousUse", "Previous Use in File", "Navigate", CodeEditorCommands.previousHighlight)
         command("goToSymbol", "Go to Symbol in File…", "Navigate", "Ctrl+Alt+Shift+O") { app.goToSymbol() }
         command("back", "Go Back", "Navigate", "Ctrl+Meta+Left") { documents.step(-1) }
         command("forward", "Go Forward", "Navigate", "Ctrl+Meta+Right") { documents.step(1) }
@@ -191,6 +211,8 @@ extension DenApp {
         editing("caretAbove", "Add Caret Above", "Editor", CodeEditorCommands.addCaretAbove)
         editing("caretBelow", "Add Caret Below", "Editor", CodeEditorCommands.addCaretBelow)
         editing("oneCaret", "Back to One Caret", "Editor", CodeEditorCommands.removeSecondaryCarets)
+        editing("expandSelection", "Expand Selection", "Editor", CodeEditorCommands.expandSelection)
+        editing("shrinkSelection", "Shrink Selection", "Editor", CodeEditorCommands.shrinkSelection)
         editing("uppercase", "Make Upper Case", "Editor", CodeEditorCommands.uppercase)
         editing("lowercase", "Make Lower Case", "Editor", CodeEditorCommands.lowercase)
         editing("capitalize", "Capitalize", "Editor", CodeEditorCommands.titlecase)
@@ -405,6 +427,12 @@ extension DenApp {
             }
 
             app.addCompiledItems(to: menu)
+            // What the language server knows of the name at the caret.
+            let registry = app.commands
+            for (id, label) in [("jumpToImplementation", "Jump to Implementation"), ("findCallers", "Find Callers"), ("findCallees", "Find Callees"), ("findSupertypes", "Find Supertypes"), ("findSubtypes", "Find Subtypes")] {
+                DenApp.item(in: menu, label) { _ = registry.execute(id) }
+            }
+
             let item = MenuItem(label: "Quick Actions…")
             EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in app.quickActions() }
             menu.append(item)

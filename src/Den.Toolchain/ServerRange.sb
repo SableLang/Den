@@ -7,6 +7,10 @@ import Sable.Serialize.Json
 /// ```sable
 /// let range = ServerRange(start: ServerPlace(line: 1, unit: 2), end: ServerPlace(line: 1, unit: 5))
 /// assert(ServerRange.read(range.json) == range)
+///
+/// let said = try! parse("[{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},\"parent\":{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":9}}}}]")
+/// let chains = ServerRange.chains(in: said)
+/// assert(chains.count == 1 && chains[0].count == 2 && chains[0][1].end.unit == 9)
 /// ```
 @derive(Equatable, Hashable, Debug)
 public struct ServerRange: Sendable {
@@ -21,6 +25,24 @@ public struct ServerRange: Sendable {
     /// The range a `Range` is.
     public static fn read(_ value: JsonValue?) -> ServerRange {
         return ServerRange(start: .read(value.flatMap { field($0, "start") }), end: .read(value.flatMap { field($0, "end") }))
+    }
+
+    /// The ranges of an answer to `textDocument/selectionRange`: for each
+    /// place asked of, the range around it and each `parent` out from it.
+    public static fn chains(in value: JsonValue) -> ServerRange[>..][>..] {
+        var made: ServerRange[>..][>..] = []
+        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
+            var chain: ServerRange[>..] = []
+            var next: JsonValue? = each
+            while let one = next, chain.count < 64 {
+                chain.append(.read(field(one, "range")))
+                next = field(one, "parent")
+            }
+
+            made.append(chain)
+        }
+
+        return made
     }
 
     /// It as a `Range`.
