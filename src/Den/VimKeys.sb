@@ -170,9 +170,13 @@ final class VimKeys {
             return
         }
 
-        // Escape closes the completion list first, then leaves insert mode.
-        if engine.mode == .Insert && name == "<Esc>" && (!view.completions.isEmpty || view.isAwaitingCompletion) {
-            return
+        // Escape leaves insert mode at once, as in Vim, taking down what the
+        // editor shows as it is typed: the completion list, a call's
+        // parameters, and a snippet's placeholders.
+        if engine.mode == .Insert && name == "<Esc>" {
+            view.hideCompletion()
+            view.hideSignatureHelp()
+            view.endSnippet()
         }
 
         // In insert mode a selection's arrows are the editor's.

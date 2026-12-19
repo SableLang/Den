@@ -158,7 +158,17 @@ extension VimEngine {
                     return .Done
                 }
 
-                let indent = cells(from.line).prefix(firstNonBlankOrEnd(from.line)).toArray().joined(separator: "")
+                // The line's indent, and a level more where it opens a block
+                // below it (`o` after `{`) or closes one above it (`O` on `}`),
+                // as Vim's smartindent and the editor's Return do.
+                var indent = cells(from.line).prefix(firstNonBlankOrEnd(from.line)).toArray().joined(separator: "")
+                let written = cells(from.line).joined(separator: "").trimmed()
+                let opens = key == "o" && (written.hasSuffix("{") || written.hasSuffix("(") || written.hasSuffix("["))
+                let closes = key == "O" && (written.hasPrefix("}") || written.hasPrefix(")") || written.hasPrefix("]"))
+                if opens || closes {
+                    indent += text.indentUnit
+                }
+
                 text.beginChange()
                 let place: VimPlace
                 if key == "o" {
