@@ -199,17 +199,19 @@ final class Builder {
         }
     }
 
-    // A test's result, a line in the console; a failure's with why.
+    // A test's result, a line in the console; a failure's with why; and
+    // under it what the test printed, passed or failed, as Xcode shows it.
     fn hear(_ result: TestResult) {
         if result.isFailed {
             write("✗ \(result.name): \(result.failure)", "error")
-            for line in result.output.lines() {
-                write("    \(line)", "output")
-            }
         } else if result.outcome == "skipped" {
             write("– \(result.name) skipped\(result.reason.isEmpty ? "" : ": \(result.reason)")", "warning")
         } else {
             write("✓ \(result.name)", "output")
+        }
+
+        for line in result.output.lines() {
+            write("    \(line)", "output")
         }
     }
 
