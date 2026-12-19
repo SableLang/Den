@@ -1,0 +1,53 @@
+module Den
+
+import Anbu.Controls.Advanced
+
+// Editor ▸ Code Folding: the folds of the file shown (by its indentation),
+// folded and unfolded from the caret's line, or all of them.
+extension DenApp {
+    fn folding(_ id: String, _ title: String, _ chord: String, _ run: @escaping (CodeEditor) -> Void) {
+        let app = self
+        command(id, title, "Editor", chord) {
+            if let view = app.editor {
+                view.document?.focus(view)
+                run(view)
+            }
+        }
+
+        commands.command(id)!.enablement = { app.editor != none }
+    }
+
+    // The innermost fold the caret's line starts or is inside, that is open.
+    static fn fold(in view: CodeEditor) {
+        let line = view.caret.line
+        var chosen = -1
+        for each in view.folds where (each.start == line || each.contains(line)) && !view.isCollapsed(each.start) {
+            chosen = each.start > chosen ? each.start : chosen
+        }
+
+        if chosen >= 0 {
+            view.toggleFold(chosen)
+        }
+    }
+
+    // The fold on the caret's line, where folded; else the innermost one
+    // folded around it.
+    static fn unfold(in view: CodeEditor) {
+        let line = view.caret.line
+        var chosen = -1
+        for each in view.folds where (each.start == line || each.contains(line)) && view.isCollapsed(each.start) {
+            chosen = each.start > chosen ? each.start : chosen
+        }
+
+        if chosen >= 0 {
+            view.toggleFold(chosen)
+        }
+    }
+
+    // Every fold folded, the inner ones too, or every one opened.
+    static fn foldAll(_ folded: Bool, in view: CodeEditor) {
+        for each in view.folds.reversed() where view.isCollapsed(each.start) != folded {
+            view.toggleFold(each.start)
+        }
+    }
+}
