@@ -145,6 +145,9 @@ public final class DenApp {
     // out again; and whether Den ends once the program debugged has.
     var marks: CodeDecorationSet? = none
 
+    // What is wrong on each line, at its end (`showIssueBadges`).
+    var issueBadges: CodeDecorationSet? = none
+
     // Edit Breakpoint's popover, and the point it is put under.
     var breakPopover: Popover? = none
     var breakAnchor: Element? = none
@@ -628,6 +631,7 @@ public final class DenApp {
 
         let app = self
         scope.on("openBreakpoint", taking: Breakpoint.self) { one in
+            app.debugger.breakpoints.choose(one.id)
             if one.line > 0 {
                 app.open(one.path, line: one.line, column: 1)
             }
@@ -651,6 +655,8 @@ public final class DenApp {
             view.isReadOnly = true
             useQuickActions(in: view)
             marks = view.createDecorations()
+            issueBadges = view.createDecorations()
+            badgeByPress(in: view)
             view.glyphMargin = true
             breakByPress(in: view)
             stepByButtons(document)
@@ -860,6 +866,7 @@ public final class DenApp {
         }
 
         view.setDiagnostics(marks)
+        showIssueBadges(marks, in: view)
     }
 
     // ---- The loop ----------------------------------------------------------

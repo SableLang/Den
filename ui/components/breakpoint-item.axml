@@ -2,25 +2,30 @@
 @tag breakpoint-item
 @param row: BreakpointRow
 @event changed: Breakpoint
-@event removed: Breakpoint
-@event edited: BreakpointPlace
 @event opened: Breakpoint
-<!-- A breakpoint, under the name of its file where it is the first there.
-     The mark turns it on and off, a click on it goes to its line, and its
-     options open in Edit Breakpoint's popover beside it. -->
+@event menu: BreakpointPlace
+@event folded: String
+<!-- A breakpoint as Xcode lists it, under its file's row where it is the
+     first there: what its line is in and the line, and its flag at the
+     right, which turns it on and off. A click goes to its line; the
+     secondary button opens its menu; the file's row folds them. -->
 <style>
     :host { @apply flex flex-col; }
 </style>
 @if (isFirst) {
-    <nav-row class="break-file"><Icon name="@fileIcon"/><row-title>@file</row-title></nav-row>
+    <nav-row class="break-file" on:click="@fold">
+        <fold-arrow class="@foldClass"><Icon name="chevron-down"/></fold-arrow>
+        <Icon name="@fileIcon"/>
+        <row-title>@file</row-title>
+    </nav-row>
 }
-<nav-row class="@classes" on:click="@open">
-    <break-mark class="@mark" on:click="@turn" use:help="Turn it on or off"><Icon name="breakpoint-fill"/></break-mark>
-    <row-title class="overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title>
-    <row-detail class="shrink overflow-hidden whitespace-nowrap text-ellipsis">@detail</row-detail>
-    <break-tool on:click="@edit" use:help="Edit Breakpoint"><Icon name="edit"/></break-tool>
-    <break-tool on:click="@remove" use:help="Remove"><Icon name="close"/></break-tool>
-</nav-row>
+@if (!isFolded) {
+    <nav-row class="@classes" on:click="@open" on:pointerdown="@press">
+        <break-kind><Icon name="menu"/></break-kind>
+        <row-title class="grow overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title>
+        <break-flag class="@mark" on:click="@turn" use:help="@flagHelp"/>
+    </nav-row>
+}
 
 @code {
     var one: Breakpoint => row.breakpoint
@@ -28,14 +33,20 @@
     var file: String => isLine ? one.file : "Functions"
     var fileIcon: String => isLine ? "sable" : "symbol-event"
     var isFirst: Bool => row.isFirst
+    var isFolded: Bool => row.isFolded
+    var foldClass: String => isFolded ? "folded" : ""
     var isPlaced: Bool => row.isPlaced
-    var title: String => isLine ? "Line \(one.line)" : one.function
-    var detail: String => isPlaced ? one.summary : "no code here"
-    var classes: String => "break\(one.isEnabled && row.isActive ? "" : " off")"
+    var title: String => isLine ? "\(row.name.isEmpty ? "unknown" : row.name) \(one.line)" : one.function
+    var classes: String => "break\(one.isEnabled && row.isActive ? "" : " off")\(row.isChosen ? " chosen" : "")\(isPlaced ? "" : " unplaced")"
     var mark: String => !one.isEnabled || !row.isActive ? "break-off" : (isPlaced ? (one.hasOptions ? "break-options" : "break-on") : "break-unplaced")
+    var flagHelp: String => "\(one.isEnabled ? "Disable" : "Enable") it\(isPlaced ? "" : "; no code is at its line")\(one.hasOptions ? "; \(one.summary)" : "")"
 
     fn open() {
         opened(one)
+    }
+
+    fn fold() {
+        folded(one.path)
     }
 
     fn turn(_ event: RoutedEvent<ClickEvent>) {
@@ -45,15 +56,11 @@
         changed(made)
     }
 
-    // The popover goes under the button pressed.
-    fn edit(_ event: RoutedEvent<ClickEvent>) {
-        event.handled = true
-        let at = event.source.bounds
-        edited(BreakpointPlace { breakpoint: one, x: at.x + at.width / 2, y: at.y + at.height })
-    }
-
-    fn remove(_ event: RoutedEvent<ClickEvent>) {
-        event.handled = true
-        removed(one)
+    // The secondary button: the breakpoint's menu, where it was pressed.
+    fn press(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button == .Secondary {
+            event.handled = true
+            menu(BreakpointPlace { breakpoint: one, x: event.args.x, y: event.args.y })
+        }
     }
 }

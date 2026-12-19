@@ -120,6 +120,124 @@ public enum SourceLine {
         return made.hasPrefix(".") || (made.first.map { $0 >= '0' && $0 <= '9' } ?? true) ? "" : made
     }
 
+    /// The name a line declares something of a body by: a function, an
+    /// initialiser, a type, an extension or a computed property; none for
+    /// any other line. Read from the text alone, so a declaration split over
+    /// lines is known by its first.
+    ///
+    /// ```sable
+    /// assert(SourceLine.declaration(in: "    public static fn area(of shape: Shape) -> F64 {") == "area")
+    /// assert(SourceLine.declaration(in: "final class Shape: Equatable {") == "Shape")
+    /// assert(SourceLine.declaration(in: "    init(width: Int) {") == "init")
+    /// assert(SourceLine.declaration(in: "    var body: String {") == "body")
+    /// assert(SourceLine.declaration(in: "extension Shape {") == "Shape")
+    /// assert(SourceLine.declaration(in: "    var count = 0") == none)
+    /// assert(SourceLine.declaration(in: "    total = fn(1)") == none)
+    /// ```
+    public static fn declaration(in line: String) -> String? {
+        let words = SourceLine.names(in: line)
+        let text = line.trimmed()
+        let opens = text.hasSuffix("{")
+        var at = 0
+        // What may come before: attributes' names are read as names too.
+        let before = ["public", "private", "internal", "fileprivate", "open", "static", "final", "override", "mutating", "async", "indirect", "consuming", "nonisolated", "required", "convenience", "lazy", "weak"]
+        while at < words.count && before.contains(words[at]) {
+            at += 1
+        }
+
+        if at >= words.count || text.hasPrefix("//") {
+            return none
+        }
+
+        let word = words[at]
+        if word == "init" || word == "deinit" || word == "subscript" {
+            return word
+        }
+
+        let named = ["fn", "class", "struct", "enum", "protocol", "actor", "extension", "union"]
+        if named.contains(word) && at + 1 < words.count {
+            return words[at + 1]
+        }
+
+        // A property only where it has a body of its own.
+        if (word == "var" || word == "let") && opens && at + 1 < words.count && !text.contains("=") {
+            return words[at + 1]
+        }
+
+        return none
+    }
+
+    /// The name of what a line is in, by the declarations around it, as
+    /// Xcode names a breakpoint: the line's own where it declares one, else
+    /// the nearest less indented one above it; empty for none.
+    ///
+    /// ```sable
+    /// let lines = ["struct Shape {", "    var width = 0", "", "    fn area() -> Int {", "        return width", "    }", "}", "let x = 1"]
+    /// assert(SourceLine.enclosing(line: 4, in: lines) == "area")
+    /// assert(SourceLine.enclosing(line: 3, in: lines) == "area")
+    /// assert(SourceLine.enclosing(line: 2, in: lines) == "Shape")
+    /// assert(SourceLine.enclosing(line: 6, in: lines) == "Shape")
+    /// assert(SourceLine.enclosing(line: 7, in: lines) == "")
+    /// ```
+    public static fn enclosing(line: Int, in lines: String[>..]) -> String {
+        if line < 0 || line >= lines.count {
+            return ""
+        }
+
+        if let own = declaration(in: lines[line]) {
+            return own
+        }
+
+        // A blank line is as deep as the next that is not; a closing brace
+        // is in the block it closes.
+        var limit = indent(of: lines[line])
+        if lines[line].trimmed().hasPrefix("}") {
+            limit += 1
+        } else if lines[line].trimmed().isEmpty {
+            var next = line + 1
+            while next < lines.count && lines[next].trimmed().isEmpty {
+                next += 1
+            }
+
+            limit = next < lines.count ? indent(of: lines[next]) : 0
+        }
+
+        var at = line - 1
+        while at >= 0 && limit > 0 {
+            let text = lines[at]
+            if !text.trimmed().isEmpty {
+                let depth = indent(of: text)
+                if depth < limit {
+                    if let name = declaration(in: text) {
+                        return name
+                    }
+
+                    limit = depth
+                }
+            }
+
+            at -= 1
+        }
+
+        return ""
+    }
+
+    // How far a line is indented, a tab as four.
+    static fn indent(of line: String) -> Int {
+        var count = 0
+        for character in line {
+            if character == ' ' {
+                count += 1
+            } else if character == '\t' {
+                count += 4
+            } else {
+                break
+            }
+        }
+
+        return count
+    }
+
     static fn isName(_ character: Char) -> Bool {
         return character == '_' || (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character > '\u{7F}'
     }

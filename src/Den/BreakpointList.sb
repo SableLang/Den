@@ -25,6 +25,20 @@ final class BreakpointList {
     // (none or one: made anew at each opening).
     let rows: Signal<(any Any)[>..]> = Rows.values()
     let edited: Signal<(any Any)[>..]> = Rows.values()
+
+    // The project's row over them: its name, and how many there are.
+    let heading: Signal<String> = Signal("")
+    let summary: Signal<String> = Signal("")
+    let any: Signal<Bool> = Signal(false)
+    var projectName: String = ""
+
+    // The files folded in the list, and the one chosen there.
+    var folded: String[>..] = []
+    var chosen: Int = 0
+
+    // A file's lines, to name what each breakpoint is in: the open text where
+    // the file is open, else what is on the disk, read once.
+    var lines: ((String) -> String[>..])? = none
     let isOff: Signal<Bool> = Signal(false)
 
     // Told that they changed: `true` where it is to be kept and the debugger
@@ -35,9 +49,12 @@ final class BreakpointList {
         var made: (any Any)[>..] = []
         for file in files {
             var isFirst = true
+            let isFolded = folded.contains(file)
+            let text = file.isEmpty ? [] : (lines?(file) ?? [])
             for each in items.sorted(by: { $0.line < $1.line }) {
-                if each.path == file && !each.isPassing {
-                    made.append(BreakpointRow { breakpoint: each, isPlaced: isPlaced(each), isActive: areActive, isFirst: isFirst })
+                if each.path == file && !each.isPassing && (isFirst || !isFolded) {
+                    let name = each.function.isEmpty ? SourceLine.enclosing(line: each.line - 1, in: text) : each.function
+                    made.append(BreakpointRow { breakpoint: each, isPlaced: isPlaced(each), isActive: areActive, isFirst: isFirst, name: name, isFolded: isFolded, isChosen: each.id == chosen })
                     isFirst = false
                 }
             }
@@ -45,6 +62,27 @@ final class BreakpointList {
 
         rows.value = made
         isOff.value = !areActive
+        let listed = items.filter { !$0.isPassing }
+        let off = listed.filter { !$0.isEnabled }.count
+        heading.value = projectName
+        any.value = !listed.isEmpty
+        summary.value = "\(listed.count) Breakpoint\(listed.count == 1 ? "" : "s")\(off > 0 ? " (\(off) disabled)" : "")"
+    }
+
+    // Folds a file's breakpoints under its row, or unfolds them.
+    fn fold(_ file: String) {
+        if let at = folded.firstIndex(of: file) {
+            folded.remove(at: at)
+        } else {
+            folded.append(file)
+        }
+
+        show()
+    }
+
+    fn choose(_ id: Int) {
+        chosen = id
+        show()
     }
 
     fn isPlaced(_ one: Breakpoint) -> Bool => placements[one.id].map { $0.isPlaced } ?? true

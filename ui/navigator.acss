@@ -37,6 +37,11 @@ row-detail { @apply shrink-0 text-[11px] text-muted; }
 row-format { @apply shrink-0 ml-auto px-1.5 rounded text-[11px] text-accent; }
 row-format:hover { @apply bg-hover; }
 nav-row.issue, nav-row.find-match { @apply pl-6; }
+/* An issue's message wraps, as Xcode's does, beside its filled mark. */
+nav-row.issue { @apply items-start; }
+nav-row.issue icon { @apply shrink-0 mt-0.5; }
+nav-row.issue row-title { white-space: normal; flex: 1 1 0px; min-width: 0px; }
+nav-row.issue:not(.unformatted) row-detail { display: none; }
 nav-row.issue-file row-title, nav-row.find-file row-title { @apply shrink-0 font-semibold; }
 nav-row.issue-file row-detail, nav-row.find-file row-detail { @apply shrink overflow-hidden whitespace-nowrap; }
 nav-row.find-match row-title { @apply overflow-hidden whitespace-nowrap; }
@@ -67,17 +72,37 @@ nav-row stack-arrow icon { @apply w-2 h-2; }
 nav-row.sourceless row-title { @apply text-muted; }
 nav-row.sourceless call-mark { background-color: var(--den-system); }
 call-gap { @apply shrink-0 mr-3; margin-left: 34px; height: 1px; border-width: 1px 0px 0px 0px; border-style: dashed; border-color: var(--border); }
-nav-row.break-file row-title { @apply font-semibold; }
-nav-row.break { @apply pl-5 items-center; }
-nav-row.break.off row-title { @apply text-muted; }
-break-mark { @apply flex items-center justify-center shrink-0 w-4 h-3.5; }
-nav-row break-mark icon { @apply w-4 h-4 text-accent; }
-nav-row break-mark.break-options icon { color: var(--den-sable); }
-nav-row break-mark.break-off icon { color: var(--den-break-off); }
-nav-row break-mark.break-unplaced icon { color: var(--den-break-unplaced); }
-break-tool { @apply hidden items-center justify-center shrink-0 w-4 h-4 rounded; }
-nav-row:hover break-tool { @apply flex; }
-break-tool icon { @apply w-2.5 h-2.5; }
+/* The breakpoints, as Xcode lists them: the project with how many, each file
+   folded or not, and each breakpoint by what its line is in, its flag at the
+   right turning it on and off. The one chosen is on the accent. */
+nav-row.break-project { @apply items-center gap-1.5 pl-2; }
+nav-row.break-project row-title { @apply font-semibold; }
+nav-row.break-project row-detail { @apply text-muted; }
+nav-row.break-file { @apply items-center gap-1.5 pl-4; }
+nav-row.break-file row-title { @apply font-medium; }
+fold-arrow { @apply flex items-center justify-center shrink-0 w-3 h-3 text-muted; }
+fold-arrow icon { @apply w-2.5 h-2.5; }
+fold-arrow.folded { transform: rotate(-90deg); }
+nav-row.break { @apply items-center gap-2 pr-2 rounded-md mx-1.5; padding-left: 30px; }
+break-kind { @apply flex items-center justify-center shrink-0 w-4 h-4 rounded; background-color: var(--den-break-kind); }
+break-kind icon { @apply w-3 h-3 text-muted; }
+nav-row.break.off row-title, nav-row.break.unplaced row-title { @apply text-muted; }
+nav-row.break.chosen { @apply bg-accent; }
+nav-row.break.chosen row-title, nav-row.break.chosen break-kind icon { color: #ffffff; }
+nav-row.break.chosen break-kind { background-color: #ffffff33; }
+/* The flag, as the gutter's: a box, its left corners rounded, a point of 7px. */
+break-flag {
+    @apply shrink-0 cursor-pointer; width: 44px; height: 16px; border-radius: 4px 0px 0px 4px;
+    background-image: linear-gradient(var(--flag), var(--flag)), linear-gradient(to top right, var(--flag) 50%, transparent 50%), linear-gradient(to bottom right, var(--flag) 50%, transparent 50%);
+    background-size: calc(100% - 7px) 100%, 7px 50%, 7px 50%;
+    background-position: left top, right top, right bottom;
+    background-repeat: no-repeat;
+}
+break-flag.break-on { --flag: var(--accent); }
+break-flag.break-options { --flag: var(--den-sable); }
+break-flag.break-off { --flag: var(--den-break-off); }
+break-flag.break-unplaced { --flag: var(--den-break-unplaced); }
+nav-row.break.chosen break-flag.break-on { --flag: #ffffff; }
 
 /* The tests: a module, its tests, a test's cases, each with how it went. */
 nav-row.test { @apply items-center py-0.5; }

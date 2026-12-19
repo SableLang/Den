@@ -1,10 +1,12 @@
 module Den
 
+import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Markup
 import Anbu.Markup.Core
 import Sable.Drawing
+import Sable.IO
 import Den.Workspace
 
 // A breakpoint in the editor, as Xcode has it: a click beside a line's
@@ -16,7 +18,29 @@ extension DenApp {
         breakAnchor = scope.element(named: "breakAnchor")
         breakPopover = scope.element(named: "breakPopover") as? Popover
         let app = self
-        debugger.editBreakpoint = { place in app.editBreakpoint(place.breakpoint, atX: place.x, y: place.y) }
+        debugger.breakpointMenu = { place in
+            if let document = app.breakAnchor?.document {
+                app.debugger.breakpoints.choose(place.breakpoint.id)
+                app.showBreakpointMenu(place.breakpoint, in: document, atX: place.x, y: place.y)
+            }
+        }
+
+        // What a breakpoint's line is in, from the open text or the disk.
+        var read: [String: String[>..]] = [:]
+        debugger.breakpoints.lines = { path in
+            if let open = app.documents?.items.first(where: { $0.path == path }) {
+                return open.buffer.lines
+            }
+
+            if let kept = read[path] {
+                return kept
+            }
+
+            let text = (try? File.read(FilePath(path))) ?? ""
+            let lines = text.split(separator: '\n').map { String($0) }
+            read[path] = lines
+            return lines
+        }
     }
 
     // Opens Edit Breakpoint's popover under a point of the window.
@@ -33,11 +57,7 @@ extension DenApp {
     }
 
     // The menu of a breakpoint's flag in the gutter.
-    fn showBreakpointMenu(_ one: Breakpoint, in view: CodeEditor, atX x: F32, y: F32) {
-        guard let document = view.document else {
-            return
-        }
-
+    fn showBreakpointMenu(_ one: Breakpoint, in document: Document, atX x: F32, y: F32) {
         for each in document.root.children.toArray() where each.hasClass("breakpoint-menu") {
             document.root.remove(each)
         }

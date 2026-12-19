@@ -1,0 +1,128 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+
+// What is wrong on a line, at its end, as Xcode shows it: the line tinted,
+// and a badge with how many there are and the worst one's message. A click
+// on the badge lists them with the fixes the language server offers.
+extension DenApp {
+    fn showIssueBadges(_ marks: CodeDiagnostic[>..], in view: CodeEditor) {
+        guard let set = issueBadges else {
+            return
+        }
+
+        var lines: Int[>..] = []
+        for each in marks where !lines.contains(each.range.start.line) {
+            lines.append(each.range.start.line)
+        }
+
+        var made: CodeDecoration[>..] = []
+        let count = view.buffer.lineCount
+        for line in lines where line < count {
+            let here = DenApp.worstFirst(marks.filter { $0.range.start.line == line })
+            let kind = DenApp.kind(of: here[0].severity)
+            let end = TextRange(at: TextPosition(line: line, column: view.buffer.lines[line].count))
+            let message = DenApp.plain(here[0].message)
+            made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineClass: "issue-line-\(kind)"))
+            made.append(CodeDecoration(range: end, inlineClass: "issue-badge-\(kind)", inlay: here.count > 1 ? " \(here.count)  │ \(message) " : " \(message) "))
+        }
+
+        set.set(made)
+    }
+
+    // A message's first line, without the code before it ("S2002: …").
+    static fn plain(_ message: String) -> String {
+        let first = message.split(separator: '\n').first.map { String($0) } ?? ""
+        let parts = first.split(":", maxSplits: 1, omittingEmpty: false)
+        if parts.count < 2 || parts[0].count < 2 || parts[0].count > 8 || parts[0].contains(' ') {
+            return first
+        }
+
+        return parts[1].trimmed()
+    }
+
+    // Errors, then warnings, then the rest, each in the order they came.
+    static fn worstFirst(_ marks: CodeDiagnostic[>..]) -> CodeDiagnostic[>..] {
+        var made = marks.filter { $0.severity == .Error }
+        made.append(contentsOf: marks.filter { $0.severity == .Warning })
+        made.append(contentsOf: marks.filter { $0.severity != .Error && $0.severity != .Warning })
+        return made
+    }
+
+    static fn kind(of severity: CodeSeverity) -> String => severity == .Error ? "error" : (severity == .Warning ? "warning" : "note")
+
+    // A press on a badge opens its menu; the editor does nothing else with it.
+    fn badgeByPress(in view: CodeEditor) {
+        let app = self
+        EventRouter.addHandler(PointerEvent.self, on: view.parent ?? view, strategy: .Tunnel) { _, event in
+            let args = event.args
+            let source = event.source
+            if args.phase != .Down || args.button != .Primary || !(source.hasClass("issue-badge-error") || source.hasClass("issue-badge-warning") || source.hasClass("issue-badge-note")) {
+                return
+            }
+
+            event.handled = true
+            let at = source.bounds
+            let line = view.toPosition(x: at.x, y: at.y + at.height / 2).line
+            app.showIssueMenu(line: line, in: view, atX: at.x, y: at.y + at.height + 4)
+        }
+    }
+
+    // The issues of a line, worst first, and under the first the fixes the
+    // server offers for them, each applied by a click.
+    fn showIssueMenu(line: Int, in view: CodeEditor, atX x: F32, y: F32) {
+        guard let document = view.document, let shown = showing else {
+            return
+        }
+
+        let here = DenApp.worstFirst(view.diagnostics.filter { $0.range.start.line == line })
+        if here.isEmpty {
+            return
+        }
+
+        let app = self
+        let open = { (fixes: CodeAction[>..]) in
+            for each in document.root.children.toArray() where each.hasClass("issue-menu") {
+                document.root.remove(each)
+            }
+
+            let menu = ContextMenu(classes: ["issue-menu"])
+            for (index, each) in here.enumerated() {
+                let item = MenuItem(label: DenApp.plain(each.message), classes: ["issue-item"])
+                item.insert(Icon(named: "issue-\(DenApp.kind(of: each.severity))", in: app.icons), at: 0)
+                let place = each.range.start
+                EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in
+                    view.move(to: place)
+                    document.focus(view)
+                }
+
+                menu.append(item)
+                if index == 0 {
+                    for fix in fixes {
+                        let made = MenuItem(label: fix.title, classes: ["issue-fix"])
+                        made.insert(Icon(named: "fix", in: app.icons), at: 0)
+                        let apply = Element("shortcut")
+                        apply.text = "Apply"
+                        made.append(apply)
+                        EventRouter.addHandler(ClickEvent.self, on: made) { _, _ in
+                            _ = view.applyCodeAction(fix)
+                        }
+
+                        menu.append(made)
+                    }
+                }
+            }
+
+            menu.show(atX: x, y: y, in: document)
+        }
+
+        if let support = language {
+            support.fixes(of: shown, line: line, open)
+        } else {
+            open([])
+        }
+    }
+}
