@@ -811,11 +811,16 @@ public final class DenApp {
         }
 
         showing = shown
-        stopComparing()
+        if let tab = shown, tab.comparison != none {
+            showComparison(tab)
+        } else {
+            stopComparing()
+        }
+
         marksStale = true
         justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
-        guard let chosen = shown else {
+        guard let chosen = shown, chosen.comparison == none else {
             view.languageServices = none
             view.buffer = CodeBuffer("")
             view.isReadOnly = true

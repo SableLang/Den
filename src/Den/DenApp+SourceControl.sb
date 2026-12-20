@@ -79,7 +79,7 @@ extension DenApp {
         commands.command("createRepository")!.enablement = { (repository.git?.isKnown ?? false) && !(repository.git?.exists ?? true) }
         commands.command("stopGit")!.enablement = { repository.git?.isBusy ?? false }
         command("cloneRepository", "Clone Repository…", "File") { app.cloneRepository() }
-        command("stopComparing", "Close Comparison", "View") { app.stopComparing() }
+        command("stopComparing", "Close Comparison", "View") { app.closeComparison() }
     }
 
     // What the store asks of the window.
@@ -236,15 +236,17 @@ extension DenApp {
 
     // ---- The comparison ---------------------------------------------------
 
-    // Two versions of a file, side by side in the editor area: what git has,
-    // read, and the file as it is, which can be edited there.
+    // Two versions of a file, side by side in a tab of their own: what git
+    // has, read, and the file as it is, which can be edited there, its own
+    // tab opened beside it. The tab is made once both are read, so the
+    // file is never shown first; a comparison already in a tab is read again
+    // there.
     fn compare(_ wanted: Comparison) {
-        guard let git = repository.git, let diff = diffEditor else {
+        guard let git = repository.git, let documents = documents else {
             return
         }
 
         let whole = git.whole(wanted.relative)
-        let language = Language.of(whole)
         let read = { (revision: String, path: String, then: @escaping (String) -> Void) in
             if revision.isEmpty {
                 then("")
@@ -256,38 +258,64 @@ extension DenApp {
             }
         }
 
-        if wanted.modified.isEmpty {
-            documents?.open(whole)
-        }
-
-        let app = self
-        read(wanted.original, wanted.originalPath.isEmpty ? wanted.relative : wanted.originalPath) { original in
-            diff.original.buffer = CodeBuffer(original)
-            diff.original.tokenizer = language.tokenizer
-            diff.modified.tokenizer = language.tokenizer
-            let shown = { () in
-                app.comparing.value = true
-                app.comparisonTitle.value = wanted.title
-                diff.update()
-            }
-
-            if wanted.modified.isEmpty, let document = app.documents?.items.first(where: { $0.path == whole }) {
-                diff.modified.buffer = document.buffer
-                diff.modified.isReadOnly = document.isReadOnly
-                shown()
+        let made = { (original: String, compared: CodeBuffer, isReadOnly: Bool) in
+            let tab = documents.items.first(where: { $0.comparison.map { $0.isSame(as: wanted) } ?? false })
+                ?? OpenDocument(path: "", title: wanted.title, text: "")
+            tab.isGenerated = true
+            tab.comparison = wanted
+            tab.original = CodeBuffer(original)
+            tab.compared = compared
+            tab.comparedIsReadOnly = isReadOnly
+            let at = documents.index(of: tab)
+            if at >= 0 {
+                documents.select(at)
             } else {
-                read(wanted.modified, wanted.relative) { modified in
-                    diff.modified.buffer = CodeBuffer(modified)
-                    diff.modified.isReadOnly = true
-                    shown()
-                }
+                documents.add(tab)
             }
         }
+
+        read(wanted.original, wanted.originalPath.isEmpty ? wanted.relative : wanted.originalPath) { original in
+            if wanted.modified.isEmpty {
+                if let document = documents.quietly(open: whole) {
+                    made(original, document.buffer, document.isReadOnly)
+                }
+            } else {
+                read(wanted.modified, wanted.relative) { modified in made(original, CodeBuffer(modified), true) }
+            }
+        }
+    }
+
+    // A comparison's tab shown in the diff editor, its file's language
+    // colouring both sides.
+    fn showComparison(_ tab: OpenDocument) {
+        guard let diff = diffEditor, let wanted = tab.comparison, let original = tab.original, let compared = tab.compared else {
+            return
+        }
+
+        let language = Language.of(wanted.relative)
+        diff.original.buffer = original
+        diff.modified.buffer = compared
+        diff.original.tokenizer = language.tokenizer
+        diff.modified.tokenizer = language.tokenizer
+        diff.modified.isReadOnly = tab.comparedIsReadOnly
+        comparing.value = true
+        comparisonTitle.value = wanted.title
+        diff.update()
     }
 
     fn stopComparing() {
         if comparing.peek() {
             comparing.value = false
+        }
+    }
+
+    // Closes the comparison shown: its tab.
+    fn closeComparison() {
+        if let shown = showing, shown.comparison != none, let documents = documents {
+            let at = documents.index(of: shown)
+            if at >= 0 {
+                documents.close(at)
+            }
         }
     }
 
