@@ -19,11 +19,15 @@ final class FileNode: TreeNode {
     // workspace lists its members.
     var lister: ((FileNode) -> ProjectEntry[])? = none
 
-    var entries: ProjectEntry[] => lister.map { $0(self) } ?? Project.entries(of: FilePath(entry.path))
+    // How it lists what is in it: the navigator's.
+    let options: TreeOptions
 
-    init(_ entry: ProjectEntry) {
+    var entries: ProjectEntry[] => lister.map { $0(self) } ?? Project.entries(of: FilePath(entry.path), hidden: options.hidden, compact: options.compact)
+
+    init(_ entry: ProjectEntry, options: TreeOptions = TreeOptions()) {
         self.entry = entry
-        super.init(FileType.shown(entry.name))
+        self.options = options
+        super.init(entry.above + FileType.shown(entry.name))
         if entry.isFolder {
             // Shown to open before anything in it is read.
             hasChildren = true
@@ -39,7 +43,7 @@ final class FileNode: TreeNode {
     fn list() {
         isListed = true
         for child in entries {
-            append(FileNode(child))
+            append(FileNode(child, options: options))
         }
     }
 
@@ -73,7 +77,7 @@ final class FileNode: TreeNode {
                     remove(node)
                     insert(node, at: at)
                 } else {
-                    insert(FileNode(now[at]), at: at)
+                    insert(FileNode(now[at], options: options), at: at)
                 }
             }
 

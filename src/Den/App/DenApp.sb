@@ -423,8 +423,9 @@ public final class DenApp {
         dispatcher.attach(to: document)
         documents.shown = { shown in
             app.show(shown)
-            // The navigator follows the editor, as Xcode's does.
-            if let file = shown {
+            // The navigator follows the editor, as Xcode's does, where the
+            // settings say.
+            if let file = shown, app.settings.isOn("navigator.follow") {
                 app.navigator.reveal(file.path)
             }
         }
@@ -441,7 +442,11 @@ public final class DenApp {
             app.layout.show(navigator: "find")
         }
 
-        issues.changed = { () in app.diagnose() }
+        issues.changed = { () in
+            app.diagnose()
+            app.navigator.mark(issues: app.issues.shown.peek(), path: { app.issues.path(of: $0) })
+        }
+
         issues.open = { path, line, column in app.open(path, line: line, column: column) }
         issues.format = { issue in app.format(issue) }
         finder.open = { path, line, column in app.open(path, line: line, column: column) }
@@ -823,6 +828,7 @@ public final class DenApp {
         navigator.show(opened)
         watch(opened)
         title.value = opened.name
+        navigator.open(folders: memory.folders(of: opened))
         repository.show(opened)
         application?.window.title = opened.name
         leaveWelcome()
@@ -1133,6 +1139,9 @@ public final class DenApp {
         caretMarks?.poll()
         if let open = documents, hasProject {
             memory.poll(project, open)
+            if let folders = navigator.foldersToKeep() {
+                memory.keep(folders: folders, of: project)
+            }
         }
 
         profiler.poll()

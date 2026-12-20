@@ -85,8 +85,38 @@ public final class Project {
     public var isPackage: Bool => File.exists(root.appending("package.sb")) || File.exists(root.appending("workspace.sb"))
 
     /// What is in a folder: the folders first, each part in order of name.
-    /// Hidden files and what a build makes (`target`) are left out.
-    public static fn entries(of folder: FilePath) -> ProjectEntry[] {
+    /// What a build makes (`target`) is left out, and hidden files unless
+    /// asked for (`.git` and `.DS_Store` always). Compacted, a folder that
+    /// holds one folder alone is that folder, with it `above` it, and so on
+    /// down.
+    public static fn entries(of folder: FilePath, hidden: Bool = false, compact: Bool = false) -> ProjectEntry[] {
+        let listed = entries(in: folder, hidden: hidden)
+        if !compact {
+            return listed
+        }
+
+        return listed.map { entry in
+            if !entry.isFolder {
+                return entry
+            }
+
+            var shown = entry
+            var above = ""
+            while true {
+                let inside = entries(in: FilePath(shown.path), hidden: hidden)
+                guard inside.count == 1, inside[0].isFolder else {
+                    break
+                }
+
+                above += "\(shown.name)/"
+                shown = inside[0]
+            }
+
+            return ProjectEntry(name: shown.name, path: shown.path, kind: .Folder, above: above)
+        }
+    }
+
+    static fn entries(in folder: FilePath, hidden: Bool) -> ProjectEntry[] {
         guard let listed = try? Directory.list(folder) else {
             return []
         }
@@ -96,7 +126,7 @@ public final class Project {
         var folders: ProjectEntry[] = []
         var files: ProjectEntry[] = []
         for name in names {
-            if name.hasPrefix(".") || name == "target" {
+            if (name.hasPrefix(".") && !hidden) || name == "target" || name == ".git" || name == ".DS_Store" {
                 continue
             }
 

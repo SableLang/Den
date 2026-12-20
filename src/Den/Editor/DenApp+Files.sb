@@ -172,6 +172,9 @@ extension DenApp {
                 case .X where command => actions.copy(cut: true)
                 case .V where command => actions.paste()
                 case .Z where command => actions.undo()
+                case _ where !command && !args.modifiers.contains(.Control) && !args.modifiers.contains(.Alt) && DenApp.letter(args.key, shift: args.modifiers.contains(.Shift)) != none => {
+                    app.navigator.typed(DenApp.letter(args.key, shift: args.modifiers.contains(.Shift))!)
+                }
                 case .D where command => {
                     // The file chosen against its last commit; a folder, or
                     // several, has no one diff.
@@ -185,6 +188,27 @@ extension DenApp {
             }
 
             event.handled = true
+        }
+    }
+
+    // A key's character, by its place on a US keyboard, for type-to-find in
+    // the tree: TreeView takes no typed text (SableLang/Anbu#644), so this
+    // is wrong on other layouts; SableLang/Den#153 lists what to undo.
+    static fn letter(_ key: KeyCode, shift: Bool) -> String? {
+        let letters: KeyCode[] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z]
+        if let index = letters.firstIndex(of: key) {
+            return String(["abcdefghijklmnopqrstuvwxyz".toArray()[index]])
+        }
+
+        let digits: KeyCode[] = [.Number1, .Number2, .Number3, .Number4, .Number5, .Number6, .Number7, .Number8, .Number9, .Number0]
+        if let index = digits.firstIndex(of: key), !shift {
+            return String(["1234567890".toArray()[index]])
+        }
+
+        return match key {
+            case .Minus  => shift ? "_" : "-"
+            case .Period => shift ? none : "."
+            case _       => none
         }
     }
 

@@ -2,7 +2,8 @@ module Den.Workspace
 
 import Sable.Serialize.Json
 
-/// The projects opened, the last first, and the files each had open: what
+/// The projects opened, the last first, the files each had open and the
+/// folders open in its tree: what
 /// Den keeps between runs, in `~/.den/recents.json`.
 ///
 /// ```sable
@@ -10,9 +11,10 @@ import Sable.Serialize.Json
 /// recents.opened("/a")
 /// recents.opened("/b")
 /// recents.keep(files: ["/a/x.sb", "/a/y.sb"], shown: "/a/y.sb", in: "/a")
+/// recents.keep(folders: ["/a/src"], in: "/a")
 /// assert(recents.projects.map { $0.path } == ["/b", "/a"])
 /// let again = Recents(json: recents.json)
-/// assert(again == recents && again.project(at: "/a")!.shown == "/a/y.sb")
+/// assert(again == recents && again.project(at: "/a")!.shown == "/a/y.sb" && again.project(at: "/a")!.folders == ["/a/src"])
 /// assert(Recents(json: "not json").projects.isEmpty)
 /// recents.remove("/a")
 /// assert(recents.projects.map { $0.path } == ["/b"])
@@ -39,7 +41,8 @@ public struct Recents: Sendable {
             }
 
             let files = itemsOf(field(each, "files") ?? .Null).compactMap { asText($0) }
-            projects.append(RecentProject(path: path, files: files, shown: field(each, "shown").flatMap { asText($0) } ?? ""))
+            let folders = itemsOf(field(each, "folders") ?? .Null).compactMap { asText($0) }
+            projects.append(RecentProject(path: path, files: files, shown: field(each, "shown").flatMap { asText($0) } ?? "", folders: folders))
         }
     }
 
@@ -51,6 +54,7 @@ public struct Recents: Sendable {
                     member("path", text(each.path)),
                     member("files", array(each.files.map { text($0) })),
                     member("shown", text(each.shown)),
+                    member("folders", array(each.folders.map { text($0) })),
                 ]))
             }
 
@@ -73,6 +77,15 @@ public struct Recents: Sendable {
     /// A project taken off the list; its files are not touched.
     public mutating fn remove(_ path: String) {
         projects = projects.filter { $0.path != path }
+    }
+
+    /// The folders open in a project's tree now.
+    public mutating fn keep(folders: String[], in path: String) {
+        if let at = projects.firstIndex(where: { $0.path == path }) {
+            projects[at].folders = folders
+        } else {
+            projects.append(RecentProject(path: path, folders: folders))
+        }
     }
 
     /// What a project has open now.

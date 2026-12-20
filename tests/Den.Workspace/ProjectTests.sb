@@ -63,3 +63,44 @@ fn aSearchReadsTheProjectsFiles() {
     expect(found.count == 1)
     expect(found[0].line == 3 && found[0].column == 1 && found[0].text == "fn main() { }")
 }
+
+// A folder with a chain of single folders, a hidden one and a hidden file.
+fn layered() -> TempDirectory {
+    let made = try! Temp.directory(startingWith: "den-entries-")
+    for folder in ["src/Den/App", "src/Den.Vim", ".github", ".git/objects", "lone/deep/down"] {
+        try! Directory.create(made.path.appending(folder), recursive: true)
+    }
+
+    try! File.write(made.path.appending(".editorconfig"), "")
+    try! File.write(made.path.appending(".DS_Store"), "")
+    try! File.write(made.path.appending("lone/deep/down/a.sb"), "")
+    return made
+}
+
+@test
+fn hiddenFilesAreLeftOutToBeginWith() {
+    let made = layered()
+    expect(Project.entries(of: made.path).map { $0.name } == ["lone", "src"])
+}
+
+@test
+fn hiddenFilesAreShownWhenAskedButNotGitOrDsStore() {
+    let made = layered()
+    expect(Project.entries(of: made.path, hidden: true).map { $0.name } == [".github", "lone", "src", ".editorconfig"])
+}
+
+@test
+fn aChainOfSingleFoldersIsItsLastWithTheRestAbove() {
+    let made = layered()
+    let compact = Project.entries(of: made.path, compact: true)
+    expect(compact.map { $0.name } == ["down", "src"])
+    expect(compact[0].above == "lone/deep/" && compact[0].path == "\(made.path)/lone/deep/down")
+}
+
+@test
+fn eachFolderInAFolderOfMoreThanOneIsCompactedOnItsOwn() {
+    let made = layered()
+    let inside = Project.entries(of: made.path.appending("src"), compact: true)
+    expect(inside.map { $0.name } == ["App", "Den.Vim"])
+    expect(inside[0].above == "Den/" && inside[1].above.isEmpty)
+}

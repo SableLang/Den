@@ -99,6 +99,22 @@ it is pressed on, a secondary press selecting it first:
 - **The rest of the menu:** Copy Path, Copy Relative Path, Show in Finder,
   Find in Folder…, Collapse All.
 
+The tree itself:
+- **Typing** goes to the next name shown that begins with what was typed;
+  letters within a second make one prefix, and the same letter again goes on.
+  It reads keys by their place on a US keyboard until Anbu's tree takes typed
+  text ([#153](https://github.com/SableLang/Den/issues/153),
+  [SableLang/Anbu#644](https://github.com/SableLang/Anbu/issues/644)).
+- **The folders open** are kept with the project, in `~/.den/recents.json`,
+  and opened again with it.
+- **A folder that holds one folder alone** is shown with it on one line
+  (`src/Den.Toolchain/`), and **hidden files** are shown or not (`.git`
+  never): Settings ▸ Navigators, compacted and hidden to begin with.
+- **The file shown** is followed in the tree, as Settings ▸ Navigators say;
+  with it off, Reveal in Navigator does it once.
+- **A file's errors**, or else its warnings, are counted after git's letter,
+  and a folder's from what is under it, as the Issues navigator has them.
+
 Open tabs follow a rename or a move, keeping their text and their undo, and
 the language server is told. Not yet:
 - the code that names a file following it
@@ -106,8 +122,9 @@ the language server is told. Not yet:
 - dragging several, copying by drag, drops from outside, and Finder's
   clipboard; a large copy as a task
   ([#75](https://github.com/SableLang/Den/issues/75));
-- the rest of a file tree, and Open in Terminal
-  ([#76](https://github.com/SableLang/Den/issues/76)).
+- Open to the Side, with split editors
+  ([#87](https://github.com/SableLang/Den/issues/87)), and Open in Terminal,
+  with a terminal ([#13](https://github.com/SableLang/Den/issues/13)).
 
 ## Source Control
 

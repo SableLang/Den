@@ -5,6 +5,7 @@ import Anbu.Controls.Advanced
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.SourceControl
+import Den.Toolchain
 import Den.Workspace
 import Sable.IO
 
@@ -34,6 +35,20 @@ final class ProjectNavigator {
     var members: [String: PackageMember] = [:]
     var problems: [String: String] = [:]
     let byFolder: Signal<Bool> = Signal(false)
+
+    // What was typed to go to a name (SableLang/Den#153).
+    var finding: TypeToFind = TypeToFind()
+
+    // The errors and warnings in each file, and in what is under each
+    // folder, as the Issues navigator lists them.
+    var errorCounts: [String: Int] = [:]
+    var warningCounts: [String: Int] = [:]
+
+    // How folders are listed, as the settings say.
+    let options: TreeOptions = TreeOptions()
+
+    // Frames since the open folders were last looked at.
+    var frames: Int = 0
     let isWorkspace: Signal<Bool> = Signal(false)
 
     // Whether no member is selected, for the menu's Remove from Workspace.
@@ -88,7 +103,7 @@ final class ProjectNavigator {
             }
         }
 
-        for entry in Project.entries(of: project.root) {
+        for entry in Project.entries(of: project.root, hidden: options.hidden, compact: options.compact) {
             if !entry.isFolder || !folders.contains(where: { $0 == entry.path || $0.hasPrefix("\(entry.path)/") }) {
                 listed.append(entry)
             }
@@ -185,6 +200,7 @@ final class ProjectNavigator {
         }
 
         member(row, file)
+        badge(row, path)
         let isIgnored = ignored.contains(where: { path == $0 || "\(path)/" == $0 || path.hasPrefix($0) })
         if isIgnored {
             row.addClass("git-ignored")
@@ -253,6 +269,69 @@ final class ProjectNavigator {
         }
     }
 
+    // A row's count of errors, or else of warnings, after git's letter.
+    fn badge(_ row: TreeRow, _ path: String) {
+        var found: TextBlock? = none
+        for child in row.content.children {
+            if let text = child as? TextBlock, text.hasClass("issue-badge") {
+                found = text
+            }
+        }
+
+        let errors = errorCounts[path] ?? 0
+        let warnings = warningCounts[path] ?? 0
+        if errors == 0 && warnings == 0 {
+            if let shown = found {
+                row.content.remove(shown)
+            }
+
+            return
+        }
+
+        let badge = found ?? TextBlock("", classes: ["issue-badge"])
+        if found == none {
+            row.content.append(badge)
+        }
+
+        badge.text = "\(errors > 0 ? errors : warnings)"
+        badge.removeClass(errors > 0 ? "issue-warning" : "issue-error")
+        badge.addClass(errors > 0 ? "issue-error" : "issue-warning")
+    }
+
+    // The issues, by the rows again: each file's, and each folder's from
+    // the files under it, in the project.
+    fn mark(issues: Issue[], path: (Issue) -> String) {
+        var errors: [String: Int] = [:]
+        var warnings: [String: Int] = [:]
+        let root = "\(project.root)"
+        for issue in issues where issue.severity == .Error || issue.severity == .Warning {
+            var at = path(issue)
+            guard at.hasPrefix("\(root)/") else {
+                continue
+            }
+
+            while at.count >= root.count {
+                if issue.severity == .Error {
+                    errors[at] = (errors[at] ?? 0) + 1
+                } else {
+                    warnings[at] = (warnings[at] ?? 0) + 1
+                }
+
+                guard let parent = FilePath(at).parent else {
+                    break
+                }
+
+                at = "\(parent)"
+            }
+        }
+
+        if errors != errorCounts || warnings != warningCounts {
+            errorCounts = errors
+            warningCounts = warnings
+            tree?.refresh()
+        }
+    }
+
     // What git says, by the rows again.
     fn mark(_ repository: Repository) {
         letters = [:]
@@ -293,7 +372,7 @@ final class ProjectNavigator {
         let wanted = filter.peek().trimmed().lowercased()
         filtered = wanted
         if wanted.isEmpty {
-            let top = FileNode(ProjectEntry(name: project.name, path: "\(project.root)", kind: .Folder))
+            let top = FileNode(ProjectEntry(name: project.name, path: "\(project.root)", kind: .Folder), options: options)
             top.isProject = true
             if showsMembers {
                 let navigator = self
@@ -308,7 +387,7 @@ final class ProjectNavigator {
 
         for file in project.files() {
             if file.name.lowercased().contains(wanted) {
-                view.root.append(FileNode(file))
+                view.root.append(FileNode(file, options: options))
             }
         }
 
@@ -421,8 +500,98 @@ final class ProjectNavigator {
 
     // Once a frame: follows the filter as it is typed.
     fn poll() {
+        frames += 1
         if filter.peek().trimmed().lowercased() != filtered {
             fill()
+        }
+    }
+
+    // The folders open in the tree, the project's own aside; none while it
+    // is filtered.
+    var openFolders: String[] {
+        get {
+            var found: String[] = []
+            guard let view = tree, filtered.isEmpty else {
+                return found
+            }
+
+            var waiting: TreeNode[] = []
+            for child in view.root.children {
+                waiting.append(child)
+            }
+
+            while !waiting.isEmpty {
+                let node = waiting.removeLast()
+                guard let file = node as? FileNode, file.entry.isFolder, file.isExpanded else {
+                    continue
+                }
+
+                if !file.isProject {
+                    found.append(file.entry.path)
+                }
+
+                for child in file.children {
+                    waiting.append(child)
+                }
+            }
+
+            return found.sorted()
+        }
+    }
+
+    // About once a second, the folders open now, for them to be kept.
+    fn foldersToKeep() -> String[]? {
+        return frames % 60 == 0 && filtered.isEmpty ? openFolders : none
+    }
+
+    // Hidden files or compact folders turned on or off: the tree listed
+    // again, the folders open staying open.
+    fn use(hidden: Bool, compact: Bool) {
+        if hidden == options.hidden && compact == options.compact {
+            return
+        }
+
+        let open = openFolders
+        options.hidden = hidden
+        options.compact = compact
+        fill()
+        self.open(folders: open)
+    }
+
+    // Opens the folders a project had open, those still there.
+    fn open(folders: String[]) {
+        guard let view = tree else {
+            return
+        }
+
+        for path in folders.sorted() {
+            if let node = node(of: path), node.entry.isFolder {
+                view.expand(node)
+            }
+        }
+    }
+
+    // A letter typed in the tree: the next name shown that begins with what
+    // was typed, chosen. Works round SableLang/Anbu#644; SableLang/Den#153
+    // lists what to undo.
+    fn typed(_ letter: String) {
+        guard let view = tree else {
+            return
+        }
+
+        let (prefix, past) = finding.take(letter)
+        var shown: TreeNode[] = []
+        for node in view.visible {
+            shown.append(node)
+        }
+
+        let current = view.current.flatMap { chosen in
+            shown.firstIndex(where: { $0 === chosen })
+        } ?? -1
+
+        if let found = TypeToFind.next(prefix, in: shown.map { $0.text }, from: current, past: past) {
+            view.select(shown[found])
+            view.reveal(shown[found])
         }
     }
 

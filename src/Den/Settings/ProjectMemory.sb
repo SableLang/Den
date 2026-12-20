@@ -4,7 +4,7 @@ import Den.Workspace
 import Sable.IO
 
 // What Den remembers between runs (`Recents`): the projects opened, the last
-// first, and the files each had open. Kept in ~/.den/recents.json, written
+// first, the files each had open and the folders open in its tree. Kept in ~/.den/recents.json, written
 // as soon as what is open changes.
 final class ProjectMemory {
     var recents: Recents
@@ -50,6 +50,17 @@ final class ProjectMemory {
         let shown = left.shown.isEmpty || !File.exists(FilePath(left.shown)) ? left.files.last(where: { File.exists(FilePath($0)) }) : left.shown
         if let path = shown {
             documents.open(path)
+        }
+    }
+
+    // The folders a project had open in its tree.
+    fn folders(of project: Project) -> String[] => recents.project(at: "\(project.root)")?.folders ?? []
+
+    // The folders open in the tree now, kept if they changed.
+    fn keep(folders: String[], of project: Project) {
+        if folders != self.folders(of: project) {
+            recents.keep(folders: folders, in: "\(project.root)")
+            save()
         }
     }
 
