@@ -154,7 +154,14 @@ final class Lines: VimText {
 fn after(_ before: String, _ keys: String) -> String {
     let lines = Lines(before)
     let engine = VimEngine(lines, shared: VimShared())
-    engine.feed(keys: keys)
+    // A key Vim does not take is the editor's: in insert mode, typed.
+    for key in VimEngine.keys(keys) where !engine.feed(key) {
+        let place = lines.caret
+        let written = key == "<CR>" ? "\n" : key
+        lines.replace(from: place, to: place, with: written)
+        lines.place(written == "\n" ? VimPlace(place.line + 1, 0) : VimPlace(place.line, place.column + 1))
+    }
+
     return lines.shown
 }
 
@@ -192,7 +199,7 @@ fn motionsMoveTheCaret(_ before: String, _ keys: String, _ wanted: String) {
 
 @test(arguments: [
     ("|one two", "dw", "|two"),
-    ("one |two", "dw", "one|"),
+    ("one |two", "dw", "one| "),
     ("|one two three", "d2w", "|three"),
     ("|one two", "de", "| two"),
     ("|one two", "cwyes<Esc>", "ye|s two"),
@@ -205,7 +212,7 @@ fn motionsMoveTheCaret(_ before: String, _ keys: String, _ wanted: String) {
     ("ab|cd", "X", "a|cd"),
     ("|abcd", "3x", "|d"),
     ("f(|a, b)", "di(", "f(|)"),
-    ("f(|a, b)", "da(", "f|"),
+    ("f(|a, b)", "da(", "|f"),
     ("say \"h|i there\" ok", "ci\"yo<Esc>", "say \"y|o\" ok"),
     ("one |two three", "diw", "one | three"),
     ("one |two three", "daw", "one |three"),
