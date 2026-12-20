@@ -32,8 +32,8 @@ public struct ServerLocation: Sendable {
     }
 
     /// The locations an answer is: one, a list, or none.
-    public static fn all(in value: JsonValue) -> ServerLocation[>..] {
-        var made: ServerLocation[>..] = []
+    public static fn all(in value: JsonValue) -> ServerLocation[] {
+        var made: ServerLocation[] = []
         for each in kindOf(value) == "array" ? itemsOf(value) : [value] {
             // A location, or a link to one.
             if let uri = field(each, "uri").flatMap({ asText($0) }), let path = FileUri.path(uri) {
@@ -48,8 +48,8 @@ public struct ServerLocation: Sendable {
 
     /// Where each call is, of an answer to `callHierarchy/incomingCalls`:
     /// every one of each caller's `fromRanges`, in the caller's file.
-    public static fn callers(in value: JsonValue) -> ServerLocation[>..] {
-        var made: ServerLocation[>..] = []
+    public static fn callers(in value: JsonValue) -> ServerLocation[] {
+        var made: ServerLocation[] = []
         for each in kindOf(value) == "array" ? itemsOf(value) : [] {
             guard let from = field(each, "from"), let path = field(from, "uri").flatMap({ asText($0) }).flatMap({ FileUri.path($0) }) else {
                 continue
@@ -65,13 +65,13 @@ public struct ServerLocation: Sendable {
 
     /// The functions called, of an answer to `callHierarchy/outgoingCalls`:
     /// each one's name where it is declared.
-    public static fn callees(in value: JsonValue) -> ServerLocation[>..] {
+    public static fn callees(in value: JsonValue) -> ServerLocation[] {
         return items(in: (kindOf(value) == "array" ? itemsOf(value) : []).compactMap { field($0, "to") })
     }
 
     /// Where each item of a call or type hierarchy is named.
-    public static fn items(in values: JsonValue[>..]) -> ServerLocation[>..] {
-        var made: ServerLocation[>..] = []
+    public static fn items(in values: JsonValue[]) -> ServerLocation[] {
+        var made: ServerLocation[] = []
         for each in values {
             if let path = field(each, "uri").flatMap({ asText($0) }).flatMap({ FileUri.path($0) }) {
                 made.append(ServerLocation(path: path, range: .read(field(each, "selectionRange") ?? field(each, "range"))))

@@ -12,11 +12,11 @@ import Sable.IO
 // again by itself. Its view (TodoList) filters them as typed and counts them.
 final class TodoNavigator {
     var project: Project
-    var words: String[>..] = TodoNote.words
-    let listed: Signal<TodoNote[>..]> = Signal([])
+    var words: String[] = TodoNote.words
+    let listed: Signal<TodoNote[]> = Signal([])
 
     // What a task read, with the project it was for: one read is kept.
-    let read: ConcurrentQueue<(String, TodoNote[>..])> = ConcurrentQueue()
+    let read: ConcurrentQueue<(String, TodoNote[])> = ConcurrentQueue()
     var reading: Bool = false
     var again: Bool = false
 
@@ -73,7 +73,7 @@ final class TodoNavigator {
         listed.value = kept
     }
 
-    fn follow(_ changes: ProjectChange[>..]) {
+    fn follow(_ changes: ProjectChange[]) {
         if changes.contains(where: { $0.kind == .Rescan || $0.kind == .Removed || $0.kind == .Created }) {
             refresh()
             return
@@ -109,7 +109,7 @@ final class TodoNavigator {
     }
 
     // The notes of one file, for the jump bar's list.
-    fn notes(of path: String, in text: String) -> TodoNote[>..] => TodoNote.find(in: text, path: path, words: words)
+    fn notes(of path: String, in text: String) -> TodoNote[] => TodoNote.find(in: text, path: path, words: words)
 
     fn scope() -> MarkupScope {
         let scope = MarkupScope()

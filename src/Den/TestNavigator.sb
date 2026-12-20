@@ -17,7 +17,7 @@ final class TestNavigator {
 
     // The tests listed, how each last ended, the one running, and how far
     // the run has got.
-    let listed: Signal<TestCase[>..]> = Signal([])
+    let listed: Signal<TestCase[]> = Signal([])
     let results: Signal<[String: TestResult]> = Signal([:])
     let current: Signal<String> = Signal("")
     let progress: Signal<TestProgress> = Signal(TestProgress())
@@ -47,10 +47,10 @@ final class TestNavigator {
     // The benchmarks, under a heading of their own, each with its last
     // median and how it compared; told to run some (as `sable bench`
     // selects them), and to open one, from the member's folder.
-    let benches: Signal<BenchCase[>..]> = Signal([])
+    let benches: Signal<BenchCase[]> = Signal([])
     let benchTimes: Signal<[String: String]> = Signal([:])
     let benchStatus: Signal<[String: String]> = Signal([:])
-    var runsBenches: ((String[>..]) -> Void)? = none
+    var runsBenches: ((String[]) -> Void)? = none
     var opensBench: ((String, Int) -> Void)? = none
 
     // Told of a test that failed where it says, as an issue at that line.
@@ -150,7 +150,7 @@ final class TestNavigator {
     }
 
     // The tests listed, as they are now.
-    var cases: TestCase[>..] => listed.peek()
+    var cases: TestCase[] => listed.peek()
 
     // Told when the coverage shown changes.
     var covered: (() -> Void)? = none
@@ -215,13 +215,13 @@ final class TestNavigator {
 
     // The report's rows: all, by folder and by file, a file changed since
     // the run said to be.
-    fn report() -> CoverageRow[>..] {
-        var files: FileCoverage[>..] = []
+    fn report() -> CoverageRow[] {
+        var files: FileCoverage[] = []
         for (_, file) in coverage.peek() {
             files.append(file)
         }
 
-        var made: CoverageRow[>..] = []
+        var made: CoverageRow[] = []
         if files.isEmpty {
             return made
         }
@@ -294,7 +294,7 @@ final class TestNavigator {
     }
 
     fn runFailed() {
-        var failed: String[>..] = []
+        var failed: String[] = []
         for test in cases {
             if results.peek()[test.name]?.isFailed ?? false {
                 failed.append(test.name)
@@ -306,13 +306,13 @@ final class TestNavigator {
             return
         }
 
-        var selection = ["--exact"] as String[>..]
+        var selection = ["--exact"] as String[]
         selection.append(contentsOf: failed)
         runs?(.test(selection, coverage: measures.peek()))
     }
 
     // The tests declared in a file, by line: those the editor marks.
-    fn cases(in path: String) -> TestCase[>..] => cases.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
+    fn cases(in path: String) -> TestCase[] => cases.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
 
     // What a test's mark says: it ran and passed, failed, runs now, or not.
     fn mark(_ test: TestCase) -> String {
@@ -342,7 +342,7 @@ final class TestNavigator {
             return
         }
 
-        let selection: String[>..] = match row.kind {
+        let selection = match row.kind {
             case "suite" => ["--filter", "name:\(row.name).*"]
             case "cases" => ["--filter", "name:\(row.name)(*"]
             case _       => ["--exact", row.name]
@@ -380,12 +380,12 @@ final class TestNavigator {
 
     // ---- The benchmarks ---------------------------------------------------------
 
-    fn list(benches found: BenchCase[>..]) {
+    fn list(benches found: BenchCase[]) {
         benches.value = found
     }
 
     // Their last times, and how they compared.
-    fn measured(_ ran: BenchResult[>..]) {
+    fn measured(_ ran: BenchResult[]) {
         var times = benchTimes.peek()
         var statuses = benchStatus.peek()
         for result in ran {

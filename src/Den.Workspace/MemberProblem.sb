@@ -36,7 +36,7 @@ public struct MemberProblem: Sendable {
     /// The manifest's error that `sable tree` failed with
     /// (`error: <path>/package.sb:<line>:<column>: <code>: <message>`); none
     /// where it failed for another reason.
-    public static fn of(failure lines: String[>..]) -> MemberProblem? {
+    public static fn of(failure lines: String[]) -> MemberProblem? {
         for line in lines {
             // A path with a colon in it is not read.
             let parts = line.split(":").map { String($0) }
@@ -58,8 +58,8 @@ public struct MemberProblem: Sendable {
     /// The members a workspace names that have no package where it says:
     /// those `sable tree` leaves out without a word. A workaround until it
     /// says so (Rikarin/Sable#1205, SableLang/Den#107).
-    public static fn missing(of manifest: WorkspaceManifest, in root: String, where exists: (String) -> Bool) -> MemberProblem[>..] {
-        var found: MemberProblem[>..] = []
+    public static fn missing(of manifest: WorkspaceManifest, in root: String, where exists: (String) -> Bool) -> MemberProblem[] {
+        var found: MemberProblem[] = []
         for member in manifest.named {
             let parts = WorkspaceManifest.parts(member)
             let folder = parts.isEmpty ? root : "\(root)/\(parts.joined(separator: "/"))"

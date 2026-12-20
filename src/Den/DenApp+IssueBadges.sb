@@ -13,21 +13,21 @@ extension DenApp {
     // Every line with issues is tinted; the caret's has the full badge, as
     // Xcode has the issue in hand, and another line's badge is quiet. The mark is a
     // dot where the language server has a fix, and "!" where it has none.
-    fn showIssueBadges(_ marks: CodeDiagnostic[>..], in view: CodeEditor) {
+    fn showIssueBadges(_ marks: CodeDiagnostic[], in view: CodeEditor) {
         guard let set = issueBadges else {
             return
         }
 
         badgeMarks = marks
         badgeCaret = view.caret.line
-        var lines: Int[>..] = []
+        var lines: Int[] = []
         for each in marks where !lines.contains(each.range.start.line) {
             lines.append(each.range.start.line)
         }
 
         askFixes(lines, marks, in: view)
 
-        var made: CodeDecoration[>..] = []
+        var made: CodeDecoration[] = []
         let count = view.buffer.lineCount
         for line in lines where line < count {
             let here = DenApp.worstFirst(marks.filter { $0.range.start.line == line })
@@ -78,7 +78,7 @@ extension DenApp {
 
     // Asks the language server which of the lines it has a fix for, once
     // for each set of issues, and shows the badges again with the answers.
-    fn askFixes(_ lines: Int[>..], _ marks: CodeDiagnostic[>..], in view: CodeEditor) {
+    fn askFixes(_ lines: Int[], _ marks: CodeDiagnostic[], in view: CodeEditor) {
         guard let support = language, let shown = showing else {
             return
         }
@@ -117,7 +117,7 @@ extension DenApp {
     }
 
     // Errors, then warnings, then the rest, each in the order they came.
-    static fn worstFirst(_ marks: CodeDiagnostic[>..]) -> CodeDiagnostic[>..] {
+    static fn worstFirst(_ marks: CodeDiagnostic[]) -> CodeDiagnostic[] {
         var made = marks.filter { $0.severity == .Error }
         made.append(contentsOf: marks.filter { $0.severity == .Warning })
         made.append(contentsOf: marks.filter { $0.severity != .Error && $0.severity != .Warning })
@@ -157,7 +157,7 @@ extension DenApp {
         }
 
         let app = self
-        let open = { (fixes: CodeAction[>..]) in
+        let open = { (fixes: CodeAction[]) in
             for each in document.root.children.toArray() where each.hasClass("issue-menu") {
                 document.root.remove(each)
             }

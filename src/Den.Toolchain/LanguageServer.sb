@@ -14,7 +14,7 @@ public final class LanguageServer {
     let outgoing: Channel<String> = Channel()
     var child: Child? = none
     var pending: [Int: (JsonValue?) -> Void] = [:]
-    var waiting: String[>..] = []
+    var waiting: String[] = []
     var asked: Int = 0
 
     /// What it said it can do, once it is ready; none before.
@@ -31,7 +31,7 @@ public final class LanguageServer {
     public var ended: ((String) -> Void)? = none
 
     /// Starts it on a folder, with `program` as the `sable` command.
-    public init(in folder: String, program: String = "sable", arguments: String[>..] = ["lsp"]) {
+    public init(in folder: String, program: String = "sable", arguments: String[] = ["lsp"]) {
         let events = self.events
         let outgoing = self.outgoing
         let command = Command(program).arguments(arguments).workingDirectory(folder).stdin(.Piped).stdout(.Piped).stderr(.Piped)
@@ -147,8 +147,8 @@ public final class LanguageServer {
         }
     }
 
-    fn send(_ members: Member[>..]) {
-        var all: Member[>..] = [member("jsonrpc", text("2.0"))]
+    fn send(_ members: Member[]) {
+        var all = [member("jsonrpc", text("2.0"))]
         all.append(contentsOf: members)
         if capabilities == none {
             waiting.append(ServerFrames.framed(render(object(all))))

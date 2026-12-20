@@ -48,7 +48,7 @@ public struct BenchResult: Sendable {
     public var maximum: F64 = 0
 
     /// Each sample's time an operation, in order.
-    public var samples: F64[>..] = []
+    public var samples: F64[] = []
     public var outliers: Int = 0
 
     /// Allocations an operation, and their bytes; retains and releases.
@@ -68,12 +68,12 @@ public struct BenchResult: Sendable {
     }
 
     /// The results in what `--json` wrote; none where it is no such thing.
-    public static fn read(_ written: String) -> BenchResult[>..]? {
+    public static fn read(_ written: String) -> BenchResult[]? {
         guard let said = try? parse(written), let listed = field(said, "benchmarks") else {
             return none
         }
 
-        var found: BenchResult[>..] = []
+        var found: BenchResult[] = []
         for each in itemsOf(listed) {
             var result = BenchResult(name: text(each, "name"))
             result.job = text(each, "job")
@@ -113,13 +113,13 @@ public struct BenchResult: Sendable {
     /// filter names it (`Module.function`); none where there is none.
     ///
     /// ```sable
-    /// let lines: String[>..] = ["module SpeedBench", "", "@bench", "fn signs(_ b: Bencher) {", "    b.iterate { 1 }", "}",
+    /// let lines: String[] = ["module SpeedBench", "", "@bench", "fn signs(_ b: Bencher) {", "    b.iterate { 1 }", "}",
     ///              "", "@bench(arguments: [\"10\"])", "fn sums(_ b: Bencher, _ n: String) {", "}"]
     /// assert(BenchResult.declared(in: lines, at: 5) == "SpeedBench.signs")
     /// assert(BenchResult.declared(in: lines, at: 10) == "SpeedBench.sums")
     /// assert(BenchResult.declared(in: lines, at: 2) == none)
     /// ```
-    public static fn declared(in lines: String[>..], at line: Int) -> String? {
+    public static fn declared(in lines: String[], at line: Int) -> String? {
         var named = ""
         for each in lines {
             let trimmed = each.trimmed()

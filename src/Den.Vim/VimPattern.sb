@@ -12,9 +12,9 @@ module Den.Vim
 public struct VimPattern {
     // The characters, and where a word must begin (`\<`) or end (`\>`):
     // before which character.
-    var cells: String[>..] = []
-    var starts: Int[>..] = []
-    var ends: Int[>..] = []
+    var cells: String[] = []
+    var starts: Int[] = []
+    var ends: Int[] = []
     var ignoresCase: Bool = false
 
     public init(_ pattern: String) {
@@ -47,7 +47,7 @@ public struct VimPattern {
     fn same(_ one: String, _ other: String) -> Bool => one == other || (ignoresCase && one.lowercased() == other.lowercased())
 
     /// Whether it is found at a column of a line's characters.
-    public fn matches(_ line: String[>..], at column: Int) -> Bool {
+    public fn matches(_ line: String[], at column: Int) -> Bool {
         if cells.isEmpty || column + cells.count > line.count {
             return false
         }
@@ -81,7 +81,7 @@ public struct VimPattern {
     }
 
     /// The first place it is found at or after a column, and how long.
-    public fn find(in line: String[>..], from column: Int) -> (Int, Int)? {
+    public fn find(in line: String[], from column: Int) -> (Int, Int)? {
         var at = column < 0 ? 0 : column
         while at + cells.count <= line.count {
             if matches(line, at: at) {
@@ -95,7 +95,7 @@ public struct VimPattern {
     }
 
     /// The last place it is found before a column.
-    public fn findLast(in line: String[>..], before column: Int) -> Int? {
+    public fn findLast(in line: String[], before column: Int) -> Int? {
         var at = (column > line.count ? line.count : column) - 1
         while at >= 0 {
             if matches(line, at: at) {

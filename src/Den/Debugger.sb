@@ -36,7 +36,7 @@ final class Debugger {
 
     // What runs for the debugger: the formatters being written, the tests
     // listed.
-    var chores: CommandOutput[>..] = []
+    var chores: CommandOutput[] = []
 
     // When a program asked to end is ended the hard way.
     var deadline: Instant? = none
@@ -46,14 +46,14 @@ final class Debugger {
     var builtLines: [Int: Int] = [:]
 
     // The breakpoints that waited for another, which was stopped at.
-    var released: Int[>..] = []
+    var released: Int[] = []
 
     // The functions asked of Sable's own breakpoint command, once each.
-    var tried: String[>..] = []
+    var tried: String[] = []
 
     // What is stopped at when it is written to: what it is called, and what
     // the debugger knows it by.
-    var watchpoints: (String, String)[>..] = []
+    var watchpoints: (String, String)[] = []
 
     // The output's line that has not ended yet, and what wrote it.
     var partial: String = ""
@@ -71,22 +71,22 @@ final class Debugger {
     // and its calls, and the call chosen. The debug area and the debug
     // navigator work out what they show from these.
     let process: Signal<Int> = Signal(0)
-    let threads: Signal<DebugThread[>..]> = Signal([])
+    let threads: Signal<DebugThread[]> = Signal([])
     let looked: Signal<Int> = Signal(0)
-    let calls: Signal<DebugFrame[>..]> = Signal([])
+    let calls: Signal<DebugFrame[]> = Signal([])
     let chosen: Signal<Int> = Signal(0)
-    let gauges: ProcessGauge[>..] = [ProcessGauge("CPU", least: 100), ProcessGauge("Memory", least: 1)]
+    let gauges: ProcessGauge[] = [ProcessGauge("CPU", least: 100), ProcessGauge("Memory", least: 1)]
     var measured: Instant = .now()
 
     // The variables watched as they are written to, by name.
-    let watched: Signal<String[>..]> = Signal([])
+    let watched: Signal<String[]> = Signal([])
 
     // What is typed under the console: Up and Down recall into it, and the
     // editor's commands send it.
     let entry: Signal<String> = Signal("")
 
     // What was typed in the console, for Up and Down.
-    var typed: String[>..] = []
+    var typed: String[] = []
     var typedAt: Int = 0
 
     // The text of a line, from 1, of the file of the frame chosen; none where
@@ -216,7 +216,7 @@ final class Debugger {
     }
 
     // The package's tests, by name with the file and the line of each.
-    fn listTests(_ then: @escaping ((String, String, Int)[>..]) -> Void) {
+    fn listTests(_ then: @escaping ((String, String, Int)[]) -> Void) {
         run(["sable", "test", "--list", "--json", "-"], [weak self] { succeeded, lines in
             if !succeeded {
                 self?.console.write("The tests could not be listed: \(lines.last ?? "sable test failed")", kind: "error")
@@ -239,7 +239,7 @@ final class Debugger {
     }
 
     // Runs a command for what it prints.
-    fn run(_ command: String[>..], _ then: @escaping (Bool, String[>..]) -> Void) {
+    fn run(_ command: String[], _ then: @escaping (Bool, String[]) -> Void) {
         chores.append(CommandOutput(command, in: "\(project.root)", then: then))
     }
 
@@ -306,9 +306,9 @@ final class Debugger {
     // ---- Breakpoints -----------------------------------------------------------------
 
     // Those the session is to have now.
-    var wanted: DebugBreakpoint[>..] {
+    var wanted: DebugBreakpoint[] {
         get {
-            var made: DebugBreakpoint[>..] = []
+            var made: DebugBreakpoint[] = []
             for each in breakpoints.items {
                 if !each.isPassing && (!breakpoints.areActive || !each.isEnabled || (!each.after.isEmpty && !released.contains(each.id))) {
                     continue
@@ -460,7 +460,7 @@ final class Debugger {
 
     fn halted(_ stop: DebugStop) {
         flush()
-        var stays: Breakpoint[>..] = []
+        var stays: Breakpoint[] = []
         for each in breakpoints.items {
             if !each.isPassing && !(each.isOnce && stop.breakpoints.contains(each.id)) {
                 stays.append(each)

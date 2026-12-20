@@ -23,8 +23,8 @@ public struct ServerEdit: Sendable {
     }
 
     /// The edits of a list of `TextEdit`s, all in one file.
-    public static fn all(in value: JsonValue, path: String) -> ServerEdit[>..] {
-        var made: ServerEdit[>..] = []
+    public static fn all(in value: JsonValue, path: String) -> ServerEdit[] {
+        var made: ServerEdit[] = []
         for each in itemsOf(value) {
             made.append(ServerEdit(path: path, range: .read(field(each, "range")), text: field(each, "newText").flatMap { asText($0) } ?? ""))
         }
@@ -33,8 +33,8 @@ public struct ServerEdit: Sendable {
     }
 
     /// The edits of a `WorkspaceEdit`, file by file, in either form it has.
-    public static fn all(inWorkspaceEdit value: JsonValue) -> ServerEdit[>..] {
-        var made: ServerEdit[>..] = []
+    public static fn all(inWorkspaceEdit value: JsonValue) -> ServerEdit[] {
+        var made: ServerEdit[] = []
         if let changes = field(value, "changes") {
             for each in membersOf(changes) {
                 if let path = FileUri.path(each.key) {

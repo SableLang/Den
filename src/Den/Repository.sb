@@ -45,17 +45,17 @@ final class Repository {
     // The history: its commits, of every branch or the one checked out, of
     // a file (relative to the root) and of its lines (first and last, or
     // none); the commit chosen, which the commands act on, and its files.
-    let history: Signal<GitCommit[>..]> = Signal([])
+    let history: Signal<GitCommit[]> = Signal([])
     let allBranches: Signal<Bool> = Signal(false)
     let historyFile: Signal<String> = Signal("")
-    let historyLines: Signal<Int[>..]> = Signal([])
+    let historyLines: Signal<Int[]> = Signal([])
     let chosen: Signal<String> = Signal("")
-    let commitFiles: Signal<GitFileChange[>..]> = Signal([])
+    let commitFiles: Signal<GitFileChange[]> = Signal([])
 
     // The branch, as the toolbar shows it.
     let branch: Signal<String>
 
-    var historyArguments: String[>..] = []
+    var historyArguments: String[] = []
 
     // What it tells DenApp: a file to open, two versions to compare, a
     // line for the log, a question with a yes, that the state changed.
@@ -133,7 +133,7 @@ final class Repository {
 
     // ---- What is done to the changes -----------------------------------
 
-    fn run(_ arguments: String[>..], input: String? = none, doing: String = "", then: @escaping (GitResult) -> Void = { _ in }) {
+    fn run(_ arguments: String[], input: String? = none, doing: String = "", then: @escaping (GitResult) -> Void = { _ in }) {
         guard let repository = git else {
             return
         }
@@ -195,7 +195,7 @@ final class Repository {
         }
     }
 
-    static fn joined(_ first: String[>..], _ rest: String[>..]) -> String[>..] {
+    static fn joined(_ first: String[], _ rest: String[]) -> String[] {
         var all = first
         all.append(contentsOf: rest)
         return all
@@ -286,7 +286,7 @@ final class Repository {
 
     // Given what is staged, as `git diff --cached -U0`, and what commits:
     // asks first where it finds something; none commits at once.
-    var checks: ((String[>..], @escaping () -> Void) -> Void)? = none
+    var checks: ((String[], @escaping () -> Void) -> Void)? = none
 
     fn commit(thenPush: Bool = false) {
         guard let repository = git else {
@@ -325,7 +325,7 @@ final class Repository {
     }
 
     fn commit(_ text: String, thenPush: Bool) {
-        var arguments: String[>..] = ["commit"]
+        var arguments = ["commit"]
         if amends.peek() {
             arguments.append("--amend")
         }
@@ -429,7 +429,7 @@ final class Repository {
             return
         }
 
-        var arguments: String[>..] = ["log", "--topo-order", "-z", GitCommit.format, "--max-count=500"]
+        var arguments = ["log", "--topo-order", "-z", GitCommit.format, "--max-count=500"]
         if allBranches.peek() {
             arguments.append("--all")
         }

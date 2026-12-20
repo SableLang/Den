@@ -93,7 +93,7 @@ extension LanguageSupport {
     }
 
     // The uses of the name at the caret, in its file, read and written.
-    fn highlight(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeHighlight[>..]>) {
+    fn highlight(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeHighlight[]>) {
         let support = self
         ask("textDocument/documentHighlight", buffer, reply, [at(query.position, buffer)], otherwise: []) { answer, document in
             itemsOf(answer).map { each in
@@ -104,7 +104,7 @@ extension LanguageSupport {
     }
 
     // The syntax around each caret, each range inside the next.
-    fn surround(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<TextRange[>..][>..]>) {
+    fn surround(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<TextRange[][]>) {
         let support = self
         let places = query.positions.map { support.place($0, in: buffer).json }
         ask("textDocument/selectionRange", buffer, reply, [member("positions", array(places))], otherwise: []) { answer, document in

@@ -3,7 +3,7 @@ module Den.SourceControl
 /// Who last changed a line, as `git blame --porcelain` says it.
 ///
 /// ```sable
-/// let said = "6a2cbb00 2 2 1\nauthor Ada\nauthor-mail <ada@x>\nauthor-time 1797548115\nsummary Make it twice\nprevious 5d1e00 f.txt\nfilename f.txt\n\tB\n"
+/// let said = "6a2cbb00c2f1e4d5a6b7c8d9e0f1a2b3c4d5e6f7 2 2 1\nauthor Ada\nauthor-mail <ada@x>\nauthor-time 1797548115\nsummary Make it twice\nprevious 5d1e00 f.txt\nfilename f.txt\n\tB\n"
 /// let lines = GitBlame.read(said)
 /// assert(lines.count == 1 && lines[0].line == 2 && lines[0].author == "Ada" && lines[0].summary == "Make it twice")
 /// assert(lines[0].previous == "5d1e00" && lines[0].previousPath == "f.txt" && !lines[0].isUncommitted)
@@ -33,8 +33,8 @@ public struct GitBlame: Sendable {
     /// Whether the line is not committed yet.
     public var isUncommitted: Bool => commit.allSatisfy({ $0 == '0' })
 
-    public static fn read(_ said: String) -> GitBlame[>..] {
-        var found: GitBlame[>..] = []
+    public static fn read(_ said: String) -> GitBlame[] {
+        var found: GitBlame[] = []
         // A commit's details are given once, the first time it is named.
         var known: [String: GitBlame] = [:]
         var current: GitBlame? = none

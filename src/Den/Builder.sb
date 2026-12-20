@@ -29,12 +29,12 @@ final class Builder {
     // What has ended, newest first: the report navigator (ReportList) lists
     // them. A report is never changed once made, so a new list is always
     // another.
-    let reports: Signal<BuildReport[>..]> = Signal([], in: .shared, equals: (a, b) => false)
+    let reports: Signal<BuildReport[]> = Signal([], in: .shared, equals: (a, b) => false)
 
     var running: ToolchainRun? = none
     var started: Instant = .now()
     var stopped: Bool = false
-    var written: (String, String)[>..] = []
+    var written: (String, String)[] = []
     var count: Int = 0
 
     // The tests of the run that passed and failed, for the activity view.
@@ -89,7 +89,7 @@ final class Builder {
 
     // Runs a `sable` command: `then` is told whether it went well, where it
     // is a step of something else.
-    fn start(_ command: ToolchainCommand, environment: String[>..] = [], then: ((Bool) -> Void)? = none) {
+    fn start(_ command: ToolchainCommand, environment: String[] = [], then: ((Bool) -> Void)? = none) {
         if !canStart(command) {
             return
         }
@@ -106,14 +106,14 @@ final class Builder {
     }
 
     // Runs a program that was built, `name` being what it is called.
-    fn start(program: String, arguments: String[>..], called name: String, in folder: String, environment: String[>..] = []) {
+    fn start(program: String, arguments: String[], called name: String, in folder: String, environment: String[] = []) {
         if let run = running {
             console.write("\(run.command.name) is still going: stop it first", kind: "warning")
             return
         }
 
         begin("Running", none, clear: false)
-        var shown = [name] as String[>..]
+        var shown = [name] as String[]
         shown.append(contentsOf: arguments)
         write("$ \(shown.joined(separator: " "))", "tool")
         let run = ToolchainRun(program: program, arguments: arguments, called: name, in: folder, environment: environment)

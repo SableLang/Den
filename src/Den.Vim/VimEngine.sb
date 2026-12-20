@@ -26,7 +26,7 @@ public final class VimEngine {
     public var commandKind: String = ""
 
     // The keys of a normal-mode command not yet whole.
-    var keys: String[>..] = []
+    var keys: String[] = []
 
     // Visual mode's two ends, the caret's and the other; the lines it was
     // over last (`'<` and `'>`); the column `j` and `k` keep.
@@ -37,16 +37,16 @@ public final class VimEngine {
 
     // An insert: what was typed, how many times it is to be, where it
     // ended last (`gi`), and the keys of the command that began it.
-    var typed: String[>..] = []
+    var typed: String[] = []
     var insertCount: Int = 1
     var insertedAt: VimPlace? = none
-    var changeKeys: String[>..] = []
+    var changeKeys: String[] = []
     var isRepeating: Bool = false
     var isChanging: Bool = false
 
     // Replace mode: what each character typed was written over ("" where
     // it was added at the line's end).
-    var overwritten: String[>..] = []
+    var overwritten: String[] = []
 
     // Where a search began, to go back to where it is given up.
     var searchFrom: VimPlace = VimPlace(0, 0)
@@ -73,8 +73,8 @@ public final class VimEngine {
 
     /// Text as keys: a character each, and `<Esc>`, `<CR>`, `<BS>`,
     /// `<Tab>`, `<C-d>`, `<Left>`… whole.
-    public static fn keys(_ typed: String) -> String[>..] {
-        var made: String[>..] = []
+    public static fn keys(_ typed: String) -> String[] {
+        var made: String[] = []
         let all = typed.toArray().map { String([$0]) }
         var at = 0
         while at < all.count {
@@ -140,7 +140,7 @@ public final class VimEngine {
     // ---- Text ---------------------------------------------------------------------
 
     // A line's characters, one string each.
-    fn cells(_ line: Int) -> String[>..] => text.line(line).toArray().map { String([$0]) }
+    fn cells(_ line: Int) -> String[] => text.line(line).toArray().map { String([$0]) }
 
     fn length(_ line: Int) -> Int => text.line(line).count
 
@@ -232,8 +232,8 @@ public final class VimEngine {
     }
 
     // A text's lines, an empty one after a last "\n".
-    static fn lines(of inserted: String) -> String[>..] {
-        var made: String[>..] = [""]
+    static fn lines(of inserted: String) -> String[] {
+        var made = [""]
         for character in inserted {
             let one = String([character])
             if one == "\n" {

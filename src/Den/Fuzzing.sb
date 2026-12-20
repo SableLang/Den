@@ -19,22 +19,22 @@ final class Fuzzing {
     // What is kept of each target and the inputs that fail; how a run goes;
     // what cannot be done here (no clang with libFuzzer); whether the window
     // is open. The window works out what it shows from these.
-    let statuses: Signal<FuzzStatus[>..]> = Signal([])
-    let failures: Signal<FuzzFailure[>..]> = Signal([])
+    let statuses: Signal<FuzzStatus[]> = Signal([])
+    let failures: Signal<FuzzFailure[]> = Signal([])
     let settings: Signal<FuzzSettings> = Signal(FuzzSettings())
     let missing: Signal<String> = Signal("")
     let isOpen: Signal<Bool> = Signal(false)
 
     // The targets there are, as `sable fuzz --list` says, and the listing
     // and the status while they run.
-    var targets: FuzzTarget[>..] = []
+    var targets: FuzzTarget[] = []
     var listing: CommandOutput? = none
     var asking: CommandOutput? = none
 
     // Told to run a command with an environment, and when it ends; to open
     // a file at a line; to ask before something is removed; that the targets
     // were listed or their status read.
-    var runs: ((ToolchainCommand, String[>..], @escaping (Bool) -> Void) -> Void)? = none
+    var runs: ((ToolchainCommand, String[], @escaping (Bool) -> Void) -> Void)? = none
     var open: ((String, Int) -> Void)? = none
     var confirm: ((String, @escaping () -> Void) -> Void)? = none
     var changed: (() -> Void)? = none
@@ -123,7 +123,7 @@ final class Fuzzing {
     // Each target's failing inputs, from target/fuzz/<target>/crashes: an
     // input, its note (.txt) and its smallest (.min) beside it.
     fn readFailures() {
-        var found: FuzzFailure[>..] = []
+        var found: FuzzFailure[] = []
         for target in targets {
             let crashes = folder.appending(target.name).appending("crashes")
             var names = ((try? Directory.list(crashes)) ?? []).filter { !$0.hasSuffix(".txt") && !$0.hasSuffix(".min") && $0 != "summary.txt" }
@@ -152,7 +152,7 @@ final class Fuzzing {
     }
 
     // The targets declared in a file.
-    fn targets(in path: String) -> FuzzTarget[>..] => targets.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
+    fn targets(in path: String) -> FuzzTarget[] => targets.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
 
     // The target declared at a line of a file, or the nearest above it.
     fn target(at line: Int, in path: String) -> FuzzTarget? => targets(in: path).filter { $0.line <= line }.sorted(by: { a, b in a.line > b.line }).first
@@ -160,7 +160,7 @@ final class Fuzzing {
     // ---- Running ------------------------------------------------------------------
 
     // Runs `sable fuzz` with options, then reads what is kept and shows it.
-    fn run(_ options: String[>..], called name: String) {
+    fn run(_ options: String[], called name: String) {
         let fuzzing = self
         runs?(.fuzz(options, called: name), FuzzClang.environment()) { _ in
             fuzzing.refresh()
@@ -175,7 +175,7 @@ final class Fuzzing {
             return
         }
 
-        var options: String[>..] = target.isEmpty ? [] : [target]
+        var options = target.isEmpty ? [] : [target]
         options.append(contentsOf: settings.peek().options)
         run(options, called: target.isEmpty ? "Fuzz" : "Fuzz \(FuzzTarget(name: target).shortName)")
     }
@@ -183,7 +183,7 @@ final class Fuzzing {
     // Runs a target's kept inputs (all targets' where none is named), or
     // one input, once each: what runs with Apple's clang too.
     fn replay(_ target: String = "", input: String = "") {
-        var options: String[>..] = target.isEmpty ? [] : [target]
+        var options = target.isEmpty ? [] : [target]
         options.append("--replay")
         if !input.isEmpty {
             options.append(input)
@@ -203,7 +203,7 @@ final class Fuzzing {
         let question = crashes ? "Delete the corpus and every failing input of \(of)? They are not in the trash after." : "Run each failing input of \(of) again and delete those that pass now?"
         let fuzzing = self
         confirm?(question) {
-            var options: String[>..] = target.isEmpty ? [] : [target]
+            var options = target.isEmpty ? [] : [target]
             options.append(contentsOf: ["--clean", crashes ? "--crashes" : "--fixed"])
             fuzzing.run(options, called: crashes ? "Delete Fuzz Inputs" : "Clean Fixed Inputs")
         }

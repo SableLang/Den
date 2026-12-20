@@ -21,7 +21,7 @@ import Sable.Time
 /// fake.respond(.ok, headers: HttpHeaders([HttpField("ETag", "\"v1\""), HttpField("X-RateLimit-Remaining", "4999")]), text: "{\"login\": \"me\"}", to: .get, url: "/user")
 /// fake.respond(HttpStatus(code: 304), to: .get, url: "/user")
 /// let client = GitHubClient(token: "secret-token", through: fake)
-/// var said: GitHubAnswer[>..] = []
+/// var said: GitHubAnswer[] = []
 /// client.get("https://api.github.com/user") { said.append($0) }
 /// await client.wait()
 /// client.get("https://api.github.com/user") { said.append($0) }
@@ -76,7 +76,7 @@ public final class GitHubClient {
     }
 
     /// A GraphQL question, its variables strings.
-    public fn graphql(_ url: String, query: String, variables: (String, String)[>..], then: @escaping (GitHubAnswer) -> Void) {
+    public fn graphql(_ url: String, query: String, variables: (String, String)[], then: @escaping (GitHubAnswer) -> Void) {
         let given = variables.map { "\(GitHubJson.quoted($0.0)): \(GitHubJson.quoted($0.1))" }.joined(separator: ", ")
         send(.post, url, body: "{\"query\": \(GitHubJson.quoted(query)), \"variables\": {\(given)}}", then: then)
     }

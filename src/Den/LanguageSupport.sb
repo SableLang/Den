@@ -33,12 +33,12 @@ final class LanguageSupport {
     var server: LanguageServer? = none
 
     // The project's Sable files, for what was in a folder that is gone.
-    var sources: String[>..] = []
+    var sources: String[] = []
 
     // Indentation, as the settings have it, for the server's formatting.
     var tabSize: Int = 4
     var insertSpaces: Bool = true
-    var questions: ServerQuestion[>..] = []
+    var questions: ServerQuestion[] = []
 
     // What it last said is wrong with each file, as it said it: what a quick
     // fix is asked for with.
@@ -56,7 +56,7 @@ final class LanguageSupport {
     // gone; and the uses of a name to list.
     var checked: (() -> Void)? = none
     var changed: (() -> Void)? = none
-    var uses: ((TextMatch[>..], String) -> Void)? = none
+    var uses: ((TextMatch[], String) -> Void)? = none
 
     // The last declaration whose definition was asked for at itself: where
     // it is, the file it is in and the place asked. Holding ⌘ asks too, to
@@ -126,7 +126,7 @@ final class LanguageSupport {
         }
 
         running.poll()
-        var open: ServerQuestion[>..] = []
+        var open: ServerQuestion[] = []
         for question in questions {
             if question.isOver() {
                 running.cancel(question.id)
@@ -213,7 +213,7 @@ final class LanguageSupport {
 
     // Tells the server what happened to the project's files: it reads those
     // that are not open here from the disk.
-    fn follow(_ changes: ProjectChange[>..]) {
+    fn follow(_ changes: ProjectChange[]) {
         if project.isPackage && server == none {
             start(project)
             return
@@ -223,7 +223,7 @@ final class LanguageSupport {
             return
         }
 
-        var told: JsonValue[>..] = []
+        var told: JsonValue[] = []
         for change in changes {
             // More than it can be told of by name: it reads all of it again.
             if change.kind == .Rescan {
@@ -303,7 +303,7 @@ final class LanguageSupport {
         }
 
         let file = project.shortened(path)
-        var listed: Issue[>..] = []
+        var listed: Issue[] = []
         for each in itemsOf(said) {
             let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
             // A hint is for the text it is under, not for a list.
@@ -329,7 +329,7 @@ final class LanguageSupport {
     // What the server found in a file, for the editor to underline; none
     // where it has not checked the text as it is, and what is underlined
     // stays until it has.
-    fn marks(of document: OpenDocument) -> CodeDiagnostic[>..]? {
+    fn marks(of document: OpenDocument) -> CodeDiagnostic[]? {
         if !isRunning || !serves(document) {
             return []
         }
@@ -342,7 +342,7 @@ final class LanguageSupport {
             return none
         }
 
-        var made: CodeDiagnostic[>..] = []
+        var made: CodeDiagnostic[] = []
         for each in itemsOf(said) {
             let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
             let code = field(each, "code").flatMap { asText($0) } ?? ""

@@ -8,14 +8,14 @@ import Sable.Testing
 
 // Lines in memory, with undo by whole changes, as the editor's side.
 final class Lines: VimText {
-    var all: String[>..]
+    var all: String[]
     var at: VimPlace = VimPlace(0, 0)
-    var undone: (String[>..], VimPlace)[>..] = []
-    var redone: (String[>..], VimPlace)[>..] = []
+    var undone: (String[], VimPlace)[] = []
+    var redone: (String[], VimPlace)[] = []
     var depth: Int = 0
     var readOnly: Bool = false
     var held: String = ""
-    var saved: String[>..] = []
+    var saved: String[] = []
 
     init(_ text: String) {
         all = []
@@ -75,7 +75,7 @@ final class Lines: VimText {
 
         let head = all[start.line].toArray().map { String([$0]) }.prefix(start.column).toArray().joined(separator: "")
         let tail = all[end.line].toArray().map { String([$0]) }.dropFirst(end.column).toArray().joined(separator: "")
-        var middle: String[>..] = [""]
+        var middle = [""]
         for character in text {
             let one = String([character])
             if one == "\n" {

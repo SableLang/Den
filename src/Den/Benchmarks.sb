@@ -22,18 +22,18 @@ final class Benchmarks {
     // saving power or hot: empty where nothing said so); the baselines kept,
     // the medians of past runs, and how a run measures. The window
     // (BenchWindow) works out what it shows from these.
-    let results: Signal<BenchResult[>..]> = Signal([])
+    let results: Signal<BenchResult[]> = Signal([])
     let against: Signal<String> = Signal("")
     let poorly: Signal<String> = Signal("")
     var conditions: () -> String = { "" }
-    let baselines: Signal<String[>..]> = Signal([])
+    let baselines: Signal<String[]> = Signal([])
     let history: Signal<BenchHistory> = Signal(BenchHistory())
     let settings: Signal<BenchSettings> = Signal(BenchSettings())
     let isOpen: Signal<Bool> = Signal(false)
 
     // The benchmarks there are, as `sable bench --list` says, and the
     // listing while it runs.
-    var cases: BenchCase[>..] = []
+    var cases: BenchCase[] = []
     var listing: CommandOutput? = none
 
     // Each file's text when its benchmarks last ran, for the times shown in
@@ -47,10 +47,10 @@ final class Benchmarks {
     var open: ((String, Int) -> Void)? = none
     var confirm: ((String, @escaping () -> Void) -> Void)? = none
     var askName: ((String, String, @escaping (String) -> Void) -> Void)? = none
-    var listed: ((BenchCase[>..]) -> Void)? = none
+    var listed: ((BenchCase[]) -> Void)? = none
     var measured: (() -> Void)? = none
     var showText: ((String, String) -> Void)? = none
-    var sable: ((String[>..], @escaping (Bool, String[>..]) -> Void) -> Void)? = none
+    var sable: ((String[], @escaping (Bool, String[]) -> Void) -> Void)? = none
 
     // The member a workspace's benchmarks are of: `sable bench` wants one;
     // and the commit the project is at.
@@ -58,7 +58,7 @@ final class Benchmarks {
     var commit: () -> String = { "" }
 
     // The last run's options, to run it again.
-    var last: (String[>..], String, String)? = none
+    var last: (String[], String, String)? = none
 
     init(project: Project, console: Console) {
         self.project = project
@@ -69,7 +69,7 @@ final class Benchmarks {
     // there twice, as built at the reference (its job) and as it is
     // ("this"), which alone is compared; a `--job` of another name is a
     // way of building it, not the benchmark as it is.
-    var current: BenchResult[>..] => results.peek().filter { $0.job.isEmpty || $0.job == "this" }
+    var current: BenchResult[] => results.peek().filter { $0.job.isEmpty || $0.job == "this" }
 
     fn show(_ opened: Project) {
         project = opened
@@ -100,7 +100,7 @@ final class Benchmarks {
             return
         }
 
-        var arguments = [SableProgram.path(), "bench", "--list"] as String[>..]
+        var arguments = [SableProgram.path(), "bench", "--list"] as String[]
         let of = member()
         if !of.isEmpty {
             arguments.append(contentsOf: ["-p", of])
@@ -126,12 +126,12 @@ final class Benchmarks {
 
     // Runs the benchmarks a selection picks, as `sable bench` takes it,
     // `against` saying what they are compared with.
-    fn run(_ selection: String[>..], called name: String = "Benchmark", against: String = "") {
+    fn run(_ selection: String[], called name: String = "Benchmark", against: String = "") {
         last = (selection, name, against)
         poorly.value = conditions()
         _ = try? Directory.create(folder, recursive: true)
         _ = try? File.remove(written)
-        var options = ["--json", "\(written)"] as String[>..]
+        var options = ["--json", "\(written)"] as String[]
         let of = member()
         if !of.isEmpty {
             options.append(contentsOf: ["-p", of])
@@ -164,7 +164,7 @@ final class Benchmarks {
     }
 
     // The benchmark declared at a line of a file, or above it.
-    fn run(at line: Int, in lines: String[>..]) {
+    fn run(at line: Int, in lines: String[]) {
         guard let name = BenchResult.declared(in: lines, at: line) else {
             console.write("No benchmark (@bench) is declared at or above line \(line)", kind: "info")
             return
@@ -218,7 +218,7 @@ final class Benchmarks {
 
     // The run's medians added to the history; a job's are left out, as
     // they are not the benchmark as it is.
-    fn record(_ read: BenchResult[>..]) {
+    fn record(_ read: BenchResult[]) {
         var history = BenchHistory.read((try? File.read(historyFile)) ?? "")
         let when = LocalDateTime.now().format(pattern: "yyyy-MM-dd HH:mm")
         let at = commit()
@@ -265,13 +265,13 @@ final class Benchmarks {
     // ---- What was compiled --------------------------------------------------------
 
     // The SIL or the assembly of the benchmark at a line, opened read-only.
-    fn emit(_ kind: String, at line: Int, in lines: String[>..]) {
+    fn emit(_ kind: String, at line: Int, in lines: String[]) {
         guard let name = BenchResult.declared(in: lines, at: line) else {
             console.write("No benchmark (@bench) is declared at or above line \(line)", kind: "info")
             return
         }
 
-        var arguments = ["bench", "--emit", kind] as String[>..]
+        var arguments = ["bench", "--emit", kind] as String[]
         let of = member()
         if !of.isEmpty {
             arguments.append(contentsOf: ["-p", of])
@@ -292,7 +292,7 @@ final class Benchmarks {
     // ---- Baselines ----------------------------------------------------------------
 
     fn listBaselines() {
-        var names: String[>..] = []
+        var names: String[] = []
         for name in (try? Directory.list(folder)) ?? [] {
             if name.hasSuffix(".txt") {
                 names.append(String(name.dropLast(4)))

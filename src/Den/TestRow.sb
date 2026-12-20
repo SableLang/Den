@@ -35,7 +35,7 @@ struct TestRow {
     }
 
     // How a group went: failed where one failed, passed where all passed.
-    static fn status(of group: TestCase[>..], results: [String: TestResult], current: String) -> String {
+    static fn status(of group: TestCase[], results: [String: TestResult], current: String) -> String {
         let all = group.map { TestRow.status($0.name, results: results, current: current) }
         if all.contains("running") {
             return "running"
@@ -68,10 +68,10 @@ struct TestRow {
     // arguments by case, those a filter typed has (in the name, or a tag
     // whole), the failed alone where asked; then the benchmarks, as the
     // filter has them, with their last times, unless only the failed are.
-    static fn outline(_ cases: TestCase[>..], results: [String: TestResult], current: String, benches: BenchCase[>..], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool) -> TestRow[>..] {
+    static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool) -> TestRow[] {
         let wanted = filter.lowercased()
-        var made: TestRow[>..] = []
-        var suites: String[>..] = []
+        var made: TestRow[] = []
+        var suites: String[] = []
         for test in cases {
             if !suites.contains(test.suite) {
                 suites.append(test.suite)
@@ -86,7 +86,7 @@ struct TestRow {
 
             let passed = inSuite.filter { TestRow.status($0.name, results: results, current: current) == "passed" }.count
             made.append(TestRow(kind: "suite", title: suite, name: suite, depth: 0, status: TestRow.status(of: inSuite, results: results, current: current), detail: "\(passed)/\(inSuite.count)", file: inSuite[0].file, line: 1))
-            var functions: String[>..] = []
+            var functions: String[] = []
             for test in inSuite {
                 if functions.contains(test.function) {
                     continue
@@ -113,7 +113,7 @@ struct TestRow {
         }
 
         made.append(TestRow(kind: "benches", title: "Benchmarks", name: "", depth: 0, status: "none", detail: "\(shown.count)", file: "", line: 0))
-        var functions: String[>..] = []
+        var functions: String[] = []
         for bench in shown {
             if functions.contains(bench.function) {
                 continue

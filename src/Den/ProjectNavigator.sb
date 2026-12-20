@@ -26,7 +26,7 @@ final class ProjectNavigator {
     // (a folder's path ends with "/").
     var letters: [String: String] = [:]
     var dotted: [String: Bool] = [:]
-    var ignored: String[>..] = []
+    var ignored: String[] = []
 
     // A workspace's members by their folders, what is wrong with those that
     // are not what the toolchain lists, and whether its folders are shown
@@ -71,9 +71,9 @@ final class ProjectNavigator {
 
     // A workspace's top: its members, those with a problem too, then what
     // else is in its folder, but for the folders that hold members.
-    fn topEntries() -> ProjectEntry[>..] {
-        var listed: ProjectEntry[>..] = []
-        var folders: String[>..] = []
+    fn topEntries() -> ProjectEntry[] {
+        var listed: ProjectEntry[] = []
+        var folders: String[] = []
         for member in project.tree?.members ?? [] {
             if members[member.directory] != none && problems[member.directory] == none {
                 listed.append(ProjectEntry(name: member.name, path: member.directory, kind: .Folder))
@@ -219,7 +219,7 @@ final class ProjectNavigator {
             detail = reason
         } else if let member = known {
             let kinds = member.targets.map { $0.isProgram ? "program" : $0.kind }.filter { $0 == "program" || $0 == "library" }
-            var unique: String[>..] = [member.version]
+            var unique = [member.version]
             for kind in kinds {
                 if !unique.contains(kind) {
                     unique.append(kind)
@@ -343,7 +343,7 @@ final class ProjectNavigator {
 
     // Follows what was made, removed or renamed in the project, the folders
     // staying open as they are.
-    fn follow(_ changes: ProjectChange[>..]) {
+    fn follow(_ changes: ProjectChange[]) {
         let listed = changes.filter { $0.isListed }
         guard let view = tree, !listed.isEmpty else {
             return
@@ -363,7 +363,7 @@ final class ProjectNavigator {
         view.refresh()
     }
 
-    fn relist(_ node: FileNode, after changes: ProjectChange[>..]) {
+    fn relist(_ node: FileNode, after changes: ProjectChange[]) {
         let path = node.entry.path
         if changes.contains(where: { $0.folder == path || ($0.kind == .Rescan && ($0.path == path || path.hasPrefix("\($0.path)/"))) }) {
             node.relist()
@@ -412,7 +412,7 @@ final class ProjectNavigator {
     // Folders read again from the disk at once, after Den changed them,
     // rather than when the watcher tells of it.
     fn sync(_ folders: String[:]) {
-        var changes: ProjectChange[>..] = []
+        var changes: ProjectChange[] = []
         for folder in folders {
             if !folder.isEmpty {
                 changes.append(ProjectChange("\(folder)/\u{1}", .Created))

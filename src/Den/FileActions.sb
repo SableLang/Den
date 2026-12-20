@@ -36,10 +36,10 @@ final class FileActions {
     var namingSeen: Bool = false
 
     // Files copied or cut, to paste.
-    var held: String[>..] = []
+    var held: String[] = []
     var heldIsCut: Bool = false
 
-    var steps: FileStep[>..] = []
+    var steps: FileStep[] = []
 
     // What it needs of the window.
     var documents: Documents? = none
@@ -47,7 +47,7 @@ final class FileActions {
     var platform: (any Platform)? = none
     var log: ((String, String) -> Void)? = none
     var confirm: ((String, String, String, @escaping () -> Void) -> Void)? = none
-    var choose: ((String, PaletteItem[>..]) -> Void)? = none
+    var choose: ((String, PaletteItem[]) -> Void)? = none
     var told: ((String) -> Void)? = none
     var clipboard: (() -> Anbu.Clipboard?)? = none
     var findIn: ((String) -> Void)? = none
@@ -60,9 +60,9 @@ final class FileActions {
     // ---- What is selected ----------------------------------------------------
 
     // The files and folders selected; the project's folder where none is.
-    var selected: FileNode[>..] {
+    var selected: FileNode[] {
         get {
-            var found: FileNode[>..] = []
+            var found: FileNode[] = []
             for node in navigator.tree?.selection ?? [] {
                 if let file = node as? FileNode, file !== naming {
                     found.append(file)
@@ -73,7 +73,7 @@ final class FileActions {
         }
     }
 
-    var paths: String[>..] => selected.filter { !$0.isProject }.map { $0.entry.path }
+    var paths: String[] => selected.filter { !$0.isProject }.map { $0.entry.path }
 
     // Where something new goes: into the folder selected, beside the file.
     var target: String {
@@ -315,7 +315,7 @@ final class FileActions {
         }
     }
 
-    fn remove(_ chosen: String[>..]) {
+    fn remove(_ chosen: String[]) {
         for path in chosen {
             do {
                 if Directory.exists(FilePath(path)) {
@@ -394,7 +394,7 @@ final class FileActions {
 
     // One by one, asking where one collides; `answer` is what was chosen for
     // all the rest.
-    fn carry(_ items: FileTransferItem[:], copying: Bool, done: (String, String)[>..], answer: String) {
+    fn carry(_ items: FileTransferItem[:], copying: Bool, done: (String, String)[], answer: String) {
         var finished = done
         var at = 0
         while at < items.count {
@@ -407,7 +407,7 @@ final class FileActions {
                     let actions = self
                     let name = FilePath(item.to).fileName ?? item.to
                     let folder = FilePath(item.to).parent.map { "\($0.fileName ?? "")" } ?? ""
-                    var offered: PaletteItem[>..] = []
+                    var offered: PaletteItem[] = []
                     for (title, chosen, detail) in [("Replace", "replace", "What is there goes to the trash"), ("Keep Both", "both", "This one is named as a copy"), ("Skip", "skip", "This one is left where it is")] {
                         offered.append(PaletteItem { title: title, detail: detail, icon: "source-control", run: { actions.carry(rest, copying: copying, done: finished, answer: "\(chosen)!") } })
                         if rest.count > 1 {
@@ -465,7 +465,7 @@ final class FileActions {
 
         if !finished.isEmpty {
             steps.append(FileStep(kind: copying ? "copied" : "moved", pairs: finished, title: "\(copying ? "Copy" : "Move") \(finished.count) item(s)"))
-            var folders: String[>..] = []
+            var folders: String[] = []
             for (from, to) in finished {
                 folders.append(FilePath(from).parent.map { "\($0)" } ?? "")
                 folders.append(FilePath(to).parent.map { "\($0)" } ?? "")
@@ -499,10 +499,10 @@ final class FileActions {
     // folder, else into its folder, and both folders read again, so the tree
     // is as the disk is, whether it worked or not. A project's own row is
     // not moved.
-    fn dropped(_ nodes: FileNode[>..], on target: FileNode, copying: Bool) {
+    fn dropped(_ nodes: FileNode[], on target: FileNode, copying: Bool) {
         let folder = target.entry.isFolder ? target.entry.path : (FilePath(target.entry.path).parent.map { "\($0)" } ?? "\(project.root)")
-        var folders: String[>..] = [folder]
-        var paths: String[>..] = []
+        var folders = [folder]
+        var paths: String[] = []
         for node in nodes {
             if !node.isProject {
                 folders.append(FilePath(node.entry.path).parent.map { "\($0)" } ?? "")
@@ -528,7 +528,7 @@ final class FileActions {
 
         steps.removeLast()
 
-        var folders: String[>..] = []
+        var folders: String[] = []
         match step.kind {
             case "made", "copied" => {
                 let made = step.pairs.map { $0.1 }

@@ -28,7 +28,7 @@ public struct CompletionText: Sendable {
     public let call: String
 
     /// Where in `call` the types to be typed over are.
-    public let placeholders: CallPlaceholder[>..]
+    public let placeholders: CallPlaceholder[]
 
     /// The declaration without `fn`, `var` or `let` and what is before them.
     public let declaration: String
@@ -40,7 +40,7 @@ public struct CompletionText: Sendable {
     /// line after the import it needs, if it needs one.
     public init(of name: String, declared detail: String) {
         var imported = ""
-        var lines: String[>..] = []
+        var lines: String[] = []
         for line in detail.split("\n") {
             if line.hasPrefix("import ") && lines.isEmpty {
                 imported = String(line.dropFirst(7)).trimmed()
@@ -64,7 +64,7 @@ public struct CompletionText: Sendable {
 
         var labels = "("
         var made = "("
-        var holes: CallPlaceholder[>..] = []
+        var holes: CallPlaceholder[] = []
         for piece in given.0 {
             labels += CompletionText.label(piece)
             if let (label, type) = CompletionText.argument(piece) {
@@ -101,7 +101,7 @@ public struct CompletionText: Sendable {
     // The parameters of what follows a function's name, its type parameters
     // passed over, and what is after them up to the arrow; none for what is
     // not called.
-    static fn pieces(_ rest: Char[>..]) -> (String[>..], String)? {
+    static fn pieces(_ rest: Char[]) -> (String[], String)? {
         var at = 0
         if at < rest.count && rest[at] == '<' {
             at = CompletionText.end(of: rest, from: at)
@@ -112,7 +112,7 @@ public struct CompletionText: Sendable {
         }
 
         let close = CompletionText.end(of: rest, from: at)
-        var made: String[>..] = []
+        var made: String[] = []
         var piece = ""
         var depth = 0
         var index = at + 1
@@ -174,7 +174,7 @@ public struct CompletionText: Sendable {
     /// assert(made == "format(${1:spec}, ${2:into})")
     /// assert(CompletionText.snippet("a$b", holes: []) == "a\\$b")
     /// ```
-    public static fn snippet(_ text: String, holes: CallPlaceholder[>..]) -> String {
+    public static fn snippet(_ text: String, holes: CallPlaceholder[]) -> String {
         let kept = holes.filter { $0.length > 0 }
         var made = ""
         var next = 0
@@ -218,13 +218,13 @@ public struct CompletionText: Sendable {
     static fn opens(_ character: Char) -> Bool => character == '(' || character == '[' || character == '<' || character == '{'
 
     // The `>` of an arrow closes nothing.
-    static fn closes(_ all: Char[>..], _ at: Int) -> Bool {
+    static fn closes(_ all: Char[], _ at: Int) -> Bool {
         let character = all[at]
         return character == ')' || character == ']' || character == '}' || (character == '>' && (at == 0 || all[at - 1] != '-'))
     }
 
     // Where the bracket opened at a place is closed, and one past it.
-    static fn end(of all: Char[>..], from start: Int) -> Int {
+    static fn end(of all: Char[], from start: Int) -> Int {
         var depth = 0
         var at = start
         while at < all.count {

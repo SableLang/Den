@@ -203,7 +203,7 @@ extension DenApp {
     fn chooseScheme() {
         let schemes = self.schemes
         let chosen = schemes.current.name
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for scheme in schemes.all {
             let detail = [scheme.member, scheme.profile, scheme.features].filter { !$0.isEmpty }.joined(separator: " · ")
             items.append(PaletteItem { title: scheme.name, detail: scheme.name == chosen ? "chosen · \(detail)" : detail, icon: "terminal", run: { schemes.choose(scheme.name) } })
@@ -221,7 +221,7 @@ extension DenApp {
     // ---- What is typed ------------------------------------------------------
 
     // A `sable` command typed in Quick Actions, as an item that runs it.
-    fn typedCommand(_ query: String) -> PaletteItem[>..] {
+    fn typedCommand(_ query: String) -> PaletteItem[] {
         let wanted = query.trimmed()
         guard wanted.hasPrefix("sable "), let command = ToolchainCommand.typed(wanted) else {
             return []
@@ -242,7 +242,7 @@ extension DenApp {
     // in Quick Help; with none there, the codes of every issue, to choose.
     fn explainIssue() {
         let app = self
-        var codes: (String, String)[>..] = []
+        var codes: (String, String)[] = []
         for issue in issues.items {
             if !issue.code.isEmpty && !codes.contains(where: { $0.0 == issue.code }) {
                 codes.append((issue.code, issue.message))
@@ -262,7 +262,7 @@ extension DenApp {
             return
         }
 
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for each in codes {
             let code = each.0
             items.append(PaletteItem { title: code, detail: each.1, icon: "info", run: { app.explain(code) } })
@@ -292,7 +292,7 @@ extension DenApp {
                 return
             }
 
-            var items: PaletteItem[>..] = [PaletteItem { title: fixes.count == 1 ? "Apply the fix" : "Apply all \(fixes.count) fixes", detail: "sable fix", icon: "sparkle", run: { app.builder.start(.fix()) } }]
+            var items = [PaletteItem { title: fixes.count == 1 ? "Apply the fix" : "Apply all \(fixes.count) fixes", detail: "sable fix", icon: "sparkle", run: { app.builder.start(.fix()) } }]
             for fix in fixes {
                 let path = fix.file.hasPrefix("/") ? fix.file : "\(app.project.root.appending(fix.file))"
                 items.append(PaletteItem { title: fix.text, detail: "\(fix.file):\(fix.line)", icon: "edit", run: { app.open(path, line: fix.line, column: 1) } })

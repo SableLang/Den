@@ -37,8 +37,8 @@ public struct InstalledToolchain: Sendable {
 
     /// The lines of `sable toolchain list`; a line that is no toolchain's is
     /// left out.
-    public static fn read(_ lines: String[>..]) -> InstalledToolchain[>..] {
-        var found: InstalledToolchain[>..] = []
+    public static fn read(_ lines: String[]) -> InstalledToolchain[] {
+        var found: InstalledToolchain[] = []
         for line in lines {
             let trimmed = line.trimmed()
             guard let first = trimmed.split(" ").first.map({ String($0) }), InstalledToolchain.isVersion(first) else {
@@ -89,7 +89,7 @@ public struct InstalledToolchain: Sendable {
     /// assert(InstalledToolchain.missingPin(in: ["error: /p/sable-toolchain pins toolchain 99.0.0, which is not installed (this is 0.19.0); install it"]) == "99.0.0")
     /// assert(InstalledToolchain.missingPin(in: ["error: other"]) == none)
     /// ```
-    public static fn missingPin(in lines: String[>..]) -> String? {
+    public static fn missingPin(in lines: String[]) -> String? {
         for line in lines {
             let parts = line.split("pins toolchain ").map { String($0) }
             if parts.count == 2, parts[1].contains("which is not installed") {

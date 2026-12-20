@@ -27,11 +27,11 @@ public final class DebugSession {
     /// While it is stopped: the threads, the one looked at, its frames from
     /// the innermost, which of them is chosen, and that one's variables'
     /// groups.
-    public private(set) var threads: DebugThread[>..] = []
+    public private(set) var threads: DebugThread[] = []
     public private(set) var thread: Int = 0
-    public private(set) var frames: DebugFrame[>..] = []
+    public private(set) var frames: DebugFrame[] = []
     public private(set) var chosen: Int = 0
-    public private(set) var scopes: DebugScope[>..] = []
+    public private(set) var scopes: DebugScope[] = []
 
     /// Why it last stopped.
     public private(set) var stop: DebugStop? = none
@@ -56,11 +56,11 @@ public final class DebugSession {
     var isPausing: Bool = false
     var isEnding: Bool = false
     var exitCode: Int? = none
-    var breakpoints: DebugBreakpoint[>..] = []
+    var breakpoints: DebugBreakpoint[] = []
 
     // The files the adapter was given breakpoints for, as it was given them.
-    var sent: [String: DebugBreakpoint[>..]] = [:]
-    var sentFunctions: DebugBreakpoint[>..]? = none
+    var sent: [String: DebugBreakpoint[]] = [:]
+    var sentFunctions: DebugBreakpoint[]? = none
 
     // Whose each of the adapter's own breakpoints is.
     var owners: [Int: Int] = [:]
@@ -71,7 +71,7 @@ public final class DebugSession {
     }
 
     /// Starts it, with the breakpoints it has from the start.
-    public fn start(_ breakpoints: DebugBreakpoint[>..]) {
+    public fn start(_ breakpoints: DebugBreakpoint[]) {
         self.breakpoints = breakpoints
         // Xcode's adapter refuses one without `pathFormat`, which the
         // protocol lets be left out.
@@ -198,7 +198,7 @@ public final class DebugSession {
         stops += 1
         forget()
         thread = ServerRange.number(body, "threadId")
-        var hit: Int[>..] = []
+        var hit: Int[] = []
         for id in itemsOf(field(body, "hitBreakpointIds") ?? .Null) {
             if let owner = owners[asInteger(id, as: Int.self) ?? 0] {
                 hit.append(owner)
@@ -339,7 +339,7 @@ public final class DebugSession {
         look(at: thread, then)
     }
 
-    fn stack(of thread: Int, _ then: @escaping (DebugFrame[>..]) -> Void) {
+    fn stack(of thread: Int, _ then: @escaping (DebugFrame[]) -> Void) {
         ask("stackTrace", object([member("threadId", integer(thread)), member("startFrame", integer(0)), member("levels", integer(DebugSession.framesAtMost))])) { answer in
             then(itemsOf(field(answer, "stackFrames") ?? .Null).map { DebugFrame.read($0) })
         }
@@ -347,7 +347,7 @@ public final class DebugSession {
 
     /// The variables of a scope, or the parts of one.
     /// From the `first` on, and `count` at most.
-    public fn values(of reference: Int, from first: Int = 0, atMost count: Int = 200, _ then: @escaping (DebugValue[>..]) -> Void) {
+    public fn values(of reference: Int, from first: Int = 0, atMost count: Int = 200, _ then: @escaping (DebugValue[]) -> Void) {
         ask("variables", object([member("variablesReference", integer(reference)), member("start", integer(first)), member("count", integer(count))])) { answer in
             then(itemsOf(field(answer, "variables") ?? .Null).map { DebugValue.read($0) })
         }
@@ -406,7 +406,7 @@ public final class DebugSession {
     /// Runs a command of lldb's, in a frame where one is given; `then` takes
     /// what it wrote.
     public fn command(_ line: String, in frame: Int? = none, _ then: @escaping (String) -> Void) {
-        var members: Member[>..] = [member("expression", text("`\(line)")), member("context", text("repl"))]
+        var members = [member("expression", text("`\(line)")), member("context", text("repl"))]
         if let id = frame {
             members.append(member("frameId", integer(id)))
         }
@@ -440,7 +440,7 @@ public final class DebugSession {
 
     /// The instructions around an address, a line each: the address, the
     /// instruction, and the source's line where one starts there.
-    public fn disassemble(_ address: String, _ then: @escaping ((String, String, Int)[>..]) -> Void) {
+    public fn disassemble(_ address: String, _ then: @escaping ((String, String, Int)[]) -> Void) {
         ask("disassemble", object([member("memoryReference", text(address)), member("instructionOffset", integer(-40)), member("instructionCount", integer(160))])) { answer in
             then(itemsOf(field(answer, "instructions") ?? .Null).map { (BuildMessage.text(of: $0, "address"), BuildMessage.text(of: $0, "instruction").trimmed(), ServerRange.number($0, "line")) })
         }
@@ -470,12 +470,12 @@ public final class DebugSession {
         move(step.command, byInstruction ? [member("granularity", text("instruction"))] : [])
     }
 
-    fn move(_ command: String, _ more: Member[>..]) {
+    fn move(_ command: String, _ more: Member[]) {
         if state != .Stopped {
             return
         }
 
-        var members: Member[>..] = [member("threadId", integer(thread))]
+        var members = [member("threadId", integer(thread))]
         members.append(contentsOf: more)
         go()
         wire.request(command, object(members), [weak self] (answer) => {
@@ -553,7 +553,7 @@ public final class DebugSession {
 
     /// The breakpoints there are to be, in place of those there were. They
     /// may be changed while the program runs.
-    public fn set(_ breakpoints: DebugBreakpoint[>..]) {
+    public fn set(_ breakpoints: DebugBreakpoint[]) {
         self.breakpoints = breakpoints
         if isConfigured && state != .Ended {
             sendBreakpoints()
@@ -563,8 +563,8 @@ public final class DebugSession {
     // A file's are replaced together, so those of one that has them as they
     // are to be are left alone.
     fn sendBreakpoints() {
-        var files: [String: DebugBreakpoint[>..]] = [:]
-        var functions: DebugBreakpoint[>..] = []
+        var files: [String: DebugBreakpoint[]] = [:]
+        var functions: DebugBreakpoint[] = []
         for (path, _) in sent {
             files[path] = []
         }
@@ -591,7 +591,7 @@ public final class DebugSession {
     }
 
     // The trap's own is the first of the functions'.
-    fn send(_ command: String, _ about: Member[>..], _ wanted: DebugBreakpoint[>..], after first: Int) {
+    fn send(_ command: String, _ about: Member[], _ wanted: DebugBreakpoint[], after first: Int) {
         var written = wanted.map { $0.json }
         if first == 1 {
             written.insert(object([member("name", text(DebugSession.trap))]), at: 0)
@@ -622,7 +622,7 @@ public final class DebugSession {
 
     /// The watchpoints there are to be, by what each is known by; `then` is
     /// told whether all of them could be set: a processor has few.
-    public fn watch(_ ids: String[>..], _ then: @escaping (Bool) -> Void) {
+    public fn watch(_ ids: String[], _ then: @escaping (Bool) -> Void) {
         let wanted = ids.map { object([member("dataId", text($0)), member("accessType", text("write"))]) }
         wire.request("setDataBreakpoints", object([member("breakpoints", array(wanted))])) { answer in
             let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
@@ -662,7 +662,7 @@ public final class DebugSession {
     /// assert(DebugSession.source(inListing: listing) == "fn f() {\n    g()\n}")
     /// ```
     public static fn source(inListing said: String) -> String {
-        var lines: String[>..] = []
+        var lines: String[] = []
         for line in said.lines() {
             let parts = line.split("\t")
             if parts.count < 2 {

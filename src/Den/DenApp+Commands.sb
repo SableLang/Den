@@ -284,7 +284,7 @@ extension DenApp {
     // scratch files after them.
     fn openQuickly() {
         let app = self
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for file in project.files() {
             if file.kind.isText {
                 items.append(PaletteItem { title: FileType.shown(file.name), detail: project.shortened(file.path), icon: file.kind.icon, run: { app.documents?.open(file.path) } })
@@ -309,7 +309,7 @@ extension DenApp {
     fn openRecent() {
         let app = self
         let home = Environment.variable("HOME") ?? ""
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for recent in memory.others(than: project) {
             let shown = !home.isEmpty && recent.path.hasPrefix("\(home)/") ? "~\(String(recent.path.dropFirst(home.count)))" : recent.path
             items.append(PaletteItem { title: recent.name, detail: shown, icon: "package", run: { app.switchTo(Project(recent.path)) } })
@@ -357,7 +357,7 @@ extension DenApp {
 
         let app = self
         let path = shown.path
-        var notes: PaletteItem[>..] = []
+        var notes: PaletteItem[] = []
         for note in todos.notes(of: path, in: view.buffer.text) {
             let isMark = note.word == "MARK"
             notes.append(PaletteItem { title: isMark ? note.text : "\(note.word): \(note.text)", detail: "line \(note.line)", icon: isMark ? "bookmark" : "edit", run: { app.open(path, line: note.line, column: note.column) }, line: note.line - 1 })
@@ -372,8 +372,8 @@ extension DenApp {
     }
 
     // Symbols and notes, by line; the symbols' own order kept where lines tie.
-    static fn merged(_ symbols: PaletteItem[>..], _ notes: PaletteItem[>..]) -> PaletteItem[>..] {
-        var made: PaletteItem[>..] = []
+    static fn merged(_ symbols: PaletteItem[], _ notes: PaletteItem[]) -> PaletteItem[] {
+        var made: PaletteItem[] = []
         var at = 0
         for symbol in symbols {
             while at < notes.count && notes[at].line < symbol.line {
@@ -449,7 +449,7 @@ extension DenApp {
     // editor can do as it is.
     fn quickActions() {
         let registry = commands
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for command in registry.commands {
             let id = command.id
             if id != "quickActions" && !command.isHiddenFromPalette {

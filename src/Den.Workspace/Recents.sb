@@ -10,7 +10,7 @@ import Sable.Serialize.Json
 /// recents.opened("/a")
 /// recents.opened("/b")
 /// recents.keep(files: ["/a/x.sb", "/a/y.sb"], shown: "/a/y.sb", in: "/a")
-/// assert(recents.projects.map { $0.path } == ["/a", "/b"])
+/// assert(recents.projects.map { $0.path } == ["/b", "/a"])
 /// let again = Recents(json: recents.json)
 /// assert(again == recents && again.project(at: "/a")!.shown == "/a/y.sb")
 /// assert(Recents(json: "not json").projects.isEmpty)
@@ -22,7 +22,7 @@ public struct Recents: Sendable {
     /// How many projects are remembered.
     public static let kept: Int = 30
 
-    public var projects: RecentProject[>..] = []
+    public var projects: RecentProject[] = []
 
     public init() { }
 
@@ -45,7 +45,7 @@ public struct Recents: Sendable {
 
     public var json: String {
         get {
-            var all: JsonValue[>..] = []
+            var all: JsonValue[] = []
             for each in projects {
                 all.append(object([
                     member("path", text(each.path)),
@@ -76,7 +76,7 @@ public struct Recents: Sendable {
     }
 
     /// What a project has open now.
-    public mutating fn keep(files: String[>..], shown: String, in path: String) {
+    public mutating fn keep(files: String[], shown: String, in path: String) {
         var at = 0
         while at < projects.count {
             if projects[at].path == path {

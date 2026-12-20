@@ -19,7 +19,7 @@ module Den.Toolchain
 /// ```
 @derive(Equatable, Debug)
 public struct BenchHistory: Sendable {
-    public var entries: BenchHistoryEntry[>..] = []
+    public var entries: BenchHistoryEntry[] = []
 
     public init() { }
 
@@ -44,19 +44,19 @@ public struct BenchHistory: Sendable {
     }
 
     /// A run's medians, by benchmark.
-    public mutating fn add(run: String, commit: String, _ medians: (String, F64)[>..]) {
+    public mutating fn add(run: String, commit: String, _ medians: (String, F64)[]) {
         for (name, median) in medians {
             entries.append(BenchHistoryEntry(run: run, commit: commit, name: name, median: median))
         }
     }
 
     /// One benchmark's, oldest first.
-    public fn of(_ name: String) -> BenchHistoryEntry[>..] => entries.filter { $0.name == name }
+    public fn of(_ name: String) -> BenchHistoryEntry[] => entries.filter { $0.name == name }
 
     /// The file's text.
     public var written: String {
         get {
-            var lines: String[>..] = [BenchHistory.header]
+            var lines = [BenchHistory.header]
             for each in entries {
                 lines.append("\(each.run)\t\(each.commit.isEmpty ? "-" : each.commit)\t\(each.name)\t\(each.median)")
             }

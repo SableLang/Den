@@ -145,11 +145,11 @@
     }
 
     // The changes, by section: each section's title, then its files.
-    var rows: (any Any)[>..] {
+    var rows: (any Any)[] {
         get {
             let status = git.status.value
             let root = git.root.value
-            var made: ChangeRow[>..] = []
+            var made: ChangeRow[] = []
             for (section, title, wanted) in [
                 ("conflicts", "Conflicts", (c: GitChange) => c.isConflicted),
                 ("staged", "Staged", (c: GitChange) => c.isStaged),
@@ -197,7 +197,7 @@
 
     // The commits the filter finds, each with its lane where nothing is
     // filtered; the one chosen marked.
-    var commits: (any Any)[>..] {
+    var commits: (any Any)[] {
         get {
             let history = git.history.value
             let picked = git.chosen.value
@@ -205,7 +205,7 @@
             let drawn = wanted.isEmpty && git.historyFile.value.isEmpty
             let graph = GitGraph.rows(history)
             let now = UtcDateTime.now().unixMilliseconds / 1000
-            var made: CommitRow[>..] = []
+            var made: CommitRow[] = []
             for (at, each) in history.enumerated() {
                 if !wanted.isEmpty && !"\(each.subject) \(each.author) \(each.id) \(each.refs.joined(separator: " "))".lowercased().contains(wanted) {
                     continue
@@ -229,7 +229,7 @@
         }
     }
 
-    var commitFiles: (any Any)[>..] {
+    var commitFiles: (any Any)[] {
         get {
             let root = git.root.value
             return Rows.boxed(git.commitFiles.value.map { ChangeRow.of("commit", $0.path, letter: $0.letter, from: $0.from, root: root) })

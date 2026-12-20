@@ -8,8 +8,8 @@ import Sable.Concurrency
 import Sable.Testing
 
 // Every event of a run, waited for.
-async fn events(of run: ToolchainRun) -> ToolchainEvent[>..] {
-    var all: ToolchainEvent[>..] = []
+async fn events(of run: ToolchainRun) -> ToolchainEvent[] {
+    var all: ToolchainEvent[] = []
     while true {
         guard let event = run.next() else {
             try? await Task.sleep(for: .milliseconds(2))
@@ -30,7 +30,7 @@ async fn events(of run: ToolchainRun) -> ToolchainEvent[>..] {
 fn itsLinesComeInOrderAndThenItsEnd() async {
     let run = ToolchainRun(program: "sh", arguments: ["-c", "echo one; echo two; exit 3"], called: "sh", in: "/")
     let all = await events(of: run)
-    var lines: String[>..] = []
+    var lines: String[] = []
     for event in all {
         if case .Said(.Output(let text)) = event {
             lines.append(text)

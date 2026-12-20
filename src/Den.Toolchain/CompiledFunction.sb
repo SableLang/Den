@@ -38,13 +38,13 @@ public struct CompiledFunction {
     /// `Main` where the file says none. None where there is none above.
     ///
     /// ```sable
-    /// let lines: String[>..] = ["module Shapes", "", "struct Box {", "    var side: Int", "", "    public mutating fn grow(by n: Int) {", "        side += n", "    }", "}"]
+    /// let lines: String[] = ["module Shapes", "", "struct Box {", "    var side: Int", "", "    public mutating fn grow(by n: Int) {", "        side += n", "    }", "}"]
     /// let found = CompiledFunction.at(7, in: lines, file: "Box.sb")!
     /// assert(found.name == "Shapes.Box.grow" && found.line == 6)
     /// assert(CompiledFunction.at(3, in: lines, file: "Box.sb") == none)
-    /// assert(CompiledFunction.at(2, in: ["@test fn adds() {", "}"] as String[>..], file: "t.sb")!.name == "Main.adds")
+    /// assert(CompiledFunction.at(2, in: ["@test fn adds() {", "}"] as String[], file: "t.sb")!.name == "Main.adds")
     /// ```
-    public static fn at(_ line: Int, in lines: String[>..], file: String) -> CompiledFunction? {
+    public static fn at(_ line: Int, in lines: String[], file: String) -> CompiledFunction? {
         var named = "Main"
         for each in lines {
             let trimmed = each.trimmed()
@@ -59,7 +59,7 @@ public struct CompiledFunction {
             if let name = declared(lines[at], kinds: ["fn", "init"]) {
                 // The types around it: each declaration above it that is
                 // indented less than what it holds.
-                var path = [name] as String[>..]
+                var path = [name] as String[]
                 var indent = indentation(of: lines[at])
                 var above = at - 1
                 while above >= 0 && indent > 0 {
@@ -86,7 +86,7 @@ public struct CompiledFunction {
     // The name a line declares, where it declares one of these kinds: past
     // its attributes and modifiers, the word after the kind (`init` its own
     // name), up to its generic parameters or its brackets.
-    static fn declared(_ text: String, kinds: String[>..]) -> String? {
+    static fn declared(_ text: String, kinds: String[]) -> String? {
         let modifiers = ["public", "private", "internal", "fileprivate", "package", "static", "final", "open", "override", "mutating", "nonmutating", "nonisolated", "required", "convenience", "unsafe", "async", "indirect", "sealed", "abstract"]
         let words = text.trimmed().split(" ").map { String($0) }.filter { !$0.isEmpty }
         var first = 0
@@ -144,7 +144,7 @@ public struct CompiledFunction {
     /// let square = CompiledFunction(name: "Main.square", file: "/p/main.sb", line: 3)
     /// assert(square.silArguments(optimised: false) == ["dump", "sil", "/p/main.sb", "-O0", "--function", "Main.square"])
     /// ```
-    public fn silArguments(optimised: Bool) -> String[>..] => ["dump", "sil", file, optimised ? "-O2" : "-O0", "--function", name]
+    public fn silArguments(optimised: Bool) -> String[] => ["dump", "sil", file, optimised ? "-O2" : "-O0", "--function", name]
 
     /// What prints the LLVM IR its part is taken from: the file's, built
     /// alone, or in a package, the test harness's, written to `harness`.
@@ -154,7 +154,7 @@ public struct CompiledFunction {
     /// assert(added.irArguments(inPackage: true, harness: "/q/target/den/harness.ll") == ["test", "--harness-out", "/q/target/den/harness.ll", "--emit", "llvm-ir"])
     /// assert(added.irArguments(inPackage: false, harness: "") == ["build", "/q/src/Q/Add.sb", "--emit", "llvm-ir"])
     /// ```
-    public fn irArguments(inPackage: Bool, harness: String) -> String[>..] {
+    public fn irArguments(inPackage: Bool, harness: String) -> String[] {
         return inPackage ? ["test", "--harness-out", harness, "--emit", "llvm-ir"] : ["build", file, "--emit", "llvm-ir"]
     }
 
@@ -168,11 +168,11 @@ public struct CompiledFunction {
     /// declares left out. Empty where it is not there.
     ///
     /// ```sable
-    /// let printed: String[>..] = ["sil_struct Main.Box { side: $Int }", "", "sil @Main.square : $(Int) -> Int {", "bb0(%0 : $Int):", "  return %0", "}", "", "sil @Main.squares : $() -> () {", "}"]
+    /// let printed: String[] = ["sil_struct Main.Box { side: $Int }", "", "sil @Main.square : $(Int) -> Int {", "bb0(%0 : $Int):", "  return %0", "}", "", "sil @Main.squares : $() -> () {", "}"]
     /// let found = CompiledFunction(name: "Main.square", file: "main.sb", line: 1).sil(in: printed)
     /// assert(found.count == 4 && found[0].hasPrefix("sil @Main.square :"))
     /// ```
-    public fn sil(in lines: String[>..]) -> String[>..] {
+    public fn sil(in lines: String[]) -> String[] {
         return CompiledFunction.bodies(in: lines) { line in
             line.hasPrefix("sil @\(name) ") || line.hasPrefix("sil @\(name)$")
         }
@@ -184,11 +184,11 @@ public struct CompiledFunction {
     /// harness, reached by no test.
     ///
     /// ```sable
-    /// let printed: String[>..] = ["declare void @abort()", "define internal i64 @\"sable.Q.add\"(i64 %p0) nounwind {", "bb0:", "  ret i64 %p0", "}", "define internal i64 @\"sable.Q.adds\"() {", "}"]
+    /// let printed: String[] = ["declare void @abort()", "define internal i64 @\"sable.Q.add\"(i64 %p0) nounwind {", "bb0:", "  ret i64 %p0", "}", "define internal i64 @\"sable.Q.adds\"() {", "}"]
     /// let found = CompiledFunction(name: "Q.add", file: "Add.sb", line: 1).ir(in: printed)
     /// assert(found.count == 4 && found[3] == "}")
     /// ```
-    public fn ir(in lines: String[>..]) -> String[>..] {
+    public fn ir(in lines: String[]) -> String[] {
         return CompiledFunction.bodies(in: lines) { line in
             line.hasPrefix("define ") && (line.contains("@\"sable.\(name)\"(") || line.contains("@\"sable.\(name)$"))
         }
@@ -196,8 +196,8 @@ public struct CompiledFunction {
 
     // Each body whose first line `starts` says is one, to the `}` that
     // closes it, a blank line between them.
-    static fn bodies(in lines: String[>..], _ starts: (String) -> Bool) -> String[>..] {
-        var found: String[>..] = []
+    static fn bodies(in lines: String[], _ starts: (String) -> Bool) -> String[] {
+        var found: String[] = []
         var inside = false
         for line in lines {
             if !inside && starts(line) {

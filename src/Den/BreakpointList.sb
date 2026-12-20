@@ -9,7 +9,7 @@ import Den.Workspace
 // the debugger put them while it runs. They keep to their lines as the files
 // open here are edited.
 final class BreakpointList {
-    var items: Breakpoint[>..] = []
+    var items: Breakpoint[] = []
 
     // Whether any of them stops.
     var areActive: Bool = true
@@ -23,8 +23,8 @@ final class BreakpointList {
 
     // What the navigator lists, and the one Edit Breakpoint's popover shows
     // (none or one: made anew at each opening).
-    let rows: Signal<(any Any)[>..]> = Rows.values()
-    let edited: Signal<(any Any)[>..]> = Rows.values()
+    let rows: Signal<(any Any)[]> = Rows.values()
+    let edited: Signal<(any Any)[]> = Rows.values()
 
     // The project's row over them: its name, and how many there are.
     let heading: Signal<String> = Signal("")
@@ -33,12 +33,12 @@ final class BreakpointList {
     var projectName: String = ""
 
     // The files folded in the list, and the one chosen there.
-    var folded: String[>..] = []
+    var folded: String[] = []
     var chosen: Int = 0
 
     // A file's lines, to name what each breakpoint is in: the open text where
     // the file is open, else what is on the disk, read once.
-    var lines: ((String) -> String[>..])? = none
+    var lines: ((String) -> String[])? = none
     let isOff: Signal<Bool> = Signal(false)
 
     // Told that they changed: `true` where it is to be kept and the debugger
@@ -46,7 +46,7 @@ final class BreakpointList {
     var changed: ((Bool) -> Void)? = none
 
     fn show() {
-        var made: (any Any)[>..] = []
+        var made: (any Any)[] = []
         for file in files {
             var isFirst = true
             let isFolded = folded.contains(file)
@@ -93,9 +93,9 @@ final class BreakpointList {
     }
 
     // The files with some, those of functions (no file) last.
-    var files: String[>..] {
+    var files: String[] {
         get {
-            var found: String[>..] = []
+            var found: String[] = []
             for each in items {
                 if !found.contains(each.path) {
                     found.append(each.path)
@@ -113,7 +113,7 @@ final class BreakpointList {
     }
 
     // Takes the place of all there were.
-    fn take(_ kept: Breakpoint[>..], active: Bool) {
+    fn take(_ kept: Breakpoint[], active: Bool) {
         items = kept
         areActive = active
         placements = [:]
@@ -246,7 +246,7 @@ final class BreakpointList {
     // what notices an edit.
     fn follow(_ document: OpenDocument) {
         var moved = false
-        var gone: Int[>..] = []
+        var gone: Int[] = []
         var at = 0
         while at < items.count {
             let one = items[at]

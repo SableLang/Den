@@ -18,7 +18,7 @@ public final class GitRepository {
     public private(set) var gitFolder: String = ""
 
     public private(set) var status: GitStatus = GitStatus()
-    public private(set) var branches: GitBranch[>..] = []
+    public private(set) var branches: GitBranch[] = []
 
     /// What git is in the middle of: "merge", "rebase", … or empty.
     public private(set) var operation: String = ""
@@ -36,10 +36,10 @@ public final class GitRepository {
     var asking: GitRun? = none
     var listing: GitRun? = none
     var said: GitStatus? = none
-    var listed: GitBranch[>..]? = none
+    var listed: GitBranch[]? = none
     var isStale: Bool = false
     var changed: Bool = false
-    var commands: (GitRun, Bool, (GitResult) -> Void)[>..] = []
+    var commands: (GitRun, Bool, (GitResult) -> Void)[] = []
 
     public init(_ folder: String, program: String = "git") {
         self.folder = folder
@@ -79,7 +79,7 @@ public final class GitRepository {
     /// asked again after, and the command told of (`told`). A command that
     /// only reads (`quietly`) is neither.
     @discardable
-    public fn run(_ arguments: String[>..], input: String? = none, quietly: Bool = false, then: @escaping (GitResult) -> Void = { _ in }) -> GitRun {
+    public fn run(_ arguments: String[], input: String? = none, quietly: Bool = false, then: @escaping (GitResult) -> Void = { _ in }) -> GitRun {
         let started = GitRun(arguments, in: root.isEmpty ? folder : root, input: input, program: program)
         commands.append((started, quietly, then))
         return started
@@ -148,8 +148,8 @@ public final class GitRepository {
             }
         }
 
-        var still: (GitRun, Bool, (GitResult) -> Void)[>..] = []
-        var ended: (GitResult, Bool, (GitResult) -> Void)[>..] = []
+        var still: (GitRun, Bool, (GitResult) -> Void)[] = []
+        var ended: (GitResult, Bool, (GitResult) -> Void)[] = []
         for (each, quietly, then) in commands {
             if let result = each.result() {
                 ended.append((result, quietly, then))

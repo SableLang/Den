@@ -49,7 +49,7 @@ public struct TodoNote: Sendable {
     }
 
     /// The words looked for unless Settings says others.
-    public static let words: String[>..] = ["TODO", "FIXME", "HACK", "MARK"]
+    public static let words: String[] = ["TODO", "FIXME", "HACK", "MARK"]
 
     /// The words of a setting: apart by commas or spaces, in capitals.
     ///
@@ -57,7 +57,7 @@ public struct TodoNote: Sendable {
     /// assert(TodoNote.words(from: "todo, FIXME  xxx") == ["TODO", "FIXME", "XXX"])
     /// assert(TodoNote.words(from: " ") == TodoNote.words)
     /// ```
-    public static fn words(from setting: String) -> String[>..] {
+    public static fn words(from setting: String) -> String[] {
         let found = setting.replacing(",", with: " ").split(" ").map { String($0).trimmed().uppercased() }.filter { !$0.isEmpty }
         return found.isEmpty ? TodoNote.words : found
     }
@@ -66,8 +66,8 @@ public struct TodoNote: Sendable {
     public var found: TextMatch => TextMatch(path: path, line: line, column: column, text: text.isEmpty ? word : "\(word): \(text)")
 
     /// The notes in a text's comments.
-    public static fn find(in text: String, path: String, words: String[>..] = TodoNote.words) -> TodoNote[>..] {
-        var found: TodoNote[>..] = []
+    public static fn find(in text: String, path: String, words: String[] = TodoNote.words) -> TodoNote[] {
+        var found: TodoNote[] = []
         var number = 0
         for line in text.lines() {
             number += 1
@@ -81,7 +81,7 @@ public struct TodoNote: Sendable {
 
     /// The note in a line's comment, if it has one: the first of the words
     /// that stands alone in it.
-    public static fn note(in line: String, path: String, line number: Int, words: String[>..] = TodoNote.words) -> TodoNote? {
+    public static fn note(in line: String, path: String, line number: Int, words: String[] = TodoNote.words) -> TodoNote? {
         guard let start = commentStart(line) else {
             return none
         }
@@ -116,7 +116,7 @@ public struct TodoNote: Sendable {
 
     // Whether a word is at a place, in capitals, with no letter or digit on
     // either side.
-    static fn stands(_ word: String, in characters: Char[>..], at: Int) -> Bool {
+    static fn stands(_ word: String, in characters: Char[], at: Int) -> Bool {
         let letters = word.toArray()
         if at + letters.count > characters.count {
             return false
@@ -171,8 +171,8 @@ public struct TodoNote: Sendable {
 
     /// The notes in the text files under a folder, in the project
     /// navigator's order. Files larger than a search reads are left out.
-    public static fn find(under folder: FilePath, words: String[>..] = TodoNote.words) -> TodoNote[>..] {
-        var all: TodoNote[>..] = []
+    public static fn find(under folder: FilePath, words: String[] = TodoNote.words) -> TodoNote[] {
+        var all: TodoNote[] = []
         for file in Project.files(in: folder) {
             let size = (try? File.metadata(FilePath(file.path)).size) ?? 0
             if !file.kind.isText || size > TextSearch.largestFile {
@@ -194,8 +194,8 @@ public struct TodoNote: Sendable {
     /// let added = TodoNote.added(inDiff: ["+++ b/src/a.sb", "@@ -1 +1,2 @@", "+// TODO: later", "-// FIXME: gone", "+let x = 1"])
     /// assert(added.count == 1 && added[0].path == "src/a.sb" && added[0].text == "later")
     /// ```
-    public static fn added(inDiff lines: String[>..], words: String[>..] = TodoNote.words) -> TodoNote[>..] {
-        var found: TodoNote[>..] = []
+    public static fn added(inDiff lines: String[], words: String[] = TodoNote.words) -> TodoNote[] {
+        var found: TodoNote[] = []
         var path = ""
         for line in lines {
             if line.hasPrefix("+++ ") {

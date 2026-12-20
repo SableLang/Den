@@ -30,7 +30,7 @@ public enum GitGraph {
     public static let colours: Int = 8
 
     /// A commit's dot alone, where the history is filtered.
-    public static var alone: GitGraphCell[>..] {
+    public static var alone: GitGraphCell[] {
         get {
             var cell = GitGraphCell()
             cell.dot = 0
@@ -38,14 +38,14 @@ public enum GitGraph {
         }
     }
 
-    public static fn rows(_ commits: GitCommit[:]) -> GitGraphCell[>..][>..] {
+    public static fn rows(_ commits: GitCommit[:]) -> GitGraphCell[][] {
         // The commit each lane waits for ("" where it is free), and its colour.
-        var waiting: String[>..] = []
-        var colour: Int[>..] = []
+        var waiting: String[] = []
+        var colour: Int[] = []
         var used = 0
-        var rows: GitGraphCell[>..][>..] = []
+        var rows: GitGraphCell[][] = []
         for commit in commits {
-            var cells: GitGraphCell[>..] = []
+            var cells: GitGraphCell[] = []
             for _ in 0..<waiting.count {
                 cells.append(GitGraphCell())
             }
@@ -114,7 +114,7 @@ public enum GitGraph {
     }
 
     // The first free lane, or a new one.
-    static fn free(_ waiting: inout String[>..], _ colour: inout Int[>..], _ cells: inout GitGraphCell[>..]) -> Int {
+    static fn free(_ waiting: inout String[], _ colour: inout Int[], _ cells: inout GitGraphCell[]) -> Int {
         if let lane = waiting.firstIndex(of: "") {
             return lane
         }
@@ -129,7 +129,7 @@ public enum GitGraph {
     }
 
     // A line across the middle of the row, from one lane to another.
-    static fn across(_ cells: inout GitGraphCell[>..], from: Int, to: Int, _ colour: Int) {
+    static fn across(_ cells: inout GitGraphCell[], from: Int, to: Int, _ colour: Int) {
         let low = from < to ? from : to
         let high = from < to ? to : from
         cells[low].right = colour

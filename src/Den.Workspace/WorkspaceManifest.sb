@@ -33,21 +33,21 @@ public struct WorkspaceManifest: Sendable {
     }
 
     /// The file of a new workspace, of these members.
-    public static fn made(members: String[>..]) -> String {
+    public static fn made(members: String[]) -> String {
         let listed = members.map { "\"\($0)\"" }.joined(separator: ", ")
         return "import Sable.Build\n\nlet workspace = Workspace {\n    members: [\(listed)],\n}\n"
     }
 
     /// The members as the file lists them: folders from the workspace's,
     /// where `*` stands for any name of one folder.
-    public var members: String[>..] => list?.members ?? []
+    public var members: String[] => list?.members ?? []
 
     /// Whether a folder, from the workspace's, is one of its members.
     public fn lists(_ folder: String) -> Bool => members.contains(where: { WorkspaceManifest.matches(pattern: $0, folder) })
 
     /// The members that name one folder, not a pattern: those that can be
     /// missing.
-    public var named: String[>..] => members.filter { !$0.contains("*") }
+    public var named: String[] => members.filter { !$0.contains("*") }
 
     /// The file with a member added at the end; itself where it is listed
     /// already, and none where it has no list of members.
@@ -84,14 +84,14 @@ public struct WorkspaceManifest: Sendable {
     struct MemberList: Sendable {
         var open: Int = 0
         var close: Int = 0
-        var members: String[>..] = []
+        var members: String[] = []
         var isMultiline: Bool = false
         var indent: String = ""
     }
 
-    var characters: Char[>..] {
+    var characters: Char[] {
         get {
-            var all: Char[>..] = []
+            var all: Char[] = []
             for each in text {
                 all.append(each)
             }
@@ -103,7 +103,7 @@ public struct WorkspaceManifest: Sendable {
     var list: MemberList? {
         get {
             let all = characters
-            let key: Char[>..] = ['m', 'e', 'm', 'b', 'e', 'r', 's']
+            let key = ['m', 'e', 'm', 'b', 'e', 'r', 's']
             var at = 0
             while at + key.count <= all.count {
                 var isKey = true
@@ -143,7 +143,7 @@ public struct WorkspaceManifest: Sendable {
     }
 
     // `: [ "a", "b" ]` from a place, the brackets found and the strings read.
-    static fn list(in all: Char[>..], after start: Int) -> MemberList? {
+    static fn list(in all: Char[], after start: Int) -> MemberList? {
         var at = start
         while at < all.count && (all[at] == ' ' || all[at] == '\t') {
             at += 1
@@ -206,7 +206,7 @@ public struct WorkspaceManifest: Sendable {
 
     // The text with the list written again, as it was written: on one line,
     // or one member a line. A comment in the list is lost.
-    fn replaced(_ found: MemberList, with members: String[>..]) -> WorkspaceManifest {
+    fn replaced(_ found: MemberList, with members: String[]) -> WorkspaceManifest {
         let all = characters
         var made = ""
         for at in 0..<found.open {
@@ -258,15 +258,15 @@ public struct WorkspaceManifest: Sendable {
         return true
     }
 
-    static fn parts(_ path: String) -> String[>..] => path.split("/").map { String($0) }.filter { !$0.isEmpty && $0 != "." }
+    static fn parts(_ path: String) -> String[] => path.split("/").map { String($0) }.filter { !$0.isEmpty && $0 != "." }
 
     static fn wildcard(_ pattern: String, _ name: String) -> Bool {
-        var wanted: Char[>..] = []
+        var wanted: Char[] = []
         for each in pattern {
             wanted.append(each)
         }
 
-        var given: Char[>..] = []
+        var given: Char[] = []
         for each in name {
             given.append(each)
         }
@@ -274,7 +274,7 @@ public struct WorkspaceManifest: Sendable {
         return wildcard(wanted, 0, given, 0)
     }
 
-    static fn wildcard(_ wanted: Char[>..], _ at: Int, _ given: Char[>..], _ from: Int) -> Bool {
+    static fn wildcard(_ wanted: Char[], _ at: Int, _ given: Char[], _ from: Int) -> Bool {
         if at == wanted.count {
             return from == given.count
         }

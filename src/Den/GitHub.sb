@@ -38,8 +38,8 @@ final class GitHub {
     let branch: Signal<String> = Signal("")
     let commit: Signal<String> = Signal("")
     let pull: Signal<PullRequest?> = Signal(none)
-    let runs: Signal<WorkflowRun[>..]> = Signal([])
-    let jobs: Signal<WorkflowJob[>..]> = Signal([])
+    let runs: Signal<WorkflowRun[]> = Signal([])
+    let jobs: Signal<WorkflowJob[]> = Signal([])
 
     // The Checks window: whether it is open; the job chosen, which the
     // commands act on, and its log, or why there is none yet; what an action
@@ -72,13 +72,13 @@ final class GitHub {
     // issues found by a check; a notice when a check ends; open a link.
     var git: () -> GitRepository? = { none }
     var push: (@escaping (Bool) -> Void) -> Void = { then in then(false) }
-    var failed: (Issue[>..]) -> Void = { _ in }
+    var failed: (Issue[]) -> Void = { _ in }
     var notice: (String) -> Void = { _ in }
     var openLink: (String) -> Void = { _ in }
 
     var client: GitHubClient = GitHubClient(token: none)
     var login: String = ""
-    var remotes: GitHubRemote[>..] = []
+    var remotes: GitHubRemote[] = []
     var base: GitHubRemote? = none
     var head: GitHubRemote? = none
     var root: String = ""
@@ -86,7 +86,7 @@ final class GitHub {
     // The commit checked out as git's status gives it, short.
     var short: String = ""
     var tracking: String = ""
-    var annotated: String[>..] = []
+    var annotated: String[] = []
     var defaultBranch: String = ""
 
     var asked: Instant = .now()
@@ -186,7 +186,7 @@ final class GitHub {
     }
 
     // The Enterprise hosts the settings name.
-    var hosts: String[>..] => settings.value("github.hosts").split(",").map { String($0).trimmed().lowercased() }.filter { !$0.isEmpty }
+    var hosts: String[] => settings.value("github.hosts").split(",").map { String($0).trimmed().lowercased() }.filter { !$0.isEmpty }
 
     fn choose() {
         let tracked = tracking.split("/").first.map { String($0) } ?? ""
@@ -318,12 +318,12 @@ final class GitHub {
             }
         }
 
-        var places: GitHubRemote[>..] = [to]
+        var places = [to]
         if from.slug != to.slug {
             places.append(from)
         }
 
-        var gathered: WorkflowRun[>..] = []
+        var gathered: WorkflowRun[] = []
         var left = places.count
         for place in places {
             asking += 1
@@ -343,7 +343,7 @@ final class GitHub {
         }
     }
 
-    fn took(_ found: WorkflowRun[>..], from places: GitHubRemote[>..]) {
+    fn took(_ found: WorkflowRun[], from places: GitHubRemote[]) {
         runs.value = found
         if found.isEmpty {
             jobs.value = []
@@ -406,13 +406,13 @@ final class GitHub {
     // Issues in the Issues navigator, marked as the CI's, of the paths from
     // the repository's root; said where the commit checked is not the one
     // checked out.
-    fn report(_ said: (Bool, String, String, String, Int, Int, Bool)[>..], job: WorkflowJob, run: WorkflowRun) {
+    fn report(_ said: (Bool, String, String, String, Int, Int, Bool)[], job: WorkflowJob, run: WorkflowRun) {
         guard !said.isEmpty else {
             return
         }
 
         let elsewhere = run.commit != commit.peek() ? " (checked at \(String(run.commit.prefix(7))), not the commit checked out)" : ""
-        var made: Issue[>..] = []
+        var made: Issue[] = []
         for (_, code, message, path, line, column, isError) in said {
             made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHub.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: "\(root)/\(path)", line: line, column: column))
         }
@@ -447,10 +447,10 @@ final class GitHub {
     }
 
     // The jobs of the runs, in their order.
-    var allJobs: WorkflowJob[>..] {
+    var allJobs: WorkflowJob[] {
         get {
             let known = jobs.peek()
-            var all: WorkflowJob[>..] = []
+            var all: WorkflowJob[] = []
             for run in runs.peek() {
                 all.append(contentsOf: known.filter { $0.run == run.id })
             }
@@ -585,7 +585,7 @@ final class GitHub {
             github.prBase.value = github.defaultBranch
             let against = "\(to.remote)/\(github.defaultBranch)"
             repository.run(["log", "--format=%s%x1f%b%x1e", "\(against)..HEAD"], quietly: true) { result in
-                var commits: (String, String)[>..] = []
+                var commits: (String, String)[] = []
                 for record in result.output.split("\u{1E}") {
                     let parts = String(record).trimmingPrefix("\n").split("\u{1F}").map { String($0) }
                     if let subject = parts.first, !subject.trimmed().isEmpty {
@@ -593,7 +593,7 @@ final class GitHub {
                     }
                 }
 
-                let draft = PullRequestDraft(branch: github.branch.peek(), commits: (String, String)[>..](commits.reversed()), template: github.template())
+                let draft = PullRequestDraft(branch: github.branch.peek(), commits: (String, String)[](commits.reversed()), template: github.template())
                 github.prTitle.value = draft.title
                 github.prBody.value = draft.body
                 let unpushed = repository.status.upstream.isEmpty || repository.status.ahead > 0
@@ -684,7 +684,7 @@ final class GitHub {
     }
 
     // Names typed with commas or spaces between them, without an `@`.
-    static fn names(_ typed: String) -> String[>..] {
+    static fn names(_ typed: String) -> String[] {
         return typed.replacing(",", with: " ").split(" ").map { String($0).trimmed() }.filter { !$0.isEmpty }.map { $0.hasPrefix("@") ? String($0.dropFirst(1)) : $0 }
     }
 

@@ -23,14 +23,14 @@ import Sable.Text
 /// ```
 @derive(Equatable, Debug)
 public struct ProjectSettings: Sendable {
-    public var breakpoints: Breakpoint[>..] = []
+    public var breakpoints: Breakpoint[] = []
 
     /// Whether any of them stops.
     public var areActive: Bool = true
-    public var watches: String[>..] = []
+    public var watches: String[] = []
 
     /// The schemes there are, and the name of the one chosen.
-    public var schemes: Scheme[>..] = []
+    public var schemes: Scheme[] = []
     public var chosen: String = ""
 
     public init() { }
@@ -65,7 +65,7 @@ public struct ProjectSettings: Sendable {
     /// assert(all.map { $0.name } == ["Den, fast", "tool"])
     /// assert(ProjectSettings().schemes(for: []).count == 1)
     /// ```
-    public fn schemes(for programs: String[>..]) -> Scheme[>..] {
+    public fn schemes(for programs: String[]) -> Scheme[] {
         var made = schemes
         for program in programs {
             if !made.contains(where: { $0.program == program }) {
@@ -83,7 +83,7 @@ public struct ProjectSettings: Sendable {
     /// Them as JSON.
     public var written: String {
         get {
-            var listed: JsonValue[>..] = []
+            var listed: JsonValue[] = []
             for each in breakpoints {
                 if !each.isPassing {
                     listed.append(ProjectSettings.json(each))
@@ -114,7 +114,7 @@ public struct ProjectSettings: Sendable {
     }
 
     static fn json(_ one: Breakpoint) -> JsonValue {
-        var members: Member[>..] = [member("enabled", boolean(one.isEnabled))]
+        var members = [member("enabled", boolean(one.isEnabled))]
         if one.line > 0 {
             members.append(member("line", integer(one.line)))
         }

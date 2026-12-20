@@ -24,7 +24,7 @@ public struct ToolchainCommand: Sendable {
     public var progress: String
 
     /// What `sable` is given.
-    public var arguments: String[>..]
+    public var arguments: String[]
 
     /// Whether it works on the package, so needs one, and its issues are
     /// those it reports; `search` or `explain` do not.
@@ -37,24 +37,24 @@ public struct ToolchainCommand: Sendable {
     /// Whether its lines are the test runner's (`TestEvent`).
     public var runsTests: Bool = false
 
-    public init(_ name: String, _ progress: String, _ arguments: String[>..]) {
+    public init(_ name: String, _ progress: String, _ arguments: String[]) {
         self.name = name
         self.progress = progress
         self.arguments = arguments
     }
 
     // One of Product's, its diagnostics as JSON.
-    static fn product(_ name: String, _ progress: String, _ command: String, _ options: String[>..]) -> ToolchainCommand {
-        var arguments = [command, "--message-format", "json"] as String[>..]
+    static fn product(_ name: String, _ progress: String, _ command: String, _ options: String[]) -> ToolchainCommand {
+        var arguments = [command, "--message-format", "json"] as String[]
         arguments.append(contentsOf: options)
         return ToolchainCommand(name, progress, arguments)
     }
 
     /// Compiles the package, with a scheme's options (`Scheme.buildOptions`).
-    public static fn build(_ options: String[>..]) -> ToolchainCommand => product("Build", "Building", "build", options)
+    public static fn build(_ options: String[]) -> ToolchainCommand => product("Build", "Building", "build", options)
 
     /// Type-checks the package and runs the lints: Xcode's Analyze.
-    public static fn analyze(_ options: String[>..]) -> ToolchainCommand => product("Analyze", "Analyzing", "check", options)
+    public static fn analyze(_ options: String[]) -> ToolchainCommand => product("Analyze", "Analyzing", "check", options)
 
     /// Removes what was built.
     public static fn clean() -> ToolchainCommand => product("Clean", "Cleaning", "clean", [])
@@ -68,8 +68,8 @@ public struct ToolchainCommand: Sendable {
     /// assert(one.arguments == ["test", "--message-format", "json", "--json", "-", "--exact", "T.a", "T.b"] && one.runsTests)
     /// assert(ToolchainCommand.test([], coverage: true).arguments.contains("--coverage"))
     /// ```
-    public static fn test(_ selection: String[>..] = [], coverage: Bool = false) -> ToolchainCommand {
-        var options = ["--json", "-"] as String[>..]
+    public static fn test(_ selection: String[] = [], coverage: Bool = false) -> ToolchainCommand {
+        var options = ["--json", "-"] as String[]
         if coverage {
             options.append("--coverage")
         }
@@ -90,7 +90,7 @@ public struct ToolchainCommand: Sendable {
     /// let made = ToolchainCommand.bench(["--quick"], called: "Quick Check")
     /// assert(made.arguments == ["bench", "--message-format", "json", "--quick"] && made.name == "Quick Check")
     /// ```
-    public static fn bench(_ options: String[>..], called name: String = "Benchmark") -> ToolchainCommand => product(name, "Benchmarking", "bench", options)
+    public static fn bench(_ options: String[], called name: String = "Benchmark") -> ToolchainCommand => product(name, "Benchmarking", "bench", options)
 
     /// Fuzzes, replays or minimises with what `sable fuzz` takes, which
     /// writes no JSON: its lines are the program's output.
@@ -99,8 +99,8 @@ public struct ToolchainCommand: Sendable {
     /// let made = ToolchainCommand.fuzz(["T", "--duration", "60s"], called: "Fuzz T")
     /// assert(made.arguments == ["fuzz", "T", "--duration", "60s"] && made.name == "Fuzz T" && made.progress == "Fuzzing")
     /// ```
-    public static fn fuzz(_ options: String[>..], called name: String = "Fuzz") -> ToolchainCommand {
-        var arguments = ["fuzz"] as String[>..]
+    public static fn fuzz(_ options: String[], called name: String = "Fuzz") -> ToolchainCommand {
+        var arguments = ["fuzz"] as String[]
         arguments.append(contentsOf: options)
         return ToolchainCommand(name, "Fuzzing", arguments)
     }

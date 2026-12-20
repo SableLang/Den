@@ -15,7 +15,7 @@ extension LanguageSupport {
     // this file too, so that `DenApp` goes there and Back comes back. At the
     // declaration itself, that is where it is too, noted, so that opening it
     // lists its uses (`opened`); asking does nothing else, as holding ⌘ asks.
-    fn define(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeLocation[>..]>) {
+    fn define(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeLocation[]>) {
         let support = self
         let here = place(query.position, in: buffer)
         ask("textDocument/definition", buffer, reply, [at(query.position, buffer)], otherwise: []) { answer, document in
@@ -72,8 +72,8 @@ extension LanguageSupport {
 
     // Lists places in the find navigator, under what they are; none found
     // is said too.
-    fn list(_ found: ServerLocation[>..], as title: String) {
-        var matches: TextMatch[>..] = []
+    fn list(_ found: ServerLocation[], as title: String) {
+        var matches: TextMatch[] = []
         var texts: [String: CodeBuffer] = [:]
         for each in found {
             let known = texts[each.path] ?? buffer(of: each.path)
@@ -108,8 +108,8 @@ extension LanguageSupport {
 
     // Makes a rename's edits in every file but one, each opened in a tab and
     // left unsaved, to be looked at; that one's, for the editor to make.
-    fn applyElsewhere(_ changes: ServerEdit[>..], but document: OpenDocument) -> CodeTextEdit[>..] {
-        var paths: String[>..] = []
+    fn applyElsewhere(_ changes: ServerEdit[], but document: OpenDocument) -> CodeTextEdit[] {
+        var paths: String[] = []
         for change in changes {
             if change.path != document.path && !paths.contains(change.path) {
                 paths.append(change.path)
@@ -138,10 +138,10 @@ extension LanguageSupport {
     // ---- Symbols --------------------------------------------------------------
 
     // Finds what the project declares by a name.
-    fn symbols(named query: String, _ then: @escaping (PaletteItem[>..]) -> Void) {
+    fn symbols(named query: String, _ then: @escaping (PaletteItem[]) -> Void) {
         let support = self
         server?.request("workspace/symbol", object([member("query", text(query))])) { answer in
-            var items: PaletteItem[>..] = []
+            var items: PaletteItem[] = []
             for each in itemsOf(answer ?? .Null) {
                 if items.count == Palette.shown {
                     break
@@ -157,17 +157,17 @@ extension LanguageSupport {
     }
 
     // What a file declares, in its order.
-    fn symbols(of document: OpenDocument, _ then: @escaping (PaletteItem[>..]) -> Void) {
+    fn symbols(of document: OpenDocument, _ then: @escaping (PaletteItem[]) -> Void) {
         let support = self
         tell(document)
         server?.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])) { answer in
-            var items: PaletteItem[>..] = []
+            var items: PaletteItem[] = []
             support.collect(itemsOf(answer ?? .Null), "", document.path, &items)
             then(items)
         }
     }
 
-    fn collect(_ symbols: JsonValue[>..], _ owner: String, _ path: String, _ items: inout PaletteItem[>..]) {
+    fn collect(_ symbols: JsonValue[], _ owner: String, _ path: String, _ items: inout PaletteItem[]) {
         for each in symbols {
             let name = BuildMessage.text(of: each, "name")
             let detail = BuildMessage.text(of: each, "detail")

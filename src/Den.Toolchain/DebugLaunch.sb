@@ -13,10 +13,10 @@ import Sable.Serialize.Json
 public struct DebugLaunch: Sendable {
     /// The program's file; empty where only the process is known.
     public var program: String = ""
-    public var arguments: String[>..] = []
+    public var arguments: String[] = []
 
     /// What its environment has beside Den's own: `NAME=value` each.
-    public var environment: String[>..] = []
+    public var environment: String[] = []
     public var workingDirectory: String = ""
 
     /// The process to attach to.
@@ -29,7 +29,7 @@ public struct DebugLaunch: Sendable {
     /// for none.
     public var formatters: String = ""
 
-    public init(program: String, arguments: String[>..] = [], environment: String[>..] = [], workingDirectory: String = "") {
+    public init(program: String, arguments: String[] = [], environment: String[] = [], workingDirectory: String = "") {
         self.program = program
         self.arguments = arguments
         self.environment = environment
@@ -56,12 +56,12 @@ public struct DebugLaunch: Sendable {
     /// a Mac has them too.
     public var json: JsonValue {
         get {
-            var before: JsonValue[>..] = [text("settings set target.load-script-from-symbol-file false")]
+            var before = [text("settings set target.load-script-from-symbol-file false")]
             if !formatters.isEmpty {
                 before.append(text("command script import \"\(formatters)\""))
             }
 
-            var members: Member[>..] = [member("initCommands", array(before))]
+            var members = [member("initCommands", array(before))]
             if !program.isEmpty {
                 members.append(member("program", text(program)))
             }

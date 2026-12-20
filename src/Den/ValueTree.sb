@@ -13,10 +13,10 @@ final class ValueTree {
     static let batch: Int = 100
 
     var session: DebugSession? = none
-    var watches: String[>..] = []
-    var scopes: ValueRow[>..] = []
-    var watched: ValueRow[>..] = []
-    let rows: Signal<(any Any)[>..]> = Rows.values()
+    var watches: String[] = []
+    var scopes: ValueRow[] = []
+    var watched: ValueRow[] = []
+    let rows: Signal<(any Any)[]> = Rows.values()
 
     // The keys that are open, and the values now and at the stop before.
     var opened: [String: Bool] = ["Locals": true]
@@ -208,7 +208,7 @@ final class ValueTree {
     }
 
     // The locals that can be shown beside the text.
-    var locals: ValueRow[>..] => scopes.first(where: { $0.key == "Locals" })?.children ?? []
+    var locals: ValueRow[] => scopes.first(where: { $0.key == "Locals" })?.children ?? []
 
     // Shows what came since the last frame.
     fn publish() {
@@ -217,7 +217,7 @@ final class ValueTree {
         }
 
         stale = false
-        var made: (any Any)[>..] = []
+        var made: (any Any)[] = []
         for row in watched {
             add(row, to: &made)
         }
@@ -230,7 +230,7 @@ final class ValueTree {
         changed?()
     }
 
-    fn add(_ row: ValueRow, to made: inout (any Any)[>..]) {
+    fn add(_ row: ValueRow, to made: inout (any Any)[]) {
         made.append(ValueLine { row: row })
         if !row.isOpen {
             return

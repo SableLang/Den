@@ -30,12 +30,12 @@ public struct WorkflowRun: Sendable {
 
     public init() { }
 
-    public static fn read(_ answer: String) -> WorkflowRun[>..] {
+    public static fn read(_ answer: String) -> WorkflowRun[] {
         guard let value = try? parse(answer) else {
             return []
         }
 
-        var found: WorkflowRun[>..] = []
+        var found: WorkflowRun[] = []
         for each in GitHubJson.items(value, "workflow_runs") {
             var run = WorkflowRun()
             run.id = GitHubJson.int(each, "id")
@@ -59,8 +59,8 @@ public struct WorkflowRun: Sendable {
 
     /// Each run once, the first of each id kept: what two repositories, a
     /// fork's and its upstream's, answer for one commit.
-    public static fn latest(_ runs: WorkflowRun[:]) -> WorkflowRun[>..] {
-        var kept: WorkflowRun[>..] = []
+    public static fn latest(_ runs: WorkflowRun[:]) -> WorkflowRun[] {
+        var kept: WorkflowRun[] = []
         for run in runs where !kept.contains(where: { $0.id == run.id }) {
             kept.append(run)
         }

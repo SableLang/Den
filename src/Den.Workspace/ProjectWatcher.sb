@@ -19,7 +19,7 @@ public final class ProjectWatcher {
 
     let events: ConcurrentQueue<ProjectChange> = ConcurrentQueue()
     var task: Task<Void>? = none
-    var held: ProjectChange[>..] = []
+    var held: ProjectChange[] = []
     var first: Instant = .now()
     var last: Instant = .now()
 
@@ -53,7 +53,7 @@ public final class ProjectWatcher {
 
     /// What has happened since it was last told, once it has settled; empty
     /// until then. It never waits.
-    public fn take() -> ProjectChange[>..] {
+    public fn take() -> ProjectChange[] {
         let now = Instant.now()
         while let event = events.dequeue() {
             if held.isEmpty {
@@ -114,8 +114,8 @@ public final class ProjectWatcher {
 
     /// Each path once, with what came of it in the end: one removed and made
     /// again was modified.
-    public static fn summed(_ events: ProjectChange[>..], exists: (String) -> Bool) -> ProjectChange[>..] {
-        var order: String[>..] = []
+    public static fn summed(_ events: ProjectChange[], exists: (String) -> Bool) -> ProjectChange[] {
+        var order: String[] = []
         var kinds: [String: FileEventKind] = [:]
         for event in events {
             guard let before = kinds[event.path] else {
@@ -133,7 +133,7 @@ public final class ProjectWatcher {
             }
         }
 
-        var told: ProjectChange[>..] = []
+        var told: ProjectChange[] = []
         for path in order {
             let kind = kinds[path]!
             if kind == .Rescan {

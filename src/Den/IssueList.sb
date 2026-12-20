@@ -10,16 +10,16 @@ import Sable.IO
 // server finds between them: what the issue navigator lists, the counts in the
 // activity view, and the marks in the editor.
 final class IssueList {
-    var items: Issue[>..] = []
+    var items: Issue[] = []
 
     // What the language server says of each file as it is typed, by the
     // file's path from the project; a file it found nothing in is here too.
-    var checked: [String: Issue[>..]] = [:]
+    var checked: [String: Issue[]] = [:]
 
     // The folder the toolchain's paths are from.
     var root: FilePath = FilePath(".")
     var stale: Bool = false
-    let shown: Signal<Issue[>..]> = Signal([])
+    let shown: Signal<Issue[]> = Signal([])
     let errors: Signal<Int> = Signal(0)
     let warnings: Signal<Int> = Signal(0)
 
@@ -56,7 +56,7 @@ final class IssueList {
 
     // The files Check Formatting found not formatted, in place of those it
     // found before.
-    fn unformatted(_ files: String[>..]) {
+    fn unformatted(_ files: String[]) {
         items = items.filter { $0.code != Issue.unformatted }
         for file in files {
             items.append(Issue(.Warning, code: Issue.unformatted, message: "Not formatted", file: file, line: 1, column: 1))
@@ -67,7 +67,7 @@ final class IssueList {
 
     // What a check on GitHub found, kept with the rest; none takes away
     // what the checks found before (their messages begin "CI, ").
-    fn checked(_ found: Issue[>..]) {
+    fn checked(_ found: Issue[]) {
         if found.isEmpty {
             items = items.filter { !$0.message.hasPrefix("CI, ") }
         } else {
@@ -87,7 +87,7 @@ final class IssueList {
 
     // Takes what the language server says of a file now. An error a build
     // found there is the server's to say from then on.
-    fn check(_ file: String, _ found: Issue[>..]) {
+    fn check(_ file: String, _ found: Issue[]) {
         let known = checked[file]
         if known != none && known! == found {
             return
@@ -99,9 +99,9 @@ final class IssueList {
     }
 
     // What there is to show: the server's, and what only a build said.
-    var all: Issue[>..] {
+    var all: Issue[] {
         get {
-            var made: Issue[>..] = []
+            var made: Issue[] = []
             for (_, found) in checked {
                 made.append(contentsOf: found)
             }
@@ -145,8 +145,8 @@ final class IssueList {
 
     // The issues of a file, as the code editor underlines them: from the
     // place to the end of the word there.
-    fn diagnostics(of path: String, in buffer: CodeBuffer) -> CodeDiagnostic[>..] {
-        var marks: CodeDiagnostic[>..] = []
+    fn diagnostics(of path: String, in buffer: CodeBuffer) -> CodeDiagnostic[] {
+        var marks: CodeDiagnostic[] = []
         for issue in items {
             if self.path(of: issue) == path {
                 let start = buffer.clamp(TextPosition(line: issue.line - 1, column: issue.column - 1))

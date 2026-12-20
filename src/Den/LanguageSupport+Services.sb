@@ -94,14 +94,14 @@ extension LanguageSupport {
     }
 
     // Asks the server about a file, as it is now, for the editor.
-    fn ask<T: Sendable>(_ method: String, _ buffer: CodeBuffer, _ reply: CodeReply<T>, _ more: Member[>..], otherwise empty: T, _ read: @escaping (JsonValue, OpenDocument) -> T) {
+    fn ask<T: Sendable>(_ method: String, _ buffer: CodeBuffer, _ reply: CodeReply<T>, _ more: Member[], otherwise empty: T, _ read: @escaping (JsonValue, OpenDocument) -> T) {
         guard let document = document(of: buffer), let running = server else {
             reply.answer(empty)
             return
         }
 
         tell(document)
-        var parameters: Member[>..] = [member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))]
+        var parameters = [member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))]
         parameters.append(contentsOf: more)
         let id = running.request(method, object(parameters)) { answer in
             reply.answer(answer.map { read($0, document) } ?? empty)
@@ -112,7 +112,7 @@ extension LanguageSupport {
 
     fn at(_ position: TextPosition, _ buffer: CodeBuffer) -> Member => member("position", place(position, in: buffer).json)
 
-    fn edits(_ said: ServerEdit[>..], in document: OpenDocument) -> CodeTextEdit[>..] {
+    fn edits(_ said: ServerEdit[], in document: OpenDocument) -> CodeTextEdit[] {
         return said.map { CodeTextEdit(range: self.range($0.range, in: document.buffer), text: $0.text) }
     }
 
@@ -120,11 +120,11 @@ extension LanguageSupport {
 
     // What the names of a file are, as scopes the theme colours: the types
     // and what is called. The rest keeps the grammar's colour.
-    fn tokens(in answer: JsonValue, for buffer: CodeBuffer) -> CodeSemanticToken[>..] {
+    fn tokens(in answer: JsonValue, for buffer: CodeBuffer) -> CodeSemanticToken[] {
         let legend = server?.capabilities.flatMap { field($0, "semanticTokensProvider") }.flatMap { field($0, "legend") }.flatMap { field($0, "tokenTypes") } ?? .Null
         let scopes = itemsOf(legend).map { LanguageSupport.scope(of: asText($0) ?? "") }
         let numbers = itemsOf(field(answer, "data") ?? .Null).map { asInteger($0, as: Int.self) ?? 0 }
-        var made: CodeSemanticToken[>..] = []
+        var made: CodeSemanticToken[] = []
         var line = 0
         var unit = 0
         var at = 0
@@ -201,7 +201,7 @@ extension LanguageSupport {
 
     fn completions(in answer: JsonValue) -> CompletionList {
         let list = kindOf(answer) == "array" ? answer : field(answer, "items") ?? .Null
-        var items: CompletionItem[>..] = []
+        var items: CompletionItem[] = []
         offered = [:]
         for each in itemsOf(list) {
             let item = completion(each)
@@ -244,7 +244,7 @@ extension LanguageSupport {
     }
 
     fn described(_ said: JsonValue, _ shown: CompletionText) -> CodeMarkup {
-        var parts: String[>..] = []
+        var parts: String[] = []
         if !shown.declaration.isEmpty {
             parts.append("```sable\n\(shown.declaration)\n```")
         }
@@ -324,7 +324,7 @@ extension LanguageSupport {
 
     // What the call being typed takes, with the parameter the caret is at.
     fn signature(in answer: JsonValue) -> CodeSignatureHelp? {
-        var all: CodeSignature[>..] = []
+        var all: CodeSignature[] = []
         for each in itemsOf(field(answer, "signatures") ?? .Null) {
             let label = BuildMessage.text(of: each, "label")
             let parameters = itemsOf(field(each, "parameters") ?? .Null).map { CodeSignatureParameter(LanguageSupport.part(field($0, "label") ?? .Null, of: label)) }
@@ -360,7 +360,7 @@ extension LanguageSupport {
     // What can be done at a place. Asked by the caret coming to a line, only
     // where something is wrong there: the server has a refactoring for
     // nearly every line, and a light bulb on each would say nothing.
-    fn offerActions(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeAction[>..]>) {
+    fn offerActions(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeAction[]>) {
         let asked = wantsActions
         wantsActions = false
         guard let document = document(of: buffer) else {
@@ -368,7 +368,7 @@ extension LanguageSupport {
             return
         }
 
-        var wrong: JsonValue[>..] = []
+        var wrong: JsonValue[] = []
         for each in itemsOf(found[document.path] ?? .Null) {
             let place = ServerRange.read(field(each, "range"))
             if place.start.line <= query.range.end.line && place.end.line >= query.range.start.line {
@@ -402,8 +402,8 @@ extension LanguageSupport {
 
     // The fixes the server offers for what is wrong on a line, from 0, as
     // the badge of its issues lists them; none where there is no server.
-    fn fixes(of document: OpenDocument, line: Int, _ then: @escaping (CodeAction[>..]) -> Void) {
-        var wrong: JsonValue[>..] = []
+    fn fixes(of document: OpenDocument, line: Int, _ then: @escaping (CodeAction[]) -> Void) {
+        var wrong: JsonValue[] = []
         for each in itemsOf(found[document.path] ?? .Null) {
             let place = ServerRange.read(field(each, "range"))
             if place.start.line <= line && place.end.line >= line {
@@ -430,7 +430,7 @@ extension LanguageSupport {
     // Asks for the edits of each action that came without, one after the
     // other, and then answers. One that edits other files too is left out:
     // the editor makes the edits of its own.
-    fn resolve(_ left: JsonValue[>..], _ done: CodeAction[>..], _ document: OpenDocument, cancelled: @escaping () -> Bool, _ then: @escaping (CodeAction[>..]) -> Void) {
+    fn resolve(_ left: JsonValue[], _ done: CodeAction[], _ document: OpenDocument, cancelled: @escaping () -> Bool, _ then: @escaping (CodeAction[]) -> Void) {
         if left.isEmpty || cancelled() {
             then(done)
             return
@@ -458,7 +458,7 @@ extension LanguageSupport {
     }
 
     // An action, or none where it has no edits or not all of them here.
-    fn action(_ said: JsonValue, _ document: OpenDocument) -> CodeAction[>..] {
+    fn action(_ said: JsonValue, _ document: OpenDocument) -> CodeAction[] {
         let changes = ServerEdit.all(inWorkspaceEdit: field(said, "edit") ?? .Null)
         if changes.isEmpty || changes.contains(where: { $0.path != document.path }) {
             return []

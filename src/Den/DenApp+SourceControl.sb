@@ -18,7 +18,7 @@ extension DenApp {
         // Once git has said what is there.
         let inRepository = { (repository.git?.exists ?? false) && (repository.git?.isKnown ?? false) }
         let menu = "Source Control"
-        var made: (String, String, String, () -> Void)[>..] = [
+        var made = [
             ("commit", "Commit…", "Ctrl+Alt+C", {
                 app.layout.show(navigator: "source");
                 repository.mode.value = "changes"
@@ -107,7 +107,7 @@ extension DenApp {
                 return
             }
 
-            var said: String[>..] = []
+            var said: String[] = []
             if !added.isEmpty {
                 let shown = added.prefix(3).map { "\($0.path): \($0.word)\($0.text.isEmpty ? "" : ": \($0.text)")" }.joined(separator: "\n")
                 said.append("The changes staged add \(added.count == 1 ? "a note" : "\(added.count) notes"):\n\(shown)\(added.count > 3 ? "\n…" : "")")
@@ -303,7 +303,7 @@ extension DenApp {
 
         let app = self
         let current = git.status.branch
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for branch in git.branches {
             let detail = branch.isTag ? "tag · \(branch.commit)" : (branch.isRemote ? "remote · \(branch.commit)" : ([branch.isCurrent ? "checked out" : "", branch.upstream, branch.track, branch.commit].filter { !$0.isEmpty }.joined(separator: " · ")))
             let icon = branch.isTag ? "tag" : (branch.isRemote ? "download" : "source-control")
@@ -329,7 +329,7 @@ extension DenApp {
         }
 
         let repository = self.repository
-        let arguments: String[>..] = branch.isTag ? ["switch", "--detach", branch.name] : (branch.isRemote ? ["switch", "--track", branch.name] : ["switch", branch.name])
+        let arguments = branch.isTag ? ["switch", "--detach", branch.name] : (branch.isRemote ? ["switch", "--track", branch.name] : ["switch", branch.name])
         if !git.status.isDirty {
             repository.run(arguments)
             return
@@ -373,7 +373,7 @@ extension DenApp {
 
         let app = self
         let repository = self.repository
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for branch in git.branches.filter({ $0.kind == "local" && !$0.isCurrent }) {
             items.append(PaletteItem { title: branch.name, detail: branch.commit, icon: "trash", run: {
                 app.confirm("Delete the branch \(branch.name)?", "Its last commit is \(branch.commit): git branch \(branch.name) \(branch.commit) brings it back.", "Delete") {
@@ -400,7 +400,7 @@ extension DenApp {
 
         let repository = self.repository
         let current = git.title
-        var items: PaletteItem[>..] = []
+        var items: PaletteItem[] = []
         for branch in git.branches.filter({ !$0.isCurrent && !$0.isTag }) {
             let detail = rebase ? "Replays \(current)'s own commits on \(branch.name): they are written again" : "Brings \(branch.name)'s commits into \(current), with a merge commit where both moved"
             items.append(PaletteItem { title: branch.name, detail: detail, icon: "source-control", run: {
@@ -447,8 +447,8 @@ extension DenApp {
         let palette = self.palette
         palette.toggle([], placeholder: "Say what the stash holds", search: { typed in
             let message = typed.trimmed()
-            var items: PaletteItem[>..] = [PaletteItem { title: message.isEmpty ? "Stash All Changes" : "Stash All: \(message)", detail: "With untracked files", icon: "download", run: {
-                var arguments: String[>..] = ["stash", "push", "--include-untracked"]
+            var items = [PaletteItem { title: message.isEmpty ? "Stash All Changes" : "Stash All: \(message)", detail: "With untracked files", icon: "download", run: {
+                var arguments = ["stash", "push", "--include-untracked"]
                 if !message.isEmpty {
                     arguments.append(contentsOf: ["--message", message])
                 }
@@ -458,7 +458,7 @@ extension DenApp {
 
             if staged {
                 items.append(PaletteItem { title: message.isEmpty ? "Stash What Is Staged" : "Stash Staged: \(message)", detail: "The rest stays", icon: "download", run: {
-                    var staging: String[>..] = ["stash", "push", "--staged"]
+                    var staging = ["stash", "push", "--staged"]
                     if !message.isEmpty {
                         staging.append(contentsOf: ["--message", message])
                     }
@@ -482,7 +482,7 @@ extension DenApp {
         let app = self
         let repository = self.repository
         git.run(["stash", "list", GitStash.format], quietly: true) { result in
-            var items: PaletteItem[>..] = []
+            var items: PaletteItem[] = []
             for each in GitStash.read(result.output) {
                 items.append(PaletteItem { title: each.message, detail: each.name, icon: "download", run: {
                     app.palette.toggle([

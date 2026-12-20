@@ -68,7 +68,7 @@
 
     // The groups of the log whose folding was pressed: a group folds at
     // first where nothing in it failed.
-    var toggled: Int[>..] = []
+    var toggled: Int[] = []
 
     var account: String => github.account.value
     var status: String => github.status.value
@@ -83,11 +83,11 @@
     }
 
     // The runs, each with its jobs under it.
-    var rows: (any Any)[>..] {
+    var rows: (any Any)[] {
         get {
             let picked = github.chosen.value
             let jobs = github.jobs.value
-            var made: CheckRow[>..] = []
+            var made: CheckRow[] = []
             for run in github.runs.value {
                 made.append(.of(run))
                 for each in jobs where each.run == run.id {
@@ -108,7 +108,7 @@
         }
     }
 
-    var steps: (any Any)[>..] => Rows.boxed((job?.steps ?? []).map { CheckRow.of($0) })
+    var steps: (any Any)[] => Rows.boxed((job?.steps ?? []).map { CheckRow.of($0) })
 
     var logTitle: String {
         get {
@@ -126,7 +126,7 @@
     }
 
     var wanted: String => search.trimmed()
-    var matches: Int[>..] {
+    var matches: Int[] {
         get {
             guard let read = github.log.value, !wanted.isEmpty else {
                 return []
@@ -140,14 +140,14 @@
 
     // The lines of the log, those of a folded group left out but where the
     // search finds them.
-    var logRows: (any Any)[>..] {
+    var logRows: (any Any)[] {
         get {
             guard let read = github.log.value else {
-                return Rows.boxed(LogRow[>..]())
+                return Rows.boxed(LogRow[]())
             }
 
             let matched = matches
-            var folded: Int[>..] = []
+            var folded: Int[] = []
             for group in 0..<read.groups.count {
                 let failed = read.lines.contains(where: { $0.group == group && $0.kind == "error" })
                 if failed == toggled.contains(group) {
@@ -155,7 +155,7 @@
                 }
             }
 
-            var made: LogRow[>..] = []
+            var made: LogRow[] = []
             for (index, line) in read.lines.enumerated() {
                 let isMatch = matched.contains(index)
                 if line.kind != "group" && line.group >= 0 && folded.contains(line.group) && !isMatch {
