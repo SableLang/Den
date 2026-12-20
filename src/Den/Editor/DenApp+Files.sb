@@ -42,6 +42,15 @@ extension DenApp {
         command("copyPath", "Copy Path", "File", "Ctrl+Alt+C") { actions.copyPath(relative: false) }
         command("copyRelativePath", "Copy Relative Path", "File", "Ctrl+Alt+Shift+C") { actions.copyPath(relative: true) }
         command("showInFinder", "Show in Finder", "File") { actions.reveal() }
+        command("compareChosenFile", "Compare Chosen File with Last Commit", "Source Control") {
+            if let path = actions.compared {
+                app.compare(file: path)
+            }
+        }
+
+        // The tree answers ⌘D itself, as the editor has its own: here it is
+        // only shown.
+        shownChords["compareChosenFile"] = KeyChord.parse("Ctrl+D")!
         command("findInFolder", "Find in Folder…", "Find") { actions.findInFolder() }
         command("collapseAll", "Collapse All", "Navigate") { actions.collapseAll() }
         for id in ["renameFile"] {
@@ -88,6 +97,7 @@ extension DenApp {
     // the trash; the editing keys act on files. Duplicate has no key: it
     // is the menu's alone, so that ⌘D in the editor stays the editor's.
     fn wireTree(_ tree: TreeView, menu: ContextMenu?) {
+        let app = self
         let actions = self.fileActions
         let isMac = EditingKeymap.current == .MacOs
         tree.contextMenu = menu
@@ -162,7 +172,16 @@ extension DenApp {
                 case .X where command => actions.copy(cut: true)
                 case .V where command => actions.paste()
                 case .Z where command => actions.undo()
-                case _                => return
+                case .D where command => {
+                    // The file chosen against its last commit; a folder, or
+                    // several, has no one diff.
+                    guard let path = actions.compared else {
+                        return
+                    }
+
+                    app.compare(file: path)
+                }
+                case _ => return
             }
 
             event.handled = true

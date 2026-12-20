@@ -231,11 +231,24 @@ extension DenApp {
     }
 
     fn compareShown() {
-        guard let shown = showing, let git = repository.git, let inside = git.relative(shown.path) else {
+        if let shown = showing {
+            compare(file: shown.path)
+        }
+    }
+
+    // A file against its last commit, in the repository it is in: ⌘D in
+    // the project's tree, and Compare with the shown one.
+    fn compare(file path: String) {
+        if let owner = repository.owning(path) {
+            repository.choose(owner)
+        }
+
+        guard let git = repository.git, let inside = git.relative(path) else {
+            console.write("\(FilePath(path).fileName ?? path) is in no repository", kind: "warning")
             return
         }
 
-        compare(Comparison(title: "\(shown.name) — since the last commit", relative: inside, original: "HEAD", modified: ""))
+        compare(Comparison(title: "\(FilePath(path).fileName ?? path) — since the last commit", relative: inside, original: "HEAD", modified: ""))
     }
 
     // ---- The comparison ---------------------------------------------------

@@ -27,6 +27,7 @@ final class FileActions {
     let canRename: Signal<Bool> = Signal(false)
     let canDelete: Signal<Bool> = Signal(false)
     let canPaste: Signal<Bool> = Signal(false)
+    let canCompare: Signal<Bool> = Signal(false)
 
     // A new file or folder waiting for its name: its row, what it is to be,
     // and whether its field has been seen open.
@@ -73,6 +74,14 @@ final class FileActions {
         }
     }
 
+    // The one file chosen, which ⌘D compares; none for a folder or several.
+    var compared: String? {
+        get {
+            let chosen = selected
+            return chosen.count == 1 && !chosen[0].entry.isFolder ? chosen[0].entry.path : none
+        }
+    }
+
     var paths: String[] => selected.filter { !$0.isProject }.map { $0.entry.path }
 
     // Where something new goes: into the folder selected, beside the file.
@@ -93,6 +102,7 @@ final class FileActions {
         canRename.value = chosen.count == 1 && !chosen[0].isProject
         canDelete.value = !chosen.isEmpty && !chosen.contains(where: { $0.isProject })
         canPaste.value = !held.isEmpty
+        canCompare.value = chosen.count == 1 && !chosen[0].entry.isFolder
     }
 
     static fn exists(_ path: String) -> Bool => File.exists(FilePath(path)) || Directory.exists(FilePath(path))
@@ -672,9 +682,11 @@ final class FileActions {
         let cantRename = canRename
         let cantDelete = canDelete
         let cantPaste = canPaste
+        let cantCompare = canCompare
         scope.set("noRename", signal: Computed { !cantRename.value })
         scope.set("noDelete", signal: Computed { !cantDelete.value })
         scope.set("noPaste", signal: Computed { !cantPaste.value })
+        scope.set("noCompare", signal: Computed { !cantCompare.value })
         return scope
     }
 }

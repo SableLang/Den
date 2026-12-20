@@ -90,6 +90,9 @@ it is pressed on, a secondary press selecting it first:
 - **Several at once** by Shift (⌘-click on a Mac waits on
   [SableLang/Anbu#551](https://github.com/SableLang/Anbu/issues/551)); one at
   a time by dragging it onto a folder.
+- **Compare with Last Commit** (the menu, or ⌘D in the tree) shows the file
+  chosen beside its last commit, in a tab of its own, in the repository it
+  is in; a folder, or several, has no one diff.
 - **Undo File Change** (⌘Z in the tree) takes back the last of these:
   what was made or copied goes to the trash, a move is moved back, and what
   was deleted is put back from the trash.
