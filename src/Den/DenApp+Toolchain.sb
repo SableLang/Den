@@ -5,6 +5,7 @@ import Anbu.Controls
 import Den.Toolchain
 import Den.Workspace
 import Platform
+import Sable.IO
 
 // The `sable` command in the window: Run under the scheme chosen, the
 // schemes, the tests, a command typed in Quick Actions, Explain, Fix All,
@@ -68,8 +69,10 @@ extension DenApp {
         command("fixAll", "Fix All Issues…", "Product") { app.fixAll() }
         commands.command("fixAll")!.enablement = isIdle
 
+        command("buildDocumentation", "Build Documentation", "Product", "Ctrl+Meta+Shift+D") { app.buildDocumentation() }
+        commands.command("buildDocumentation")!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) && isIdle() }
         command("chooseScheme", "Choose Scheme…", "Product", "Meta+Number0") { app.chooseScheme() }
-        command("chooseDestination", "Choose Destination…", "Product", "Ctrl+Shift+Number0") { app.chooseDestination() }
+        command("chooseDestination", "Choose Destination…", "Product", "Meta+Shift+Number0") { app.chooseDestination() }
         command("editScheme", "Edit Scheme…", "Product", "Ctrl+Shift+Comma") { schemes.edit() }
         command("newScheme", "New Scheme…", "Product") { schemes.edit(copy: true) }
         command("explainIssue", "Explain Issue", "Editor") { app.explainIssue() }
@@ -204,6 +207,31 @@ extension DenApp {
     }
 
     fn isIdle() -> Bool => !builder.isRunning && !debugger.isLive
+
+    // ---- Documentation ------------------------------------------------------------
+
+    // `sable doc` for the scheme's member, then the page it wrote, in the
+    // browser.
+    fn buildDocumentation() {
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        let member = schemes.current.member
+        let page = project.root.appending("target").appending("doc").appending("index.html")
+        let app = self
+        builder.start(.documentation(member.isEmpty ? [] : ["-p", member])) { succeeded in
+            if !succeeded {
+                return
+            }
+
+            if !File.exists(page) {
+                app.console.write("sable doc wrote no page at \(page)", kind: "warning")
+            } else if !(app.application?.platform.openUrl("file://\(page)") ?? false) {
+                app.console.write("The browser could not be opened at \(page)", kind: "warning")
+            }
+        }
+    }
 
     // ---- Destinations -------------------------------------------------------------
 
