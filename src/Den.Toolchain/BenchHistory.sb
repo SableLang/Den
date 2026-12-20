@@ -1,20 +1,21 @@
 module Den.Toolchain
 
-/// Each benchmark's median over runs, as Den keeps it in
-/// `target/bench/den-history.tsv`: a line a benchmark a run, with the run's
-/// date and commit and the median in nanoseconds.
-///
-/// `sable bench --history` keeps such a file, but in milliseconds with six
-/// digits after the point, so that a benchmark under a microsecond is
-/// written as 0 (Rikarin/Sable#1214, SableLang/Den#114).
+/// Each benchmark's median over runs, as `sable bench --history` keeps it
+/// in `target/bench/history.tsv`: a line a benchmark a run, with the run's
+/// date and time (UTC, ISO 8601), its commit (`+` after it where changes
+/// were not committed), the median in nanoseconds an operation, and the
+/// allocations, retains and releases.
 ///
 /// ```sable
-/// var history = BenchHistory()
-/// history.add(run: "2026-12-18 14:00", commit: "abc1234", [("T.a", 4.25), ("T.b", 1200.0)])
-/// history.add(run: "2026-12-18 15:00", commit: "", [("T.a", 3.5)])
-/// let read = BenchHistory.read(history.written)
+/// let read = BenchHistory.read("""
+///     date\tcommit\tbenchmark\tns\tallocations\tretains\treleases
+///     2026-12-18T09:05:03Z\tabc1234\tT.a\t4.25\t0\t0\t0
+///     2026-12-18T09:05:03Z\tabc1234\tT.b\t1200\t2\t0\t0
+///     2026-12-18T10:00:00Z\tabc1234+\tT.a\t3.5\t0\t0\t0
+///     """)
 /// assert(read.of("T.a").map { $0.median } == [4.25, 3.5] && read.of("T.b").count == 1)
-/// assert(read.of("T.a")[0].commit == "abc1234" && read.of("T.a")[1].run == "2026-12-18 15:00")
+/// assert(read.of("T.a")[0].commit == "abc1234" && read.of("T.a")[1].run == "2026-12-18T10:00:00Z")
+/// assert(read.of("T.a")[1].day == "2026-12-18")
 /// assert(BenchHistory.read("nonsense\n").entries.isEmpty)
 /// ```
 @derive(Equatable, Debug)
@@ -23,13 +24,11 @@ public struct BenchHistory: Sendable {
 
     public init() { }
 
-    public static let header: String = "run\tcommit\tbenchmark\tmedian-ns"
-
     public static fn read(_ text: String) -> BenchHistory {
         var made = BenchHistory()
         for line in text.split("\n") {
             let fields = String(line).split("\t").map { String($0) }
-            if fields.count != 4 || fields[0] == "run" {
+            if fields.count < 4 || fields[0] == "date" {
                 continue
             }
 
@@ -37,31 +36,12 @@ public struct BenchHistory: Sendable {
                 continue
             }
 
-            made.entries.append(BenchHistoryEntry(run: fields[0], commit: fields[1] == "-" ? "" : fields[1], name: fields[2], median: median))
+            made.entries.append(BenchHistoryEntry(run: fields[0], commit: fields[1], name: fields[2], median: median))
         }
 
         return made
     }
 
-    /// A run's medians, by benchmark.
-    public mutating fn add(run: String, commit: String, _ medians: (String, F64)[]) {
-        for (name, median) in medians {
-            entries.append(BenchHistoryEntry(run: run, commit: commit, name: name, median: median))
-        }
-    }
-
     /// One benchmark's, oldest first.
     public fn of(_ name: String) -> BenchHistoryEntry[] => entries.filter { $0.name == name }
-
-    /// The file's text.
-    public var written: String {
-        get {
-            var lines = [BenchHistory.header]
-            for each in entries {
-                lines.append("\(each.run)\t\(each.commit.isEmpty ? "-" : each.commit)\t\(each.name)\t\(each.median)")
-            }
-
-            return lines.joined(separator: "\n") + "\n"
-        }
-    }
 }

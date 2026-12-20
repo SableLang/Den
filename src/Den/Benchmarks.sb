@@ -11,8 +11,8 @@ import Sable.Time
 // `sable bench` through the builder, so that nothing else starts while they
 // measure, their results read from the JSON it writes, and shown in the
 // Benchmarks window with what they were compared with, one with its samples
-// and its history drawn. Baselines are kept by `sable` in `target/bench`,
-// and the history by Den (`BenchHistory`).
+// and its history drawn. Baselines and the history are kept by `sable` in
+// `target/bench`.
 final class Benchmarks {
     let console: Console
     var project: Project
@@ -52,10 +52,8 @@ final class Benchmarks {
     var showText: ((String, String) -> Void)? = none
     var sable: ((String[], @escaping (Bool, String[]) -> Void) -> Void)? = none
 
-    // The member a workspace's benchmarks are of: `sable bench` wants one;
-    // and the commit the project is at.
+    // The member a workspace's benchmarks are of: `sable bench` wants one.
     var member: () -> String = { "" }
-    var commit: () -> String = { "" }
 
     // The last run's options, to run it again.
     var last: (String[], String, String)? = none
@@ -82,7 +80,7 @@ final class Benchmarks {
 
     var folder: FilePath => project.root.appending("target").appending("bench")
     var written: FilePath => folder.appending("den-results.json")
-    var historyFile: FilePath => folder.appending("den-history.tsv")
+    var historyFile: FilePath => folder.appending("history.tsv")
 
     // ---- Listing ------------------------------------------------------------------
 
@@ -131,7 +129,7 @@ final class Benchmarks {
         poorly.value = conditions()
         _ = try? Directory.create(folder, recursive: true)
         _ = try? File.remove(written)
-        var options = ["--json", "\(written)"] as String[]
+        var options = ["--json", "\(written)", "--history", "\(historyFile)"] as String[]
         let of = member()
         if !of.isEmpty {
             options.append(contentsOf: ["-p", of])
@@ -200,7 +198,7 @@ final class Benchmarks {
             return
         }
 
-        record(read)
+        record()
         for result in read {
             let path = whole(result.file)
             measuredText[path] = (try? File.read(FilePath(path))) ?? ""
@@ -216,20 +214,9 @@ final class Benchmarks {
 
     // ---- History ------------------------------------------------------------------
 
-    // The run's medians added to the history; a job's are left out, as
-    // they are not the benchmark as it is.
-    fn record(_ read: BenchResult[]) {
-        var history = BenchHistory.read((try? File.read(historyFile)) ?? "")
-        let when = LocalDateTime.now().format(pattern: "yyyy-MM-dd HH:mm")
-        let at = commit()
-        history.add(run: when, commit: at.count > 7 ? String(at.prefix(7)) : at, read.filter { $0.job.isEmpty || $0.job == "this" }.map { ($0.name, $0.median) })
-        do {
-            try File.write(historyFile, history.written)
-        } catch {
-            console.write("The benchmarks' history could not be kept in \(historyFile): \(error)", kind: "warning")
-        }
-
-        self.history.value = history
+    // The history as sable has it after the run.
+    fn record() {
+        history.value = .read((try? File.read(historyFile)) ?? "")
     }
 
     // ---- In the editor ------------------------------------------------------------
