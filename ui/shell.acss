@@ -83,14 +83,19 @@ tool-button.stop.working { @apply flex; }
 tool-button.run.working, tool-button.debug.working { @apply hidden; }
 
 project-branch icon { @apply w-3 h-3; }
-activity-view { @apply shrink; width: 640px; }
+activity-view { @apply shrink; width: 640px; position: relative; overflow: hidden; }
 /* Only what the toolchain last said gives way to a narrow view. */
 scheme, scheme-arrow, destination, activity-rule, activity-text { @apply shrink-0 whitespace-nowrap; }
 /* A destination this computer cannot build for yet: Choose Destination says what it needs. */
 destination.missing icon { @apply text-warning; }
 activity-detail { @apply grow shrink min-w-0 overflow-hidden whitespace-nowrap text-ellipsis; }
-/* How far a build has got, as the toolchain says it: a short bar in the accent. */
-progress-bar.activity-progress { @apply shrink-0 w-20 h-1 rounded-full text-accent; }
+/* How far a build has got, as the toolchain says it: a thin line in the
+   accent along the box's bottom edge. */
+progress-bar.activity-progress { position: absolute; left: 0px; right: 0px; bottom: 0px; height: 3px; min-width: 0px; border-radius: 0px; background-color: transparent; @apply text-accent; }
+/* Workaround: a busy bar draws only its track (SableLang/Anbu#647), so it
+   pulses in the accent until the build gives a count; undone by #162. */
+@keyframes activity-busy { 0% { opacity: 0.7; } 50% { opacity: 1; } 100% { opacity: 0.7; } }
+progress-bar.activity-progress:indeterminate { background-color: var(--accent); animation: activity-busy 1400ms ease-in-out infinite; }
 project-title { @apply shrink-0 overflow-hidden whitespace-nowrap; }
 activity-view icon { @apply w-3.5 h-3.5 shrink-0; }
 activity-dot { @apply hidden w-2 h-2 shrink-0 rounded-full; }

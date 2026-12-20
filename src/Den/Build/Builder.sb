@@ -26,10 +26,13 @@ final class Builder {
     let detail: Signal<String> = Signal("")
     let state: Signal<String> = Signal("idle")
 
-    // How far the command has got, from 0 to 1, as the toolchain says it;
-    // shown as a bar while it is working and has said.
+    // How far the command has got, from 0 to 1, as the toolchain says it:
+    // a bar while it works, busy until it has given a count, which sable
+    // gives only once it has checked the program, and for a program only
+    // (Rikarin/Sable#1418).
     let fraction: Signal<F32> = Signal(0)
     let hasProgress: Signal<Bool> = Signal(false)
+    let isCounted: Signal<Bool> = Signal(false)
 
     // What has ended, newest first: the report navigator (ReportList) lists
     // them. A report is never changed once made, so a new list is always
@@ -118,6 +121,8 @@ final class Builder {
         }
 
         begin("Running", none, clear: false)
+        // A program running is no build: no bar.
+        hasProgress.value = false
         var shown = [name] as String[]
         shown.append(contentsOf: arguments)
         write("$ \(shown.joined(separator: " "))", "tool")
@@ -136,7 +141,8 @@ final class Builder {
         detail.value = ""
         state.value = "working"
         fraction.value = 0
-        hasProgress.value = false
+        isCounted.value = false
+        hasProgress.value = true
         started = .now()
         stopped = false
         passed = 0
@@ -212,7 +218,7 @@ final class Builder {
             case .Progress(let progress) => {
                 detail.value = progress.said
                 fraction.value = progress.fraction
-                hasProgress.value = progress.total > 0
+                isCounted.value = progress.total > 0
             }
             case .Made(let path, let kind) => written.append(("Made the \(kind) \(path)", "tool"))
             case .Found(let issue) => {
