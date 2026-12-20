@@ -37,10 +37,11 @@ editor-head:has(no-editor) { @apply grow; }
 code-editor.following-definition code-token.code-link { text-decoration: none; @apply text-on-accent; margin: 0px -4px; padding: 0px 4px; border-radius: 4px; background-color: var(--den-link); cursor: pointer; }
 /* The caret and its line (CaretMarks). The line is lit by its rows, the
    number's among them, rather than by the editor, which lights the text's
-   side alone; the number's is rounded on its left, the text's goes on from
-   it. */
-code-editor:focus code-line.caret-line { background-color: var(--den-caret-line); }
-code-editor:focus code-gutter-row.caret-line { @apply text-fg; left: 4px; padding-left: 0px; border-radius: 5px 0px 0px 5px; background-color: var(--den-caret-line); }
+   side alone: the number's box, not the fold arrow, rounded on its left,
+   the text's going on from it to the right, rounded there. */
+code-editor:focus code-line.caret-line { background-color: var(--den-caret-line); border-radius: 0px 5px 5px 0px; }
+code-editor:focus code-gutter-row.caret-line { @apply text-fg; --tint: var(--den-caret-line); }
+code-editor:focus code-gutter-row.caret-line code-gutter-number { border-radius: 5px 0px 0px 5px; background-color: var(--den-caret-line); }
 /* Out a little faster than in. Two of one kind: going from one to the other
    starts the blink again. */
 @keyframes caret-blink { 0%, 45% { opacity: 1; } 58%, 76% { opacity: 0; } 100% { opacity: 1; } }
@@ -107,16 +108,24 @@ editor-foot icon { @apply w-3.5 h-3.5; }
 foot-item:hover { @apply text-fg; }
 
 
-/* Every row has room for git's bar, so a marked row's number does not
-   move, and the bar keeps its distance from the code. */
-code-editor.code code-gutter-row { padding-right: 4px; border-right: 3px solid transparent; margin-right: 6px; }
+/* Every row reaches the code and has room for git's bar: a band 3px wide,
+   6px off the code. A tinted line (the caret's, an issue's) tints its
+   number's box and the 13px between it and the code (--tint), not the fold
+   arrow; both bands are gradients, the bar over the tint. Every number has
+   the row's height, tinted or not, so it stays where it is. */
+code-editor.code code-gutter-row {
+    padding-right: 13px; --bar: transparent; --tint: transparent;
+    background-image: linear-gradient(to left, transparent 6px, var(--bar) 6px, var(--bar) 9px, transparent 9px), linear-gradient(to left, var(--tint) 13px, transparent 13px);
+}
 /* The numbers smaller than the code, as Xcode's (10.5px beside 13px). */
-code-editor.code code-gutter-number { padding-right: 4px; font-size: 10.5px; }
-/* The gutter is as wide as the run of 0s in the probe: in the numbers'
-   size, padded as a row is beside its number (4px, the 9px arrow and 2px to
-   its left; 4px, the row's 4px and git's 3px bar and 6px to its right). The
-   glyph is drawn over the number and takes no room of its own. */
-code-editor.code code-metrics, code-editor.code.glyph-margin code-metrics { font-size: 10.5px; padding: 0px 17px 0px 15px; }
+code-editor.code code-gutter-number { padding-right: 4px; font-size: 10.5px; align-self: stretch; line-height: var(--row-height); }
+/* The gutter is as wide as the run of 0s in the probe, padded as a row is
+   beside its number (4px, the 9px arrow and 2px to its left; 4px, the row's
+   4px and git's 3px bar and 6px to its right). The glyph is drawn over the
+   number and takes no room of its own. The probe stays in the code's size,
+   since Anbu measures the code's characters by it; five of the numbers'
+   10.5px digits are 7.5px narrower, taken off its right. */
+code-editor.code code-metrics, code-editor.code.glyph-margin code-metrics { padding: 0px 9.5px 0px 15px; }
 code-editor.code code-glyph {
     position: absolute; right: 12.5px; top: 50%; margin-top: -5.83px; width: 11.66px; height: 11.66px;
     border-radius: 2px; transform: rotate(45deg); background-color: var(--flag, transparent);
@@ -157,7 +166,7 @@ code-gutter-row.break-on, code-gutter-row.break-options, code-gutter-row.break-o
 code-gutter-row.break-on code-gutter-number, code-gutter-row.break-options code-gutter-number,
 code-gutter-row.break-off code-gutter-number, code-gutter-row.break-unplaced code-gutter-number {
     flex-grow: 0; min-width: 31px; margin-left: auto;
-    line-height: 16px; margin-right: -6px; padding-right: 10px; border-radius: 4px 0px 0px 4px;
+    margin-right: -6px; padding-right: 10px; border-radius: 4px 0px 0px 4px;
     background-image: linear-gradient(var(--flag), var(--flag)), linear-gradient(to top right, var(--flag) 50%, transparent 50%), linear-gradient(to bottom right, var(--flag) 50%, transparent 50%);
     background-size: calc(100% - 5px) 100%, 5px 50%, 5px 50%;
     background-position: left top, right top, right bottom;
@@ -188,21 +197,39 @@ code-editor.code code-token.bench-note { @apply font-sans text-[11px] text-muted
 /* What git says of the lines: a bar by the number of each line put in or
    changed since the last commit, and of the line after some taken out; who
    last changed a line, at its end. */
-code-editor.code code-gutter-row.change-added { border-right-color: var(--den-added); }
-code-editor.code code-gutter-row.change-modified { border-right-color: var(--den-changed); }
-code-editor.code code-gutter-row.change-removed { border-right-color: var(--den-removed); }
+code-editor.code code-gutter-row.change-added { --bar: var(--den-added); }
+code-editor.code code-gutter-row.change-modified { --bar: var(--den-changed); }
+code-editor.code code-gutter-row.change-removed { --bar: var(--den-removed); }
 /* What is wrong on a line, as Xcode shows it. The caret's line is tinted and
    its badge filled: how many, a mark, the worst message; another line's badge
    is quiet. The mark is a circle drawn behind "●" (a fix is offered) or "!".
    A click on any part opens the menu. */
 .issue-line-error { background-color: var(--den-issue-error-line); }
 .issue-line-warning { background-color: var(--den-issue-warning-line); }
+/* The line's tint takes in its number, not the fold arrow, as the caret's
+   line does; rounded on the number's left and the text's right. The number
+   keeps its grey. */
+code-editor.code code-gutter-row.issue-line-error, code-editor.code code-gutter-row.issue-line-warning { background-color: transparent; }
+code-editor.code code-gutter-row.issue-line-error code-gutter-number, code-editor.code code-gutter-row.issue-line-warning code-gutter-number { border-radius: 5px 0px 0px 5px; }
+code-editor.code code-gutter-row.issue-line-error { --tint: var(--den-issue-error-line); }
+code-editor.code code-gutter-row.issue-line-warning { --tint: var(--den-issue-warning-line); }
+code-editor.code code-gutter-row.issue-line-error code-gutter-number { background-color: var(--den-issue-error-line); }
+code-editor.code code-gutter-row.issue-line-warning code-gutter-number { background-color: var(--den-issue-warning-line); }
+code-editor.code code-line.issue-line-error, code-editor.code code-line.issue-line-warning { border-radius: 0px 5px 5px 0px; }
+code-editor.code code-gutter-row.has-error, code-editor.code code-gutter-row.has-warning { color: inherit; }
+/* With the caret on it, the line keeps its issue's tint, the text's side as
+   the number's. */
+code-editor:focus code-line.caret-line.issue-line-error { background-color: var(--den-issue-error-line); }
+code-editor:focus code-line.caret-line.issue-line-warning { background-color: var(--den-issue-warning-line); }
+code-editor.issues-checking code-line.caret-line.issue-line-error, code-editor.issues-checking code-line.caret-line.issue-line-warning,
+code-editor.issues-checking code-gutter-row.issue-line-error code-gutter-number, code-editor.issues-checking code-gutter-row.issue-line-warning code-gutter-number { background-color: var(--den-issue-quiet); }
+code-editor.issues-checking code-gutter-row.issue-line-error, code-editor.issues-checking code-gutter-row.issue-line-warning { --tint: var(--den-issue-quiet); }
 code-editor.code code-token.issue-gap { margin-left: auto; padding-left: 16px; background-color: transparent; }
 code-editor.code code-token.issue-count-error, code-editor.code code-token.issue-count-warning, code-editor.code code-token.issue-count-note, code-editor.code code-token.issue-count-quiet { height: 100%; align-self: stretch; align-items: center; padding-left: 8px; padding-right: 2px; border-radius: 5px 0px 0px 5px; cursor: pointer; @apply font-sans text-fg; }
 code-editor.code code-token.issue-mark-error, code-editor.code code-token.issue-mark-error-quiet, code-editor.code code-token.issue-mark-error-fix, code-editor.code code-token.issue-mark-error-fix-quiet, code-editor.code code-token.issue-mark-warning, code-editor.code code-token.issue-mark-warning-quiet, code-editor.code code-token.issue-mark-warning-fix, code-editor.code code-token.issue-mark-warning-fix-quiet, code-editor.code code-token.issue-mark-note, code-editor.code code-token.issue-mark-note-quiet, code-editor.code code-token.issue-mark-note-fix, code-editor.code code-token.issue-mark-note-fix-quiet {
     width: 28px; height: 100%; align-self: stretch; justify-content: center; align-items: center; cursor: pointer; font-size: 10px; font-weight: 700; @apply font-sans;
 }
-code-editor.code code-token.issue-badge-error, code-editor.code code-token.issue-badge-warning, code-editor.code code-token.issue-badge-note, code-editor.code code-token.issue-badge-quiet { height: 100%; align-self: stretch; align-items: center; padding: 0px 10px 0px 8px; border-left: 1px solid var(--den-issue-divider); cursor: pointer; @apply font-sans text-fg; }
+code-editor.code code-token.issue-badge-error, code-editor.code code-token.issue-badge-warning, code-editor.code code-token.issue-badge-note, code-editor.code code-token.issue-badge-quiet { height: 100%; align-self: stretch; align-items: center; padding: 0px 10px 0px 9px; box-shadow: inset 1px 0px 0px var(--den-issue-divider); cursor: pointer; @apply font-sans text-fg; }
 code-editor.code code-token.issue-count-error, code-editor.code code-token.issue-badge-error, code-editor.code code-token.issue-mark-error, code-editor.code code-token.issue-mark-error-fix { background-color: var(--den-issue-error-badge); }
 code-editor.code code-token.issue-count-warning, code-editor.code code-token.issue-badge-warning, code-editor.code code-token.issue-mark-warning, code-editor.code code-token.issue-mark-warning-fix { background-color: var(--den-issue-warning-badge); }
 code-editor.code code-token.issue-count-note, code-editor.code code-token.issue-badge-note, code-editor.code code-token.issue-mark-note, code-editor.code code-token.issue-mark-note-fix { background-color: var(--den-issue-note-badge); }
@@ -246,4 +273,38 @@ rename-refusal {
     border: 1px solid var(--danger);
     white-space: normal;
     max-width: 420px;
+}
+
+/* The issue's box: rounded at both ends, whichever part comes first (the
+   count, or the mark where there is one issue). */
+code-editor.code code-token.issue-gap + code-token { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+code-editor.code code-token.issue-badge-error, code-editor.code code-token.issue-badge-warning, code-editor.code code-token.issue-badge-note, code-editor.code code-token.issue-badge-quiet { border-radius: 0px 6px 6px 0px; margin-right: 4px; }
+
+/* A breakpoint's flag covers its number's box: the box is not tinted under
+   it, or the tint and the row's band, both see-through, would overlap
+   round the flag's point. The row's band tints from the point to the
+   code. */
+code-editor:focus code-gutter-row.caret-line.break-on code-gutter-number,
+code-editor.code code-gutter-row.issue-line-error.break-on code-gutter-number,
+code-editor.code code-gutter-row.issue-line-warning.break-on code-gutter-number,
+code-editor:focus code-gutter-row.caret-line.break-options code-gutter-number,
+code-editor.code code-gutter-row.issue-line-error.break-options code-gutter-number,
+code-editor.code code-gutter-row.issue-line-warning.break-options code-gutter-number,
+code-editor:focus code-gutter-row.caret-line.break-off code-gutter-number,
+code-editor.code code-gutter-row.issue-line-error.break-off code-gutter-number,
+code-editor.code code-gutter-row.issue-line-warning.break-off code-gutter-number,
+code-editor:focus code-gutter-row.caret-line.break-unplaced code-gutter-number,
+code-editor.code code-gutter-row.issue-line-error.break-unplaced code-gutter-number,
+code-editor.code code-gutter-row.issue-line-warning.break-unplaced code-gutter-number { background-color: transparent; }
+
+/* A flag's number is white whatever the line is: lit by the caret, an
+   issue's, or covered. */
+code-editor.code code-gutter-row.break-on code-gutter-number,
+code-editor.code code-gutter-row.break-options code-gutter-number,
+code-editor.code code-gutter-row.break-off code-gutter-number,
+code-editor.code code-gutter-row.break-unplaced code-gutter-number { color: #ffffff; }
+/* On a flag's line git's bar stands past the flag's point, which ends 7px
+   off the code: 3px off it, rather than under the point. */
+code-editor.code code-gutter-row.break-on, code-editor.code code-gutter-row.break-options, code-editor.code code-gutter-row.break-off, code-editor.code code-gutter-row.break-unplaced {
+    background-image: linear-gradient(to left, transparent 3px, var(--bar) 3px, var(--bar) 6px, transparent 6px), linear-gradient(to left, var(--tint) 13px, transparent 13px);
 }
