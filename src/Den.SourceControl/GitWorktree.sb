@@ -1,0 +1,131 @@
+module Den.SourceControl
+
+/// A worktree of a repository, as `git worktree list --porcelain -z` says
+/// it: the main one first, then those added, each checked out at its own
+/// folder.
+///
+/// ```sable
+/// let said = "worktree /src/den\0HEAD 7211377aa\0branch refs/heads/main\0\0worktree /src/den-fix\0HEAD 6a2c00bb\0detached\0locked on a stick\0\0worktree /src/den-old\0HEAD 6a2c00bb\0branch refs/heads/old/work\0prunable gitdir file points to non-existent location\0\0"
+/// let trees = GitWorktree.read(said)
+/// assert(trees.count == 3 && trees[0].isMain && trees[0].branch == "main" && trees[0].commit == "7211377")
+/// assert(trees[1].isDetached && trees[1].isLocked && trees[1].lockReason == "on a stick" && trees[1].branch.isEmpty)
+/// assert(trees[2].branch == "old/work" && trees[2].isPrunable && trees[2].name == "den-old")
+/// ```
+@derive(Equatable, Debug)
+public struct GitWorktree: Sendable {
+    /// Its folder, whole.
+    public var path: String
+
+    /// The commit checked out, short; and its branch, empty where none is.
+    public var commit: String = ""
+    public var branch: String = ""
+    public var isMain: Bool = false
+    public var isBare: Bool = false
+    public var isDetached: Bool = false
+    public var isLocked: Bool = false
+    public var lockReason: String = ""
+
+    /// Whether its folder is gone, so that `git worktree prune` forgets it.
+    public var isPrunable: Bool = false
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    /// Its folder's name.
+    public var name: String => path.split("/").last.map { String($0) } ?? path
+
+    /// What `worktree list` is given to write what `read` reads.
+    public static let listing: String[] = ["worktree", "list", "--porcelain", "-z"]
+
+    public static fn read(_ said: String) -> GitWorktree[] {
+        var found: GitWorktree[] = []
+        var current: GitWorktree? = none
+        for field in said.split("\0") {
+            let line = String(field)
+            if line.isEmpty {
+                if let made = current {
+                    found.append(made)
+                }
+
+                current = none
+                continue
+            }
+
+            let space = line.firstIndex(of: " ")
+            let key = space.map { String(line[..<$0]) } ?? line
+            let value = space.map { String(line[line.index(after: $0)...]) } ?? ""
+            if key == "worktree" {
+                if let made = current {
+                    found.append(made)
+                }
+
+                var made = GitWorktree(path: value)
+                made.isMain = found.isEmpty
+                current = made
+                continue
+            }
+
+            guard var made = current else {
+                continue
+            }
+
+            match key {
+                case "HEAD"     => made.commit = String(value.prefix(7))
+                case "branch"   => made.branch = value.hasPrefix("refs/heads/") ? String(value.dropFirst(11)) : value
+                case "bare"     => made.isBare = true
+                case "detached" => made.isDetached = true
+                case "locked" => {
+                    made.isLocked = true
+                    made.lockReason = value
+                }
+                case "prunable" => made.isPrunable = true
+                case _          => { }
+            }
+
+            current = made
+        }
+
+        if let made = current {
+            found.append(made)
+        }
+
+        return found
+    }
+
+    /// Where a worktree for a branch goes when no folder is named: beside
+    /// the main one, named after it and the branch.
+    ///
+    /// ```sable
+    /// assert(GitWorktree.place(for: "fix/parser", beside: "/src/den") == "/src/den-fix-parser")
+    /// assert(GitWorktree.place(for: "main", beside: "den") == "den-main")
+    /// ```
+    public static fn place(for branch: String, beside main: String) -> String {
+        let name = branch.replacing("/", with: "-")
+        return "\(main)-\(name)"
+    }
+
+    /// The command that adds one: a branch there is checked out, or a new
+    /// one made from `start` (HEAD where it is empty).
+    ///
+    /// ```sable
+    /// assert(GitWorktree.adding(at: "/src/den-fix", branch: "fix") == ["worktree", "add", "/src/den-fix", "fix"])
+    /// assert(GitWorktree.adding(at: "/src/den-new", branch: "new", making: true) == ["worktree", "add", "-b", "new", "/src/den-new"])
+    /// assert(GitWorktree.adding(at: "/x", branch: "b", making: true, from: "origin/b") == ["worktree", "add", "-b", "b", "/x", "origin/b"])
+    /// ```
+    public static fn adding(at path: String, branch: String, making: Bool = false, from start: String = "") -> String[] {
+        if !making {
+            return ["worktree", "add", path, branch]
+        }
+
+        var arguments = ["worktree", "add", "-b", branch, path]
+        if !start.isEmpty {
+            arguments.append(start)
+        }
+
+        return arguments
+    }
+
+    /// The command that removes it; with `force`, its changes with it.
+    public fn removing(force: Bool = false) -> String[] => force ? ["worktree", "remove", "--force", path] : ["worktree", "remove", path]
+}

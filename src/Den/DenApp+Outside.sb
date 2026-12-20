@@ -2,6 +2,7 @@ module Den
 
 import Den.SourceControl
 import Den.Workspace
+import Sable.IO
 
 // What happens to the project's files outside Den — a checkout, another
 // editor, a formatter — brought into it: the open tabs, the navigator's
@@ -17,8 +18,44 @@ extension DenApp {
         }
     }
 
+    // The repository's git folders outside the project's watched, as git
+    // names them: a worktree's own and the one it shares with the main
+    // one, whose refs a commit there moves.
+    fn watchGit() {
+        let wanted = repository.git?.foldersOutside ?? []
+        if wanted == gitWatched {
+            return
+        }
+
+        for each in gitWatchers {
+            each.stop()
+        }
+
+        gitWatched = wanted
+        gitWatchers = wanted.map { ProjectWatcher(gitFolder: FilePath($0)) }
+        var at = 0
+        while at < wanted.count {
+            if let reason = gitWatchers[at].failure {
+                console.write("What git does in \(wanted[at]) elsewhere is not seen until the project's files change (\(reason))", kind: "warning")
+            }
+
+            at += 1
+        }
+    }
+
     // Once a frame.
     fn follow() {
+        watchGit()
+        var gitChanged = false
+        for each in gitWatchers {
+            gitChanged = !each.take().isEmpty || gitChanged
+        }
+
+        if gitChanged {
+            repository.refresh()
+            marksStale = true
+        }
+
         guard let changes = watcher?.take() else {
             return
         }

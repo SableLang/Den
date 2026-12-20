@@ -17,6 +17,10 @@ public final class GitRepository {
     public private(set) var root: String = ""
     public private(set) var gitFolder: String = ""
 
+    /// The git folder its worktrees share, which holds the refs: the git
+    /// folder itself, but in a worktree added to another.
+    public private(set) var commonFolder: String = ""
+
     public private(set) var status: GitStatus = GitStatus()
     public private(set) var branches: GitBranch[] = []
 
@@ -50,6 +54,29 @@ public final class GitRepository {
     /// Whether the folder is in a repository.
     public var exists: Bool => !root.isEmpty
 
+    /// The git folders that say its state and are not in `folder`, so are
+    /// to be watched apart from it: a worktree's own and the one it shares,
+    /// or the repository's where the folder is below its root.
+    ///
+    /// ```sable
+    /// assert(GitRepository.outside(["/src/den/.git", "/src/den/.git"], of: "/src/den") == [])
+    /// assert(GitRepository.outside(["/src/den/.git/worktrees/fix", "/src/den/.git"], of: "/src/den-fix") == ["/src/den/.git/worktrees/fix", "/src/den/.git"])
+    /// assert(GitRepository.outside(["/src/.git", "/src/.git"], of: "/src/den") == ["/src/.git"])
+    /// ```
+    public static fn outside(_ folders: String[], of folder: String) -> String[] {
+        var found: String[] = []
+        for each in folders {
+            if !each.isEmpty && !each.hasPrefix("\(folder)/") && !found.contains(each) {
+                found.append(each)
+            }
+        }
+
+        return found
+    }
+
+    /// `outside` of this repository.
+    public var foldersOutside: String[] => GitRepository.outside([gitFolder, commonFolder], of: folder)
+
     /// Whether a command of the user's is running.
     public var isBusy: Bool => commands.contains(where: { !$0.1 })
 
@@ -62,7 +89,7 @@ public final class GitRepository {
 
         isStale = false
         if root.isEmpty {
-            locating = GitRun(["rev-parse", "--show-toplevel", "--absolute-git-dir"], in: folder, program: program)
+            locating = GitRun(["rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"], in: folder, program: program)
             return
         }
 
@@ -104,6 +131,7 @@ public final class GitRepository {
             if result.succeeded && lines.count >= 2 {
                 root = lines[0]
                 gitFolder = lines[1]
+                commonFolder = lines.count >= 3 ? lines[2] : lines[1]
                 ask()
             } else {
                 failure = result.errors.contains("not a git repository") || result.succeeded ? "" : result.reason

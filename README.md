@@ -131,7 +131,11 @@ the bar needs [SableLang/Anbu#549](https://github.com/SableLang/Anbu/issues/549)
 The menu has the rest: Pull, Push (a new branch's upstream set; one refused
 offers to pull), Fetch, Stop; branches (switch, bringing or stashing the
 changes, new, rename, delete, a remote one, a tag), merge and rebase, said
-first what they do; stashes; the history of a file or of its selected lines;
+first what they do; stashes; worktrees (listed, made from a branch, a remote
+one or a new one beside the main one, opened in a window of their own, which
+is another Den, removed asked first, and those whose folders are gone
+forgotten; a worktree's git folders, outside the project's, watched too); the
+history of a file or of its selected lines;
 Show Authors; cherry-pick, revert, reset and tag the commit chosen; Create
 Repository, Clone Repository, and Set Author for a repository whose author is
 not set. Nothing that loses work happens unasked, and what can be brought back
@@ -240,7 +244,7 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 |---|---|---|
 | `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
 | `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, naming and moving files; the settings and their file |
-| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, a change made into a patch |
+| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, worktrees, a change made into a patch |
 | `Den.GitHub` | core | asking GitHub's API, beside the frame loop and with ETags, and reading its answers: a remote's repository, a branch's pull request, runs, jobs and their steps, annotations, a job's log and the errors in it |
 | `Den.Notebook` | core | notebooks: a `.sbnb` file's cells (`// %%`), the program and the package Den runs for one, and reading what SableLang/Notebook's `show` writes: a run's output by cell, its tables paged |
 | `Den` | extension | the application: the stores and the window's wiring |

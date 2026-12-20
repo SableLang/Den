@@ -57,6 +57,11 @@ public final class DenApp {
     // Tells what happens to its files.
     var watcher: ProjectWatcher? = none
 
+    // The repository's git folders outside the project's, watched apart
+    // (a worktree's), and which they are.
+    var gitWatchers: ProjectWatcher[] = []
+    var gitWatched: String[] = []
+
     // The same, for the views.
     let openProject: Signal<Project?> = Signal(none, in: .shared, equals: (a, b) => a === b)
     let icons: IconSet = DenIcons.made()
@@ -326,6 +331,10 @@ public final class DenApp {
         debugger.kill()
         language?.stop()
         watcher?.stop()
+        for each in gitWatchers {
+            each.stop()
+        }
+
         stopCommands()
         profiler.stop()
         return code

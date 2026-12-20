@@ -1,0 +1,149 @@
+module Den
+
+import Den.SourceControl
+import Sable.IO
+import Sable.Process
+
+// Worktrees: the repository's, each checked out at a folder of its own,
+// listed, made from a branch, opened in a window of their own (another
+// Den) and removed, asked first.
+extension DenApp {
+    // The worktrees, each to open or remove; and a new one.
+    fn worktrees() {
+        guard let git = repository.git, git.exists else {
+            return
+        }
+
+        let app = self
+        git.run(GitWorktree.listing, quietly: true) { result in
+            let trees = GitWorktree.read(result.output)
+            var items: PaletteItem[] = []
+            for tree in trees {
+                let here = tree.path == git.root
+                let detail = [
+                    tree.branch.isEmpty ? "\(tree.commit) (detached)" : tree.branch,
+                    tree.isMain ? "main worktree" : "",
+                    here ? "this window" : "",
+                    tree.isLocked ? "locked\(tree.lockReason.isEmpty ? "" : ": \(tree.lockReason)")" : "",
+                    tree.isPrunable ? "its folder is gone" : "",
+                    tree.path,
+                ].filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(PaletteItem { title: tree.name, detail: detail, icon: "source-control", run: { app.worktree(tree, here: here) } })
+            }
+
+            items.append(PaletteItem { title: "New Worktree…", detail: "A branch checked out in a folder of its own", icon: "plus", run: {
+                app.newWorktree(beside: trees.first?.path ?? git.root, taken: trees.map { $0.branch })
+            } })
+            if trees.contains(where: { $0.isPrunable }) {
+                items.append(PaletteItem { title: "Forget Worktrees Whose Folders Are Gone", detail: "git worktree prune", icon: "trash", run: {
+                    app.repository.run(["worktree", "prune"])
+                } })
+            }
+
+            app.palette.toggle(items, placeholder: "Worktrees of \(FilePath(trees.first?.path ?? git.root).fileName ?? git.root)")
+        }
+    }
+
+    // What can be done with a worktree: open it, or remove it.
+    fn worktree(_ tree: GitWorktree, here: Bool) {
+        let app = self
+        var items = [
+            PaletteItem { title: "Open in a New Window", detail: tree.path, icon: "folder", isEnabled: !here && !tree.isPrunable, run: { app.openWindow(tree.path) } },
+        ]
+
+        if !tree.isMain {
+            items.append(PaletteItem { title: "Remove…", detail: here ? "Not the one this window has open" : "Its folder deleted; its branch kept", icon: "trash", isEnabled: !here, run: { app.removeWorktree(tree) } })
+        }
+
+        palette.toggle(items, placeholder: tree.name)
+    }
+
+    // A worktree made beside the main one: of a branch checked out in none
+    // (`taken`), of a remote one, as a local branch following it, or of a
+    // new branch named as typed, from what is checked out here.
+    fn newWorktree(beside main: String, taken: String[]) {
+        guard let git = repository.git else {
+            return
+        }
+
+        let app = self
+        let palette = self.palette
+        let locals = git.branches.filter { $0.kind == "local" && !taken.contains($0.name) }
+        let remotes = git.branches.filter { $0.isRemote }
+        let from = git.title
+        palette.toggle([], placeholder: "A branch, or a new branch's name", search: { typed in
+            let wanted = typed.trimmed()
+            var items: PaletteItem[] = []
+            if !wanted.isEmpty && !wanted.contains(" ") && !git.branches.contains(where: { $0.name == wanted && $0.kind == "local" }) {
+                let place = GitWorktree.place(for: wanted, beside: main)
+                items.append(PaletteItem { title: "New Branch \(wanted)", detail: "From \(from), at \(place)", icon: "plus", run: {
+                    app.addWorktree(GitWorktree.adding(at: place, branch: wanted, making: true), at: place)
+                } })
+            }
+
+            let lowered = wanted.lowercased()
+            for branch in locals where lowered.isEmpty || branch.name.lowercased().contains(lowered) {
+                let place = GitWorktree.place(for: branch.name, beside: main)
+                items.append(PaletteItem { title: branch.name, detail: "At \(place)", icon: "source-control", run: {
+                    app.addWorktree(GitWorktree.adding(at: place, branch: branch.name), at: place)
+                } })
+            }
+
+            for branch in remotes where lowered.isEmpty || branch.name.lowercased().contains(lowered) {
+                let local = branch.name.split("/", maxSplits: 1).last.map { String($0) } ?? branch.name
+                if git.branches.contains(where: { $0.kind == "local" && $0.name == local }) {
+                    continue
+                }
+
+                let place = GitWorktree.place(for: local, beside: main)
+                items.append(PaletteItem { title: branch.name, detail: "As \(local), following it, at \(place)", icon: "download", run: {
+                    app.addWorktree(GitWorktree.adding(at: place, branch: local, making: true, from: branch.name), at: place)
+                } })
+            }
+
+            palette.add(items, for: typed)
+        })
+    }
+
+    fn addWorktree(_ arguments: String[], at place: String) {
+        let app = self
+        repository.run(arguments, doing: "Making the worktree") { result in
+            if result.succeeded {
+                app.confirm("Open the new worktree?", "\(place) is checked out; it opens in a window of its own.", "Open") {
+                    app.openWindow(place)
+                }
+            }
+        }
+    }
+
+    // A worktree removed, asked first; with its changes only when asked
+    // again.
+    fn removeWorktree(_ tree: GitWorktree) {
+        let app = self
+        let repository = self.repository
+        let branch = tree.branch.isEmpty ? "its commit \(tree.commit)" : "the branch \(tree.branch)"
+        confirm("Remove the worktree \(tree.name)?", "Its folder, \(tree.path), is deleted; \(branch) is kept.", "Remove") {
+            repository.run(tree.removing()) { result in
+                if !result.succeeded && result.errors.contains("--force") {
+                    app.confirm("\(tree.name) has changes, or files git does not track", "Remove it all the same? What is not committed there is lost.", "Remove") {
+                        repository.run(tree.removing(force: true))
+                    }
+                }
+            }
+        }
+    }
+
+    // Another Den, with a folder open: each window is a Den of its own.
+    fn openWindow(_ folder: String) {
+        guard let program = Environment.executablePath else {
+            console.write("Den could not find itself, to open \(folder)", kind: "error")
+            return
+        }
+
+        do {
+            _ = try Command("\(program)").arguments([folder]).stdin(.Null).stdout(.Null).stderr(.Null).spawn()
+        } catch {
+            console.write("\(folder) could not be opened in a new window: \(error)", kind: "error")
+        }
+    }
+}
