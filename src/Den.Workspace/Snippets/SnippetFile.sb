@@ -1,0 +1,76 @@
+module Den.Workspace
+
+/// A snippet as a file, one each, fit to read and to keep in a dotfiles
+/// repository: a few `name: value` lines, a line of `---`, then the text
+/// as it is.
+///
+/// ```sable
+/// let text = "name: Guard\nshortcut: guard\nlanguage: sable\nplace: statement\nsummary: Leaves where a condition fails\n---\nguard ${1:condition} else {\n\treturn$0\n}\n"
+/// let read = SnippetFile.read(text, source: .User)!
+/// assert(read.name == "Guard" && read.shortcut == "guard" && read.place == .Statement && read.body == "guard ${1:condition} else {\n\treturn$0\n}")
+/// assert(SnippetFile.write(read) == text)
+/// ```
+public enum SnippetFile {
+    /// The extension a snippet's file has.
+    public static let suffix = ".snippet"
+
+    /// A snippet from its file's text; none where it has no `---`, no
+    /// shortcut, or a place that is no place.
+    public static fn read(_ text: String, source: SnippetSource) -> Snippet? {
+        let lines = text.split("\n", omittingEmpty: false).map { String($0) }
+        guard let rule = lines.firstIndex(where: { $0.trimmed() == "---" }) else {
+            return none
+        }
+
+        var fields: [String: String] = [:]
+        for line in lines[0..<rule] {
+            if let (name, value) = line.splitOnce(":") {
+                fields[name.trimmed().lowercased()] = value.trimmed()
+            }
+        }
+
+        var body = lines[(rule + 1)..<lines.count].toArray().joined(separator: "\n")
+        if body.hasSuffix("\n") {
+            body = String(body.dropLast(1))
+        }
+
+        guard let shortcut = fields["shortcut"], !shortcut.isEmpty, let place = SnippetPlace.named(fields["place"] ?? "") else {
+            return none
+        }
+
+        return Snippet(name: fields["name"] ?? shortcut, shortcut: shortcut, language: fields["language"] ?? "", place: place, summary: fields["summary"] ?? "", body: body, source: source)
+    }
+
+    /// A snippet's file's text.
+    public static fn write(_ snippet: Snippet) -> String {
+        var made = "name: \(snippet.name)\nshortcut: \(snippet.shortcut)\n"
+        if !snippet.language.isEmpty {
+            made += "language: \(snippet.language)\n"
+        }
+
+        made += "place: \(snippet.place.name)\n"
+        if !snippet.summary.isEmpty {
+            made += "summary: \(snippet.summary)\n"
+        }
+
+        return "\(made)---\n\(snippet.body)\n"
+    }
+
+    /// The name of its file: its language and shortcut, of the characters
+    /// a file's name takes everywhere.
+    ///
+    /// ```sable
+    /// assert(SnippetFile.name(of: Snippet(name: "G", shortcut: "guard", language: "sable", body: "")) == "sable-guard.snippet")
+    /// assert(SnippetFile.name(of: Snippet(name: "G", shortcut: "a/b c", body: "")) == "a-b-c.snippet")
+    /// ```
+    public static fn name(of snippet: Snippet) -> String {
+        let named = snippet.language.isEmpty ? snippet.shortcut : "\(snippet.language)-\(snippet.shortcut)"
+        var made = ""
+        for each in named.toArray().map({ String([$0]) }) {
+            let fits = (each >= "a" && each <= "z") || (each >= "A" && each <= "Z") || (each >= "0" && each <= "9") || each == "-" || each == "_" || each == "."
+            made += fits ? each : "-"
+        }
+
+        return "\(made)\(suffix)"
+    }
+}

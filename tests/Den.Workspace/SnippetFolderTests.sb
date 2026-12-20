@@ -1,0 +1,61 @@
+module SnippetFolderTests
+
+// SnippetFolder (Den.Workspace): snippets kept as files, one each, in a
+// temporary folder.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn folder() -> (TempDirectory, SnippetFolder) {
+    let made = try! Temp.directory(startingWith: "den-snippets-")
+    return (made, SnippetFolder(made.path.appending("snippets"), source: .User))
+}
+
+fn guarded() -> Snippet {
+    return Snippet(name: "Guard", shortcut: "guard", language: "sable", place: .Statement, body: "guard ${1:condition} else {\n\treturn$0\n}", source: .User)
+}
+
+@test
+fn aFolderThatIsNotThereHasNone() {
+    let (_, kept) = folder()
+    let (found, problems) = kept.read()
+    expect(found.isEmpty && problems.isEmpty)
+}
+
+@test
+fn aSnippetWrittenIsReadBackWithItsPath() {
+    let (_, kept) = folder()
+    let (saved, said) = kept.write(guarded())
+    expect(saved && said.hasSuffix("snippets/sable-guard.snippet"))
+    let (found, _) = kept.read()
+    expect(found.count == 1 && found[0].body == guarded().body && found[0].path == said && found[0].source == .User)
+}
+
+@test
+fn aSnippetGivenANewShortcutMovesToItsNewName() {
+    let (_, kept) = folder()
+    var snippet = guarded()
+    snippet.path = kept.write(snippet).said
+    snippet.shortcut = "gd"
+    let (_, said) = kept.write(snippet)
+    expect(said.hasSuffix("sable-gd.snippet"))
+    expect(kept.read().0.map { $0.shortcut } == ["gd"])
+}
+
+@test
+fn aFileThatIsNoSnippetIsSaidAndLeftOut() {
+    let (made, kept) = folder()
+    _ = kept.write(guarded())
+    try! File.write(made.path.appending("snippets/broken.snippet"), "name: Broken\n")
+    let (found, problems) = kept.read()
+    expect(found.count == 1 && problems.count == 1 && problems[0].contains("broken.snippet"))
+}
+
+@test
+fn aSnippetRemovedIsGone() {
+    let (_, kept) = folder()
+    var snippet = guarded()
+    snippet.path = kept.write(snippet).said
+    expect(kept.remove(snippet) == none && kept.read().0.isEmpty)
+}

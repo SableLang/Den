@@ -73,8 +73,11 @@ extension LanguageSupport {
         services.codeActions = { buffer, query, reply in support.offerActions(buffer, query, reply) }
         services.completionTriggerCharacters = LanguageSupport.wordCharacters
         services.completion = { buffer, query, reply in
-            support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList([])) { answer, _ in
-                support.completions(in: answer)
+            let more = support.moreCompletions?(buffer, query.position) ?? []
+            support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, _ in
+                var list = support.completions(in: answer)
+                list.items.append(contentsOf: more)
+                return list
             }
         }
 

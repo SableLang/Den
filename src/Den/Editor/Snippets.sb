@@ -1,0 +1,312 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+import Sable.IO
+
+// The snippets: Den's own, the user's in ~/.den/snippets and the project's in
+// its .den/snippets, offered as a word is typed and in the library window
+// (⇧⌘L), where one is put in, made, changed and taken away. The window's
+// fields are this one's, as New Snippet from the editor's selection fills
+// them too. Read at the start, as a project opens and as the window opens.
+final class Snippets {
+    var user: SnippetFolder
+    var project: SnippetFolder? = none
+    let library: Signal<SnippetLibrary> = Signal(SnippetLibrary())
+    let problems: Signal<String[]> = Signal([])
+
+    // The window: open, its search, the snippet chosen (`id(of:)`, empty for
+    // one being made), and the fields of the one chosen or being made.
+    let isOpen: Signal<Bool> = Signal(false)
+    let query: Signal<String> = Signal("")
+    let chosen: Signal<String> = Signal("")
+    let name: Signal<String> = Signal("")
+    let shortcut: Signal<String> = Signal("")
+    let language: Signal<String> = Signal("sable")
+    let place: Signal<String> = Signal("anywhere")
+    let summary: Signal<String> = Signal("")
+    let body: Signal<String> = Signal("")
+    let keepsIn: Signal<String> = Signal("user")
+    let said: Signal<String> = Signal("")
+
+    // The window's code editor: the snippet's text, coloured as its
+    // language; read-only for Den's own, which it shows as it goes in.
+    var editor: CodeEditor? = none
+
+    // For a file no language server serves: completion of snippets alone.
+    let services: CodeLanguageServices = CodeLanguageServices("snippets")
+
+    // The language of the file shown, by its section's name (sable, axml).
+    var shownLanguage = ""
+
+    // Puts a snippet's text in the editor, at the caret.
+    var insert: ((String) -> Void)? = none
+    var log: ((String, String) -> Void)? = none
+
+    init() {
+        let home = Environment.variable("HOME") ?? ""
+        user = SnippetFolder(FilePath(home).appending(".den/snippets"), source: .User)
+        let snippets = self
+        services.completionTriggerCharacters = "\(LanguageSupport.wordCharacters)@"
+        services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.items(in: buffer, at: query.position))) }
+        read()
+    }
+
+    // ---- Reading ----------------------------------------------------------------------------
+
+    fn use(project folder: String) {
+        project = folder.isEmpty ? none : SnippetFolder(FilePath(folder).appending(".den/snippets"), source: .Project)
+        read()
+    }
+
+    fn read() {
+        let (mine, mineProblems) = user.read()
+        let (ours, ourProblems) = project?.read() ?? ([], [])
+        library.value = SnippetLibrary(user: mine, project: ours)
+        var all = mineProblems
+        all.append(contentsOf: ourProblems)
+        if all != problems.peek() {
+            for problem in all {
+                log?("Snippets: \(problem)", "warning")
+            }
+        }
+
+        problems.value = all
+        offer()
+    }
+
+    // A file's language as snippets name it: its settings section's.
+    static fn language(of name: String) -> String => name.lowercased()
+
+    fn offers(_ language: String) -> Bool {
+        let wanted = Snippets.language(of: language)
+        return library.peek().all.contains(where: { $0.language.isEmpty || $0.language == wanted })
+    }
+
+    // Insert Snippet's list, for the file shown, on both services.
+    fn offer(on others: CodeLanguageServices? = none) {
+        let shown = library.peek().all.filter { $0.language.isEmpty || $0.language == shownLanguage }
+        let items = shown.map { CompletionItem($0.name, kind: .Snippet, detail: $0.shortcut, insertText: $0.body, isSnippet: true) }
+        services.snippets = items
+        others?.snippets = items
+    }
+
+    // ---- Completion -------------------------------------------------------------------------
+
+    // The snippets a file offers where the caret is, as completion items:
+    // by their shortcut, at the kind of place it is. An `@` typed before the
+    // word is not put in twice.
+    fn items(in buffer: CodeBuffer, at position: TextPosition) -> CompletionItem[] {
+        if position.line >= buffer.lines.count {
+            return []
+        }
+
+        var before = ""
+        for index in 0..<position.line {
+            before += "\(buffer.lines[index])\n"
+        }
+
+        let line = "\(buffer.lines[position.line])".toArray().map { String([$0]) }
+        let column = position.column < line.count ? position.column : line.count
+        var start = column
+        while start > 0 && Snippets.isWord(line[start - 1]) {
+            start -= 1
+        }
+
+        let typedAt = start > 0 && line[start - 1] == "@"
+        before += line[0..<(typedAt ? start - 1 : start)].toArray().joined(separator: "")
+        let at = SnippetPlace.at(before: before)
+        var made: CompletionItem[] = []
+        for snippet in library.peek().offered(language: shownLanguage, place: at) {
+            let bare = snippet.shortcut.hasPrefix("@") ? String(snippet.shortcut.dropFirst(1)) : snippet.shortcut
+            let text = typedAt && snippet.body.hasPrefix("@") ? String(snippet.body.dropFirst(1)) : snippet.body
+            let shown = "```\(snippet.language)\n\(snippet.plain)\n```"
+            made.append(CompletionItem(snippet.shortcut, kind: .Snippet, labelDetail: " \(snippet.name)", detail: snippet.name, documentation: CodeMarkup(markdown: snippet.summary.isEmpty ? shown : "\(snippet.summary)\n\n\(shown)"), sortText: "~\(bare)", filterText: bare, insertText: text, isSnippet: true))
+        }
+
+        return made
+    }
+
+    static fn isWord(_ each: String) -> Bool => (each >= "a" && each <= "z") || (each >= "A" && each <= "Z") || (each >= "0" && each <= "9") || each == "_"
+
+    // ---- The window -------------------------------------------------------------------------
+
+    static fn id(of snippet: Snippet) -> String => "\(snippet.source.said)/\(snippet.key)"
+
+    var chosenSnippet: Snippet? => library.value.all.first(where: { Snippets.id(of: $0) == chosen.value })
+
+    fn open() {
+        read()
+        if chosen.peek().isEmpty && body.peek().isEmpty, let first = library.peek().all.first(where: { $0.language.isEmpty || $0.language == shownLanguage }) {
+            choose(Snippets.id(of: first))
+        }
+
+        isOpen.value = true
+    }
+
+    fn choose(_ id: String) {
+        guard let snippet = library.peek().all.first(where: { Snippets.id(of: $0) == id }) else {
+            return
+        }
+
+        chosen.value = id
+        fill(snippet)
+        said.value = ""
+    }
+
+    fn attach(_ view: CodeEditor) {
+        editor = view
+        view.minimap = false
+        view.stickyScroll = false
+        view.glyphMargin = false
+        show()
+    }
+
+    // The editor's text, colours and whether it is edited, for the fields.
+    fn show() {
+        guard let view = editor else {
+            return
+        }
+
+        let given = language.peek()
+        let own = chosenSnippet?.source == .Den
+        let text = own ? Snippet.edited(chosenSnippet?.plain ?? "") : body.peek()
+        if view.source != text {
+            view.isReadOnly = false
+            view.source = text
+        }
+
+        view.tokenizer = Language.of(given == "axml" ? "s.axml" : (given == "sable" ? "s.sb" : "s.txt")).tokenizer
+        view.isReadOnly = own
+    }
+
+    fn fill(_ snippet: Snippet) {
+        name.value = snippet.name
+        shortcut.value = snippet.shortcut
+        language.value = snippet.language.isEmpty ? "any" : snippet.language
+        place.value = snippet.place.name
+        summary.value = snippet.summary
+        body.value = Snippet.edited(snippet.body)
+        keepsIn.value = snippet.source == .Project ? "project" : "user"
+        show()
+    }
+
+    // A new one: of the selection, in the file's language, where one is
+    // given; and Den's own one chosen, as a copy to change.
+    fn make(from text: String = "", copying: Snippet? = none) {
+        chosen.value = ""
+        if let copied = copying {
+            fill(copied)
+            name.value = "\(copied.name) (yours)"
+        } else {
+            fill(Snippet(name: "", shortcut: "", language: shownLanguage, body: Snippet.text(ofSelection: text)))
+        }
+
+        said.value = copying == none ? "Give it a name and the shortcut typed for it, then Save." : "Change it, then Save: yours is offered in place of Den's."
+        isOpen.value = true
+    }
+
+    // The snippet the fields say, as it is to be kept.
+    var written: Snippet {
+        get {
+            if let view = editor, !view.isReadOnly {
+                body.value = view.source
+            }
+
+            let given = language.peek() == "any" ? "" : language.peek()
+            var made = Snippet(name: name.peek().trimmed(), shortcut: shortcut.peek().trimmed(), language: given, place: SnippetPlace.named(place.peek()) ?? .Anywhere, summary: summary.peek().trimmed(), body: Snippet.text(edited: body.peek()), source: keepsIn.peek() == "project" && project != none ? .Project : .User)
+            if let was = chosenSnippet, was.source == made.source {
+                made.path = was.path
+            }
+
+            return made
+        }
+    }
+
+    fn save() {
+        let snippet = written
+        if snippet.shortcut.isEmpty || snippet.body.trimmed().isEmpty {
+            said.value = "A snippet needs a shortcut and its text."
+            return
+        }
+
+        guard let folder = snippet.source == .Project ? project : user else {
+            return
+        }
+
+        let (saved, path) = folder.write(snippet)
+        if !saved {
+            said.value = path
+            return
+        }
+
+        read()
+        chosen.value = Snippets.id(of: snippet)
+        said.value = "Kept in \(path)."
+    }
+
+    fn remove() {
+        guard let snippet = chosenSnippet, snippet.source != .Den else {
+            return
+        }
+
+        let folder = snippet.source == .Project ? project : user
+        if let problem = folder?.remove(snippet) {
+            said.value = problem
+            return
+        }
+
+        read()
+        chosen.value = ""
+        said.value = "\(snippet.name) is taken away."
+        if let first = library.peek().all.first {
+            choose(Snippets.id(of: first))
+        }
+    }
+
+    // Puts the chosen one in the editor, or the first the search finds.
+    fn put(_ id: String = "") {
+        let wanted = id.isEmpty ? chosen.peek() : id
+        guard let snippet = library.peek().all.first(where: { Snippets.id(of: $0) == wanted }) ?? Snippets.found(library.peek().all, query.peek()).first else {
+            return
+        }
+
+        isOpen.value = false
+        insert?(snippet.body)
+    }
+
+    // Those a search finds: by name, shortcut, summary or language.
+    static fn found(_ all: Snippet[], _ query: String) -> Snippet[] {
+        let wanted = query.trimmed().lowercased()
+        if wanted.isEmpty {
+            return all
+        }
+
+        return all.filter { "\($0.name) \($0.shortcut) \($0.summary) \($0.language)".lowercased().contains(wanted) }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let snippets = self
+        scope.set("isOpen", signal: isOpen)
+        for (key, signal) in [("query", query), ("name", name), ("shortcut", shortcut), ("language", language), ("place", place), ("summary", summary), ("body", body), ("keepsIn", keepsIn)] {
+            scope.set(key, signal: signal)
+        }
+
+        scope.on("close") { snippets.isOpen.value = false }
+        scope.on("choose", taking: String.self) { id in snippets.choose(id) }
+        scope.on("put", taking: String.self) { id in snippets.put(id) }
+        scope.on("make") { snippets.make() }
+        scope.on("copy") { snippets.make(copying: snippets.chosenSnippet) }
+        scope.on("chooseLanguage", taking: String.self) { given in
+            snippets.language.value = given
+            snippets.show()
+        }
+
+        scope.on("save") { snippets.save() }
+        scope.on("remove") { snippets.remove() }
+        return scope
+    }
+}

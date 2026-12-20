@@ -11,6 +11,10 @@ import Sable.Serialize.Json
 /// ```sable
 /// let note = BuildMessage.read("{\"type\":\"message\",\"text\":\"   Compiling den\"}")
 /// if case .Text(let text) = note { assert(text == "Compiling den") } else { assert(false) }
+/// let going = BuildMessage.read("{\"type\":\"progress\",\"what\":\"build\",\"done\":1,\"total\":2,\"unit\":\"checking\"}")
+/// if case .Progress(let progress) = going { assert(progress.said == "1 of 2 · checking") } else { assert(false) }
+/// let made = BuildMessage.read("{\"type\":\"artifact\",\"kind\":\"executable\",\"name\":\"den\",\"path\":\"/p/target/dev/den\",\"profile\":\"dev\"}")
+/// if case .Made(let path, let kind) = made { assert(path == "/p/target/dev/den" && kind == "executable") } else { assert(false) }
 /// let said = BuildMessage.read("hello")
 /// if case .Output(let text) = said { assert(text == "hello") } else { assert(false) }
 /// ```
@@ -18,6 +22,12 @@ import Sable.Serialize.Json
 public union BuildMessage: Sendable {
     /// What the toolchain says of its progress.
     Text(text: String)
+
+    /// How far it has got.
+    Progress(progress: BuildProgress)
+
+    /// What it made: an executable, a library, with its path.
+    Made(path: String, kind: String)
 
     /// A diagnostic at a place in a file.
     Found(issue: Issue)
@@ -38,6 +48,14 @@ public union BuildMessage: Sendable {
         let kind = text(of: value, "type")
         if kind == "message" {
             return .Text(text: text(of: value, "text").trimmed())
+        }
+
+        if kind == "progress" {
+            return .Progress(progress: BuildProgress(what: text(of: value, "what"), done: count(of: value, "done"), total: count(of: value, "total"), unit: text(of: value, "unit")))
+        }
+
+        if kind == "artifact" {
+            return .Made(path: text(of: value, "path"), kind: text(of: value, "kind"))
         }
 
         if kind != "diagnostic" {
@@ -63,6 +81,8 @@ public union BuildMessage: Sendable {
 
     /// A member's text; empty for one that is not there or no text.
     public static fn text(of value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    static fn count(of value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
 
     static fn number(of value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 1
 }

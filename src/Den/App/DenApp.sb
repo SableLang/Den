@@ -104,6 +104,7 @@ public final class DenApp {
     let packages: Packages
     let renaming: Renaming = Renaming()
     let toolchains: Toolchains
+    let snippets: Snippets = Snippets()
     let destinations: Destinations
     let github: GitHub
     let repl: Repl
@@ -380,7 +381,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -495,6 +496,7 @@ public final class DenApp {
         wireGitHub()
         wireFiles()
         wireSettings()
+        wireSnippets()
         wirePackages()
         wireBenchmarks()
         wireFuzzing()
@@ -640,6 +642,7 @@ public final class DenApp {
         scope.set("welcome", welcome.scope())
         scope.set("packages", packages.scope())
         scope.set("toolchains", toolchains.scope())
+        scope.set("snippets", snippets.scope())
         scope.set("github", github.scope())
         scope.set("renaming", renaming.scope())
         scope.set("repl", repl.scope())
@@ -747,6 +750,10 @@ public final class DenApp {
             diff.hideUnchangedRegions = true
         }
 
+        if let view = scope.element(named: "snippetEditor") as? CodeEditor {
+            snippets.attach(view)
+        }
+
         if let view = scope.element(named: "keyBindings") as? KeyBindingsView {
             wireKeyBindings(view)
         }
@@ -817,6 +824,7 @@ public final class DenApp {
         destinations.look()
         packages.project = opened
         toolchains.project = opened
+        snippets.use(project: "\(opened.root)")
         repl.opened(opened)
         scratches.project = opened
         notebooks.stop(saying: false)
@@ -894,9 +902,19 @@ public final class DenApp {
     }
 
     // Has the language server answer for the file shown, where it can.
+    // Elsewhere, completion of snippets alone.
     fn serve() {
-        if let view = editor, let support = language, let shown = showing {
-            view.languageServices = support.isRunning && support.serves(shown) ? support.services : none
+        guard let view = editor, let shown = showing else {
+            return
+        }
+
+        snippets.shownLanguage = Snippets.language(of: shown.language.name)
+        if let support = language, support.isRunning && support.serves(shown) {
+            snippets.offer(on: support.services)
+            view.languageServices = support.services
+        } else {
+            snippets.offer()
+            view.languageServices = snippets.offers(shown.language.name) ? snippets.services : none
         }
     }
 

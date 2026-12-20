@@ -1,0 +1,46 @@
+module Den.Toolchain
+
+/// How far a command of the toolchain has got, as `--message-format json`
+/// says it: what it does (`build`), how many of how many, and the unit it is
+/// on (`checking`, `bin den/den`).
+///
+/// ```sable
+/// let early = BuildProgress(what: "build", done: 3, total: 15, unit: "checking")
+/// assert(early.fraction == 0.2 && early.said == "3 of 15 · checking")
+/// // The count can pass its total (Rikarin/Sable#1415): the unit alone.
+/// let over = BuildProgress(what: "build", done: 529, total: 15, unit: "bin den/den, clang 4")
+/// assert(over.fraction == 1 && over.isPastTotal && over.said == "bin den/den, clang 4")
+/// assert(BuildProgress(what: "build", done: 0, total: 0, unit: "").said == "")
+/// ```
+@derive(Equatable, Debug)
+public struct BuildProgress: Sendable {
+    public var what: String
+    public var done: Int
+    public var total: Int
+    public var unit: String
+
+    public init(what: String, done: Int, total: Int, unit: String) {
+        self.what = what
+        self.done = done
+        self.total = total
+        self.unit = unit
+    }
+
+    /// Whether the count has passed what it counts to, which makes the count
+    /// say nothing.
+    public var isPastTotal: Bool => total > 0 && done > total
+
+    /// How far, from 0 to 1; full once the count passes its total.
+    public var fraction: F32 => total <= 0 ? 0 : (isPastTotal ? 1 : F32(done) / F32(total))
+
+    /// What the activity view says under the command's name.
+    public var said: String {
+        get {
+            if total <= 0 || isPastTotal {
+                return unit
+            }
+
+            return unit.isEmpty ? "\(done) of \(total)" : "\(done) of \(total) · \(unit)"
+        }
+    }
+}

@@ -1,0 +1,32 @@
+module Den
+
+// Snippets: the library (⇧⌘L), a new one from the editor's selection, and
+// the snippets offered in the completion list. The snippets are Snippets'.
+extension DenApp {
+    fn registerSnippets() {
+        let app = self
+        command("snippetLibrary", "Snippets", "View", "Ctrl+Shift+L") { app.snippets.open() }
+        command("newSnippet", "New Snippet from Selection…", "Editor") { app.makeSnippet() }
+    }
+
+    fn wireSnippets() {
+        let app = self
+        snippets.log = { text, kind in app.console.write(text, kind: kind) }
+        snippets.insert = { text in
+            if let view = app.editor {
+                view.insertSnippet(text)
+                view.document?.focus(view)
+            }
+        }
+
+        language?.moreCompletions = { buffer, position in app.snippets.items(in: buffer, at: position) }
+        for problem in snippets.problems.peek() {
+            console.write("Snippets: \(problem)", kind: "warning")
+        }
+    }
+
+    // The selection, or else the window with nothing in it, as a new one.
+    fn makeSnippet() {
+        snippets.make(from: editor?.selectedText ?? "")
+    }
+}

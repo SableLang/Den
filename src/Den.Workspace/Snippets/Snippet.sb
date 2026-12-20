@@ -1,0 +1,190 @@
+module Den.Workspace
+
+/// A piece of code kept and put in by name: its name, the shortcut typed
+/// for it, the language it is for (by the name a settings file's sections
+/// give it; empty for any) and the place, and its text, in the language
+/// server's snippet syntax: `${1:name}` a placeholder Tab goes to, `$0`
+/// where the caret ends, a tab one level of indentation.
+///
+/// ```sable
+/// let guarded = Snippet(name: "Guard", shortcut: "guard", language: "sable", place: .Statement, body: "guard ${1:condition} else {\n\treturn$0\n}")
+/// assert(guarded.applies(language: "Sable", place: .Statement) && !guarded.applies(language: "Sable", place: .Declaration))
+/// assert(!guarded.applies(language: "AXML", place: .Statement))
+/// assert(guarded.plain == "guard condition else {\n\treturn\n}")
+/// ```
+@derive(Equatable, Debug)
+public struct Snippet: Sendable {
+    public var name: String
+    public var shortcut: String
+    public var language: String
+    public var place: SnippetPlace
+    public var summary: String
+    public var body: String
+    public var source: SnippetSource
+
+    /// The file it is kept in; empty for Den's own.
+    public var path: String = ""
+
+    public init(name: String, shortcut: String, language: String = "", place: SnippetPlace = .Anywhere, summary: String = "", body: String, source: SnippetSource = .Den) {
+        self.name = name
+        self.shortcut = shortcut
+        self.language = language.lowercased()
+        self.place = place
+        self.summary = summary
+        self.body = body
+        self.source = source
+    }
+
+    /// What tells it from another: one of the same key over it is put in
+    /// its place.
+    public var key: String => "\(language)/\(shortcut)"
+
+    /// Whether it is offered in a file of a language, at a kind of place.
+    public fn applies(language wanted: String, place at: SnippetPlace) -> Bool {
+        return (language.isEmpty || language == wanted.lowercased()) && (place == .Anywhere || place == at)
+    }
+
+    /// A selection as a snippet's text: the indentation all its lines
+    /// share taken off, each `width` spaces of what is left a tab, and `$`,
+    /// `}` and `\\` kept as they are by a backslash.
+    ///
+    /// ```sable
+    /// assert(Snippet.text(ofSelection: "    if a {\n        b(\"$x\")\n    }") == "if a {\n\tb(\"\\$x\")\n\\}")
+    /// ```
+    public static fn text(ofSelection selection: String, width: Int = 4) -> String {
+        let lines = selection.split("\n", omittingEmpty: false).map { String($0) }
+        var shared = Int.max
+        for line in lines where !line.trimmed().isEmpty {
+            shared = Snippet.leading(line) < shared ? Snippet.leading(line) : shared
+        }
+
+        var made: String[] = []
+        for line in lines {
+            let chars = line.toArray().map { String([$0]) }
+            let cut = line.trimmed().isEmpty ? chars.count : (shared < chars.count ? shared : chars.count)
+            let rest = cut >= chars.count ? "" : chars[cut..<chars.count].toArray().joined(separator: "")
+            let indent = Snippet.leading(rest)
+            var escaped = Snippet.many("\t", indent / width) + Snippet.many(" ", indent % width)
+            for each in rest.toArray().map({ String([$0]) }).dropFirst(indent) {
+                escaped += each == "$" || each == "}" || each == "\\" ? "\\\(each)" : each
+            }
+
+            made.append(escaped)
+        }
+
+        return made.joined(separator: "\n")
+    }
+
+    /// Its text to be edited, each tab at a line's start `width` spaces, as a
+    /// field shows it; and back (`text(edited:)`).
+    ///
+    /// ```sable
+    /// let shown = Snippet.edited("for $1 {\n\t\t$0\n}")
+    /// assert(shown == "for $1 {\n        $0\n}" && Snippet.text(edited: shown) == "for $1 {\n\t\t$0\n}")
+    /// ```
+    public static fn edited(_ text: String, width: Int = 4) -> String {
+        return text.split("\n", omittingEmpty: false).map { line in
+            let chars = String(line).toArray().map { String([$0]) }
+            var tabs = 0
+            while tabs < chars.count && chars[tabs] == "\t" {
+                tabs += 1
+            }
+
+            return Snippet.many(" ", tabs * width) + chars.dropFirst(tabs).joined(separator: "")
+        }.joined(separator: "\n")
+    }
+
+    public static fn text(edited: String, width: Int = 4) -> String {
+        return edited.split("\n", omittingEmpty: false).map { line in
+            let chars = String(line).toArray().map { String([$0]) }
+            let spaces = Snippet.leading(String(line))
+            let tabs = spaces / width
+            return Snippet.many("\t", tabs) + chars.dropFirst(tabs * width).joined(separator: "")
+        }.joined(separator: "\n")
+    }
+
+    // A text so many times over.
+    static fn many(_ text: String, _ count: Int) -> String {
+        var made = ""
+        for _ in 0..<count {
+            made += text
+        }
+
+        return made
+    }
+
+    // How many spaces a line begins with.
+    static fn leading(_ line: String) -> Int {
+        var count = 0
+        for each in line.toArray() {
+            if each != ' ' {
+                break
+            }
+
+            count += 1
+        }
+
+        return count
+    }
+
+    /// Its text as it is put in, the placeholders' text kept and their
+    /// marks taken off: what the library shows.
+    public var plain: String {
+        get {
+            var made = ""
+            let all = body.toArray().map { String([$0]) }
+            // For each brace open: whether it opened a placeholder.
+            var open: Bool[] = []
+            var index = 0
+            while index < all.count {
+                let each = all[index]
+                if each == "\\" && index + 1 < all.count {
+                    made += all[index + 1]
+                    index += 2
+                    continue
+                }
+
+                if each == "$" && index + 1 < all.count {
+                    var at = index + 1
+                    let braced = all[at] == "{"
+                    if braced {
+                        at += 1
+                    }
+
+                    let digits = at
+                    while at < all.count && all[at] >= "0" && all[at] <= "9" {
+                        at += 1
+                    }
+
+                    if at > digits {
+                        if !braced {
+                            index = at
+                            continue
+                        }
+
+                        if at < all.count && (all[at] == ":" || all[at] == "}") {
+                            if all[at] == ":" {
+                                open.append(true)
+                            }
+
+                            index = at + 1
+                            continue
+                        }
+                    }
+                }
+
+                if each == "{" {
+                    open.append(false)
+                } else if each == "}", let last = open.popLast(), last {
+                    index += 1
+                    continue
+                }
+
+                made += each
+                index += 1
+            }
+
+            return made
+        }
+    }
+}

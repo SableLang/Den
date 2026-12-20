@@ -1,0 +1,76 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A folder of snippets' files: the user's `~/.den/snippets`, or a
+/// project's `.den/snippets`, shared by committing it.
+public struct SnippetFolder: Sendable {
+    public let path: FilePath
+    public let source: SnippetSource
+
+    public init(_ path: FilePath, source: SnippetSource) {
+        self.path = path
+        self.source = source
+    }
+
+    /// Its snippets, in the order of their files' names, each with the path
+    /// it is kept at; and a line for each file that could not be read.
+    public fn read() -> (Snippet[], String[]) {
+        guard let names = try? Directory.list(path) else {
+            return ([], [])
+        }
+
+        var found: Snippet[] = []
+        var problems: String[] = []
+        for name in names.sorted() where name.hasSuffix(SnippetFile.suffix) {
+            let file = path.appending(name)
+            guard let text = try? File.read(file), var snippet = SnippetFile.read(text, source: source) else {
+                problems.append("\(file) is no snippet: it needs a shortcut, a place that is anywhere, statement or declaration, and a line of --- before its text")
+                continue
+            }
+
+            snippet.path = "\(file)"
+            found.append(snippet)
+        }
+
+        return (found, problems)
+    }
+
+    /// Writes a snippet, in place of its file where it has one, else in a
+    /// file named after it, which takes the place of one of that name; the
+    /// path it is at, or why it could not be written (`saved` false).
+    public fn write(_ snippet: Snippet) -> (saved: Bool, said: String) {
+        let file = snippet.path.isEmpty || !snippet.path.hasPrefix("\(path)/") ? path.appending(SnippetFile.name(of: snippet)) : FilePath(snippet.path)
+        do {
+            if !Directory.exists(path) {
+                try Directory.create(path, recursive: true)
+            }
+
+            try File.write(file, SnippetFile.write(snippet))
+            // Renamed: the file of its old name goes.
+            let named = path.appending(SnippetFile.name(of: snippet))
+            if "\(file)" != "\(named)" && !File.exists(named) {
+                try File.rename(from: file, to: named, overwrite: false)
+                return (true, "\(named)")
+            }
+
+            return (true, "\(file)")
+        } catch {
+            return (false, "\(file) could not be written: \(error)")
+        }
+    }
+
+    /// Takes a snippet's file away; none, or why it could not be.
+    public fn remove(_ snippet: Snippet) -> String? {
+        if snippet.path.isEmpty || !File.exists(FilePath(snippet.path)) {
+            return none
+        }
+
+        do {
+            try File.remove(FilePath(snippet.path))
+            return none
+        } catch {
+            return "\(snippet.path) could not be removed: \(error)"
+        }
+    }
+}

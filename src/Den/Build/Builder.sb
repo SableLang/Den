@@ -26,6 +26,11 @@ final class Builder {
     let detail: Signal<String> = Signal("")
     let state: Signal<String> = Signal("idle")
 
+    // How far the command has got, from 0 to 1, as the toolchain says it;
+    // shown as a bar while it is working and has said.
+    let fraction: Signal<F32> = Signal(0)
+    let hasProgress: Signal<Bool> = Signal(false)
+
     // What has ended, newest first: the report navigator (ReportList) lists
     // them. A report is never changed once made, so a new list is always
     // another.
@@ -130,6 +135,8 @@ final class Builder {
         activity.value = "\(progress) \(project.name)"
         detail.value = ""
         state.value = "working"
+        fraction.value = 0
+        hasProgress.value = false
         started = .now()
         stopped = false
         passed = 0
@@ -187,6 +194,10 @@ final class Builder {
             case .Text(let text) => {
                 write(text, "tool")
                 detail.value = text
+                // Built: what follows is the program's, or the end.
+                if text.hasPrefix("Finished") || text.hasPrefix("Running") {
+                    hasProgress.value = false
+                }
             }
             case .Output(let text) => {
                 if testing, let event = TestEvent.read(text) {
@@ -198,6 +209,12 @@ final class Builder {
                     write(text, "output")
                 }
             }
+            case .Progress(let progress) => {
+                detail.value = progress.said
+                fraction.value = progress.fraction
+                hasProgress.value = progress.total > 0
+            }
+            case .Made(let path, let kind) => written.append(("Made the \(kind) \(path)", "tool"))
             case .Found(let issue) => {
                 issues.add(issue)
                 write("\(issue.place): \(issue.severity.className): \(issue.message)", issue.severity.className)
@@ -232,6 +249,7 @@ final class Builder {
 
     fn finish(_ run: ToolchainRun, _ succeeded: Bool) {
         running = none
+        hasProgress.value = false
         let outcome: BuildOutcome = stopped ? .Stopped : (succeeded ? .Succeeded : .Failed)
         let seconds = (Instant.now() - started).totalNanoseconds / 1_000_000_000
         let time = LocalDateTime.now().format(pattern: "HH:mm")

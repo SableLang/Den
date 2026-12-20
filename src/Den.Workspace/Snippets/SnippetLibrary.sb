@@ -1,0 +1,81 @@
+module Den.Workspace
+
+/// Every snippet there is: Den's own, the user's and the project's, a
+/// project's over the user's over Den's of the same language and shortcut.
+///
+/// ```sable
+/// let mine = Snippet(name: "My guard", shortcut: "guard", language: "sable", place: .Statement, body: "guard $1 else { return }", source: .User)
+/// let library = SnippetLibrary(user: [mine])
+/// assert(library.all.filter { $0.shortcut == "guard" && $0.language == "sable" }.map { $0.name } == ["My guard"])
+/// assert(library.offered(language: "Sable", place: .Statement).contains(where: { $0.shortcut == "for" }))
+/// assert(!library.offered(language: "Sable", place: .Declaration).contains(where: { $0.shortcut == "guard" }))
+/// assert(library.offered(language: "AXML", place: .Declaration).contains(where: { $0.shortcut == "@code" }))
+/// ```
+@derive(Equatable, Debug)
+public struct SnippetLibrary: Sendable {
+    public var user: Snippet[]
+    public var project: Snippet[]
+
+    public init(user: Snippet[] = [], project: Snippet[] = []) {
+        self.user = user
+        self.project = project
+    }
+
+    /// Each snippet once, in the order of their names.
+    public var all: Snippet[] {
+        get {
+            var byKey: [String: Snippet] = [:]
+            for layer in [SnippetLibrary.dens, user, project] {
+                for each in layer {
+                    byKey[each.key] = each
+                }
+            }
+
+            var made: Snippet[] = []
+            for (_, each) in byKey {
+                made.append(each)
+            }
+
+            return made.sorted { $0.name.lowercased() == $1.name.lowercased() ? $0.key < $1.key : $0.name.lowercased() < $1.name.lowercased() }
+        }
+    }
+
+    /// Those a file of a language offers at a kind of place.
+    public fn offered(language: String, place: SnippetPlace) -> Snippet[] => all.filter { $0.applies(language: language, place: place) }
+
+    /// Den's own, for Sable and for Anbu's markup.
+    public static let dens: Snippet[] = [
+        Snippet(name: "Struct", shortcut: "struct", language: "sable", place: .Declaration, summary: "A value type", body: "struct ${1:Name} {\n\t$0\n}"),
+        Snippet(name: "Final class", shortcut: "class", language: "sable", place: .Declaration, summary: "A reference type no other inherits from", body: "final class ${1:Name} {\n\tinit() {\n\t\t$0\n\t}\n}"),
+        Snippet(name: "Enum", shortcut: "enum", language: "sable", place: .Declaration, summary: "One of a few cases", body: "enum ${1:Name} {\n\t${2:First}\n\t${3:Second}\n}"),
+        Snippet(name: "Union", shortcut: "union", language: "sable", place: .Declaration, summary: "One of a few cases, each with what it holds", body: "union ${1:Name} {\n\t${2:First}(${3:value}: ${4:Int})\n\t${5:Second}\n}"),
+        Snippet(name: "Protocol", shortcut: "protocol", language: "sable", place: .Declaration, summary: "What a type that conforms has", body: "protocol ${1:Name} {\n\tfn ${2:method}()$0\n}"),
+        Snippet(name: "Conformance", shortcut: "conformance", language: "sable", place: .Declaration, summary: "A type made to conform to a protocol, in an extension", body: "extension ${1:Type}: ${2:Protocol} {\n\t$0\n}"),
+        Snippet(name: "Option set", shortcut: "flags", language: "sable", place: .Declaration, summary: "Cases that can be had together, each a bit", body: "@flags\n@derive(Equatable, Hashable, Debug)\nenum ${1:Name}: U32 {\n\tNone = 0\n\t${2:First} = 1\n\t${3:Second} = 2\n}"),
+        Snippet(name: "Extension", shortcut: "extension", language: "sable", place: .Declaration, summary: "More of a type, in another place", body: "extension ${1:Type} {\n\t$0\n}"),
+        Snippet(name: "Initializer", shortcut: "init", language: "sable", place: .Declaration, summary: "What makes a value of the type", body: "init(${1:value}: ${2:Int}) {\n\tself.${1:value} = ${1:value}$0\n}"),
+        Snippet(name: "Deinitializer", shortcut: "deinit", language: "sable", place: .Declaration, summary: "What is done as a class's value goes", body: "deinit {\n\t$0\n}"),
+        Snippet(name: "Computed property", shortcut: "varget", language: "sable", place: .Declaration, summary: "A property worked out when read", body: "var ${1:name}: ${2:Int} => ${3:value}"),
+        Snippet(name: "Computed property with get and set", shortcut: "vargetset", language: "sable", place: .Declaration, summary: "A property worked out when read, and what setting it does", body: "var ${1:name}: ${2:Int} {\n\tget {\n\t\treturn ${3:value}\n\t}\n\tset {\n\t\t$0\n\t}\n}"),
+        Snippet(name: "Import", shortcut: "import", language: "sable", place: .Declaration, summary: "A module's names, in this file", body: "import ${1:Sable.IO}"),
+        Snippet(name: "Function", shortcut: "fn", language: "sable", place: .Declaration, summary: "A function", body: "fn ${1:name}(${2}) {\n\t$0\n}"),
+        Snippet(name: "Test case", shortcut: "test", language: "sable", place: .Declaration, summary: "A test, as sable test runs it", body: "@test\nfn ${1:itDoesWhatItSays}() {\n\texpect(${2:true})$0\n}"),
+        Snippet(name: "Match", shortcut: "match", language: "sable", place: .Statement, summary: "A value matched against its cases", body: "match ${1:value} {\n\tcase ${2:.First} => $3\n\tcase _ => $0\n}"),
+        Snippet(name: "Guard", shortcut: "guard", language: "sable", place: .Statement, summary: "Leaves where a condition fails", body: "guard ${1:condition} else {\n\treturn$0\n}"),
+        Snippet(name: "If", shortcut: "if", language: "sable", place: .Statement, summary: "What is done where a condition holds", body: "if ${1:condition} {\n\t$0\n}"),
+        Snippet(name: "If else", shortcut: "ifelse", language: "sable", place: .Statement, summary: "One thing or another, by a condition", body: "if ${1:condition} {\n\t$2\n} else {\n\t$0\n}"),
+        Snippet(name: "Guard let", shortcut: "guardlet", language: "sable", place: .Statement, summary: "What an optional holds, or leaving", body: "guard let ${1:name} = ${2:optional} else {\n\treturn$0\n}"),
+        Snippet(name: "While let", shortcut: "whilelet", language: "sable", place: .Statement, summary: "Again while an optional holds something", body: "while let ${1:name} = ${2:next()} {\n\t$0\n}"),
+        Snippet(name: "Defer", shortcut: "defer", language: "sable", place: .Statement, summary: "What is done as the scope is left", body: "defer {\n\t$0\n}"),
+        Snippet(name: "If let", shortcut: "iflet", language: "sable", place: .Statement, summary: "What an optional holds, where it holds one", body: "if let ${1:name} = ${2:optional} {\n\t$0\n}"),
+        Snippet(name: "For in", shortcut: "for", language: "sable", place: .Statement, summary: "Each of a sequence", body: "for ${1:item} in ${2:items} {\n\t$0\n}"),
+        Snippet(name: "While", shortcut: "while", language: "sable", place: .Statement, summary: "Again while a condition holds", body: "while ${1:condition} {\n\t$0\n}"),
+        Snippet(name: "Do catch", shortcut: "do", language: "sable", place: .Statement, summary: "What throws, and what is done when it does", body: "do {\n\t${1:try work()}\n} catch {\n\t$0\n}"),
+        Snippet(name: "Component", shortcut: "@component", language: "axml", summary: "A component, with its tag, a parameter and its code", body: "@component ${1:Name}\n@tag ${2:name-view}\n@param ${3:model}: ${4:Type}\n<!-- ${5:What it shows.} -->\n$0\n\n@code {\n}"),
+        Snippet(name: "Code block", shortcut: "@code", language: "axml", summary: "A component's code: what only its view needs", body: "@code {\n\t$0\n}"),
+        Snippet(name: "Event", shortcut: "@event", language: "axml", summary: "What a component tells its parent", body: "@event ${1:chosen}: ${2:String}"),
+        Snippet(name: "Parameter", shortcut: "@param", language: "axml", summary: "What a component is given", body: "@param ${1:name}: ${2:Type}"),
+        Snippet(name: "If in markup", shortcut: "@if", language: "axml", summary: "Markup shown while a name is true", body: "@if (${1:isShown}) {\n\t$0\n}"),
+        Snippet(name: "For in markup", shortcut: "@for", language: "axml", summary: "Markup for each of a list", body: "@for (var ${1:row} in ${2:rows}) {\n\t$0\n}"),
+    ]
+}
