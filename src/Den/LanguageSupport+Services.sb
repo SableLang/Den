@@ -43,13 +43,12 @@ extension LanguageSupport {
             }
         }
 
+        // Den makes a rename itself, across the project (DenApp+Rename).
         services.rename = { buffer, query, reply in
-            support.ask("textDocument/rename", buffer, reply, [support.at(query.position, buffer), member("newName", text(query.text))], otherwise: []) { answer, document in
-                if reply.isCancelled {
-                    return []
-                }
-
-                return support.applyElsewhere(ServerEdit.all(inWorkspaceEdit: answer), but: document)
+            if let take = support.renames {
+                take(buffer, query, reply)
+            } else {
+                reply.answer([])
             }
         }
 

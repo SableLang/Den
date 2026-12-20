@@ -1,0 +1,82 @@
+module RenameTests
+
+// A rename across a project (Den.Toolchain): worked out from a recorded
+// answer of the language server, made in a temporary folder, and undone as
+// one.
+
+import Den.Toolchain
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Testing
+
+// What `sable lsp` answers to renaming Shape to Figure, with the client
+// taking change annotations: the code's edits, and the name in a doc
+// comment's prose, to be confirmed.
+fn answer(_ root: String) -> JsonValue {
+    let shape = FileUri.of("\(root)/src/Shape.sb")
+    let main = FileUri.of("\(root)/src/main.sb")
+    let text = """
+        {"documentChanges":[
+          {"textDocument":{"uri":"\(shape)","version":null},"edits":[{"range":{"start":{"line":2,"character":7},"end":{"line":2,"character":12}},"newText":"Figure"}]},
+          {"textDocument":{"uri":"\(main)","version":null},"edits":[
+            {"range":{"start":{"line":2,"character":13},"end":{"line":2,"character":18}},"newText":"Figure"},
+            {"range":{"start":{"line":4,"character":11},"end":{"line":4,"character":16}},"newText":"Figure"},
+            {"range":{"start":{"line":1,"character":11},"end":{"line":1,"character":16}},"newText":"Figure","annotationId":"prose"}]}],
+         "changeAnnotations":{"prose":{"label":"Names in documentation","needsConfirmation":true}}}
+        """
+    return try! parse(text)
+}
+
+fn made() -> TempDirectory {
+    let folder = try! Temp.directory(startingWith: "den-rename-")
+    try! Directory.create(folder.path.appending("src"))
+    try! File.write(folder.path.appending("src/Shape.sb"), "module M\n\nstruct Shape { }\n")
+    try! File.write(folder.path.appending("src/main.sb"), "module M\n/// Makes `Shape`s.\nfn make() -> Shape {\n    // one\n    return Shape()\n}\n")
+    return folder
+}
+
+fn plan(_ folder: TempDirectory) -> RenamePlan {
+    let edits = ServerEdit.all(inWorkspaceEdit: answer("\(folder.path)"))
+    return .make(from: "Shape", to: "Figure", edits, read: { try? File.read(FilePath($0)) }, isReadOnly: { _ in false })
+}
+
+@test
+fn theWholeRenameIsWorkedOutFirst() {
+    let folder = made()
+    let worked = plan(folder)
+    expect(worked.problems.isEmpty && worked.files.count == 2 && worked.places == 4 && worked.hasProse)
+    expect(worked.moving?.to == "\(folder.path)/src/Figure.sb")
+    expect(worked.files[1].lines(prose: true).map { $0.after } == ["/// Makes `Figure`s.", "fn make() -> Figure {", "    return Figure()"])
+    expect(worked.said == "Renamed Shape to Figure in 4 places in 2 files, and its file renamed")
+}
+
+@test
+fn aFileChangedSinceStopsAllOfIt() {
+    let folder = made()
+    try! File.write(folder.path.appending("src/main.sb"), "module M\n")
+    let worked = plan(folder)
+    expect(worked.problems == ["main.sb changed since the rename was asked for"])
+}
+
+@test
+fn oneUndoTakesAllOfItBack() {
+    let folder = made()
+    let worked = plan(folder)
+    var record = RenameRecord()
+    for (path, text) in worked.changes {
+        record.add(path, before: (try? File.read(FilePath(path))) ?? "", after: text)
+        try! File.write(FilePath(path), text)
+    }
+
+    let read = { (path: String) in try? File.read(FilePath(path)) }
+    expect(record.state(now: read) == .Standing)
+    // The editor's Undo in one of them.
+    try! File.write(FilePath(record.paths[0]), record.befores[0])
+    expect(record.state(now: read) == .Undoing)
+    for (path, text) in record.left(now: read) {
+        try! File.write(FilePath(path), text)
+    }
+
+    expect(record.state(now: read) == .Gone)
+    expect(try! File.read(folder.path.appending("src/main.sb")) == "module M\n/// Makes `Shape`s.\nfn make() -> Shape {\n    // one\n    return Shape()\n}\n")
+}

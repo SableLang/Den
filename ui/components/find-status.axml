@@ -2,6 +2,7 @@
 @tag find-status
 @param find: FindNavigator
 @event wholeProject
+@event renamed
 <!-- Under the find box: the folder looked in, where Find in Folder chose
      one, and how much was found in how many files. -->
 <style>
@@ -13,7 +14,12 @@
         <tool-button class="small" on:click="@lookEverywhere" use:help="Find in the whole project"><Icon name="close"/></tool-button>
     </find-scope>
 }
-<find-summary class="px-1 text-[11px] text-muted">@summary</find-summary>
+<find-summary class="flex items-center gap-2 px-1 text-[11px] text-muted">
+    <find-count class="grow truncate">@summary</find-count>
+    @if (canRename) {
+        <find-rename class="text-accent cursor-pointer" on:click="@renameIt" use:help="Rename it everywhere it is used">Rename…</find-rename>
+    }
+</find-summary>
 
 @code {
     var folder: String => find.folder.value
@@ -41,6 +47,12 @@
 
             return "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results \(inFiles)"
         }
+    }
+
+    var canRename: Bool => find.usesOf.value.hasPrefix("uses of ") && !find.matches.value.isEmpty
+
+    fn renameIt() {
+        renamed()
     }
 
     fn lookEverywhere() {

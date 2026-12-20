@@ -1,0 +1,76 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+
+// A rename across the project (DenApp+Rename): the plan shown in the
+// preview, its ticks, and the rename last made, to undo as one.
+final class Renaming {
+    let plan: Signal<RenamePlan> = Signal(RenamePlan(from: "", to: ""))
+    let isOpen: Signal<Bool> = Signal(false)
+    var root: String = ""
+
+    // The rename last made, while one Undo can take it all back.
+    var record: RenameRecord? = none
+
+    // The question while the server works it out, to stop it by.
+    var question: Int? = none
+
+    // Whether the preview was asked for (⌘↩ in the field).
+    var previewAsked: Bool = false
+
+    // The open files' versions when last looked at, to look again only
+    // when one changes.
+    var versions: [String: Int] = [:]
+
+    // A refusal to show at the field once it is open again: what was typed,
+    // and why; and what shows it.
+    var refusal: (String, String)? = none
+    var refusalWidget: CodeContentWidget? = none
+
+    // Told to make the plan, from the preview's Rename.
+    var apply: ((RenamePlan) -> Void)? = none
+
+    fn show(_ worked: RenamePlan) {
+        plan.value = worked
+        isOpen.value = true
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let renaming = self
+        scope.set("model", self)
+        scope.set("isOpen", signal: isOpen)
+        scope.on("cancel") { renaming.isOpen.value = false }
+        scope.on("apply") {
+            renaming.isOpen.value = false
+            renaming.apply?(renaming.plan.peek())
+        }
+
+        scope.on("toggleFile", taking: RenameFileRow.self) { row in
+            var next = renaming.plan.peek()
+            next.files[row.index].isChosen = !next.files[row.index].isChosen
+            renaming.plan.value = next
+        }
+
+        scope.on("toggleProse") {
+            var next = renaming.plan.peek()
+            next.includesProse = !next.includesProse
+            renaming.plan.value = next
+        }
+
+        scope.on("toggleMove") {
+            var next = renaming.plan.peek()
+            if var moving = next.moving {
+                moving.isChosen = !moving.isChosen
+                next.moving = moving
+            }
+
+            renaming.plan.value = next
+        }
+
+        return scope
+    }
+}

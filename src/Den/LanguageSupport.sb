@@ -32,6 +32,13 @@ final class LanguageSupport {
     var project: Project
     var server: LanguageServer? = none
 
+    // Where Find Uses was asked, from 1, while its list is given: a rename
+    // can start there.
+    var usesAsked: (String, Int, Int)? = none
+
+    // Who makes a rename the editor asks for (DenApp+Rename).
+    var renames: ((CodeBuffer, CodeQuery, CodeReply<CodeTextEdit[]>) -> Void)? = none
+
     // The project's Sable files, for what was in a folder that is gone.
     var sources: String[] = []
 
@@ -95,6 +102,14 @@ final class LanguageSupport {
         started.told = { method, parameters in
             if method == "textDocument/publishDiagnostics" {
                 support.take(parameters)
+            } else if method == "window/showMessage" {
+                // What it says once: that a rename left the files a
+                // generator reads, for one.
+                let said = field(parameters, "message").flatMap { asText($0) } ?? ""
+                let kind = field(parameters, "type").flatMap { asInteger($0, as: Int.self) } ?? 4
+                if !said.isEmpty {
+                    support.console.write(said, kind: kind == 1 ? "error" : (kind == 2 ? "warning" : "info"))
+                }
             }
         }
 

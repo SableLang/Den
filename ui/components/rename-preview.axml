@@ -1,0 +1,63 @@
+@component RenamePreview
+@tag rename-preview
+@param renaming: Renaming
+@event fileToggled: RenameFileRow
+@event proseToggled
+@event moveToggled
+<!-- A rename before it is made: every file it touches, each with its
+     lines before and after and a tick to leave it out; the names in
+     documentation's prose apart; and the file named after the type. -->
+<style>
+    :host { @apply flex flex-col gap-2 w-[760px] h-[520px]; }
+    rename-summary { @apply text-[12px] text-muted; }
+    rename-options { @apply flex flex-col gap-1; }
+</style>
+<rename-summary>@summary</rename-summary>
+<rename-options>
+    @if (hasProse) {
+        <CheckBox label="@proseLabel" isChecked="@includesProse" on:toggled="@toggleProse"/>
+    }
+    @if (hasMove) {
+        <CheckBox label="@moveLabel" isChecked="@movesFile" on:toggled="@toggleMove"/>
+    }
+</rename-options>
+<ScrollView class="grow min-h-0">
+    <rename-files class="flex flex-col pr-2">
+        @for (var row in rows) {
+            <RenameFileItem row="@row" on:toggled="@toggleFile"/>
+        }
+    </rename-files>
+</ScrollView>
+
+@code {
+    var plan: RenamePlan => renaming.plan.value
+    var summary: String => "\(plan.oldName) to \(plan.newName): \(plan.places) \(plan.places == 1 ? "place" : "places") in \(plan.changes.count) of \(plan.files.count) \(plan.files.count == 1 ? "file" : "files")"
+    var hasProse: Bool => plan.hasProse
+    var includesProse: Bool => plan.includesProse
+    var proseLabel: String => "Names in documentation's prose, found by their text"
+    var hasMove: Bool => plan.moving != none
+    var movesFile: Bool => plan.moving?.isChosen ?? false
+    var moveLabel: String => "Rename its file to \(plan.newName).sb"
+    var rows: (any Any)[] {
+        get {
+            var made: RenameFileRow[] = []
+            for index in 0..<plan.files.count {
+                made.append(RenameFileRow(index, plan.files[index], prose: plan.includesProse, root: renaming.root))
+            }
+
+            return Rows.boxed(made)
+        }
+    }
+
+    fn toggleFile(_ row: RenameFileRow) {
+        fileToggled(row)
+    }
+
+    fn toggleProse() {
+        proseToggled()
+    }
+
+    fn toggleMove() {
+        moveToggled()
+    }
+}

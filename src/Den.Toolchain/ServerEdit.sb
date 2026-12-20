@@ -9,6 +9,9 @@ import Sable.Serialize.Json
 /// let said = try! parse("{\"changes\":{\"file:///a.sb\":[{\"range\":{},\"newText\":\"x\"}]}}")
 /// let edits = ServerEdit.all(inWorkspaceEdit: said)
 /// assert(edits.count == 1 && edits[0].path == "/a.sb" && edits[0].text == "x")
+///
+/// let annotated = try! parse("{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///a.sb\"},\"edits\":[{\"range\":{},\"newText\":\"y\",\"annotationId\":\"prose\"}]}]}")
+/// assert(ServerEdit.all(inWorkspaceEdit: annotated)[0].annotation == "prose")
 /// ```
 @derive(Equatable, Debug)
 public struct ServerEdit: Sendable {
@@ -16,17 +19,23 @@ public struct ServerEdit: Sendable {
     public let range: ServerRange
     public let text: String
 
-    public init(path: String, range: ServerRange, text: String) {
+    /// The change annotation it is under: "" for none; a rename marks the
+    /// names it found in documentation's prose, to be confirmed.
+    public let annotation: String
+
+    public init(path: String, range: ServerRange, text: String, annotation: String = "") {
         self.path = path
         self.range = range
         self.text = text
+        self.annotation = annotation
     }
 
     /// The edits of a list of `TextEdit`s, all in one file.
     public static fn all(in value: JsonValue, path: String) -> ServerEdit[] {
         var made: ServerEdit[] = []
         for each in itemsOf(value) {
-            made.append(ServerEdit(path: path, range: .read(field(each, "range")), text: field(each, "newText").flatMap { asText($0) } ?? ""))
+            let annotation = field(each, "annotationId").flatMap { asText($0) } ?? ""
+            made.append(ServerEdit(path: path, range: .read(field(each, "range")), text: field(each, "newText").flatMap { asText($0) } ?? "", annotation: annotation))
         }
 
         return made

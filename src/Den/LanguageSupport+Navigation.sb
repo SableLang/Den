@@ -67,7 +67,11 @@ extension LanguageSupport {
             member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
             at(position, document.buffer),
             LanguageSupport.declared,
-        ])) { answer in support.list(ServerLocation.all(in: answer ?? .Null), as: "uses of \(word)") }
+        ])) { answer in
+            support.usesAsked = (document.path, position.line + 1, position.column + 1)
+            support.list(ServerLocation.all(in: answer ?? .Null), as: "uses of \(word)")
+            support.usesAsked = none
+        }
     }
 
     // Lists places in the find navigator, under what they are; none found
@@ -102,37 +106,6 @@ extension LanguageSupport {
         let end = buffer.wordEnd(position)
         let start = buffer.wordStart(end)
         return start.line == end.line ? buffer.slice(from: start, to: end) : ""
-    }
-
-    // ---- Renaming ------------------------------------------------------------
-
-    // Makes a rename's edits in every file but one, each opened in a tab and
-    // left unsaved, to be looked at; that one's, for the editor to make.
-    fn applyElsewhere(_ changes: ServerEdit[], but document: OpenDocument) -> CodeTextEdit[] {
-        var paths: String[] = []
-        for change in changes {
-            if change.path != document.path && !paths.contains(change.path) {
-                paths.append(change.path)
-            }
-        }
-
-        for path in paths {
-            if let other = documents.quietly(open: path) {
-                var edits = edits(changes.filter { $0.path == path }, in: other)
-                // From the last, so that each moves none still to be made.
-                edits.sort(by: { a, b in a.range.start > b.range.start })
-                for edit in edits {
-                    other.buffer.delete(from: edit.range.start, to: edit.range.end)
-                    other.buffer.insert(edit.text, at: edit.range.start)
-                }
-            }
-        }
-
-        if !paths.isEmpty {
-            console.write("Renamed in \(paths.count) other file(s) too, open and not saved yet: File ▸ Save All writes them")
-        }
-
-        return edits(changes.filter { $0.path == document.path }, in: document)
     }
 
     // ---- Symbols --------------------------------------------------------------

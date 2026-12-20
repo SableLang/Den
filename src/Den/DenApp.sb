@@ -93,6 +93,7 @@ public final class DenApp {
     let finder: FindNavigator
     let todos: TodoNavigator
     let packages: Packages
+    let renaming: Renaming = Renaming()
     let toolchains: Toolchains
     let github: GitHub
     let repl: Repl
@@ -348,7 +349,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -400,6 +401,7 @@ public final class DenApp {
         language.changed = { app.serve() }
         language.uses = { found, title in
             app.finder.show(found, as: title)
+            app.finder.usesPlace = language.usesAsked
             app.layout.show(navigator: "find")
         }
 
@@ -407,6 +409,11 @@ public final class DenApp {
         issues.open = { path, line, column in app.open(path, line: line, column: column) }
         issues.format = { issue in app.format(issue) }
         finder.open = { path, line, column in app.open(path, line: line, column: column) }
+        finder.rename = { path, line, column in
+            app.open(path, line: line, column: column)
+            app.editor?.execute(CodeEditorCommands.rename)
+        }
+
         todos.open = { path, line, column in app.open(path, line: line, column: column) }
         builder.began = { run in
             if run.isProgram || run.command.runsTests {
@@ -592,6 +599,7 @@ public final class DenApp {
         scope.set("packages", packages.scope())
         scope.set("toolchains", toolchains.scope())
         scope.set("github", github.scope())
+        scope.set("renaming", renaming.scope())
         scope.set("repl", repl.scope())
         scope.set("profiler", profiler.scope())
         scope.set("bench", benchmarks.scope())
@@ -683,6 +691,8 @@ public final class DenApp {
             view.glyphMargin = true
             breakByPress(in: view)
             stepByButtons(document)
+            wireRename(document)
+            runScratchByKey(document)
             caretMarks = CaretMarks(in: view)
             // Its completion rows show Den's lettered badges for the kinds.
             view.icons = icons
@@ -1046,6 +1056,8 @@ public final class DenApp {
         navigator.poll()
         settings.poll()
         saveAfterPause()
+        watchRename()
+        showRefusal()
         fileActions.poll()
         builder.poll()
         debugger.poll()

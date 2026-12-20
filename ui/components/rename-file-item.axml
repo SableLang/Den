@@ -1,0 +1,37 @@
+@component RenameFileItem
+@tag rename-file
+@param row: RenameFileRow
+@event toggled: RenameFileRow
+<!-- A file of a rename: a tick to leave it out, its name, folder and how
+     many places; under it each line before and after. -->
+<style>
+    :host { @apply flex flex-col gap-1 py-2 border-b border-line; }
+    rename-file-head { @apply flex items-center gap-2; }
+    rename-file-folder { @apply grow truncate text-[11px] text-muted; }
+    rename-file-places { @apply text-[11px] text-muted; }
+    rename-file-lines { @apply flex flex-col gap-1 pl-6; }
+</style>
+<rename-file-head>
+    <CheckBox label="@name" isChecked="@isChosen" on:toggled="@toggle"/>
+    <rename-file-folder>@folder</rename-file-folder>
+    <rename-file-places>@places</rename-file-places>
+</rename-file-head>
+@if (isChosen) {
+    <rename-file-lines>
+        @for (var one in lines) {
+            <RenameLineItem line="@one"/>
+        }
+    </rename-file-lines>
+}
+
+@code {
+    var name: String => row.name
+    var folder: String => row.folder
+    var isChosen: Bool => row.isChosen
+    var places: String => "\(row.places) \(row.places == 1 ? "place" : "places")"
+    var lines: (any Any)[] => Rows.boxed(row.lines)
+
+    fn toggle() {
+        toggled(row)
+    }
+}

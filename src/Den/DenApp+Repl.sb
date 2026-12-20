@@ -1,5 +1,9 @@
 module Den
 
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+
 // The REPL and scratch files: their commands, and what they need of the app.
 extension DenApp {
     fn registerRepl() {
@@ -47,5 +51,21 @@ extension DenApp {
 
         scratches.open = { path in app.documents?.open(path) }
         scratches.changed = { app.marksStale = true }
+    }
+
+    // ⇧⌘↩ in a scratch file runs it: taken before the editor, whose own is
+    // Insert Line Above, which it keeps in every other file.
+    fn runScratchByKey(_ document: Document) {
+        let app = self
+        let isMac = EditingKeymap.current == .MacOs
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
+            let args = event.args
+            let command = args.modifiers.contains(isMac ? .Meta : .Control)
+            if args.phase == .Down && (args.key == .Enter || args.key == .KeypadEnter) && command && args.modifiers.contains(.Shift)
+                && app.editor?.renameInput == none && (app.showing.map { Scratches.isScratch($0.path) } ?? false) {
+                event.handled = true
+                app.commands.execute("runScratch")
+            }
+        }
     }
 }

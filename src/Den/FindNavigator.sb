@@ -20,6 +20,11 @@ final class FindNavigator {
     let searched: Signal<String> = Signal("")
     let usesOf: Signal<String> = Signal("")
 
+    // Where the uses listed were asked for, to rename from: a file, a line
+    // and a column from 1; none for another list.
+    var usesPlace: (String, Int, Int)? = none
+    var rename: ((String, Int, Int) -> Void)? = none
+
     // The folder looked in, by Find in Folder; empty for the whole project.
     let folder: Signal<String> = Signal("")
 
@@ -58,6 +63,7 @@ final class FindNavigator {
 
     // A list the language server gave: "uses of X", "callers of X", ….
     fn show(_ found: TextMatch[], as title: String) {
+        usesPlace = none
         query.value = ""
         searched.value = ""
         matches.value = found
@@ -72,6 +78,12 @@ final class FindNavigator {
         let navigator = self
         scope.on("wholeProject") { navigator.look(in: "\(navigator.project.root)") }
         scope.on("search") { navigator.search() }
+        scope.on("renameUses") {
+            if let (path, line, column) = navigator.usesPlace, let start = navigator.rename {
+                start(path, line, column)
+            }
+        }
+
         scope.on("open", taking: TextMatch.self) { hit in
             if let show = navigator.open {
                 show(hit.path, hit.line, hit.column)

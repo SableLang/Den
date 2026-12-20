@@ -1,0 +1,128 @@
+module Den.Toolchain
+
+/// A rename worked out before anything is edited: every file it touches,
+/// read as it is now, and what stops it. It is made whole or not at all:
+/// where `problems` is not empty, nothing is to be edited.
+///
+/// - A file that cannot be read, is read-only, or whose text no longer has
+///   the places the server named (it changed since), stops it.
+/// - The names the server found in documentation's prose (annotated
+///   "prose") are apart, and can be left out.
+/// - A file named after the name renamed (`Old.sb`) is moved to the new
+///   name, unless there is one of that name already.
+///
+/// ```sable
+/// let at = { (line: Int, from: Int, to: Int) in ServerRange(start: ServerPlace(line: line, unit: from), end: ServerPlace(line: line, unit: to)) }
+/// let texts = ["/p/Old.sb": "struct Old { }\n", "/p/main.sb": "let o = Old()\n/// `Old` is made\n"]
+/// let edits = [
+///     ServerEdit(path: "/p/Old.sb", range: at(0, 7, 10), text: "New"),
+///     ServerEdit(path: "/p/main.sb", range: at(0, 8, 11), text: "New"),
+///     ServerEdit(path: "/p/main.sb", range: at(1, 5, 8), text: "New", annotation: "prose"),
+/// ]
+/// var plan = RenamePlan.make(from: "Old", to: "New", edits, read: { texts[$0] }, isReadOnly: { _ in false })
+/// assert(plan.problems.isEmpty && plan.files.count == 2 && plan.places == 3 && plan.hasProse)
+/// assert(plan.moving == RenameMove(from: "/p/Old.sb", to: "/p/New.sb"))
+/// assert(plan.changes.map { $0.1 } == ["struct New { }\n", "let o = New()\n/// `New` is made\n"])
+/// plan.includesProse = false
+/// assert(plan.places == 2 && plan.changes[1].1 == "let o = New()\n/// `Old` is made\n")
+/// plan.files[1].isChosen = false
+/// assert(plan.changes.count == 1 && plan.said == "Renamed Old to New in 1 place in 1 file, and its file renamed")
+///
+/// let stale = RenamePlan.make(from: "Old", to: "New", edits, read: { $0 == "/p/main.sb" ? "o\n" : texts[$0] }, isReadOnly: { $0 == "/p/Old.sb" })
+/// assert(stale.problems == ["Old.sb is read-only", "main.sb changed since the rename was asked for"])
+/// ```
+@derive(Equatable, Debug)
+public struct RenamePlan: Sendable {
+    public let oldName: String
+    public let newName: String
+    public var files: RenameFile[] = []
+    public var moving: RenameMove? = none
+    public var problems: String[] = []
+
+    /// Whether the names in documentation's prose are renamed too.
+    public var includesProse: Bool = true
+
+    public init(from oldName: String, to newName: String) {
+        self.oldName = oldName
+        self.newName = newName
+    }
+
+    /// Works a rename out from the server's edits, reading each file it
+    /// touches as it is now.
+    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
+        var plan = RenamePlan(from: oldName, to: newName)
+        var paths: String[] = []
+        for edit in edits where !paths.contains(edit.path) {
+            paths.append(edit.path)
+        }
+
+        for path in paths {
+            let name = path.split("/").last.map { String($0) } ?? path
+            guard let text = read(path) else {
+                plan.problems.append("\(name) cannot be read")
+                continue
+            }
+
+            if isReadOnly(path) {
+                plan.problems.append("\(name) is read-only")
+                continue
+            }
+
+            let mine = edits.filter { $0.path == path }
+            let file = RenameFile(path: path, before: text, code: mine.filter { $0.annotation != "prose" }, prose: mine.filter { $0.annotation == "prose" })
+            if !file.fits {
+                plan.problems.append("\(name) changed since the rename was asked for")
+                continue
+            }
+
+            plan.files.append(file)
+            if name == "\(oldName).sb" && oldName != newName {
+                let to = "\(path.prefix(path.count - name.count))\(newName).sb"
+                if read(to) == none {
+                    plan.moving = RenameMove(from: path, to: to)
+                }
+            }
+        }
+
+        return plan
+    }
+
+    public var hasProse: Bool => files.contains(where: { !$0.prose.isEmpty })
+
+    /// The places renamed, in the files chosen.
+    public var places: Int {
+        get {
+            var count = 0
+            for file in files where file.isChosen {
+                count += includesProse ? file.places : file.code.count
+            }
+
+            return count
+        }
+    }
+
+    /// Each chosen file's path and its text once renamed, where it changes.
+    public var changes: (String, String)[] {
+        get {
+            var made: (String, String)[] = []
+            for file in files where file.isChosen {
+                let after = file.after(prose: includesProse)
+                if after != file.before {
+                    made.append((file.path, after))
+                }
+            }
+
+            return made
+        }
+    }
+
+    /// What is said once it is done.
+    public var said: String {
+        get {
+            let count = changes.count
+            let placed = "\(places) place\(places == 1 ? "" : "s") in \(count) file\(count == 1 ? "" : "s")"
+            let moved = (moving?.isChosen ?? false) ? ", and its file renamed" : ""
+            return "Renamed \(oldName) to \(newName) in \(placed)\(moved)"
+        }
+    }
+}

@@ -1,0 +1,104 @@
+module Den.Toolchain
+
+/// One file of a rename: its text when the rename was worked out, and the
+/// edits in it, those in code apart from those in documentation's prose.
+///
+/// ```sable
+/// let at = { (line: Int, from: Int, to: Int) in ServerRange(start: ServerPlace(line: line, unit: from), end: ServerPlace(line: line, unit: to)) }
+/// var file = RenameFile(path: "/p/a.sb", before: "let a = 1\n/// `a` is one\nprint(a)\n", code: [ServerEdit(path: "/p/a.sb", range: at(0, 4, 5), text: "b"), ServerEdit(path: "/p/a.sb", range: at(2, 6, 7), text: "b")], prose: [ServerEdit(path: "/p/a.sb", range: at(1, 5, 6), text: "b", annotation: "prose")])
+/// assert(file.after(prose: true) == "let b = 1\n/// `b` is one\nprint(b)\n")
+/// assert(file.after(prose: false) == "let b = 1\n/// `a` is one\nprint(b)\n")
+/// assert(file.lines(prose: false) == [RenameLine(line: 0, before: "let a = 1", after: "let b = 1"), RenameLine(line: 2, before: "print(a)", after: "print(b)")])
+/// assert(file.places == 3 && file.fits)
+/// ```
+@derive(Equatable, Debug)
+public struct RenameFile: Sendable {
+    public let path: String
+    public let before: String
+    public let code: ServerEdit[]
+    public let prose: ServerEdit[]
+
+    /// Whether it is renamed in: each file can be left out in the preview.
+    public var isChosen: Bool = true
+
+    public init(path: String, before: String, code: ServerEdit[], prose: ServerEdit[] = []) {
+        self.path = path
+        self.before = before
+        self.code = code
+        self.prose = prose
+    }
+
+    public var places: Int => code.count + prose.count
+
+    // Its edits, in code and in prose.
+    var all: ServerEdit[] {
+        get {
+            var made = code
+            made.append(contentsOf: prose)
+            return made
+        }
+    }
+
+    /// Whether every edit is within the text: else the file changed since
+    /// the server read it.
+    public var fits: Bool => RenameFile.applied(all, to: before) != none
+
+    /// Its text once renamed, with the names in prose or without.
+    public fn after(prose withProse: Bool) -> String {
+        return RenameFile.applied(withProse ? all : code, to: before) ?? before
+    }
+
+    /// The lines that change.
+    public fn lines(prose withProse: Bool) -> RenameLine[] {
+        let old = RenameFile.split(before)
+        let new = RenameFile.split(after(prose: withProse))
+        var made: RenameLine[] = []
+        if old.count != new.count {
+            return made
+        }
+
+        for index in 0..<old.count where old[index] != new[index] {
+            made.append(RenameLine(line: index, before: old[index], after: new[index]))
+        }
+
+        return made
+    }
+
+    /// A text with edits made, from the last so each moves none still to be
+    /// made; none where one is not within it.
+    public static fn applied(_ edits: ServerEdit[], to text: String) -> String? {
+        var lines = RenameFile.split(text)
+        var sorted = edits
+        sorted.sort(by: { a, b in a.range.start.line > b.range.start.line || (a.range.start.line == b.range.start.line && a.range.start.unit > b.range.start.unit) })
+        for edit in sorted {
+            let (first, last) = (edit.range.start.line, edit.range.end.line)
+            if first < 0 || last >= lines.count || last < first {
+                return none
+            }
+
+            let from = Utf16Column.characters(to: edit.range.start.unit, in: lines[first])
+            let to = Utf16Column.characters(to: edit.range.end.unit, in: lines[last])
+            if Utf16Column.units(to: from, in: lines[first]) != edit.range.start.unit || Utf16Column.units(to: to, in: lines[last]) != edit.range.end.unit {
+                return none
+            }
+
+            let joined = lines[first].prefix(from) + edit.text + lines[last].dropFirst(to)
+            var next: String[] = []
+            for index in 0..<first {
+                next.append(lines[index])
+            }
+
+            next.append(contentsOf: RenameFile.split(joined))
+            for index in (last + 1)..<lines.count {
+                next.append(lines[index])
+            }
+
+            lines = next
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    // Its lines, an empty one after a last newline.
+    static fn split(_ text: String) -> String[] => text.split("\n").map { String($0) }
+}

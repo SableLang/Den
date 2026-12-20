@@ -14,6 +14,9 @@ public final class LanguageServer {
     let outgoing: Channel<String> = Channel()
     var child: Child? = none
     var pending: [Int: (JsonValue?) -> Void] = [:]
+
+    // Told why a question was refused, by its id, where the asker listens.
+    var refusals: [Int: (String) -> Void] = [:]
     var waiting: String[] = []
     var asked: Int = 0
 
@@ -67,6 +70,15 @@ public final class LanguageServer {
         return asked
     }
 
+    /// Asks it something, and is told why where it refuses: its error's
+    /// message, as "'print' is declared in the standard library".
+    @discardable
+    public fn request(_ method: String, _ parameters: JsonValue, refused: @escaping (String) -> Void, _ answer: @escaping (JsonValue?) -> Void) -> Int {
+        let id = request(method, parameters, answer)
+        refusals[id] = refused
+        return id
+    }
+
     /// Tells it something.
     public fn notify(_ method: String, _ parameters: JsonValue) {
         send([member("method", text(method)), member("params", parameters)])
@@ -76,6 +88,7 @@ public final class LanguageServer {
     public fn cancel(_ id: Int) {
         if pending[id] != none {
             pending[id] = none
+            refusals[id] = none
             notify("$/cancelRequest", object([member("id", integer(id))]))
         }
     }
@@ -131,7 +144,12 @@ public final class LanguageServer {
                 member("processId", .Null),
                 member("rootUri", uri),
                 member("workspaceFolders", array([object([member("uri", uri), member("name", text(folder))])])),
-                member("capabilities", object([member("textDocument", documents)])),
+                // A rename's names in documentation come apart, to be
+                // confirmed in the preview.
+                member("capabilities", object([
+                    member("textDocument", documents),
+                    member("workspace", object([member("workspaceEdit", object([member("documentChanges", boolean(true)), member("changeAnnotationSupport", object([]))]))])),
+                ])),
                 member("initializationOptions", options),
             ])),
         ]))
@@ -170,9 +188,15 @@ public final class LanguageServer {
         let id = field(message, "id")
         guard let name = method else {
             if let number = id.flatMap({ asInteger($0, as: Int.self) }) {
+                let refused = refusals[number]
+                refusals[number] = none
                 if let answer = pending[number] {
                     pending[number] = none
-                    answer(field(message, "result"))
+                    if let error = field(message, "error"), let tell = refused {
+                        tell(field(error, "message").flatMap { asText($0) } ?? "it was refused")
+                    } else {
+                        answer(field(message, "result"))
+                    }
                 }
             }
 

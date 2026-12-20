@@ -1,0 +1,58 @@
+module Den.Toolchain
+
+/// A rename made, to be undone as one: each file's text before and after,
+/// and the file it moved. Undoing it in one file (the editor's Undo) is the
+/// sign to undo it in all, while none has been edited otherwise since.
+///
+/// ```sable
+/// var record = RenameRecord()
+/// record.add("/p/a.sb", before: "a", after: "b")
+/// record.add("/p/c.sb", before: "a()", after: "b()")
+/// assert(record.state(now: { ["/p/a.sb": "b", "/p/c.sb": "b()"][$0] }) == .Standing)
+/// assert(record.state(now: { ["/p/a.sb": "a", "/p/c.sb": "b()"][$0] }) == .Undoing)
+/// assert(record.state(now: { ["/p/a.sb": "a", "/p/c.sb": "b() // more"][$0] }) == .Gone)
+/// assert(record.state(now: { ["/p/a.sb": "a", "/p/c.sb": "a()"][$0] }) == .Gone)
+/// assert(record.left(now: { ["/p/a.sb": "a", "/p/c.sb": "b()"][$0] }) == [("/p/c.sb", "a()")])
+/// ```
+@derive(Equatable, Debug)
+public struct RenameRecord: Sendable {
+    public var paths: String[] = []
+    public var befores: String[] = []
+    public var afters: String[] = []
+
+    /// The file moved, as it was moved: from its old path to its new one.
+    public var moved: RenameMove? = none
+
+    public init() { }
+
+    public mutating fn add(_ path: String, before: String, after: String) {
+        paths.append(path)
+        befores.append(before)
+        afters.append(after)
+    }
+
+    /// Where it stands, by each file's text now.
+    public fn state(now: (String) -> String?) -> RenameRecordState {
+        var undone = 0
+        for index in 0..<paths.count {
+            let text = now(paths[index])
+            if text == befores[index] {
+                undone += 1
+            } else if text != afters[index] {
+                return .Gone
+            }
+        }
+
+        return undone == 0 ? .Standing : (undone == paths.count ? .Gone : .Undoing)
+    }
+
+    /// The files still renamed, each with the text to put back.
+    public fn left(now: (String) -> String?) -> (String, String)[] {
+        var made: (String, String)[] = []
+        for index in 0..<paths.count where now(paths[index]) == afters[index] {
+            made.append((paths[index], befores[index]))
+        }
+
+        return made
+    }
+}
