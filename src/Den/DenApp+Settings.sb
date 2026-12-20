@@ -5,6 +5,7 @@ import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
 import Den.Workspace
+import Platform
 import Sable.IO
 
 // The settings: the commands that open the window and change them, and what
@@ -15,6 +16,15 @@ extension DenApp {
         command("settings", "Settings…", "Den", "Ctrl+Comma") { app.settings.open() }
         command("keyBindings", "Key Bindings…", "Den") { app.settings.open(page: "Key Bindings") }
         command("openSettingsText", "Open Settings as Text", "Den") { app.settings.openAsText() }
+        // In Quick Actions: each page, and each setting, found in the window.
+        for page in SettingCatalog.pages {
+            command("settingsPage.\(page.replacing(" ", with: ""))", "Settings: \(page)", "Settings") { app.settings.open(page: page) }
+        }
+
+        for setting in SettingCatalog.all {
+            command("setting.\(setting.key)", "Settings: \(setting.title)", "Settings") { app.settings.open(page: setting.page, finding: setting.title) }
+        }
+
         command("increaseFontSize", "Increase Font Size", "Editor", "Ctrl+Equals") { app.grow(1) }
         command("decreaseFontSize", "Decrease Font Size", "Editor", "Ctrl+Minus") { app.grow(-1) }
     }
@@ -52,6 +62,18 @@ extension DenApp {
             layout.theme.value = settings.value("appearance.theme")
         }
 
+        if let document = application?.document {
+            if all || key == "appearance.accent" {
+                applyAccent(document)
+            }
+
+            if all || key == "appearance.reduceMotion" {
+                var media = document.media
+                media.motion = settings.isOn("appearance.reduceMotion") ? .Reduce : .NoPreference
+                document.media = media
+            }
+        }
+
         if all || key == "editor.noteWords" {
             todos.use(settings.value("editor.noteWords"))
         }
@@ -82,18 +104,17 @@ extension DenApp {
             return
         }
 
-        if all || key == "editor.fontSize" {
+        if all || key == "editor.fontSize" || key == "editor.lineHeight" || key == "editor.font" {
             let size = settings.number("editor.fontSize")
+            let height = (size * settings.number("editor.lineHeight") + 50) / 100
             view.setStyle("font-size", "\(size)px")
-            view.setStyle("--row-height", "\(size + 6)px")
+            view.setStyle("--row-height", "\(height < size + 2 ? size + 2 : height)px")
+            let family = settings.value("editor.font").replacing("\"", with: "").trimmed()
+            view.setStyle("font-family", family.isEmpty ? "\"JetBrains Mono\", monospace" : "\"\(family)\", \"JetBrains Mono\", monospace")
         }
 
-        if all || key == "editor.tabSize" {
-            view.tabSize = settings.number("editor.tabSize")
-        }
-
-        if all || key == "editor.insertSpaces" {
-            view.insertSpaces = settings.isOn("editor.insertSpaces")
+        if all || key == "editor.tabSize" || key == "editor.insertSpaces" || key == "editor.detectIndentation" || key == "editor.closeBrackets" {
+            fit(showing)
         }
 
         if all || key == "editor.lineNumbers" {
@@ -143,6 +164,95 @@ extension DenApp {
 
         if all || key == "editor.smoothScrolling" {
             view.smoothScrolling = settings.isOn("editor.smoothScrolling")
+        }
+    }
+
+    // The editor as the file shown asks: its indentation, from the settings
+    // or read from its text, and its language's pairs closed or not.
+    fn fit(_ shown: OpenDocument?) {
+        guard let view = editor, let document = shown else {
+            return
+        }
+
+        view.tabSize = settings.number("editor.tabSize")
+        view.insertSpaces = settings.isOn("editor.insertSpaces")
+        if settings.isOn("editor.detectIndentation") {
+            view.detectIndentation()
+        }
+
+        var rules = document.language.rules
+        if !settings.isOn("editor.closeBrackets") {
+            rules.autoClosingPairs = []
+        }
+
+        view.language = rules
+    }
+
+    // The accent as a class on the root, which theme.acss gives its colours;
+    // blue, the default, is the theme's own.
+    fn applyAccent(_ document: Document) {
+        for name in ["purple", "pink", "red", "orange", "yellow", "green", "graphite"] {
+            document.root.removeClass("accent-\(name)")
+        }
+
+        let chosen = settings.value("appearance.accent")
+        if chosen != "blue" {
+            document.root.addClass("accent-\(chosen)")
+        }
+    }
+
+    // ⌘Q: asked first where the settings say.
+    fn askToQuit() {
+        guard settings.isOn("general.confirmQuit"), let dialogs = self.dialogs else {
+            requestClose()
+            return
+        }
+
+        var options = MessageBoxOptions()
+        options.title = "Quit Den?"
+        options.message = "Den ends, and what it is running with it."
+        options.buttons = .OkCancel
+        let app = self
+        dialogs.message(options) { answer in
+            if answer == .Ok {
+                app.requestClose()
+            }
+        }
+    }
+
+    // ---- Saving by itself -------------------------------------------------------
+
+    // Once a frame: with "after a pause", the files with changes are saved
+    // once their text has not changed for two seconds.
+    fn saveAfterPause() {
+        guard settings.value("saving.autoSave") == "after a pause", let documents = self.documents else {
+            return
+        }
+
+        var edits = 0
+        var waiting = false
+        for document in documents.items where document.dirty.peek() && !document.isUntitled && !document.isReadOnly {
+            edits += document.buffer.version
+            waiting = true
+        }
+
+        if !waiting || edits != editsSeen {
+            editsSeen = waiting ? edits : -1
+            quietFrames = 0
+            return
+        }
+
+        quietFrames += 1
+        if quietFrames == 120 {
+            _ = documents.saveAll()
+        }
+    }
+
+    // Den left for another window: the files with changes saved, unless the
+    // settings say never.
+    fn saveOnLeaving() {
+        if settings.value("saving.autoSave") != "never" {
+            _ = documents?.saveAll()
         }
     }
 

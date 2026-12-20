@@ -44,6 +44,11 @@ public final class DenApp {
     // (`doNext`): `--do debug,stepOver`.
     var todo: String[] = []
 
+    // Saving after a pause: the versions of the files with changes, summed,
+    // and how many frames they have stayed so.
+    var editsSeen: Int = -1
+    var quietFrames: Int = 0
+
     // The members whose workspace has been offered in this run.
     var offered: String[] = []
 
@@ -525,6 +530,10 @@ public final class DenApp {
             }
         }
 
+        // The system's, for an editor font named in Settings; read only when
+        // a family is asked for that Den has not.
+        fonts.searchSystemFonts()
+
         // Faces are seen once the collection is set.
         document.fontCollection = fonts
     }
@@ -807,8 +816,8 @@ public final class DenApp {
         view.languageServices = none
         view.buffer = chosen.buffer
         view.tokenizer = language.tokenizer
-        view.language = language.rules
         view.isReadOnly = chosen.isReadOnly
+        fit(chosen)
         serve()
         if let left = chosen.viewState {
             view.restoreViewState(left)
@@ -891,6 +900,8 @@ public final class DenApp {
             if let platform = application?.platform {
                 layout.systemScheme.value = platform.colorScheme == .Light ? "light" : "dark"
             }
+        } else if event.kind == .WindowFocusLost {
+            saveOnLeaving()
         } else if event.kind == .WindowFocusGained {
             // A file of no project, or of one that is not watched.
             documents?.check()
@@ -1034,6 +1045,7 @@ public final class DenApp {
         files?.poll()
         navigator.poll()
         settings.poll()
+        saveAfterPause()
         fileActions.poll()
         builder.poll()
         debugger.poll()

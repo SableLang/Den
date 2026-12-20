@@ -326,6 +326,29 @@ extension DenApp {
             fuzzing.list()
         }
 
+        let app = self
+        if document.path.hasSuffix(".sb") && settings.isOn("saving.organizeImports"), let support = language {
+            support.organizeImports(document) { changed in
+                guard let documents = app.documents, documents.items.contains(where: { $0 === document }) else {
+                    return
+                }
+
+                // Saved again, and so formatted after.
+                if changed {
+                    _ = documents.write(document)
+                } else {
+                    app.format(document, sent)
+                }
+            }
+
+            return
+        }
+
+        format(document, sent)
+    }
+
+    // A file saved, formatted by `sable fmt` where the settings ask.
+    fn format(_ document: OpenDocument, _ sent: String) {
         if !formatsOnSave || !Formatting.formats(document.path, in: "\(project.root)") || sable.formatted[document.path] == sent {
             return
         }

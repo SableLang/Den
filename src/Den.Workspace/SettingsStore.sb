@@ -1,0 +1,84 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The settings file on the disk, `~/.den/settings`: read at the start and
+/// again when it changes, and written whole as a setting changes.
+///
+/// - Another Den's changes are read before one is written, so neither loses
+///   the other's.
+/// - Writing is whole or not at all: to a file beside it, put in its place.
+/// - A file that is read-only, or in a folder that cannot be written, is
+///   left as it is: the change is in force for this run all the same, and
+///   `set` says why it was not kept.
+/// - A file that cannot be read, or names settings of a newer Den, is kept
+///   as it is (`SettingsFile`).
+public final class SettingsStore {
+    public let path: FilePath
+    public private(set) var file: SettingsFile
+
+    // The text last read or written: what the disk is expected to hold.
+    var known: String
+
+    public init(_ path: FilePath) {
+        self.path = path
+        known = (try? File.read(path)) ?? ""
+        file = SettingsFile(known)
+    }
+
+    /// Gives a setting a value; none where it was kept, else why it was not.
+    public fn set(_ key: String, _ value: String) -> String? {
+        let disk = (try? File.read(path)) ?? known
+        var next = file
+        if disk != known {
+            next = SettingsFile(disk)
+            known = disk
+        }
+
+        next.set(key, value)
+        file = next
+        return write(next.text)
+    }
+
+    /// Reads the file again where it changed since; whether it had.
+    public fn reload() -> Bool {
+        let disk = (try? File.read(path)) ?? ""
+        if disk == known {
+            return false
+        }
+
+        known = disk
+        file = SettingsFile(disk)
+        return true
+    }
+
+    /// Writes the file where there is none yet, with a comment saying what
+    /// it is; none where it is there, else why it could not be.
+    public fn create() -> String? {
+        return File.exists(path) ? none : write("# Den's settings: name = value, one a line. Only what differs from the default is here.\n")
+    }
+
+    // Whole or not at all: to a file beside it, then put in its place; a
+    // read-only one is not replaced.
+    fn write(_ text: String) -> String? {
+        let between = FilePath("\(path).writing")
+        do {
+            if File.exists(path) && (try File.metadata(path)).permissions.isReadOnly {
+                return "\(path) is read-only"
+            }
+
+            if let folder = path.parent, !Directory.exists(folder) {
+                try Directory.create(folder, recursive: true)
+            }
+
+            try File.write(between, text)
+            try File.rename(from: between, to: path, overwrite: true)
+            known = text
+            file = SettingsFile(text)
+            return none
+        } catch {
+            _ = try? File.remove(between)
+            return "\(path) could not be written: \(error)"
+        }
+    }
+}

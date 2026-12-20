@@ -427,6 +427,43 @@ extension LanguageSupport {
         }
     }
 
+    // A file's imports sorted, each once, by the server's "Organize imports";
+    // told whether its text changed. Nothing is made where the file was
+    // typed in while the server was asked.
+    fn organizeImports(_ document: OpenDocument, then: @escaping (Bool) -> Void) {
+        guard let running = server, isRunning, serves(document) else {
+            then(false)
+            return
+        }
+
+        let version = document.buffer.version
+        let support = self
+        tell(document)
+        running.request("textDocument/codeAction", object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            member("range", json(TextRange(start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 0)), in: document.buffer)),
+            member("context", object([member("diagnostics", array([])), member("only", array([text("source.organizeImports")]))])),
+        ])) { answer in
+            let offered = itemsOf(answer ?? .Null).filter { BuildMessage.text(of: $0, "kind") == "source.organizeImports" }
+            support.resolve(offered, [], document, cancelled: { document.buffer.version != version }) { actions in
+                guard let chosen = actions.first, document.buffer.version == version else {
+                    then(false)
+                    return
+                }
+
+                // From the last, so that each moves none still to be made.
+                var edits = chosen.edits
+                edits.sort(by: { a, b in a.range.start > b.range.start })
+                for edit in edits {
+                    document.buffer.delete(from: edit.range.start, to: edit.range.end)
+                    document.buffer.insert(edit.text, at: edit.range.start)
+                }
+
+                then(!edits.isEmpty)
+            }
+        }
+    }
+
     // Asks for the edits of each action that came without, one after the
     // other, and then answers. One that edits other files too is left out:
     // the editor makes the edits of its own.

@@ -13,8 +13,7 @@ import Sable.IO
 final class UserSettings {
     let saved: Signal<SettingsFile> = Signal(SettingsFile())
     var file: SettingsFile => saved.peek()
-    let path: FilePath?
-    var written: String = ""
+    let store: SettingsStore?
     var frames: Int = 0
 
     let isOpen: Signal<Bool> = Signal(false)
@@ -28,35 +27,33 @@ final class UserSettings {
 
     init() {
         let home = Environment.variable("HOME") ?? Environment.variable("USERPROFILE")
-        path = home.map { FilePath($0).appending(".den/settings") }
-        load()
-    }
-
-    fn load() {
-        let text = path.flatMap { try? File.read($0) } ?? ""
-        written = text
-        saved.value = SettingsFile(text)
+        store = home.map { SettingsStore(FilePath($0).appending(".den/settings")) }
+        if let kept = store {
+            saved.value = kept.file
+        }
     }
 
     fn value(_ key: String) -> String => file.value(key)
     fn isOn(_ key: String) -> Bool => file.value(key) == "true"
     fn number(_ key: String) -> Int => (try? Int.parse(file.value(key))) ?? 0
 
-    // A setting given a value: the file read again first, for another Den's
-    // changes to stay, and written whole.
+    // A setting given a value: in force at once, and kept in the file where
+    // it can be (SettingsStore).
     fn set(_ key: String, _ value: String) {
         guard let setting = SettingCatalog.setting(key), setting.accepts(value) else {
             log?("\(value) will not do for \(key)", "warning")
             return
         }
 
-        let disk = path.flatMap { try? File.read($0) } ?? written
-        var next = SettingsFile(disk)
-        next.set(key, value)
-        if write(next.text) {
-            saved.value = next
+        guard let kept = store else {
+            return
         }
 
+        if let why = kept.set(key, value) {
+            log?("The settings are in force until Den ends, not kept: \(why)", "error")
+        }
+
+        saved.value = kept.file
         changed?(key)
     }
 
@@ -66,68 +63,44 @@ final class UserSettings {
         }
     }
 
-    // Whole or not at all: to a file beside it, then put in its place.
-    fn write(_ text: String) -> Bool {
-        guard let target = path else {
-            return false
-        }
-
-        do {
-            if let folder = target.parent, !Directory.exists(folder) {
-                try Directory.create(folder, recursive: true)
-            }
-
-            let between = FilePath("\(target).writing")
-            try File.write(between, text)
-            try File.rename(from: between, to: target, overwrite: true)
-            written = text
-            return true
-        } catch {
-            log?("The settings could not be written to \(target): \(error)", "error")
-            return false
-        }
-    }
-
     // Once a frame: the file changed by hand, or by another Den, is read
     // again about once a second.
     fn poll() {
         frames += 1
-        if frames % 60 != 0 {
+        guard frames % 60 == 0, let kept = store, kept.reload() else {
             return
         }
 
-        let disk = path.flatMap { try? File.read($0) } ?? ""
-        if disk != written {
-            load()
-            for problem in file.problems {
-                log?("Settings: \(problem); its default is used", "warning")
-            }
-
-            changed?("")
+        saved.value = kept.file
+        for problem in file.problems {
+            log?("Settings: \(problem); its default is used", "warning")
         }
+
+        changed?("")
     }
 
     fn openAsText() {
-        guard let target = path else {
+        guard let kept = store else {
             return
         }
 
-        if !File.exists(target) {
-            _ = write("# Den's settings: name = value, one a line. Only what differs from the default is here.\n")
+        if let why = kept.create() {
+            log?(why, "error")
+            return
         }
 
         isOpen.value = false
-        openText?("\(target)")
+        openText?("\(kept.path)")
     }
 
     // ---- The window -------------------------------------------------------------
 
-    fn open(page wanted: String = "") {
+    fn open(page wanted: String = "", finding: String = "") {
         if !wanted.isEmpty {
             page.value = wanted
         }
 
-        query.value = ""
+        query.value = finding
         isOpen.value = true
     }
 

@@ -1,0 +1,80 @@
+module SettingsStoreTests
+
+// SettingsStore (Den.Workspace): the settings file on the disk, in a
+// temporary folder.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn place() -> (TempDirectory, FilePath) {
+    let folder = try! Temp.directory(startingWith: "den-settings-")
+    return (folder, folder.path.appending(".den/settings"))
+}
+
+@test
+fn aChangeIsKeptAndReadAtTheNextStart() {
+    let (folder, path) = place()
+    let store = SettingsStore(path)
+    expect(store.set("editor.fontSize", "15") == none)
+    expect(SettingsStore(path).file.value("editor.fontSize") == "15")
+    expect(!File.exists(FilePath("\(path).writing")))
+    _ = folder
+}
+
+@test
+fn twoDensKeepEachOthersChanges() {
+    let (folder, path) = place()
+    let one = SettingsStore(path)
+    let two = SettingsStore(path)
+    _ = one.set("editor.fontSize", "15")
+    _ = two.set("editor.tabSize", "2")
+    let read = SettingsStore(path).file
+    expect(read.value("editor.fontSize") == "15" && read.value("editor.tabSize") == "2")
+    expect(one.reload() && one.file.value("editor.tabSize") == "2")
+    expect(!one.reload())
+    _ = folder
+}
+
+@test
+fn aDamagedFileOrANewerDensIsKeptAsItIs() {
+    let (folder, path) = place()
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.write(path, "# mine\neditor.minimap = maybe\nfuture.thing = 3\n")
+    let store = SettingsStore(path)
+    expect(store.file.value("editor.minimap") == "true" && store.file.problems.count == 1)
+    expect(store.set("editor.tabSize", "2") == none)
+    expect(try! File.read(path) == "# mine\neditor.minimap = maybe\nfuture.thing = 3\neditor.tabSize = 2\n")
+    _ = folder
+}
+
+@test
+fn aReadOnlyFileIsLeftAndTheChangeStillHolds() {
+    let (folder, path) = place()
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.write(path, "editor.fontSize = 14\n")
+    try! File.setPermissions(path, FilePermissions(mode: 0o444))
+    let store = SettingsStore(path)
+    let said = store.set("editor.tabSize", "2")
+    expect(said != none && said!.contains("read-only"))
+    expect(store.file.value("editor.tabSize") == "2" && store.file.value("editor.fontSize") == "14")
+    expect(try! File.read(path) == "editor.fontSize = 14\n")
+    expect(!store.reload())
+    expect(store.set("editor.minimap", "false") != none && store.file.value("editor.tabSize") == "2")
+    try! File.setPermissions(path, FilePermissions(mode: 0o644))
+    _ = folder
+}
+
+@test
+fn aFolderThatCannotBeWrittenLosesNothing() {
+    let (folder, path) = place()
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.write(path, "editor.fontSize = 14\n")
+    try! File.setPermissions(path.parent!, FilePermissions(mode: 0o555))
+    let store = SettingsStore(path)
+    expect(store.set("editor.tabSize", "2") != none)
+    expect(store.file.value("editor.tabSize") == "2")
+    expect(try! File.read(path) == "editor.fontSize = 14\n" && !File.exists(FilePath("\(path).writing")))
+    try! File.setPermissions(path.parent!, FilePermissions(mode: 0o755))
+    _ = folder
+}
