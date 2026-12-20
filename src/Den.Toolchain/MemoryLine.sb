@@ -1,0 +1,77 @@
+module Den.Toolchain
+
+/// A line of memory as a memory view shows it: its address, its bytes in
+/// hex, which of them changed since memory was last read, and them as text.
+@derive(Equatable, Debug)
+public struct MemoryLine: Sendable {
+    /// How many bytes a line has.
+    public static let width: Int = 16
+
+    public var address: U64
+    public var bytes: U8[]
+
+    /// Which of `bytes` are not what they were.
+    public var changed: Bool[]
+
+    public init(address: U64, bytes: U8[], changed: Bool[]) {
+        self.address = address
+        self.bytes = bytes
+        self.changed = changed
+    }
+
+    /// The lines of what was read, each byte marked where `before` had
+    /// another at its address; where it had none, nothing is.
+    ///
+    /// ```sable
+    /// let before = DebugMemory(address: 0x10, bytes: [0, 1, 2])
+    /// let now = DebugMemory(address: 0x10, bytes: [0, 9, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    /// let lines = MemoryLine.lines(of: now, before: before)
+    /// assert(lines.count == 2 && lines[0].address == 0x10 && lines[1].address == 0x20)
+    /// assert(lines[0].changed[0..<3] == [false, true, false] && lines[1].bytes.count == 3)
+    /// assert(!lines[1].changed.contains(true))
+    /// ```
+    public static fn lines(of read: DebugMemory, before: DebugMemory? = none) -> MemoryLine[] {
+        var made: MemoryLine[] = []
+        var at = 0
+        while at < read.bytes.count {
+            let end = at + width < read.bytes.count ? at + width : read.bytes.count
+            let address = read.address &+ U64(at)
+            var changed: Bool[] = []
+            var each = at
+            while each < end {
+                let was = before?.byte(at: read.address &+ U64(each))
+                changed.append(was != none && was! != read.bytes[each])
+                each += 1
+            }
+
+            made.append(MemoryLine(address: address, bytes: read.bytes[at..<end].map { $0 }, changed: changed))
+            at = end
+        }
+
+        return made
+    }
+
+    /// Its address as the view writes it.
+    public var title: String => DebugMemory.hex(address)
+
+    /// Each byte as two hex digits.
+    ///
+    /// ```sable
+    /// let line = MemoryLine(address: 0, bytes: [0x4f, 0x0a], changed: [false, false])
+    /// assert(line.hex == ["4f", "0a"] && line.text == "O.")
+    /// ```
+    public var hex: String[] => bytes.map { DebugMemory.digits(U64($0), 2) }
+
+    /// The bytes as text: what is printable ASCII as it is, a dot for any
+    /// other.
+    public var text: String {
+        get {
+            var made = ""
+            for byte in bytes {
+                made += byte >= 0x20 && byte < 0x7f ? "\(Char.fromCodePoint(value: Int(byte))!)" : "."
+            }
+
+            return made
+        }
+    }
+}

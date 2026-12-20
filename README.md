@@ -195,8 +195,13 @@ breakpoint there.
   own commands after `lldb`.
 - A trap stops at the program's own line, with its message.
 - Also in the Debug menu: one test, a running process, a core dump, running to
-  the caret's line, stepping into one call of a line, the disassembly, and a
-  variable's memory.
+  the caret's line, stepping into one call of a line or by an instruction.
+- The disassembly is a tab that follows each stop and the frame chosen, its
+  instruction marked; a click beside an instruction stops there (for the run).
+  A step by an instruction into code with no source shows it there.
+- Memory is a tab at an address typed, or a variable's: read on as it is
+  scrolled and again at each stop, the bytes that changed in red; a line
+  chosen is written from bytes typed in hex.
 
 [SableLang/Den#11](https://github.com/SableLang/Den/issues/11) has what is
 left, and what has not been tried.

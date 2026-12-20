@@ -65,8 +65,8 @@ extension DenApp {
         debugging("stepInto", "Step Into", "F7", when: isStopped) { debugger.session?.step(.Into) }
         debugging("stepOut", "Step Out", "F8", when: isStopped) { debugger.session?.step(.Out) }
         debugging("stepIntoCall", "Step Into a Call of the Line…", "Shift+F7", when: isStopped) { app.chooseCall() }
-        debugging("stepInstruction", "Step Over an Instruction", "Ctrl+Meta+F6", when: isStopped) { debugger.session?.step(.Over, byInstruction: true) }
-        debugging("stepIntoInstruction", "Step Into an Instruction", "Ctrl+Meta+F7", when: isStopped) { debugger.session?.step(.Into, byInstruction: true) }
+        debugging("stepInstruction", "Step Over an Instruction", "Ctrl+Meta+F6", when: isStopped) { debugger.stepInstruction(.Over) }
+        debugging("stepIntoInstruction", "Step Into an Instruction", "Ctrl+Meta+F7", when: isStopped) { debugger.stepInstruction(.Into) }
         debugging("runToCursor", "Continue to Current Line", "Ctrl+Meta+C", when: { app.canBreak && (debugger.isStopped || isIdle()) }) {
             if let (path, line) = app.caretLine {
                 debugger.breakpoints.addPassing(path, line)
@@ -130,6 +130,7 @@ extension DenApp {
 
         debugging("disassembly", "Show Disassembly", when: isStopped) { app.showInstructions() }
         debugging("memory", "Show Memory of a Variable…", when: isStopped) { app.chooseMemory() }
+        debugging("memoryAt", "Show Memory…", when: isStopped) { app.showMemory(at: "", called: "Memory") }
     }
 
     fn beginDebugging() {
@@ -225,44 +226,113 @@ extension DenApp {
         }
     }
 
-    // The instructions around the one the frame chosen is at.
-    fn showInstructions() {
-        guard let frame = debugger.session?.frame else {
+    // The instructions around the one the frame chosen is at, in the
+    // disassembly's tab: shown where `select`, else only kept up to date
+    // where the tab is open. Its line is marked as a source line is.
+    fn showInstructions(select: Bool = true) {
+        guard let frame = debugger.session?.frame, !frame.address.isEmpty, let documents = self.documents else {
+            return
+        }
+
+        let open = documents.items.first(where: { $0.isDisassembly })
+        if !select && open == none {
             return
         }
 
         let app = self
         debugger.session?.disassemble(frame.address) { found in
             var lines: String[] = []
+            var addresses: String[] = []
             var at = 0
             for (address, instruction, line) in found {
                 if address == frame.address {
                     at = lines.count
                 }
 
-                lines.append("\(address == frame.address ? "->" : "  ") \(address)  \(instruction)\(line > 0 ? "    ; line \(line)" : "")")
+                lines.append("\(address)  \(instruction)\(line > 0 ? "    ; line \(line)" : "")")
+                addresses.append(address)
             }
 
-            app.documents?.show(generated: lines.joined(separator: "\n"), called: "Disassembly.s")
-            app.reveal(TextPosition(line: at, column: 0))
+            let text = lines.joined(separator: "\n")
+            let tab: OpenDocument
+            if let there = documents.items.first(where: { $0.isDisassembly }) {
+                there.take(text)
+                tab = there
+            } else {
+                tab = OpenDocument(path: "", title: "Disassembly.s", text: text)
+                tab.isGenerated = true
+                tab.isDisassembly = true
+                documents.add(tab)
+            }
+
+            tab.instructions = addresses
+            app.marksStale = true
+            if select && documents.active !== tab {
+                documents.select(documents.index(of: tab))
+            }
+
+            if documents.active === tab {
+                app.reveal(TextPosition(line: at, column: 0))
+            }
         }
     }
 
     fn chooseMemory() {
         let app = self
         var items: PaletteItem[] = []
+        // A pointer's memory is where it points, as the debugger says; any
+        // other variable's is where it is, as lldb says.
         for row in debugger.values.locals {
             let value = row.value
-            if !value.memory.isEmpty && !row.isUnset {
-                items.append(PaletteItem { title: value.name, detail: "\(value.type)  \(value.memory)", icon: "data", run: {
-                    app.debugger.session?.command("memory read --count 512 \(value.memory)") { said in
-                        app.documents?.show(generated: said, called: "Memory of \(value.name)")
+            if !row.isUnset {
+                items.append(PaletteItem { title: value.name, detail: "\(value.type)\(value.memory.isEmpty ? "" : "  \(value.memory)")", icon: "data", run: {
+                    if !value.memory.isEmpty {
+                        app.showMemory(at: value.memory, called: "Memory of \(value.name)")
+                        return
+                    }
+
+                    app.debugger.session?.command("frame variable -L \(value.name)", in: app.debugger.session?.frame?.id) { said in
+                        if let address = DebugMemory.located(said) {
+                            app.showMemory(at: DebugMemory.hex(address), called: "Memory of \(value.name)")
+                        } else {
+                            app.console.write("Where \(value.name) is in memory is not known: \(said.trimmed())", kind: "warning")
+                        }
                     }
                 } })
             }
         }
 
         palette.toggle(items, placeholder: "Show Memory")
+    }
+
+    // A memory tab, reading from an address or a value's memory reference;
+    // with none, one to type an address in.
+    fn showMemory(at reference: String, called title: String) {
+        guard let documents = self.documents else {
+            return
+        }
+
+        let view = MemoryView()
+        let debugger = self.debugger
+        view.session = { debugger.session }
+        let tab = OpenDocument(path: "", title: title, text: "")
+        tab.isGenerated = true
+        tab.memory = view
+        view.named = { address in
+            if title == "Memory" {
+                tab.title.value = "Memory at \(address)"
+            }
+        }
+
+        documents.add(tab)
+        view.go(reference)
+    }
+
+    // Each memory tab read again, what changed marked.
+    fn refreshMemory() {
+        for document in documents?.items ?? [] {
+            document.memory?.refresh()
+        }
     }
 
     // ---- Where the program is --------------------------------------------------
@@ -277,15 +347,31 @@ extension DenApp {
 
         application?.platform.showApplication()
         application?.window.focus()
+        // A step by an instruction into what has no source stays there, in
+        // the disassembly, rather than at the caller that has.
+        if debugger.byInstruction, let session = debugger.session, !session.frames.isEmpty, !session.frames[0].hasSource {
+            session.choose(0)
+        }
+
+        debugger.byInstruction = false
         showFrame()
+        refreshMemory()
     }
 
-    // Shows the file and the line of the frame chosen.
+    // Shows the file and the line of the frame chosen; with no source, its
+    // instructions. An open disassembly follows it either way.
     fn showFrame() {
         marksStale = true
-        guard let frame = debugger.session?.frame, frame.hasSource, let documents = self.documents else {
+        guard let frame = debugger.session?.frame, let documents = self.documents else {
             return
         }
+
+        if !frame.hasSource {
+            showInstructions()
+            return
+        }
+
+        showInstructions(select: false)
 
         let place = TextPosition(line: frame.line - 1, column: 0)
         guard let library = frame.library else {
@@ -379,6 +465,16 @@ extension DenApp {
             // arrow is looked for here, and folds.
             if args.phase == .Down && args.button == .Primary && args.part != .Fold && DenApp.onFoldArrow(view, line: args.line, x: args.x) {
                 view.toggleFold(args.line)
+                event.handled = true
+                return
+            }
+
+            // In the disassembly a click beside an instruction stops at it.
+            if args.phase == .Down && args.part != .Fold && args.button == .Primary, let shown = app.showing, shown.isDisassembly {
+                if args.line < shown.instructions.count {
+                    app.debugger.toggleInstruction(shown.instructions[args.line])
+                }
+
                 event.handled = true
                 return
             }
@@ -484,6 +580,25 @@ extension DenApp {
                 let isPlaced = list.isPlaced(each)
                 let kind = !each.isEnabled || !list.areActive ? "break-off" : (isPlaced ? (each.hasOptions ? "break-options" : "break-on") : "break-unplaced")
                 made.append(CodeDecoration(range: range, lineNumberClass: kind, glyphClass: kind))
+            }
+        }
+
+        // In the disassembly: the instruction the frame is at, and those
+        // stopped at.
+        if shown.isDisassembly {
+            var at = 0
+            for address in shown.instructions where at < view.buffer.lineCount {
+                let line = TextRange(at: TextPosition(line: at, column: 0))
+                if debugger.instructionBreaks.contains(address) {
+                    let kind = !list.areActive ? "break-off" : (debugger.placedInstructions.contains(address) ? "break-on" : "break-unplaced")
+                    made.append(CodeDecoration(range: line, lineNumberClass: kind, glyphClass: kind))
+                }
+
+                if let frame = debugger.session?.frame, frame.address == address {
+                    made.append(CodeDecoration(range: line, lineClass: "stopped-line", lineNumberClass: "stopped-line"))
+                }
+
+                at += 1
             }
         }
 

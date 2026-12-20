@@ -1,0 +1,134 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+
+// A memory tab's: what it was opened at, what has been read from there,
+// what it was at the stop before, and the line chosen to be written. Read
+// again at each stop, and on as the view is scrolled to its end.
+final class MemoryView {
+    // How much is read at once, and at most in all.
+    static let page: Int = 1024
+    static let most: Int = 16384
+
+    // Where it starts, as typed or a value's memory reference.
+    var start: String = ""
+
+    var memory: DebugMemory? = none
+    var before: DebugMemory? = none
+    var isReading: Bool = false
+
+    // The session it reads, while there is one.
+    var session: () -> DebugSession? = { none }
+
+    // Told what to call its tab, once it is at an address.
+    var named: ((String) -> Void)? = none
+
+    // The lines, what is said over them, and the address of the line chosen.
+    let lines: Signal<MemoryLine[]> = Signal([])
+    let said: Signal<String> = Signal("")
+    let chosen: Signal<U64?> = Signal(none)
+
+    // Reads from an address (`0x…`) or a value's memory reference, afresh.
+    fn go(_ typed: String) {
+        let wanted = typed.trimmed()
+        if wanted.isEmpty {
+            return
+        }
+
+        start = wanted
+        memory = none
+        before = none
+        chosen.value = none
+        read(from: wanted, offset: 0, count: MemoryView.page, keeping: false)
+    }
+
+    // The next page, once the last line is in view.
+    fn more() {
+        guard let read = memory, !isReading, read.unreadable == 0, read.bytes.count < MemoryView.most else {
+            return
+        }
+
+        self.read(from: DebugMemory.hex(read.end), offset: 0, count: MemoryView.page, keeping: true)
+    }
+
+    // At a stop: all that was read, read again, what differs marked.
+    fn refresh() {
+        guard let read = memory else {
+            if !start.isEmpty {
+                go(start)
+            }
+
+            return
+        }
+
+        before = read
+        self.read(from: DebugMemory.hex(read.address), offset: 0, count: read.bytes.count, keeping: false)
+    }
+
+    // Writes bytes typed as hex over the line chosen, from its start; then
+    // reads it all again.
+    fn write(_ typed: String) {
+        guard let current = session(), let at = chosen.peek() else {
+            said.value = "Choose a line to write to"
+            return
+        }
+
+        guard let bytes = DebugMemory.bytes(typed: typed) else {
+            said.value = "Type bytes as hex, as 4f 00 ff"
+            return
+        }
+
+        let view = self
+        current.writeMemory(DebugMemory.hex(at), bytes) { done, why in
+            if done {
+                view.refresh()
+            } else {
+                view.said.value = "Could not write at \(DebugMemory.hex(at))\(why.isEmpty ? "" : ": \(why)")"
+            }
+        }
+    }
+
+    fn choose(_ address: U64) {
+        chosen.value = chosen.peek() == address ? none : address
+    }
+
+    fn read(from reference: String, offset: Int, count: Int, keeping: Bool) {
+        guard let current = session(), current.state == .Stopped else {
+            said.value = "Memory is read where the program is stopped"
+            return
+        }
+
+        isReading = true
+        let view = self
+        current.readMemory(reference, offset: offset, count: count) { found in
+            view.isReading = false
+            guard let read = found, !read.bytes.isEmpty else {
+                view.said.value = "Nothing could be read at \(reference)"
+                return
+            }
+
+            if keeping, let held = view.memory, held.end == read.address {
+                var bytes = held.bytes
+                bytes.append(contentsOf: read.bytes)
+                view.memory = DebugMemory(address: held.address, bytes: bytes, unreadable: read.unreadable)
+            } else {
+                view.memory = read
+                view.named?(DebugMemory.hex(read.address))
+            }
+
+            view.show()
+        }
+    }
+
+    fn show() {
+        guard let read = memory else {
+            lines.value = []
+            return
+        }
+
+        lines.value = MemoryLine.lines(of: read, before: before)
+        let changed = lines.peek().reduce(0) { $0 + $1.changed.filter { $0 }.count }
+        said.value = "\(read.bytes.count) bytes from \(DebugMemory.hex(read.address))\(changed > 0 ? ", \(changed) changed since the last stop" : "")\(read.unreadable > 0 ? ", then \(read.unreadable) that cannot be read" : "")"
+    }
+}

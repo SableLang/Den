@@ -112,6 +112,9 @@ public final class DenApp {
     var changeMarks: ChangeMarks
     var diffEditor: CodeDiffEditor? = none
     let comparing: Signal<Bool> = Signal(false)
+
+    // The memory tab shown, none or one, in the editor's place.
+    let memoryShown: Signal<(any Any)[]> = Rows.values()
     let comparisonTitle: Signal<String> = Signal("")
     var cloning: GitRun? = none
     var clonedInto: String = ""
@@ -616,7 +619,9 @@ public final class DenApp {
         window.set("comparing", signal: comparing)
         window.set("comparisonTitle", signal: comparisonTitle)
         let comparing = self.comparing
-        window.set("editorClass", signal: Computed { comparing.value ? "hidden" : "" })
+        let memoryShown = self.memoryShown
+        window.set("memoryShown", signal: memoryShown)
+        window.set("editorClass", signal: Computed { comparing.value || !memoryShown.value.isEmpty ? "hidden" : "" })
         window.set("diffClass", signal: Computed { comparing.value ? "" : "hidden" })
         window.set("language", signal: language!.status)
         window.set("vimSaid", signal: vimSaid)
@@ -817,10 +822,19 @@ public final class DenApp {
             stopComparing()
         }
 
+        var memory: (any Any)[] = []
+        if let view = shown?.memory {
+            memory.append(view)
+        }
+
+        if !memory.isEmpty || !memoryShown.peek().isEmpty {
+            memoryShown.value = memory
+        }
+
         marksStale = true
         justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
-        guard let chosen = shown, chosen.comparison == none else {
+        guard let chosen = shown, chosen.comparison == none && chosen.memory == none else {
             view.languageServices = none
             view.buffer = CodeBuffer("")
             view.isReadOnly = true

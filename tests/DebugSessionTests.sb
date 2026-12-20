@@ -198,3 +198,29 @@ fn aBreakpointForEveryThreadSaysNothingToLldb() {
     wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
     expect(wire.last("evaluate") < 0)
 }
+
+@test
+fn memoryIsReadAndWrittenAtAnAddress() {
+    let (session, wire) = launched()
+    var read: DebugMemory? = none
+    session.readMemory("0x10", offset: 16, count: 3) { found in read = found }
+    expect(render(wire.arguments[wire.last("readMemory")]) == "{\"memoryReference\":\"0x10\",\"offset\":16,\"count\":3}")
+    wire.answer("readMemory", "{\"address\":\"0x20\",\"data\":\"AQID\"}")
+    expect(read == DebugMemory(address: 0x20, bytes: [1, 2, 3]))
+
+    var written = false
+    session.writeMemory("0x20", [0xff], { done, _ in written = done })
+    expect(render(wire.arguments[wire.last("writeMemory")]).contains("\"data\":\"/w==\""))
+    wire.answer("writeMemory")
+    expect(written)
+}
+
+@test
+fn instructionBreakpointsAreSetByAddress() {
+    let (session, wire) = launched()
+    var placed: String[] = []
+    session.setInstructionBreakpoints(["0x10", "0x20"]) { found in placed = found }
+    expect(render(wire.arguments[wire.last("setInstructionBreakpoints")]).contains("{\"instructionReference\":\"0x20\"}"))
+    wire.answer("setInstructionBreakpoints", "{\"breakpoints\":[{\"verified\":true},{\"verified\":false}]}")
+    expect(placed == ["0x10"])
+}

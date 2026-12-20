@@ -1,6 +1,7 @@
 module Den.Toolchain
 
 import Sable.Serialize.Json
+import Sable.Text
 
 /// A program being debugged: where it is (`state`), what it is stopped in,
 /// and what may be asked of it there, over a debug adapter (`DebugWire`).
@@ -447,6 +448,48 @@ public final class DebugSession {
     public fn disassemble(_ address: String, _ then: @escaping ((String, String, Int)[]) -> Void) {
         ask("disassemble", object([member("memoryReference", text(address)), member("instructionOffset", integer(-40)), member("instructionCount", integer(160))])) { answer in
             then(itemsOf(field(answer, "instructions") ?? .Null).map { (BuildMessage.text(of: $0, "address"), BuildMessage.text(of: $0, "instruction").trimmed(), ServerRange.number($0, "line")) })
+        }
+    }
+
+    /// Reads `count` bytes of memory from an address (`0x…`, or a value's
+    /// `memoryReference`) and `offset` bytes on; `then` takes them, none
+    /// where nothing could be read. Dropped once the program has gone on.
+    public fn readMemory(_ reference: String, offset: Int = 0, count: Int, _ then: @escaping (DebugMemory?) -> Void) {
+        let asked = stops
+        wire.request("readMemory", object([member("memoryReference", text(reference)), member("offset", integer(offset)), member("count", integer(count))]), [weak self] (answer) => {
+            if self?.stops == asked {
+                then(answer.succeeded ? DebugMemory.read(answer.body) : none)
+            }
+        })
+    }
+
+    /// Writes bytes over memory at an address and `offset` bytes on; `then`
+    /// takes whether they were, and why not.
+    public fn writeMemory(_ reference: String, offset: Int = 0, _ bytes: U8[], _ then: @escaping (Bool, String) -> Void) {
+        let arguments = object([member("memoryReference", text(reference)), member("offset", integer(offset)), member("data", text(Base64.encode(bytes)))])
+        wire.request("writeMemory", arguments) { answer in
+            then(answer.succeeded, answer.reason)
+        }
+    }
+
+    /// The instructions to stop at, by address, in place of those there
+    /// were; `then` takes those the debugger could place.
+    public fn setInstructionBreakpoints(_ addresses: String[], _ then: @escaping (String[]) -> Void) {
+        let written = addresses.map { object([member("instructionReference", text($0))]) }
+        wire.request("setInstructionBreakpoints", object([member("breakpoints", array(written))])) { answer in
+            let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
+            var placed: String[] = []
+            var at = 0
+            while at < said.count && at < addresses.count {
+                let verified = field(said[at], "verified").flatMap { asBool($0) }
+                if verified ?? false {
+                    placed.append(addresses[at])
+                }
+
+                at += 1
+            }
+
+            then(placed)
         }
     }
 

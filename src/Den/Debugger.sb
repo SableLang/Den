@@ -56,6 +56,15 @@ final class Debugger {
     // The thread lldb was told each of those stops; none for every thread.
     var instanceThreads: [String: String] = [:]
 
+    // The instructions to stop at, by address, for this run only, and
+    // those the debugger placed.
+    var instructionBreaks: String[] = []
+    var placedInstructions: String[] = []
+
+    // Whether the last step was by an instruction: where it stops with no
+    // source, the disassembly is shown.
+    var byInstruction: Bool = false
+
     // What is stopped at when it is written to: what it is called, and what
     // the debugger knows it by.
     var watchpoints: (String, String)[] = []
@@ -288,6 +297,9 @@ final class Debugger {
         tried = []
         instances = [:]
         instanceThreads = [:]
+        instructionBreaks = []
+        placedInstructions = []
+        byInstruction = false
         watchpoints = []
         partial = ""
         isHeard = false
@@ -410,6 +422,28 @@ final class Debugger {
                 })
             }
         }
+    }
+
+    // Puts a breakpoint on an instruction, by its address, or takes the one
+    // there away.
+    fn toggleInstruction(_ address: String) {
+        if instructionBreaks.contains(address) {
+            instructionBreaks = instructionBreaks.filter { $0 != address }
+        } else {
+            instructionBreaks.append(address)
+        }
+
+        marked?()
+        session?.setInstructionBreakpoints(instructionBreaks, [weak self] { placed in
+            self?.placedInstructions = placed
+            self?.marked?()
+        })
+    }
+
+    // Steps by an instruction.
+    fn stepInstruction(_ step: DebugStep) {
+        byInstruction = true
+        session?.step(step, byInstruction: true)
     }
 
     // Stops where a variable is next written to.

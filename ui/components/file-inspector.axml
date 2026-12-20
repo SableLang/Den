@@ -34,9 +34,10 @@
     // A comparison's tab is of its file: its language, and the lines of the
     // version it compares with.
     var compared: Comparison? => document?.comparison
-    var kind: String => compared != none ? "Comparison" : (isSaved ? FileType.of(path).name : (document?.isGenerated ?? false ? "Shown by the Debugger" : "Not saved"))
-    var language: String => compared.map { Language.of($0.relative).name } ?? document?.language.name ?? ""
-    var lines: String => "\(document?.compared?.lineCount ?? document?.buffer.lineCount ?? 0)"
+    var isMemory: Bool => document?.memory != none
+    var kind: String => isMemory ? "Memory" : compared != none ? "Comparison" : (isSaved ? FileType.of(path).name : (document?.isGenerated ?? false ? "Shown by the Debugger" : "Not saved"))
+    var language: String => isMemory ? "—" : compared.map { Language.of($0.relative).name } ?? document?.language.name ?? ""
+    var lines: String => isMemory ? "\(document?.memory?.lines.value.count ?? 0)" : "\(document?.compared?.lineCount ?? document?.buffer.lineCount ?? 0)"
 
     // A dependency's file is said to be the dependency's, and not where the
     // toolchain keeps it.

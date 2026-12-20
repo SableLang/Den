@@ -1,0 +1,141 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// Bytes of a program's memory as the debugger read them: where they start,
+/// and how many after them could not be read.
+@derive(Equatable, Debug)
+public struct DebugMemory: Sendable {
+    public var address: U64
+    public var bytes: U8[]
+
+    /// How many after `bytes` were asked for and could not be read.
+    public var unreadable: Int = 0
+
+    public init(address: U64, bytes: U8[], unreadable: Int = 0) {
+        self.address = address
+        self.bytes = bytes
+        self.unreadable = unreadable
+    }
+
+    /// Where they end: the address after the last.
+    public var end: U64 => address &+ U64(bytes.count)
+
+    /// The byte at an address, where it is among them.
+    ///
+    /// ```sable
+    /// let read = DebugMemory(address: 0x10, bytes: [1, 2, 3])
+    /// assert(read.byte(at: 0x11) == 2 && read.byte(at: 0x13) == none && read.byte(at: 0x0f) == none)
+    /// ```
+    public fn byte(at place: U64) -> U8? {
+        if place < address || place >= end {
+            return none
+        }
+
+        return bytes[Int(place - address)]
+    }
+
+    /// An address as the debugger takes and writes one: `0x` and 16 digits.
+    ///
+    /// ```sable
+    /// assert(DebugMemory.hex(0x1000_03f0) == "0x00000000100003f0")
+    /// assert(DebugMemory.address("0x100003F0") == 0x1000_03f0)
+    /// assert(DebugMemory.address(" 4096 ") == none && DebugMemory.address("0xzz") == none)
+    /// ```
+    public static fn hex(_ value: U64) -> String => "0x\(digits(value, 16))"
+
+    /// An address typed or said, `0x` and hex digits; none for anything
+    /// else.
+    public static fn address(_ text: String) -> U64? {
+        let wanted = text.trimmed()
+        if !wanted.hasPrefix("0x") && !wanted.hasPrefix("0X") {
+            return none
+        }
+
+        return try? U64.parse(wanted, radix: 16, styles: .Prefix)
+    }
+
+    /// A number's lowest `count` hex digits, `0` before them where it is
+    /// shorter.
+    ///
+    /// ```sable
+    /// assert(DebugMemory.digits(0x4f, 2) == "4f" && DebugMemory.digits(7, 2) == "07")
+    /// ```
+    public static fn digits(_ value: U64, _ count: Int) -> String {
+        let symbols = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+        var made = ""
+        var left = value
+        var at = 0
+        while at < count {
+            made = "\(symbols[Int(left & 0xf)])\(made)"
+            left = left >> 4
+            at += 1
+        }
+
+        return made
+    }
+
+    /// Bytes typed as hex, two digits each, spaces between them or none;
+    /// none where something is not.
+    ///
+    /// ```sable
+    /// assert(DebugMemory.bytes(typed: "4f 00 FF") == [0x4f, 0, 0xff])
+    /// assert(DebugMemory.bytes(typed: "4f00") == [0x4f, 0])
+    /// assert(DebugMemory.bytes(typed: "4") == none && DebugMemory.bytes(typed: "zz") == none)
+    /// assert(DebugMemory.bytes(typed: " ") == none)
+    /// ```
+    public static fn bytes(typed text: String) -> U8[]? {
+        let digits = text.filter { $0 != ' ' }
+        if digits.isEmpty || digits.count % 2 != 0 {
+            return none
+        }
+
+        var made: U8[] = []
+        let all = digits.map { $0 }
+        var at = 0
+        while at < all.count {
+            guard let high = all[at].digitValue(radix: 16), let low = all[at + 1].digitValue(radix: 16) else {
+                return none
+            }
+
+            made.append(U8(high * 16 + low))
+            at += 2
+        }
+
+        return made
+    }
+
+    /// Where a variable is, from what lldb's `frame variable -L` wrote of
+    /// it: the address before its first line's colon.
+    ///
+    /// ```sable
+    /// assert(DebugMemory.located("0x000000016fdfe2c8: (Int[]) numbers = {\n0x000000016fdfe2c8:   $buffer = 0x1\n}") == 0x16fdfe2c8)
+    /// assert(DebugMemory.located("error: no variable named 'x' found in this frame") == none)
+    /// ```
+    public static fn located(_ said: String) -> U64? {
+        let first = said.trimmed().split("\n").first ?? ""
+        return address(first.split(":")[0])
+    }
+
+    /// The debugger's answer to `readMemory`: where it starts, the bytes in
+    /// Base64, and how many could not be read.
+    ///
+    /// ```sable
+    /// import Sable.Serialize.Json
+    /// let said = try! parse("{\"address\":\"0x10\",\"data\":\"AQID\",\"unreadableBytes\":5}")
+    /// assert(DebugMemory.read(said) == DebugMemory(address: 0x10, bytes: [1, 2, 3], unreadable: 5))
+    /// ```
+    public static fn read(_ said: JsonValue) -> DebugMemory? {
+        guard let address = address(BuildMessage.text(of: said, "address")) else {
+            return none
+        }
+
+        let data = BuildMessage.text(of: said, "data")
+        guard let bytes = data.isEmpty ? [] : try? Base64.decode(data) else {
+            return none
+        }
+
+        return DebugMemory(address: address, bytes: bytes, unreadable: ServerRange.number(said, "unreadableBytes"))
+    }
+}

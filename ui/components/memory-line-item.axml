@@ -1,0 +1,55 @@
+@component MemoryLineItem
+@tag memory-line
+@param line: MemoryLine
+@param chosen: String
+@event chose: MemoryLine
+<!-- A line of a memory tab: its address, its sixteen bytes in hex, those
+     changed since the last stop marked, and them as text. A click chooses
+     it to be written. -->
+<style>
+    :host { @apply flex flex-col; }
+    memory-row { @apply flex items-center gap-5 px-3 rounded-md mx-1.5 h-[19px]; }
+    memory-row:hover { @apply bg-row; }
+    memory-row.chosen { @apply bg-accent; }
+    memory-row.chosen memory-address, memory-row.chosen memory-byte, memory-row.chosen memory-text { color: #ffffff; }
+    memory-address { @apply shrink-0 text-muted; }
+    memory-bytes { @apply flex shrink-0 gap-1.5; }
+    memory-byte { @apply text-fg; }
+    memory-byte.changed { @apply font-semibold; color: var(--den-memory-changed); }
+    memory-text { @apply text-muted whitespace-pre; }
+</style>
+<memory-row class="@classes" on:click="@choose">
+    <memory-address>@title</memory-address>
+    <memory-bytes>
+        @for (var byte in bytes) {
+            <memory-byte class="@byte.kind">@byte.text</memory-byte>
+        }
+    </memory-bytes>
+    <memory-text>@text</memory-text>
+</memory-row>
+
+@code {
+    var title: String => line.title
+    var text: String => line.text
+    var classes: String => line.title == chosen ? "chosen" : ""
+
+    var bytes: (any Any)[] {
+        get {
+            var made: (any Any)[] = []
+            var at = 0
+            for hex in line.hex {
+                let byte = MarkupScope()
+                byte.set("text", hex)
+                byte.set("kind", line.changed[at] ? "changed" : "")
+                made.append(byte)
+                at += 1
+            }
+
+            return made
+        }
+    }
+
+    fn choose() {
+        chose(line)
+    }
+}
