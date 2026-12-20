@@ -244,7 +244,8 @@ final class Builder {
         write("\(name) \(outcome.name.lowercased()) after \(seconds) s", stopped ? "warning" : (succeeded ? "tool" : "error"))
         count += 1
         var all = reports.peek()
-        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count }, at: 0)
+        let timings = !run.isProgram && run.command.arguments.contains("--timings") ? BuildTiming.read(written.map { $0.0 }) : []
+        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count, timings: timings }, at: 0)
         if all.count > Builder.kept {
             all.removeLast()
         }

@@ -53,6 +53,19 @@ public struct ToolchainCommand: Sendable {
     /// Compiles the package, with a scheme's options (`Scheme.buildOptions`).
     public static fn build(_ options: String[]) -> ToolchainCommand => product("Build", "Building", "build", options)
 
+    /// Compiles the package and keeps the time each phase took, as Xcode's
+    /// Build With Timing Summary.
+    ///
+    /// ```sable
+    /// let made = ToolchainCommand.buildWithTimings(["--release"])
+    /// assert(made.arguments == ["build", "--message-format", "json", "--release", "--timings"] && made.name == "Build With Timing Summary")
+    /// ```
+    public static fn buildWithTimings(_ options: String[]) -> ToolchainCommand {
+        var timed = options
+        timed.append("--timings")
+        return product("Build With Timing Summary", "Building", "build", timed)
+    }
+
     /// Type-checks the package and runs the lints: Xcode's Analyze.
     public static fn analyze(_ options: String[]) -> ToolchainCommand => product("Analyze", "Analyzing", "check", options)
 

@@ -2,13 +2,40 @@
 @tag report-row
 @param report: BuildReport
 @event chosen: BuildReport
-<!-- A command that has ended; pressed, its lines are shown again. -->
+<!-- A command that has ended; pressed, its lines are shown again. A build
+     with a timing summary unfolds into its phases, slowest first, each
+     with its time on the clock, and on the processors and the memory at its
+     end in its tooltip; then what it counted and its peak memory. -->
 <style>
     :host { @apply flex flex-col; }
+    row-fold { @apply flex items-center justify-center w-4 shrink-0 text-muted; }
+    row-title { @apply min-w-0 truncate; }
+    timing-rows { @apply flex flex-col pb-1; }
+    timing-row { @apply flex items-center gap-2 pl-[44px] pr-3 h-[20px] text-[11px]; }
+    timing-name { @apply grow min-w-0 truncate text-fg; }
+    timing-value { @apply shrink-0 text-right font-mono text-muted; }
 </style>
-<nav-row class="@classes" on:click="@show"><Icon name="@icon"/><row-title>@title</row-title><row-detail>@detail</row-detail></nav-row>
+<nav-row class="@classes" on:click="@show">
+    @if (hasTimings) {
+        <row-fold on:click.stop="@toggle"><Icon name="@fold"/></row-fold>
+    }
+    <Icon name="@icon"/><row-title>@title</row-title><row-detail>@detail</row-detail>
+</nav-row>
+@if (isOpen) {
+    <timing-rows>
+        @for (var timing in timings) {
+            <timing-row use:help="@timing.help">
+                <timing-name>@timing.name</timing-name>
+                <timing-value>@timing.wall</timing-value>
+            </timing-row>
+        }
+    </timing-rows>
+}
 
 @code {
+    var isOpen = false
+    var link: MarkupCodeLink? = none
+
     var title: String => report.name
     var classes: String => "report \(report.outcome.className)"
     var icon: String => match report.outcome {
@@ -18,6 +45,42 @@
     }
 
     var detail: String => "\(report.outcome.name) · \(report.time) · \(report.seconds) s"
+    var hasTimings: Bool => !report.timings.isEmpty
+    var fold: String => isOpen ? "chevron-down" : "chevron-right"
+
+    // The phases timed, slowest first; then the counts and the peak.
+    var timings: (any Any)[] {
+        get {
+            var made: (any Any)[] = []
+            let timed = report.timings.filter { $0.isTimed }.sorted(by: { a, b in a.wall > b.wall })
+            for each in timed {
+                let row = MarkupScope()
+                row.set("name", each.name)
+                row.set("wall", each.wallText)
+                row.set("help", "\(each.name): \(each.wallText) on the clock, \(each.cpuText) on the processors, \(each.memory) in use at its end")
+                made.append(row)
+            }
+
+            for each in report.timings where !each.isTimed {
+                let row = MarkupScope()
+                row.set("name", each.name)
+                row.set("wall", each.count.map { "\($0)" } ?? each.memory)
+                row.set("help", each.name)
+                made.append(row)
+            }
+
+            return made
+        }
+    }
+
+    fn appeared(_ given: MarkupCodeLink) {
+        link = given
+    }
+
+    fn toggle() {
+        isOpen = !isOpen
+        link?.refresh()
+    }
 
     fn show() {
         chosen(report)

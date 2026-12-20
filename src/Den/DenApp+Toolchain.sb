@@ -62,6 +62,8 @@ extension DenApp {
         product("analyze", "Analyze", "Ctrl+Shift+B") { .analyze(schemes.current.checkOptions) }
         command("build", "Build", "Product", "Ctrl+B") { app.build() }
         commands.command("build")!.enablement = isIdle
+        command("buildWithTimings", "Build With Timing Summary", "Product") { app.build(timed: true) }
+        commands.command("buildWithTimings")!.enablement = isIdle
         product("clean", "Clean Build Folder", "Ctrl+Shift+K") { .clean() }
         product("formatProject", "Format Project", "") { .format() }
         command("checkFormatting", "Check Formatting", "Product") { app.checkFormatting() }
@@ -237,7 +239,7 @@ extension DenApp {
 
     // Builds the scheme for the destination chosen; one that needs what this
     // computer has not says so, and is not built.
-    fn build() {
+    fn build(timed: Bool = false) {
         if !(documents?.saveAll() ?? true) {
             return
         }
@@ -251,7 +253,7 @@ extension DenApp {
 
         var options = schemes.current.buildOptions
         options.append(contentsOf: destination.buildOptions)
-        builder.start(.build(options))
+        builder.start(timed ? .buildWithTimings(options) : .build(options))
     }
 
     // Only what is built for this computer is started: on a simulator, a
