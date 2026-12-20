@@ -154,13 +154,36 @@ settings-host dialog { pointer-events: auto; }
 dialog.settings-dialog dialog-surface, .settings-dialog dialog-surface { max-width: 900px; }
 palette-host { @apply hidden absolute inset-0; }
 palette-host:has(palette) { @apply flex; }
-palette { box-shadow: 0px 12px 40px #00000066; }
-palette-box { @apply border-0 bg-raised; font-size: 20px; }
-choice-body { @apply flex items-center gap-2 px-2 py-1.5 rounded-md; }
+/* Open Quickly and Quick Actions, after xui's bezel omnibar: the menus'
+   glass, with a highlight along its top, a hairline edge and a deep
+   shadow; the field over a hairline with a magnifier, the rows under it
+   filled with the accent as a menu's are. */
+palette {
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--bezel-menu-edge);
+    border-radius: 12px;
+    background-color: var(--bezel-menu);
+    backdrop-filter: blur(24px) saturate(1.8);
+    box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 18px 50px #00000080, 0px 2px 6px #00000033;
+    overflow: hidden;
+}
+palette-field { @apply flex items-center gap-2 px-3.5; border-width: 0px 0px 1px 0px; border-style: solid; border-color: var(--bezel-menu-edge); }
+palette-field icon { @apply w-[18px] h-[18px] shrink-0 text-muted; }
+palette-box { @apply border-0; background-color: transparent; box-shadow: none; font-size: 20px; padding-top: 12px; padding-bottom: 12px; }
+palette palette-list { padding: 6px; max-height: 420px; }
+choice-body { @apply flex items-center gap-2 px-2 py-1.5; border-radius: 5px; font-size: 13px; }
 choice-body icon { @apply w-4 h-4 shrink-0 text-muted; }
 palette-detail, palette-shortcut { @apply text-muted; }
 palette-shortcut { @apply shrink-0; }
 choice-body:hover { @apply bg-hover; }
 choice-body.disabled { opacity: 0.5; }
-choice-body.selected { @apply bg-accent text-on-accent; }
-choice-body.selected icon, choice-body.selected palette-detail, choice-body.selected palette-shortcut { @apply text-on-accent; }
+choice-body.selected { background-color: var(--bezel-menu-selection); color: #ffffff; }
+choice-body.selected icon, choice-body.selected palette-detail, choice-body.selected palette-shortcut { color: #ffffff; }
+
+/* What opens over the window is drawn over the editor, whose sticky
+   scroll is raised (z-index 1) and would cover what comes before it. */
+welcome-host, palette-host, options-host, breakpoint-host, settings-host, packages-host, memory-host, benchmarks-host, fuzzing-host, toolchains-host, github-host, rename-host, coverage-host, gallery-host { z-index: 10; }
+rename-host { @apply absolute inset-0; pointer-events: none; }
+rename-host dialog { pointer-events: auto; }
+dialog.rename-dialog dialog-surface, .rename-dialog dialog-surface { max-width: 820px; }
