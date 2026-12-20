@@ -8,9 +8,9 @@
 | `sable-toolchain` | the toolchain version this repository is built with |
 | `src/bin/den.sb` | the program: its `main`, and nothing else |
 | `src/lib.sb` | the `Den` module's index: its comment, and no declarations |
-| `src/Den/<Type>.sb` | one file per type of the application |
-| `src/<Module>/<Type>.sb` | one file per type of a core module, whose index is named after the module's last part |
-| `tests/<Type>Tests.sb` | one per type, its module `<Type>Tests` |
+| `src/Den/<Area>/<Type>.sb` | one file per type of the application, in a folder for each part of it: `App` (the window, its commands and palette), `Editor`, `Navigators`, `SourceControl`, `GitHub`, `Build`, `Debug`, `Testing`, `Notebooks`, `Settings`; an extension of `DenApp` (`DenApp+Debug.sb`) with the part it is for |
+| `src/<Module>/<Area>/<Type>.sb` | one file per type of a core module, in a folder for each part of the larger ones (`Den.Toolchain`'s `Build`, `Debugging`, `LanguageServer`, …; `Den.Workspace`'s `Project`, `Packages`, `Settings`); the module's index, named after its last part, at its root |
+| `tests/<Module>/<Type>Tests.sb` | one per type, under the module it tests, its module `<Type>Tests` |
 | `ui/app.axml` | the shell: the menu bar, and the hosts the other documents are mounted in |
 | `ui/toolbar.axml`, `navigator.axml`, `editor.axml`, `debug.axml`, `inspectors.axml`, `palette.axml`, `options.axml` | each part of the window |
 | `ui/components/` | components (`@component`) and their `@code`: an inspector, a tab, the rows of the navigators and the palette |

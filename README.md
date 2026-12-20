@@ -238,7 +238,7 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 - `--navigator <name>`: the navigator to open on (`project`, `find`, `issues`, …).
 - `--do <commands>`: what to do once the window is open, with commas between,
   each as soon as it can be: a command by its id in
-  `src/Den/DenApp+Commands.sb` or `DenApp+Debug.sb` (`build`, `debug`,
+  `src/Den/App/DenApp+Commands.sb` or `src/Den/Debug/DenApp+Debug.sb` (`build`, `debug`,
   `stepOver`, …), `>text` to choose in the palette one opened, and `=text` or
   `<text` to type a line under the console where the program is stopped, or
   while it runs.
