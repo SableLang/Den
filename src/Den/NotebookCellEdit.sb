@@ -1,0 +1,51 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Notebook
+
+// A notebook's cell as it is edited: its own buffer, which its editor
+// shows, and whether it is Markdown, and being edited where it is. Each
+// edit of its buffer is written back into the file's (`Notebooks.write`).
+final class NotebookCellEdit {
+    let buffer: CodeBuffer
+    var isMarkdown: Bool
+    var hasMarker: Bool
+
+    // Its place among the cells, which its output is filed by.
+    var number: Int = 0
+
+    // A Markdown cell's: drawn, or edited as text.
+    let isEditing: Signal<Bool> = Signal(false)
+
+    // Its editor, found in the document (DenApp.bindNotebookViews).
+    weak var view: CodeEditor? = none
+
+    init(_ cell: NotebookCell) {
+        buffer = CodeBuffer(cell.text)
+        isMarkdown = cell.isMarkdown
+        hasMarker = cell.hasMarker
+        number = cell.number
+    }
+
+    // Workaround (SableLang/Den#143, for SableLang/Anbu#625): the editor
+    // has no height of its own, so it is given its lines' height.
+    fn fit() {
+        if let editor = view {
+            let row = editor.rowHeight > 0 ? editor.rowHeight : 20
+            let height = "\(Int(F32(buffer.lineCount) * row + 16))px"
+            if editor.style("height") != height {
+                editor.setStyle("height", height)
+            }
+        }
+    }
+
+    // The cell, to be written into the file.
+    var cell: NotebookCell {
+        get {
+            var made = NotebookCell(number: number, markdown: isMarkdown, text: buffer.text)
+            made.hasMarker = hasMarker
+            return made
+        }
+    }
+}

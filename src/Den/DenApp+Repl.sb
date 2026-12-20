@@ -53,18 +53,26 @@ extension DenApp {
         scratches.changed = { app.marksStale = true }
     }
 
-    // ⇧⌘↩ in a scratch file runs it: taken before the editor, whose own is
-    // Insert Line Above, which it keeps in every other file.
+    // ⇧⌘↩ in a scratch file or a notebook runs it, and ⇧↩ in a notebook
+    // runs it through the cell the caret is in: taken before the editor,
+    // whose own are Insert Line Above and a new line, which it keeps in
+    // every other file.
     fn runScratchByKey(_ document: Document) {
         let app = self
         let isMac = EditingKeymap.current == .MacOs
         EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
             let args = event.args
             let command = args.modifiers.contains(isMac ? .Meta : .Control)
-            if args.phase == .Down && (args.key == .Enter || args.key == .KeypadEnter) && command && args.modifiers.contains(.Shift)
-                && app.editor?.renameInput == none && (app.showing.map { Scratches.isScratch($0.path) } ?? false) {
+            guard args.phase == .Down && (args.key == .Enter || args.key == .KeypadEnter) && args.modifiers.contains(.Shift) && app.editor?.renameInput == none else {
+                return
+            }
+
+            if command && (app.showing.map { Scratches.isScratch($0.path) } ?? false) {
                 event.handled = true
                 app.commands.execute("runScratch")
+            } else if app.showsNotebook {
+                event.handled = true
+                app.commands.execute(command ? "runNotebook" : "runNotebookCell")
             }
         }
     }

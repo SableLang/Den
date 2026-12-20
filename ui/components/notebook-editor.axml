@@ -1,0 +1,96 @@
+@component NotebookEditor
+@tag notebook-editor
+@param notebooks: Notebooks
+@event ran
+@event stopped
+<!-- A notebook, in the editor's place: its cells one under another, each
+     edited where it is (NotebookCellView) with what it printed and showed
+     under it; and the bar above them that runs it, stops it, says how its
+     run went, and adds cells after the one chosen. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 bg-editor; }
+    notebook-bar { @apply flex items-center shrink-0 gap-1 px-3 h-[34px] border-b border-line text-[12px]; }
+    bar-gap { @apply w-px h-4 mx-1.5 bg-line; }
+    notebook-said { @apply grow min-w-0 truncate text-right text-muted; }
+    notebook-cells { @apply flex flex-col gap-2 py-3 pr-6; }
+    tool-button.labelled { @apply w-auto h-[20px] gap-1 px-1.5; }
+    tool-button.labelled icon { @apply w-3.5 h-3.5; }
+    add-label { @apply text-[12px]; }
+</style>
+<notebook-bar>
+    @if (isBusy) {
+        <tool-button class="small" on:click="@stopIt" use:help="Stop: its build or its program"><Icon name="stop"/></tool-button>
+        <Spinner class="w-4 h-4 mx-1"/>
+    }
+    @if (isIdle) {
+        <tool-button class="small" on:click="@runAll" use:help="Run all the cells (⇧⌘↩)"><Icon name="play"/></tool-button>
+    }
+    <bar-gap/>
+    <tool-button class="labelled" on:click="@addCode" use:help="A code cell after the one chosen"><Icon name="plus"/><add-label>Code</add-label></tool-button>
+    <tool-button class="labelled" on:click="@addMarkdown" use:help="A Markdown cell after the one chosen"><Icon name="plus"/><add-label>Markdown</add-label></tool-button>
+    <bar-gap/>
+    <tool-button class="labelled" on:click="@clearAll" use:help="Clear what every cell printed and showed"><Icon name="close"/><add-label>Clear Outputs</add-label></tool-button>
+    <notebook-said>@said</notebook-said>
+</notebook-bar>
+<ScrollView class="grow min-h-0">
+    <notebook-cells>
+        @for (var cell in cells) {
+            <NotebookCellView notebooks="@notebooks" cell="@cell" on:ran="@runThrough"/>
+        }
+    </notebook-cells>
+</ScrollView>
+
+@code {
+    // Read again only as cells are added, removed, moved or read again:
+    // their editors are kept while their text is typed.
+    var cells: (any Any)[] {
+        get {
+            _ = notebooks.structure.value
+            return Rows.boxed(notebooks.editing)
+        }
+    }
+
+    // How the run goes, said in full while it is under way.
+    var said: String {
+        get {
+            _ = notebooks.version.value
+            return notebooks.said.value
+        }
+    }
+
+    var isBusy: Bool {
+        get {
+            _ = notebooks.version.value
+            return notebooks.isBusy
+        }
+    }
+
+    var isIdle: Bool => !isBusy
+
+    fn runAll() {
+        ran()
+    }
+
+    fn stopIt() {
+        stopped()
+    }
+
+    fn runThrough(_ cell: NotebookCellEdit) {
+        if let index = notebooks.editing.firstIndex(where: { $0 === cell }) {
+            notebooks.focused = index
+            notebooks.runShown(through: index)
+        }
+    }
+
+    fn clearAll() {
+        notebooks.clearOutputs()
+    }
+
+    fn addCode() {
+        notebooks.add(after: notebooks.focused, markdown: false)
+    }
+
+    fn addMarkdown() {
+        notebooks.add(after: notebooks.focused, markdown: true)
+    }
+}

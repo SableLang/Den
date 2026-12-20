@@ -1,0 +1,164 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Den.Notebook
+import Sable.IO
+
+// Notebooks: their commands, and what the store needs of the app.
+extension DenApp {
+    fn registerNotebooks() {
+        let app = self
+        command("newNotebook", "New Notebook", "File") { app.newNotebook(NotebookFile.empty) }
+        command("newNotebookFromTemplate", "New Notebook from Template", "File") { app.newNotebook(NotebookFile.template) }
+        command("runNotebook", "Run Notebook", "Editor") { app.runNotebook(through: none) }
+        commands.command("runNotebook")!.enablement = { app.showsNotebook && !app.notebooks.isBusy }
+        command("runNotebookCell", "Run Notebook Through This Cell", "Editor") {
+            let notebooks = app.notebooks
+            let at = notebooks.focused
+            if at < notebooks.editing.count && notebooks.editing[at].isMarkdown {
+                notebooks.editing[at].isEditing.value = false
+                notebooks.focused = at + 1 < notebooks.editing.count ? at + 1 : at
+                notebooks.changed()
+            } else {
+                app.runNotebook(through: at)
+            }
+        }
+
+        commands.command("runNotebookCell")!.enablement = { app.showsNotebook && !app.notebooks.isBusy }
+        command("stopNotebook", "Stop Notebook", "Editor") { app.notebooks.stop() }
+        command("clearNotebookOutputs", "Clear Notebook Outputs", "Editor") { app.notebooks.clearOutputs() }
+        commands.command("clearNotebookOutputs")!.enablement = { app.showsNotebook }
+        commands.command("stopNotebook")!.enablement = { app.notebooks.isBusy }
+
+        notebooks.addPicture = { svg, name in
+            if let document = app.application?.document {
+                _ = try? document.images.add(encoded: svg.utf8.toArray(), named: name)
+            }
+        }
+    }
+
+    var showsNotebook: Bool => showing.map { Notebooks.isNotebook($0.path) && $0.comparison == none } ?? false
+
+    // Runs the notebook shown from the top, through a cell (by its place
+    // among the cells) or to its end.
+    fn runNotebook(through last: Int?) {
+        guard showsNotebook else {
+            return
+        }
+
+        _ = documents?.saveAll()
+        notebooks.runShown(through: last)
+    }
+
+    // A notebook in the project's folder, opened: notebook.sbnb,
+    // notebook-2.sbnb and so on, empty or from the template.
+    fn newNotebook(_ text: String) {
+        guard hasProject else {
+            return
+        }
+
+        var number = 1
+        var path = "\(project.root)/notebook\(NotebookFile.suffix)"
+        while File.exists(path) {
+            number += 1
+            path = "\(project.root)/notebook-\(number)\(NotebookFile.suffix)"
+        }
+
+        do {
+            try File.write(path, text)
+            documents?.open(path)
+        } catch {
+            console.write("The notebook could not be made at \(path): \(error)", kind: "error")
+        }
+    }
+}
+
+extension DenApp {
+    // Workaround (SableLang/Den#144, for SableLang/Anbu#626 and #627): a
+    // cell's component cannot reach its own editor, nor markup set a
+    // MarkdownView's text, so the cells' views are found in the document,
+    // in the cells' order, and given their buffers, colours, heights and
+    // Markdown: a cell's own, then what it showed, in order. Each frame a
+    // notebook is shown, as its views may be built again at any change;
+    // each is set only where it is not as it should be.
+    fn bindNotebookViews() {
+        guard showsNotebook, let document = application?.document else {
+            return
+        }
+
+        var page = notebooks.page as? Element
+        if page == none || !page!.isAttached {
+            var found: Element[] = []
+            collect(document.root, tag: "notebook-editor", into: &found)
+            page = found.first
+            notebooks.page = page
+        }
+
+        guard let root = page else {
+            return
+        }
+
+        var views: Element[] = []
+        collect(root, tag: "notebook-cell-view", into: &views)
+        var at = 0
+        while at < views.count && at < notebooks.editing.count {
+            bind(views[at], notebooks.editing[at])
+            at += 1
+        }
+    }
+
+    private fn collect(_ element: Element, tag: String, into found: inout Element[]) {
+        if element.tag == tag {
+            found.append(element)
+            return
+        }
+
+        var at = 0
+        while at < element.childCount {
+            collect(element.child(at: at), tag: tag, into: &found)
+            at += 1
+        }
+    }
+
+    private fn bind(_ view: Element, _ cell: NotebookCellEdit) {
+        var editors: Element[] = []
+        collect(view, tag: "code-editor", into: &editors)
+        if let editor = editors.first as? CodeEditor {
+            if cell.view !== editor || editor.buffer !== cell.buffer {
+                editor.buffer = cell.buffer
+                editor.tokenizer = cell.isMarkdown ? Language.of("cell.md").tokenizer : Language.of("cell.sb").tokenizer
+                editor.minimap = false
+                editor.stickyScroll = false
+                editor.glyphMargin = false
+                cell.view = editor
+            }
+
+            cell.fit()
+        }
+
+        var shown: String[] = []
+        for output in notebooks.run.outputs[cell.number] ?? [] {
+            if case .Markdown(let text) = output {
+                shown.append(text)
+            }
+        }
+
+        var markdowns: Element[] = []
+        collect(view, tag: "markdown-view", into: &markdowns)
+        var next = 0
+        for element in markdowns {
+            guard let markdown = element as? MarkdownView else {
+                continue
+            }
+
+            if markdown.hasClass("cell-markdown") {
+                markdown.markdown = cell.buffer.text.trimmed().isEmpty ? "*Empty: double-click to write.*" : cell.buffer.text
+            } else if next < shown.count {
+                markdown.markdown = shown[next]
+                next += 1
+            }
+        }
+    }
+}

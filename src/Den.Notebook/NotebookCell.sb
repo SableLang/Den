@@ -1,0 +1,40 @@
+module Den.Notebook
+
+/// A cell of a notebook: Sable, or Markdown written as comments; where it
+/// is in the file, its marker's line and the lines after it, and its text.
+@derive(Equatable, Debug)
+public struct NotebookCell: Sendable {
+    /// Its place among the cells, from 0.
+    public var number: Int
+
+    public var isMarkdown: Bool = false
+
+    /// The line of its marker (`// %%`), from 1; 0 for the lines above the
+    /// first marker, which are a cell without one.
+    public var marker: Int = 0
+
+    /// Its first and last lines after the marker, from 1; `last` is below
+    /// `first` for a cell with no lines.
+    public var first: Int = 1
+    public var last: Int = 0
+
+    /// Its lines as written; a Markdown cell's without their `// `.
+    public var text: String = ""
+
+    /// Whether a marker begins it: all but the lines above the first one.
+    public var hasMarker: Bool = true
+
+    public init(number: Int) {
+        self.number = number
+    }
+
+    /// A new cell, to be written into a file (`NotebookFile.text(of:)`).
+    public init(number: Int, markdown: Bool, text: String) {
+        self.number = number
+        isMarkdown = markdown
+        self.text = text
+    }
+
+    /// Whether a line of the file is one of its own, its marker's among them.
+    public fn contains(line: Int) -> Bool => (marker > 0 && line == marker) || (line >= first && line <= last)
+}

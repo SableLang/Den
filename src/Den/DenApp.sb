@@ -99,6 +99,7 @@ public final class DenApp {
     let github: GitHub
     let repl: Repl
     let scratches: Scratches
+    let notebooks: Notebooks
     let benchmarks: Benchmarks
     let fuzzing: Fuzzing
     let compiled: CompiledCode
@@ -114,8 +115,10 @@ public final class DenApp {
     var diffEditor: CodeDiffEditor? = none
     let comparing: Signal<Bool> = Signal(false)
 
-    // The memory tab shown, none or one, in the editor's place.
+    // The memory tab shown, none or one, in the editor's place; and the
+    // notebook's cells, in its place while one is shown.
     let memoryShown: Signal<(any Any)[]> = Rows.values()
+    let notebookShown: Signal<(any Any)[]> = Rows.values()
     let comparisonTitle: Signal<String> = Signal("")
     var cloning: GitRun? = none
     var clonedInto: String = ""
@@ -246,6 +249,7 @@ public final class DenApp {
         github = GitHub(settings: settings, console: console)
         repl = Repl(project: opened)
         scratches = Scratches(project: opened, console: console)
+        notebooks = Notebooks(console: console)
         benchmarks = Benchmarks(project: opened, console: console)
         fuzzing = Fuzzing(project: opened, console: console)
         compiled = CompiledCode(project: opened, console: console)
@@ -624,7 +628,9 @@ public final class DenApp {
         let comparing = self.comparing
         let memoryShown = self.memoryShown
         window.set("memoryShown", signal: memoryShown)
-        window.set("editorClass", signal: Computed { comparing.value || !memoryShown.value.isEmpty ? "hidden" : "" })
+        window.set("notebookShown", signal: notebookShown)
+        let notebookShown = self.notebookShown
+        window.set("editorClass", signal: Computed { comparing.value || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty ? "hidden" : "" })
         window.set("diffClass", signal: Computed { comparing.value ? "" : "hidden" })
         window.set("language", signal: language!.status)
         window.set("vimSaid", signal: vimSaid)
@@ -794,6 +800,7 @@ public final class DenApp {
         toolchains.project = opened
         repl.opened(opened)
         scratches.project = opened
+        notebooks.stop(saying: false)
         profiler.folder = "\(opened.root)"
         benchmarks.show(opened)
         fuzzing.show(opened)
@@ -833,6 +840,13 @@ public final class DenApp {
 
         if !memory.isEmpty || !memoryShown.peek().isEmpty {
             memoryShown.value = memory
+        }
+
+        let isNotebook = shown.map { Notebooks.isNotebook($0.path) && $0.comparison == none } ?? false
+        notebooks.show(isNotebook ? shown : none)
+        let notebook: (any Any)[] = isNotebook ? [notebooks] : []
+        if notebook.count != notebookShown.peek().count {
+            notebookShown.value = notebook
         }
 
         marksStale = true
@@ -1115,6 +1129,8 @@ public final class DenApp {
         todos.poll()
         repl.poll()
         scratches.poll()
+        notebooks.poll()
+        bindNotebookViews()
 
         followNavigator()
         centre()

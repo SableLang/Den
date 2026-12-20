@@ -1,0 +1,84 @@
+module Den.Notebook
+
+/// A run of a notebook's program as Den hears it: what each cell showed and
+/// printed, in order, the tables shown with the rows read of them, and
+/// where it is. What comes before the first cell begins is the first
+/// cell's.
+///
+/// ```sable
+/// var run = NotebookRun()
+/// for line in ["\u{1E}{\"t\":\"cell\",\"cell\":1}", "printed", "\u{1E}{\"t\":\"text\",\"text\":\"shown\"}",
+///              "\u{1E}{\"t\":\"cell\",\"cell\":2}", "\u{1E}{\"t\":\"table\",\"id\":0,\"rows\":300,\"columns\":[{\"name\":\"a\",\"type\":\"I64\"}],\"from\":0,\"page\":[{\"a\":7}]}",
+///              "\u{1E}{\"t\":\"done\"}"] {
+///     run.hear(line)
+/// }
+/// assert(run.outputs[1] == [.Printed(text: "printed"), .Text(text: "shown")] && run.outputs[2] == [.Table(id: 0)])
+/// assert(run.isDone && run.current == 2 && run.tables[0]!.rows[0] == ["7"] && run.ran == [1, 2])
+/// assert(run.tables[0]!.missing(250) == 200 && run.tables[0]!.missing(0) == none)
+/// run.hear("\u{1E}{\"t\":\"page\",\"id\":0,\"from\":200,\"page\":[{\"a\":9}]}")
+/// assert(run.tables[0]!.rows[200] == ["9"])
+/// run.failed("index out of range", at: 2)
+/// assert(run.outputs[2]!.last == .Error(message: "index out of range") && run.failedCell == 2)
+/// ```
+public struct NotebookRun: Sendable {
+    /// What each cell showed, by its number.
+    public var outputs: [Int: NotebookOutput[]] = [:]
+
+    /// The tables shown, by their number.
+    public var tables: [Int: NotebookTable] = [:]
+
+    /// The cell that runs now (or ran last), those that began, in order,
+    /// and whether the last ran to its end.
+    public var current: Int = 0
+    public var ran: Int[] = []
+    public var isDone: Bool = false
+
+    /// The cell an error stopped the run in.
+    public var failedCell: Int? = none
+
+    public init() { }
+
+    /// Takes a line the program wrote.
+    public mutating fn hear(_ line: String) {
+        match NotebookEvent.read(line) {
+            case .Printed(let text) => add(.Printed(text: text))
+            case .Cell(let number) => {
+                current = number
+                ran.append(number)
+            }
+            case .Shown(let output) => add(output)
+            case .Table(let table, let from, let rows) => {
+                var kept = table
+                keep(rows, from: from, in: &kept)
+                tables[kept.id] = kept
+                add(.Table(id: kept.id))
+            }
+            case .Page(let id, let from, let rows) => {
+                if var table = tables[id] {
+                    keep(rows, from: from, in: &table)
+                    tables[id] = table
+                }
+            }
+            case .Done => isDone = true
+        }
+    }
+
+    /// The program stopped with an error in a cell: a trap, or what the
+    /// compiler said.
+    public mutating fn failed(_ message: String, at cell: Int) {
+        failedCell = cell
+        outputs[cell, default: []].append(.Error(message: message))
+    }
+
+    mutating fn add(_ output: NotebookOutput) {
+        outputs[current, default: []].append(output)
+    }
+
+    fn keep(_ rows: String?[][], from: Int, in table: inout NotebookTable) {
+        var at = from
+        for row in rows {
+            table.rows[at] = row
+            at += 1
+        }
+    }
+}

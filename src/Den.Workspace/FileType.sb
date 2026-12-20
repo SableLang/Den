@@ -6,7 +6,7 @@ module Den.Workspace
 /// ```sable
 /// assert(FileType.of("src/main.sb") == .Sable && FileType.of("package.sb") == .Manifest)
 /// assert(FileType.of("ui/app.axml").name == "Anbu Markup")
-/// assert(FileType.of("LICENSE") == .Other)
+/// assert(FileType.of("LICENSE") == .Other && FileType.of("sales.sbnb") == .Sable)
 /// ```
 @derive(Equatable, Hashable, Debug)
 public enum FileType: Sendable {
@@ -27,7 +27,8 @@ public enum FileType: Sendable {
             return .Manifest
         }
 
-        if name.hasSuffix(".sb") {
+        // A notebook (`.sbnb`) is Sable too, which no `sable` command reads.
+        if name.hasSuffix(".sb") || name.hasSuffix(".sbnb") {
             return .Sable
         }
 

@@ -1,0 +1,415 @@
+module Den
+
+import Anbu.Reactive
+import Den.Notebook
+import Den.Toolchain
+import Sable.IO
+
+// Notebooks: `.sbnb` files anywhere in a project, which no `sable` command
+// reads: Sable whose cells are marked by comments (`// %%`), calling
+// SableLang/Notebook's `show` and `plot`. Run Notebook asks `sable tree
+// --json` of the package the file is in, if any, and writes the program
+// Den.Notebook makes of the file, line for line the file, as the entry of a
+// package of its own (NotebookPackage) in that package's target/notebook/,
+// or in ~/.den/notebooks for a file in none; then runs it with `sable run`,
+// from the top: what each cell shows is put beside the editor, under its
+// cell. The program stays alive after its last cell, to give more of the
+// tables shown, until it is run again or stopped.
+//
+// A notebook shown is edited as its cells (`editing`), each with a buffer
+// of its own, in the editor's place: each edit of a cell is written back
+// into the file's buffer, which is saved as any file's is, and an edit of
+// the file's buffer by anyone else (a revert, a change on disk) is read
+// into the cells again.
+final class Notebooks {
+    let console: Console
+
+    var running: ToolchainRun? = none
+
+    // `sable tree --json`, asked before each run; the program to run once
+    // it has answered, and the cell to run it through.
+    var asking: CommandOutput? = none
+    var program: String = ""
+
+    // The file run, its cells, and what the run gave.
+    var path: String = ""
+    var cells: NotebookCell[] = []
+    var run: NotebookRun = NotebookRun()
+
+    // Whether the program has started (`{"type":"run"}`), after which
+    // every line is its own; and the pages asked for, not given yet.
+    var started: Bool = false
+    var asked: [String: Bool] = [:]
+
+    // Which run this is, which its pictures are named by, and those of
+    // them put in the window's images.
+    var number: Int = 0
+    var pictures: [String: Bool] = [:]
+
+    // Changes whenever what is shown does; what is said above it.
+    let version: Signal<Int> = Signal(0)
+    let said: Signal<String> = Signal("")
+
+    // The notebook shown, its cells as edited, the text last written from
+    // them, and the cell last chosen (by its place).
+    var document: OpenDocument? = none
+    var editing: NotebookCellEdit[] = []
+    var written: String = ""
+    var watching: Int = 0
+    var focused: Int = 0
+
+    // Changes as cells are added, removed, moved or read again.
+    let structure: Signal<Int> = Signal(0)
+
+    // The notebook's page, where its cells' views are found each frame
+    // (DenApp.bindNotebookViews).
+    weak var page: AnyObject? = none
+
+    // A picture drawn as SVG, put in the window's images by a name.
+    var addPicture: (String, String) -> Void = { _, _ in }
+
+    init(console: Console) {
+        self.console = console
+    }
+
+    static fn isNotebook(_ path: String) -> Bool => path.hasSuffix(NotebookFile.suffix)
+
+    // Whether a run is under way: its dependencies read, it built or run.
+    // A program that ran its last cell is kept only to page its tables.
+    var isBusy: Bool => asking != none || (running != none && !run.isDone)
+
+    // Runs the file from the top, through a cell, or all of it; not while
+    // a run is under way, which is stopped first.
+    fn run(_ path: String, _ text: String, through last: Int? = none) {
+        guard !isBusy else {
+            return
+        }
+
+        stop(saying: false)
+        self.path = path
+        cells = NotebookFile.cells(text)
+        run = NotebookRun()
+        started = false
+        asked = [:]
+        number += 1
+        let name = path.split("/").last.map { String($0) } ?? path
+        let imports = NotebookFile.imports(text)
+        if !imports.contains("Notebook") {
+            said.value = "A notebook imports Notebook, whose show and plot put what a cell gives here."
+            changed()
+            return
+        }
+
+        program = NotebookFile.program(text, through: last)
+        console.write("Running the notebook \(name)", kind: "tool")
+        guard let package = Notebooks.package(of: path) else {
+            build(in: "\(Notebooks.home)/.den/notebooks", member: "", tree: "", imports: imports, through: last)
+            return
+        }
+
+        said.value = "Reading the package's dependencies…"
+        changed()
+        asking = CommandOutput([SableProgram.path(), "tree", "--json"], in: package, output: true, then: [weak self] (succeeded, lines) => {
+            self?.build(in: "\(package)/target/notebook", member: package, tree: succeeded ? lines.joined(separator: "\n") : "", imports: imports, through: last)
+        })
+
+        changed()
+    }
+
+    static var home: String => Environment.variable("HOME") ?? Environment.variable("USERPROFILE") ?? "/"
+
+    // The folder of the package a file is in: the nearest above it with a
+    // package.sb.
+    static fn package(of path: String) -> String? {
+        var parts = path.split("/").map { String($0) }
+        while parts.count > 1 {
+            parts.removeLast()
+            let folder = parts.joined(separator: "/")
+            if File.exists("\(folder)/package.sb") {
+                return folder
+            }
+        }
+
+        return none
+    }
+
+    fn build(in folder: String, member: String, tree: String, imports: String[], through last: Int?) {
+        asking = none
+        do {
+            try Directory.create(folder, recursive: true)
+            try File.write("\(folder)/package.sb", NotebookPackage.manifest(tree: tree, member: member, imports: imports))
+            try File.write("\(folder)/main.sb", program)
+        } catch {
+            said.value = "The program could not be written in \(folder): \(error)"
+            changed()
+            return
+        }
+
+        running = ToolchainRun(program: SableProgram.path(), arguments: ["run", "--message-format", "json"], called: path.split("/").last.map { String($0) } ?? path, in: folder, environment: ["DEN_NOTEBOOK=1"])
+        said.value = last.map { "Building, to run through cell \($0 + 1)…" } ?? "Building…"
+        changed()
+        changed()
+    }
+
+    // The notebook shown, or none.
+    fn show(_ shown: OpenDocument?) {
+        if shown === document {
+            return
+        }
+
+        if let before = document {
+            before.buffer.stopObserving(watching)
+        }
+
+        document = shown
+        guard let now = shown else {
+            editing = []
+            structure.value += 1
+            return
+        }
+
+        read()
+        watching = now.buffer.observe([weak self] (_) => {
+            if let notebooks = self, let open = notebooks.document, open.buffer.text != notebooks.written {
+                notebooks.read()
+            }
+        })
+    }
+
+    // The cells, from the file's text.
+    fn read() {
+        guard let open = document else {
+            return
+        }
+
+        written = open.buffer.text
+        editing = NotebookFile.cells(written).map { NotebookCellEdit($0) }
+        if editing.isEmpty {
+            editing.append(NotebookCellEdit(NotebookCell(number: 0, markdown: false, text: "")))
+        }
+
+        for each in editing {
+            watch(each)
+        }
+
+        focused = focused < editing.count ? focused : editing.count - 1
+        structure.value += 1
+    }
+
+    fn watch(_ cell: NotebookCellEdit) {
+        cell.buffer.observe([weak self, weak cell] (_) => {
+            cell?.fit()
+            self?.write()
+        })
+    }
+
+    // The cells, written into the file's buffer; each numbered as the run
+    // numbers it.
+    fn write() {
+        guard let open = document else {
+            return
+        }
+
+        let text = NotebookFile.text(of: editing.map { $0.cell })
+        let skipped = editing.first.map { !$0.hasMarker && !$0.isMarkdown && $0.buffer.text.trimmed().isEmpty } ?? false
+        var index = 0
+        for each in editing {
+            each.number = index - (skipped ? 1 : 0)
+            index += 1
+        }
+
+        if text != written {
+            written = text
+            open.take(text)
+        }
+    }
+
+    // A new cell after another (or first), chosen.
+    fn add(after index: Int?, markdown: Bool) {
+        let made = NotebookCellEdit(NotebookCell(number: 0, markdown: markdown, text: ""))
+        if markdown {
+            made.isEditing.value = true
+        }
+
+        let at = index.map { $0 + 1 } ?? 0
+        editing.insert(made, at: at > editing.count ? editing.count : at)
+        watch(made)
+        focused = at
+        changedCells()
+    }
+
+    fn remove(_ index: Int) {
+        guard index >= 0 && index < editing.count && editing.count > 1 else {
+            return
+        }
+
+        editing.remove(at: index)
+        focused = index < editing.count ? index : editing.count - 1
+        changedCells()
+    }
+
+    fn move(_ index: Int, by step: Int) {
+        let to = index + step
+        guard index >= 0 && index < editing.count && to >= 0 && to < editing.count else {
+            return
+        }
+
+        let cell = editing.remove(at: index)
+        editing.insert(cell, at: to)
+        focused = to
+        changedCells()
+    }
+
+    // Code to Markdown and back.
+    fn toggleKind(_ index: Int) {
+        guard index >= 0 && index < editing.count else {
+            return
+        }
+
+        editing[index].isMarkdown = !editing[index].isMarkdown
+        editing[index].hasMarker = true
+        editing[index].isEditing.value = editing[index].isMarkdown
+        changedCells()
+    }
+
+    fn changedCells() {
+        for each in editing where !each.hasMarker && each !== editing[0] {
+            each.hasMarker = true
+        }
+
+        write()
+        structure.value += 1
+    }
+
+    // Runs the notebook shown, from the top, through a cell or to its end.
+    fn runShown(through index: Int?) {
+        guard let open = document else {
+            return
+        }
+
+        write()
+        run(open.path, written, through: index.map { editing[$0].number })
+    }
+
+    // Once a frame.
+    fn poll() {
+        asking?.poll()
+        guard let process = running else {
+            return
+        }
+
+        var any = false
+        while let event = process.next() {
+            any = true
+            match event {
+                case .Said(let message) => {
+                    if case .Output(let text) = message {
+                        hear(text)
+                    }
+                }
+                case .Ended(let succeeded) => {
+                    running = none
+                    if !run.isDone && run.failedCell == none {
+                        run.failed(started ? "The program stopped here." : "It was not built: Issues has why.", at: run.current)
+                    }
+
+                    said.value = run.isDone ? "Ran" : (succeeded ? "Ended before its last cell" : "Stopped")
+                }
+                case .Refused(let reason) => {
+                    running = none
+                    said.value = "It could not be run: \(reason)"
+                }
+            }
+        }
+
+        if any {
+            changed()
+        }
+    }
+
+    fn hear(_ line: String) {
+        if started {
+            run.hear(line)
+            if run.isDone {
+                said.value = "Ran \(run.ran.count) \(run.ran.count == 1 ? "cell" : "cells")"
+            }
+
+            return
+        }
+
+        // Before the program starts, the lines are the toolchain's.
+        if line.hasPrefix("{\"type\":\"run\"") {
+            started = true
+            said.value = "Running…"
+            changed()
+            return
+        }
+
+        if case .Found(let issue) = BuildMessage.read(line), issue.severity == .Error {
+            let cell = NotebookFile.cell(at: issue.line, in: cells) ?? 0
+            run.failed("\(issue.message) (line \(issue.line))", at: cell)
+        }
+    }
+
+    // The rows of a table from a row on, asked for where they are not read.
+    fn need(_ table: Int, row: Int) {
+        guard let process = running, let shown = run.tables[table], let from = shown.missing(row) else {
+            return
+        }
+
+        let key = "\(table) \(from)"
+        if asked[key] == none {
+            asked[key] = true
+            process.write("page \(key)")
+        }
+    }
+
+    fn stop(saying: Bool = true) {
+        let was = isBusy || running != none
+        asking?.stop()
+        asking = none
+        if let process = running {
+            process.stop()
+            running = none
+        }
+
+        if was && saying {
+            said.value = "Stopped"
+            changed()
+        }
+    }
+
+    // What the cells printed and showed, cleared: all of it, or one cell's.
+    fn clearOutputs(of cell: Int? = none) {
+        if let number = cell {
+            run.outputs[number] = none
+        } else {
+            run = NotebookRun()
+            said.value = ""
+        }
+
+        changed()
+    }
+
+    // The name a picture a cell showed is put in the window's images by.
+    fn pictureName(cell: Int, index: Int) -> String => "notebook-\(number)-\(cell)-\(index)"
+
+    fn changed() {
+        for (cell, outputs) in run.outputs {
+            var index = 0
+            for output in outputs {
+                if case .Svg(let svg) = output {
+                    let name = pictureName(cell: cell, index: index)
+                    if pictures[name] == none {
+                        pictures[name] = true
+                        addPicture(svg, name)
+                    }
+                }
+
+                index += 1
+            }
+        }
+
+        version.value += 1
+    }
+}

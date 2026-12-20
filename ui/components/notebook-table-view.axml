@@ -1,0 +1,134 @@
+@component NotebookTableView
+@tag notebook-table
+@param notebook: Notebooks
+@param table: Int
+<!-- A frame a notebook showed: how many rows and columns it has, its
+     columns' names and types (with their nulls and range in a tooltip), and
+     a page of its rows, the rest asked of the program a page at a time. -->
+<style>
+    :host { @apply flex flex-col rounded-md border border-line overflow-hidden text-[12px]; }
+    frame-bar { @apply flex items-center gap-1.5 shrink-0 px-2 h-[26px] bg-raised border-b border-line text-[11px]; }
+    frame-said { @apply grow min-w-0 truncate text-muted; }
+    frame-lines { @apply flex flex-col; }
+    frame-line { @apply flex h-[34px] items-center bg-raised border-b border-line; }
+    frame-number { @apply flex justify-end shrink-0 w-[52px] px-1.5 font-mono text-[11px] text-muted; }
+    column-head { @apply flex flex-col shrink-0 w-[112px] px-1.5; }
+    column-head.numeric { @apply items-end; }
+    column-name { @apply truncate font-semibold text-fg; }
+    column-type { @apply truncate text-[10px] text-muted; }
+</style>
+<frame-bar>
+    <frame-said>@said</frame-said>
+    <tool-button class="small" on:click="@back" use:help="The rows before"><Icon name="chevron-left"/></tool-button>
+    <tool-button class="small" on:click="@forth" use:help="The rows after"><Icon name="chevron-right"/></tool-button>
+</frame-bar>
+<ScrollView class="max-h-[420px]">
+    <frame-lines>
+        <frame-line>
+            <frame-number>#</frame-number>
+            @for (var column in columns) {
+                <column-head class="@column.style" use:help="@column.help">
+                    <column-name>@column.name</column-name>
+                    <column-type>@column.type</column-type>
+                </column-head>
+            }
+        </frame-line>
+        @for (var line in lines) {
+            <NotebookTableLine number="@line.number" cells="@line.cells"/>
+        }
+    </frame-lines>
+</ScrollView>
+
+@code {
+    // The first row shown, and how many are.
+    var first = 0
+    let shown = 25
+    var link: MarkupCodeLink? = none
+
+    var read: NotebookTable? {
+        get {
+            _ = notebook.version.value
+            return notebook.run.tables[table]
+        }
+    }
+
+    var said: String {
+        get {
+            guard let frame = read else {
+                return "Gone: the notebook was run again"
+            }
+
+            let last = first + shown > frame.rowCount ? frame.rowCount : first + shown
+            let rows = frame.rowCount == 1 ? "1 row" : "\(frame.rowCount) rows"
+            let columns = frame.columns.count == 1 ? "1 column" : "\(frame.columns.count) columns"
+            return frame.rowCount == 0 ? "\(rows) × \(columns)" : "\(first + 1)–\(last) of \(rows) × \(columns)"
+        }
+    }
+
+    var columns: (any Any)[] {
+        get {
+            var made: (any Any)[] = []
+            for column in read?.columns ?? [] {
+                let row = MarkupScope()
+                row.set("name", column.name)
+                row.set("type", column.type)
+                row.set("style", column.isNumeric ? "numeric" : "")
+                let range = column.least.isEmpty ? "" : ", from \(column.least) to \(column.greatest)"
+                row.set("help", "\(column.name): \(column.type), \(column.nulls == 0 ? "no nulls" : "\(column.nulls) null")\(range)")
+                made.append(row)
+            }
+
+            return made
+        }
+    }
+
+    // The rows of the page shown; those not read yet are asked for.
+    var lines: (any Any)[] {
+        get {
+            guard let frame = read else {
+                return []
+            }
+
+            var made: (any Any)[] = []
+            var at = first
+            while at < first + shown && at < frame.rowCount {
+                notebook.need(table, row: at)
+                let line = MarkupScope()
+                line.set("number", "\(at + 1)")
+                var cells: (any Any)[] = []
+                let values = frame.rows[at]
+                var index = 0
+                for column in frame.columns {
+                    let value = values.flatMap { index < $0.count ? $0[index] : none }
+                    let cell = MarkupScope()
+                    cell.set("text", values == none ? "…" : (value ?? "null"))
+                    cell.set("style", "\(column.isNumeric ? "numeric" : "") \(values != none && value == none ? "null" : "")")
+                    cells.append(cell)
+                    index += 1
+                }
+
+                line.set("cells", cells)
+                made.append(line)
+                at += 1
+            }
+
+            return made
+        }
+    }
+
+    fn appeared(_ given: MarkupCodeLink) {
+        link = given
+    }
+
+    fn back() {
+        first = first - shown < 0 ? 0 : first - shown
+        link?.refresh()
+    }
+
+    fn forth() {
+        if let frame = read, first + shown < frame.rowCount {
+            first += shown
+            link?.refresh()
+        }
+    }
+}

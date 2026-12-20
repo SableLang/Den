@@ -1,0 +1,77 @@
+module Den.Notebook
+
+import Sable.Serialize.Json
+
+/// The package Den builds a notebook's program in, as no `sable` command
+/// reads a notebook: the program is the entry of a package of its own, with
+/// the dependencies of the package the notebook is in, from the same
+/// sources (and so the same builds in the cache); that package itself where
+/// the notebook imports one of its modules; and SableLang/Notebook and
+/// SableLang/DataFrame, where that package has them not.
+///
+/// ```sable
+/// let tree = "{\"members\":[{\"name\":\"sales\",\"directory\":\"/p/sales\",\"modules\":[\"Sales\"],\"targets\":[{\"kind\":\"library\"}],\"dependencies\":[{\"name\":\"anbu\",\"source\":\"path\",\"directory\":\"/p/anbu\"},{\"name\":\"dataframe\",\"source\":\"git\"}]}],\"packages\":[{\"name\":\"dataframe\",\"source\":\"git\",\"git\":\"https://example.com/DataFrame\",\"commit\":\"abc\"}]}"
+/// let made = NotebookPackage.manifest(tree: tree, member: "/p/sales", imports: ["Sales"])
+/// assert(made.contains(".path(\"anbu\", \"/p/anbu\")"))
+/// assert(made.contains(".git(\"dataframe\", \"https://example.com/DataFrame\", rev: \"abc\")"))
+/// assert(!made.contains(NotebookPackage.dataFrame) && made.contains(NotebookPackage.notebook))
+/// assert(made.contains(".path(\"sales\", \"/p/sales\")"))
+/// assert(!NotebookPackage.manifest(tree: tree, member: "/p/sales", imports: ["DataFrame"]).contains("\"/p/sales\""))
+/// let alone = NotebookPackage.manifest(tree: "", member: "", imports: [])
+/// assert(alone.contains(NotebookPackage.dataFrame) && alone.contains(".executable(\"notebook\", path: \"main.sb\")"))
+/// ```
+public enum NotebookPackage {
+    /// SableLang/Notebook and SableLang/DataFrame, at the revisions whose
+    /// lines Den reads.
+    public static let notebook = ".git(\"notebook\", \"https://github.com/SableLang/Notebook\", rev: \"b6ef42d31b244bfa4c2f4234f9e46cc33460e8a0\")"
+    public static let dataFrame = ".git(\"dataframe\", \"https://github.com/SableLang/DataFrame\", rev: \"120d2f2446e405d57750b85132ee76945c084f34\")"
+
+    /// The wrapper's manifest, from what `sable tree --json` says of the
+    /// package in a folder (nothing, for a notebook in none), and the
+    /// modules the notebook imports.
+    public static fn manifest(tree: String, member folder: String, imports: String[]) -> String {
+        var lines: String[] = []
+        var names: String[] = []
+        if let said = try? parse(tree) {
+            let members = itemsOf(field(said, "members") ?? .Null)
+            if let member = members.first(where: { text($0, "directory") == folder }) ?? (members.count == 1 ? members.first : none) {
+                var packages: [String: JsonValue] = [:]
+                for each in itemsOf(field(said, "packages") ?? .Null) {
+                    packages[text(each, "name")] = each
+                }
+
+                for dependency in itemsOf(field(member, "dependencies") ?? .Null) {
+                    let name = text(dependency, "name")
+                    let source = packages[name] ?? dependency
+                    names.append(name)
+                    match text(source, "source") {
+                        case "git"             => lines.append(".git(\(quoted(name)), \(quoted(text(source, "git"))), rev: \(quoted(text(source, "commit"))))")
+                        case "path" | "member" => lines.append(".path(\(quoted(name)), \(quoted(text(source, "directory").isEmpty ? text(dependency, "directory") : text(source, "directory"))))")
+                        case _                 => lines.append(".registry(\(quoted(name)), \(quoted("=\(text(source, "version"))")))")
+                    }
+                }
+
+                let modules = itemsOf(field(member, "modules") ?? .Null).compactMap { asText($0) }
+                let isLibrary = itemsOf(field(member, "targets") ?? .Null).contains(where: { text($0, "kind") == "library" })
+                if isLibrary && imports.contains(where: { modules.contains($0) }) {
+                    lines.append(".path(\(quoted(text(member, "name"))), \(quoted(text(member, "directory"))))")
+                }
+            }
+        }
+
+        if !names.contains("notebook") {
+            lines.append(notebook)
+        }
+
+        if !names.contains("dataframe") {
+            lines.append(dataFrame)
+        }
+
+        let dependencies = lines.map { "        \($0),\n" }.joined()
+        return "import Sable.Build\n\n// Written by Den for a notebook's program; written again on every run.\n\nlet manifest = Package {\n    name: \"notebook-program\",\n    version: \"0.1.0\",\n    edition: 2027,\n    targets: [.executable(\"notebook\", path: \"main.sb\")],\n    dependencies: [\n\(dependencies)    ],\n}\n"
+    }
+
+    static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    static fn quoted(_ value: String) -> String => render(Sable.Serialize.Json.text(value))
+}

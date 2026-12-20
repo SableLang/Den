@@ -1,0 +1,97 @@
+module Den.Notebook
+
+import Sable.Serialize.Json
+
+/// A line a notebook's program wrote, as Den reads it: a line it printed,
+/// or one of the protocol's, after a record separator (U+001E).
+///
+/// ```sable
+/// assert(NotebookEvent.read("hello") == .Printed(text: "hello"))
+/// assert(NotebookEvent.read("\u{1E}{\"t\":\"cell\",\"cell\":2}") == .Cell(number: 2))
+/// assert(NotebookEvent.read("\u{1E}{\"t\":\"done\"}") == .Done)
+/// assert(NotebookEvent.read("\u{1E}{\"t\":\"svg\",\"svg\":\"<svg/>\"}") == .Shown(output: .Svg(svg: "<svg/>")))
+/// let table = "\u{1E}{\"t\":\"table\",\"id\":0,\"rows\":3,\"columns\":[{\"name\":\"a\",\"type\":\"I64\",\"nulls\":1,\"range\":[{\"min\":1,\"max\":5}]}],\"from\":0,\"page\":[{\"a\":1},{\"a\":null},{\"a\":5}]}"
+/// guard case .Table(let read, let from, let rows) = NotebookEvent.read(table) else { assert(false); return }
+/// assert(read.id == 0 && read.rowCount == 3 && read.columns[0].least == "1" && read.columns[0].nulls == 1 && read.columns[0].isNumeric)
+/// assert(from == 0 && rows.count == 3 && rows[1] == [none] && rows[2] == ["5"])
+/// ```
+@derive(Equatable, Debug)
+@frozen
+public union NotebookEvent: Sendable {
+    Printed(text: String)
+    Cell(number: Int)
+    Shown(output: NotebookOutput)
+    Table(table: NotebookTable, from: Int, rows: String?[][])
+    Page(id: Int, from: Int, rows: String?[][])
+    Done
+
+    /// What SableLang/Notebook puts before each of its lines.
+    public static let mark = "\u{1E}"
+
+    public static fn read(_ line: String) -> NotebookEvent {
+        guard line.hasPrefix(mark), let said = try? parse(String(line.dropFirst(mark.count))) else {
+            return .Printed(text: line)
+        }
+
+        let kind = field(said, "t").flatMap { asText($0) } ?? ""
+        let number = { (key: String) in
+            field(said, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+        }
+
+        let words = { (key: String) in
+            field(said, key).flatMap { asText($0) } ?? ""
+        }
+
+        return match kind {
+            case "cell"     => .Cell(number: number("cell"))
+            case "done"     => .Done
+            case "text"     => .Shown(output: .Text(text: words("text")))
+            case "markdown" => .Shown(output: .Markdown(text: words("text")))
+            case "svg"      => .Shown(output: .Svg(svg: words("svg")))
+            case "table" => {
+                var table = NotebookTable(id: number("id"))
+                table.rowCount = number("rows")
+                table.columns = itemsOf(field(said, "columns") ?? .Null).map { NotebookEvent.column($0) }
+                return .Table(table: table, from: number("from"), rows: NotebookEvent.rows(field(said, "page") ?? .Null, table.columns))
+            }
+            case "page" => {
+                // The columns are named in each row; a page is read against
+                // its table's, which the run has (`NotebookRun`).
+                return .Page(id: number("id"), from: number("from"), rows: itemsOf(field(said, "page") ?? .Null).map { row in
+                    membersOf(row).map { NotebookEvent.cellText($0.value) }
+                })
+            }
+            case _ => .Printed(text: line)
+        }
+    }
+
+    static fn column(_ value: JsonValue) -> NotebookColumn {
+        var made = NotebookColumn(name: field(value, "name").flatMap { asText($0) } ?? "")
+        made.type = field(value, "type").flatMap { asText($0) } ?? ""
+        made.nulls = field(value, "nulls").flatMap { asInteger($0, as: Int.self) } ?? 0
+        if let range = itemsOf(field(value, "range") ?? .Null).first {
+            made.least = field(range, "min").flatMap { NotebookEvent.cellText($0) } ?? ""
+            made.greatest = field(range, "max").flatMap { NotebookEvent.cellText($0) } ?? ""
+        }
+
+        return made
+    }
+
+    static fn rows(_ page: JsonValue, _ columns: NotebookColumn[]) -> String?[][] {
+        return itemsOf(page).map { row in
+            columns.map { column in
+                field(row, column.name).flatMap { NotebookEvent.cellText($0) }
+            }
+        }
+    }
+
+    // A value's text: a string as it is, a number or a truth as JSON
+    // writes it, none for null.
+    static fn cellText(_ value: JsonValue) -> String? {
+        if kindOf(value) == "null" {
+            return none
+        }
+
+        return asText(value) ?? render(value)
+    }
+}

@@ -1,11 +1,14 @@
 <!-- The editor: its tabs and jump bar (EditorHead), or "No Editor"; one
      CodeEditor whose buffer is the active file's — DenApp swaps it as the
-     tab changes — or, for a comparison's tab, the CodeDiffEditor; and the
-     bar under them. -->
+     tab changes — or, for a comparison's tab, the CodeDiffEditor, or for a
+     notebook its cells (NotebookEditor); and the bar under them. -->
 <editor-area class="flex flex-col grow min-h-0 bg-editor">
     <EditorHead docs="@docs.model" project="@window.project" on:selected="@docs.select" on:closed="@docs.close" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
     @for (var memory in window.memoryShown) {
         <MemoryPane memory="@memory"/>
+    }
+    @for (var notebook in window.notebookShown) {
+        <NotebookEditor notebooks="@notebook" on:ran="@cmd.runNotebook" on:stopped="@cmd.stopNotebook"/>
     }
     <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @window.diffClass"/>
     <CodeEditor ref="@editor" class="code grow min-h-0 @window.editorClass" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>

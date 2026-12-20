@@ -1,0 +1,234 @@
+@component NotebookCellView
+@tag notebook-cell-view
+@param notebooks: Notebooks
+@param cell: NotebookCellEdit
+@event ran: NotebookCellEdit
+<!-- A notebook's cell, edited where it is: a code cell's editor, with the
+     button that runs the notebook through it and the number of its run
+     beside it; a Markdown cell drawn, and edited as text when double-
+     clicked, until it is run (⇧↩) or Done. Over the chosen cell, the tools
+     that move it, turn it to code or Markdown, add one after it and delete
+     it. Under it, what it printed and showed: text, Markdown, pictures,
+     tables paged through and errors. -->
+<style>
+    :host { @apply flex; }
+    cell-gutter { @apply flex flex-col items-end shrink-0 w-[64px] pt-1 pr-2 gap-0.5; }
+    cell-count { @apply font-mono text-[11px] text-muted; }
+    cell-body { @apply flex flex-col grow min-w-0 gap-1.5; }
+    cell-box { @apply relative flex flex-col rounded-md border border-line bg-raised overflow-hidden; }
+    cell-box.chosen { @apply border-accent; }
+    cell-box.markdown { @apply bg-editor; }
+    cell-box.markdown:not(.editing) { @apply border-transparent; }
+    cell-box.markdown.chosen:not(.editing) { @apply border-line; }
+    code-editor.cell-code { @apply shrink-0; }
+    markdown-view.cell-markdown { @apply px-3 py-2; }
+    cell-tools { @apply absolute top-1 right-1.5 flex items-center gap-0.5 rounded-md border border-line bg-raised px-0.5; }
+    cell-outputs { @apply flex flex-col gap-1.5 pl-1; }
+    output-text { @apply font-mono text-[12px] text-fg whitespace-pre-wrap; }
+    output-text.printed { @apply text-muted; }
+    output-text.error { @apply text-danger; }
+    output-picture { @apply flex self-start rounded-md overflow-hidden border border-line; }
+</style>
+<cell-gutter>
+    @if (isCode) {
+        <tool-button class="small" on:click="@runIt" use:help="Run the notebook through this cell (⇧↩)"><Icon name="play"/></tool-button>
+    }
+    <cell-count>@count</cell-count>
+</cell-gutter>
+<cell-body>
+    <cell-box class="@boxClass" on:pointerdown="@choose">
+        @if (isDrawn) {
+            <MarkdownView class="cell-markdown" on:dblclick="@edit"/>
+        }
+        <CodeEditor class="code cell-code @editorClass" cursorWidth="2"/>
+        @if (isChosen) {
+            <cell-tools>
+                @if (isEditingMarkdown) {
+                    <tool-button class="small" on:click="@done" use:help="Done: draw it"><Icon name="check"/></tool-button>
+                }
+                <tool-button class="small" on:click="@moveUp" use:help="Move it up"><Icon name="arrow-up"/></tool-button>
+                <tool-button class="small" on:click="@moveDown" use:help="Move it down"><Icon name="arrow-down"/></tool-button>
+                <tool-button class="small" on:click="@toggleKind" use:help="@kindHelp"><Icon name="symbol-text"/></tool-button>
+                <tool-button class="small" on:click="@addAfter" use:help="A code cell after it"><Icon name="plus"/></tool-button>
+                @if (hasOutputs) {
+                    <tool-button class="small" on:click="@clearIt" use:help="Clear what it printed and showed"><Icon name="close"/></tool-button>
+                }
+                <tool-button class="small" on:click="@remove" use:help="Delete it"><Icon name="trash"/></tool-button>
+            </cell-tools>
+        }
+    </cell-box>
+    <cell-outputs>
+        @for (var row in rows) {
+            @if (row.isText) {
+                <output-text class="@row.style">@row.text</output-text>
+            }
+            @if (row.isMarkdown) {
+                <MarkdownView class="output-markdown"/>
+            }
+            @if (row.isPicture) {
+                <output-picture><Image source="@row.picture" description="A chart the cell showed"/></output-picture>
+            }
+            @if (row.isTable) {
+                <NotebookTableView notebook="@notebooks" table="@row.table"/>
+            }
+        }
+    </cell-outputs>
+</cell-body>
+
+@code {
+    // Its editor and Markdown are given it by Den, which finds them
+    // (SableLang/Den#144, for SableLang/Anbu#626 and #627).
+    var link: MarkupCodeLink? = none
+
+    fn appeared(_ given: MarkupCodeLink) {
+        link = given
+    }
+
+    var index: Int => notebooks.editing.firstIndex(where: { $0 === cell }) ?? 0
+    var isCode: Bool => !cell.isMarkdown
+    var isChosen: Bool {
+        get {
+            _ = notebooks.structure.value
+            _ = notebooks.version.value
+            return notebooks.focused == index
+        }
+    }
+
+    var isEditingMarkdown: Bool => cell.isMarkdown && cell.isEditing.value
+    var isDrawn: Bool => cell.isMarkdown && !cell.isEditing.value
+    var editorClass: String => isDrawn ? "hidden" : ""
+    var boxClass: String => "\(cell.isMarkdown ? "markdown" : "code") \(isChosen ? "chosen" : "") \(cell.isEditing.value ? "editing" : "")"
+    var kindHelp: String => cell.isMarkdown ? "Make it a code cell" : "Make it a Markdown cell"
+
+    // The run's number of it: `[*]` while it runs, `[n]` once it ran.
+    var count: String {
+        get {
+            _ = notebooks.version.value
+            if cell.isMarkdown {
+                return ""
+            }
+
+            let run = notebooks.run
+            if notebooks.running != none && !run.isDone && run.current == cell.number && run.ran.contains(cell.number) {
+                return "[*]"
+            }
+
+            return run.ran.contains(cell.number) ? "[\(cell.number)]" : "[ ]"
+        }
+    }
+
+    // What it printed and showed in the last run, in order.
+    var rows: (any Any)[] {
+        get {
+            _ = notebooks.version.value
+            var made: (any Any)[] = []
+            var at = 0
+            for output in notebooks.run.outputs[cell.number] ?? [] {
+                made.append(row(output, at))
+                at += 1
+            }
+
+            return made
+        }
+    }
+
+    // A row of a kind: markup's @if takes a name, so each kind is one.
+    fn kind(_ kind: String) -> MarkupScope {
+        let row = MarkupScope()
+        row.set("isText", kind == "text")
+        row.set("isMarkdown", kind == "markdown")
+        row.set("isPicture", kind == "picture")
+        row.set("isTable", kind == "table")
+        row.set("style", "")
+        return row
+    }
+
+    fn row(_ output: NotebookOutput, _ at: Int) -> MarkupScope {
+        let row: MarkupScope
+        match output {
+            case .Printed(let text) => {
+                row = kind("text")
+                row.set("text", text)
+                row.set("style", "printed")
+            }
+            case .Text(let text) => {
+                row = kind("text")
+                row.set("text", text)
+            }
+            case .Markdown(let text) => {
+                row = kind("markdown")
+                row.set("text", text)
+            }
+            case .Svg(_) => {
+                row = kind("picture")
+                row.set("picture", notebooks.pictureName(cell: cell.number, index: at))
+            }
+            case .Table(let id) => {
+                row = kind("table")
+                row.set("table", id)
+            }
+            case .Error(let message) => {
+                row = kind("text")
+                row.set("text", message)
+                row.set("style", "error")
+            }
+        }
+
+        return row
+    }
+
+    fn choose() {
+        if notebooks.focused != index {
+            notebooks.focused = index
+            notebooks.changed()
+        }
+    }
+
+    fn runIt() {
+        ran(cell)
+    }
+
+    fn edit() {
+        cell.isEditing.value = true
+        link?.refresh()
+        if let view = cell.view {
+            view.document?.focus(view)
+        }
+    }
+
+    fn done() {
+        cell.isEditing.value = false
+        link?.refresh()
+    }
+
+    fn moveUp() {
+        notebooks.move(index, by: -1)
+    }
+
+    fn moveDown() {
+        notebooks.move(index, by: 1)
+    }
+
+    fn toggleKind() {
+        notebooks.toggleKind(index)
+    }
+
+    fn addAfter() {
+        notebooks.add(after: index, markdown: false)
+    }
+
+    var hasOutputs: Bool {
+        get {
+            _ = notebooks.version.value
+            return !(notebooks.run.outputs[cell.number] ?? []).isEmpty
+        }
+    }
+
+    fn clearIt() {
+        notebooks.clearOutputs(of: cell.number)
+    }
+
+    fn remove() {
+        notebooks.remove(index)
+    }
+}

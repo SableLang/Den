@@ -1,0 +1,22 @@
+module Den.Notebook
+
+/// A frame a notebook showed: its columns, how many rows it has, and those
+/// of its rows Den has, by their place; the rest are asked for a page at a
+/// time (`page <id> <from>` on the program's standard input).
+@derive(Equatable, Debug)
+public struct NotebookTable: Sendable {
+    /// Its number in the run, which a page is asked for by.
+    public var id: Int
+    public var columns: NotebookColumn[] = []
+    public var rowCount: Int = 0
+
+    /// The rows read, each cell's text in the columns' order; none for null.
+    public var rows: [Int: String?[]] = [:]
+
+    public init(id: Int) {
+        self.id = id
+    }
+
+    /// The first row of the page a row is on, where it is not read yet.
+    public fn missing(_ row: Int, page: Int = 200) -> Int? => rows[row] == none && row >= 0 && row < rowCount ? row - row % page : none
+}

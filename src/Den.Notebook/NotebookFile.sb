@@ -1,0 +1,174 @@
+module Den.Notebook
+
+/// A notebook as a file: a `.sbnb` file anywhere in a project, which no
+/// `sable` command reads; its text Sable with its cells marked by comments,
+/// so that git compares it as code. `// %%` begins a cell of Sable,
+/// `// %% [markdown]` one of Markdown written as comments; the lines above
+/// the first marker are a cell of their own. Its program calls
+/// SableLang/Notebook's `NotebookSession`.
+///
+/// ```sable
+/// let file = "import Notebook\n// %% [markdown]\n// # Sales\n// %%\nlet a = 1\nshow(a)\n// %%\nshow(a + 1)"
+/// let cells = NotebookFile.cells(file)
+/// assert(cells.count == 4 && cells[0].text == "import Notebook" && cells[0].marker == 0)
+/// assert(cells[1].isMarkdown && cells[1].text == "# Sales" && cells[1].marker == 2)
+/// assert(cells[2].text == "let a = 1\nshow(a)" && cells[2].first == 5 && cells[2].last == 6)
+/// assert(NotebookFile.cell(at: 6, in: cells) == 2 && NotebookFile.cell(at: 7, in: cells) == 3)
+/// let program = NotebookFile.program(file, through: 2)
+/// assert(program.lines().toArray().count == file.lines().toArray().count + 1)
+/// assert(program.lines().toArray()[3] == "NotebookSession.cell(2)")
+/// assert(program.lines().toArray()[6] == "" && program.hasSuffix("NotebookSession.finish()"))
+/// assert(NotebookFile.imports("import DataFrame\n  import Sales.Report\nlet a = 1") == ["DataFrame", "Sales.Report"])
+///
+/// // Cells written back: the same file, but for the lines' spacing.
+/// let written = NotebookFile.text(of: cells)
+/// assert(written == "import Notebook\n\n// %% [markdown]\n// # Sales\n// %%\nlet a = 1\nshow(a)\n// %%\nshow(a + 1)\n")
+/// assert(NotebookFile.cells(written).map { $0.text } == cells.map { $0.text })
+/// var more = cells
+/// more.insert(NotebookCell(number: 0, markdown: true, text: "A note\n\nand another"), at: 0)
+/// assert(NotebookFile.text(of: more).hasPrefix("// %% [markdown]\n// A note\n//\n// and another\n// %%\nimport Notebook\n"))
+/// ```
+public enum NotebookFile {
+    /// The extension a notebook's file has: `sales.sbnb`.
+    public static let suffix = ".sbnb"
+
+    /// What a new notebook is: the imports and one empty code cell.
+    ///
+    /// ```sable
+    /// let cells = NotebookFile.cells(NotebookFile.empty)
+    /// assert(cells.count == 2 && cells[1].text.trimmed().isEmpty && !cells[1].isMarkdown)
+    /// ```
+    public static let empty = "import DataFrame\nimport Notebook\nimport Notebook.Charts\n\n// %%\n\n"
+
+    /// What a notebook made from the template is: a Markdown cell, a frame
+    /// shown and a chart of it.
+    public static let template = "import DataFrame\nimport Notebook\nimport Notebook.Charts\n\n// %% [markdown]\n// # A notebook\n// Cells of Sable and of Markdown; ⇧↩ runs one.\n// %%\nlet numbers = try! DataFrame([Series(\"x\", [1, 2, 3]), Series(\"y\", [2, 4, 3])])\nshow(numbers)\n// %%\ntry! plot(numbers, x: \"x\", y: \"y\", kind: \"bar\")\n"
+
+    /// The modules a notebook imports, as written.
+    public static fn imports(_ text: String) -> String[] {
+        var found: String[] = []
+        for line in text.lines() {
+            let words = line.trimmed().split(" ").filter { !$0.isEmpty }.map { String($0) }
+            if words.count >= 2 && words[0] == "import" {
+                found.append(words[1])
+            } else if words.count >= 3 && words[1] == "import" && (words[0] == "public" || words[0] == "internal") {
+                found.append(words[2])
+            }
+        }
+
+        return found
+    }
+
+    static fn isMarker(_ line: String) -> Bool => line.trimmed().hasPrefix("// %%")
+
+    static fn isMarkdownMarker(_ line: String) -> Bool => isMarker(line) && line.contains("[markdown]")
+
+    /// The cells of a file, in order.
+    public static fn cells(_ text: String) -> NotebookCell[] {
+        let lines = text.lines().toArray()
+        var made: NotebookCell[] = []
+        var current = NotebookCell(number: 0)
+        var body: String[] = []
+        var at = 1
+        for line in lines {
+            if isMarker(line) {
+                if current.marker > 0 || body.contains(where: { !$0.trimmed().isEmpty }) {
+                    current.hasMarker = current.marker > 0
+                    current.text = finished(body, current.isMarkdown)
+                    made.append(current)
+                }
+
+                current = NotebookCell(number: made.count)
+                current.marker = at
+                current.isMarkdown = isMarkdownMarker(line)
+                current.first = at + 1
+                current.last = at
+                body = []
+            } else {
+                body.append(line)
+                current.last = at
+            }
+
+            at += 1
+        }
+
+        if current.marker > 0 || body.contains(where: { !$0.trimmed().isEmpty }) {
+            current.hasMarker = current.marker > 0
+            current.text = finished(body, current.isMarkdown)
+            made.append(current)
+        }
+
+        return made
+    }
+
+    static fn finished(_ body: String[], _ markdown: Bool) -> String {
+        var lines = body
+        while let last = lines.last, last.trimmed().isEmpty {
+            lines.removeLast()
+        }
+
+        if markdown {
+            lines = lines.map { line in
+                let trimmed = line.trimmed()
+                return trimmed.hasPrefix("// ") ? String(trimmed.dropFirst(3)) : (trimmed.hasPrefix("//") ? String(trimmed.dropFirst(2)) : line)
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    /// A file of cells: each begun by its marker, but a first cell that had
+    /// none (its imports, as a rule), which is followed by an empty line; a
+    /// Markdown cell's lines as comments.
+    public static fn text(of cells: NotebookCell[]) -> String {
+        var lines: String[] = []
+        var index = 0
+        for cell in cells {
+            let marked = index > 0 || cell.hasMarker || cell.isMarkdown
+            if marked {
+                lines.append(cell.isMarkdown ? "// %% [markdown]" : "// %%")
+            }
+
+            for line in cell.text.lines() {
+                lines.append(cell.isMarkdown ? (line.isEmpty ? "//" : "// \(line)") : line)
+            }
+
+            if !marked && !cell.text.isEmpty {
+                lines.append("")
+            }
+
+            index += 1
+        }
+
+        return "\(lines.joined(separator: "\n"))\n"
+    }
+
+    /// The cell a line of the file is in.
+    public static fn cell(at line: Int, in cells: NotebookCell[]) -> Int? => cells.first(where: { $0.contains(line: line) })?.number
+
+    /// The program Den runs for a notebook, line for line the file: each
+    /// code cell's marker is where it tells Den it begins, the cells after
+    /// `through` (all where none) are left out as empty lines, and its end
+    /// waits for Den to ask for more of a table.
+    public static fn program(_ text: String, through last: Int? = none) -> String {
+        let lines = text.lines().toArray()
+        let cells = NotebookFile.cells(text)
+        var made: String[] = []
+        var at = 1
+        for line in lines {
+            let number = NotebookFile.cell(at: at, in: cells) ?? 0
+            if let last, number > last {
+                made.append("")
+            } else if isMarker(line) && !isMarkdownMarker(line) {
+                made.append("NotebookSession.cell(\(number))")
+            } else {
+                made.append(line)
+            }
+
+            at += 1
+        }
+
+        made.append("NotebookSession.finish()")
+        return made.joined(separator: "\n")
+    }
+}
