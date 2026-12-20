@@ -73,11 +73,9 @@ final class LanguageSupport {
 
     var isRunning: Bool => server?.isRunning ?? false
 
-    // Whether the server is to be asked about a file.
-    // A scratch file is not sent: the server would read it with the
-    // standard library only, and mark each name from the package's modules
-    // (Rikarin/Sable#1215; a workaround, SableLang/Den#116).
-    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && !document.isGenerated && document.path.hasSuffix(".sb") && !Scratches.isScratch(document.path)
+    // Whether the server is to be asked about a file: a scratch file too,
+    // which it reads with the package's modules.
+    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && !document.isGenerated && document.path.hasSuffix(".sb")
 
     // Starts the server on a project, in the place of the one running; one
     // that is no package has none.
@@ -90,7 +88,7 @@ final class LanguageSupport {
             return
         }
 
-        let started = LanguageServer(in: "\(opened.root)")
+        let started = LanguageServer(in: "\(opened.root)", scratches: Scratches.folder)
         server = started
         readSources()
         let support = self

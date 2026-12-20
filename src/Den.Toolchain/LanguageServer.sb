@@ -30,8 +30,10 @@ public final class LanguageServer {
     /// Told when it has ended without being stopped, and why where it said.
     public var ended: ((String) -> Void)? = none
 
-    /// Starts it on a folder, with `program` as the `sable` command.
-    public init(in folder: String, program: String = "sable", arguments: String[] = ["lsp"]) {
+    /// Starts it on a folder, with `program` as the `sable` command. Files
+    /// in `scratches`, a folder outside every package, are read with the
+    /// folder's package's modules, as `sable repl` there reads them.
+    public init(in folder: String, scratches: String = "", program: String = "sable", arguments: String[] = ["lsp"]) {
         let events = self.events
         let outgoing = self.outgoing
         let command = Command(program).arguments(arguments).workingDirectory(folder).stdin(.Piped).stdout(.Piped).stderr(.Piped)
@@ -51,7 +53,7 @@ public final class LanguageServer {
             events.enqueue(.Ended(reason: "\(error)"))
         }
 
-        greet(folder)
+        greet(folder, scratches: scratches)
     }
 
     /// Asks it something. The answer comes in a later `poll`: none where it
@@ -108,8 +110,9 @@ public final class LanguageServer {
 
     // ---- Inside -------------------------------------------------------------
 
-    fn greet(_ folder: String) {
+    fn greet(_ folder: String, scratches: String) {
         let uri = text(FileUri.of(folder))
+        let options = scratches.isEmpty ? object([]) : object([member("scratches", object([member(FileUri.of(scratches), uri)]))])
         let plain = array([text("plaintext"), text("markdown")])
         let documents = object([
             member("publishDiagnostics", object([member("versionSupport", boolean(true))])),
@@ -129,6 +132,7 @@ public final class LanguageServer {
                 member("rootUri", uri),
                 member("workspaceFolders", array([object([member("uri", uri), member("name", text(folder))])])),
                 member("capabilities", object([member("textDocument", documents)])),
+                member("initializationOptions", options),
             ])),
         ]))
     }
