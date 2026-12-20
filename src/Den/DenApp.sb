@@ -74,6 +74,10 @@ public final class DenApp {
     // is shown in it; and the toolbar, which the title bar has without it.
     var hasProject: Bool = false
     var folderNamed: Bool = false
+
+    // Whether the view's files are watched and read again as they are
+    // saved (`--hot-reload`): for working on Den's view, not otherwise.
+    var hotReload: Bool = false
     var projectFrame: (Int2, Int2)? = none
     var toolBar: Element? = none
 
@@ -211,8 +215,9 @@ public final class DenApp {
             let argument = arguments[index]
             let next = index + 1 < arguments.count ? arguments[index + 1] : ""
             match argument {
-                case "--ui"   => uiRoot = FilePath(next)
-                case "--open" => firstFile = next
+                case "--ui"         => uiRoot = FilePath(next)
+                case "--hot-reload" => hotReload = true
+                case "--open"       => firstFile = next
                 case "--theme" => {
                     layout.theme.value = next
                     themeGiven = true
@@ -228,7 +233,7 @@ public final class DenApp {
             }
 
             // Every option but this one takes a value.
-            index += argument.hasPrefix("--") && argument != "--ui-offscreen" && !argument.contains("=") ? 2 : 1
+            index += argument.hasPrefix("--") && argument != "--ui-offscreen" && argument != "--hot-reload" && !argument.contains("=") ? 2 : 1
         }
 
         let opened = Project(folder)
@@ -368,7 +373,12 @@ public final class DenApp {
 
         wire(scope, document)
         host.reportUtilities()
-        host.watch()
+        // Workaround (SableLang/Den#145, for SableLang/Anbu#628): the
+        // documents and sheets are read from ui/ at start, as they cannot be
+        // compiled in; watched only when asked to be.
+        if hotReload {
+            host.watch()
+        }
 
         // A quit or a close of the window is refused while there is unsaved
         // work, and asked about instead.

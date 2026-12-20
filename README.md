@@ -224,7 +224,12 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
   `stepOver`, …), `>text` to choose in the palette one opened, and `=text` or
   `<text` to type a line under the console where the program is stopped, or
   while it runs.
-- `--ui <folder>`: where Den's own view is read from.
+- `--ui <folder>`: where Den's own view is read from: by default the `ui/`
+  folder above the program, which a release build still needs, as Anbu
+  compiles only its components in
+  ([SableLang/Anbu#628](https://github.com/SableLang/Anbu/issues/628), #145).
+- `--hot-reload`: the view's documents and stylesheets watched, and read again
+  as they are saved; without it, read once when the window opens.
 - `--ui-renderer gpu|software`, `--ui-size WxH`, and `--ui-capture <folder>`
   with `--ui-frames N`, which writes the last frame as `frame.png` with no
   window shown: Platform's.
