@@ -1,0 +1,150 @@
+module Den
+
+import Den.SourceControl
+import Sable.IO
+
+// Several repositories, their remotes and their submodules: the one the
+// Source Control navigator shows chosen among the project's and those in
+// its folder; remotes listed, added, renamed, given another address and
+// removed; submodules listed and updated.
+extension DenApp {
+    fn registerRepositories() {
+        let app = self
+        repository.chooseRemote = { names, then in
+            app.palette.toggle(names.map { name in
+                PaletteItem { title: name, detail: "Push the new branch here, and follow it", icon: "upload", run: { then(name) } }
+            }, placeholder: "Push to which remote?")
+        }
+    }
+
+    // ---- Repositories --------------------------------------------------------
+
+    // The project's repository and those in its folder, each with its
+    // branch and how many changes it has: the one chosen is shown.
+    fn chooseRepository() {
+        let repository = self.repository
+        var items: PaletteItem[] = []
+        for each in repository.repositories.filter({ $0.exists }) {
+            let changes = each.status.changes.filter { !$0.isIgnored }.count
+            var said = each.isKnown ? [each.title, changes == 0 ? "no changes" : "\(changes) change\(changes == 1 ? "" : "s")"] : ["asking git…"]
+            if each === repository.git {
+                said.append("shown")
+            }
+
+            let detail = said.joined(separator: " · ")
+            items.append(PaletteItem { title: repository.name(of: each), detail: detail, icon: "source-control", run: {
+                repository.choose(each)
+            } })
+        }
+
+        repository.find()
+        palette.toggle(items, placeholder: "Repositories in \(project.name)")
+    }
+
+    // ---- Remotes -------------------------------------------------------------
+
+    // The remotes, each to fetch, rename, give another address or remove;
+    // and a new one.
+    fn remotes() {
+        guard let git = repository.git, git.exists else {
+            return
+        }
+
+        let app = self
+        git.run(GitRemote.listing, quietly: true) { result in
+            let remotes = GitRemote.read(result.output)
+            var items: PaletteItem[] = []
+            for remote in remotes {
+                let detail = remote.pushUrl.isEmpty || remote.pushUrl == remote.url ? remote.url : "\(remote.url) · pushed to \(remote.pushUrl)"
+                items.append(PaletteItem { title: remote.name, detail: detail, icon: "download", run: { app.remote(remote) } })
+            }
+
+            items.append(PaletteItem { title: "Add Remote…", detail: "A name, then its address", icon: "plus", run: { app.addRemote(taken: remotes.map { $0.name }) } })
+            app.palette.toggle(items, placeholder: remotes.isEmpty ? "No remotes" : "Remotes of \(app.repository.name(of: git))")
+        }
+    }
+
+    fn remote(_ remote: GitRemote) {
+        let app = self
+        let repository = self.repository
+        palette.toggle([
+            PaletteItem { title: "Fetch", detail: "Its branches and tags", icon: "download", run: { repository.run(["fetch", "--prune", remote.name], doing: "Fetching \(remote.name)…") } },
+            PaletteItem { title: "Rename…", detail: "Its branches followed under the new name", icon: "edit", run: {
+                app.ask("Rename \(remote.name) to", { name in
+                    GitRemote.isName(name) ? (name, "\(remote.name) is named this") : none
+                }) { name in repository.run(["remote", "rename", remote.name, name]) }
+            } },
+            PaletteItem { title: "Change Address…", detail: remote.url, icon: "edit", run: {
+                app.ask("The new address of \(remote.name)", { url in
+                    url.contains(" ") ? none : (url, "Fetched from and pushed to here")
+                }) { url in repository.run(["remote", "set-url", remote.name, url]) }
+            } },
+            PaletteItem { title: "Remove…", detail: "Its branches here with it", icon: "trash", run: {
+                app.confirm("Remove the remote \(remote.name)?", "Its remote branches go, and the branches following them follow nothing; git remote add \(remote.name) \(remote.url) adds it again.", "Remove") {
+                    repository.run(["remote", "remove", remote.name])
+                }
+            } },
+        ], placeholder: remote.name)
+    }
+
+    // A remote added: its name, then its address; fetched.
+    fn addRemote(taken: String[]) {
+        let app = self
+        let repository = self.repository
+        ask(taken.contains("origin") ? "Name the remote: upstream, a fork, …" : "Name the remote: origin, …", { name in
+            GitRemote.isName(name) && !taken.contains(name) ? (name, "Then its address") : none
+        }) { name in
+            app.ask("The address of \(name)", { url in
+                url.contains(" ") ? none : (url, "Added as \(name), and fetched")
+            }) { url in repository.run(["remote", "add", "--fetch", name, url], doing: "Adding \(name)…") }
+        }
+    }
+
+    // ---- Submodules ----------------------------------------------------------
+
+    // The submodules, each as it is against its record: to update, or to
+    // show in the navigator; and all of them updated.
+    fn submodules() {
+        guard let git = repository.git, git.exists else {
+            return
+        }
+
+        let app = self
+        let repository = self.repository
+        git.run(GitSubmodule.listing, quietly: true) { result in
+            let modules = GitSubmodule.read(result.output)
+            var items: PaletteItem[] = []
+            for each in modules {
+                let detail = [each.state.said, each.described.isEmpty ? each.commit : "\(each.commit) (\(each.described))"].joined(separator: " · ")
+                let icon = each.state == .Current ? "source-control" : (each.state == .NotInitialised ? "download" : "warning")
+                items.append(PaletteItem { title: each.path, detail: detail, icon: icon, run: { app.submodule(each, in: git) } })
+            }
+
+            if !modules.isEmpty {
+                items.append(PaletteItem { title: "Update All", detail: "Each checked out at the commit recorded, those not checked out too", icon: "download", run: {
+                    repository.run(GitSubmodule.updating(), doing: "Updating the submodules…")
+                } })
+            }
+
+            app.palette.toggle(items, placeholder: modules.isEmpty ? "No submodules" : "Submodules of \(repository.name(of: git))")
+        }
+    }
+
+    fn submodule(_ each: GitSubmodule, in git: GitRepository) {
+        let repository = self.repository
+        let whole = git.whole(each.path)
+        var items = [
+            PaletteItem { title: each.state == .NotInitialised ? "Check Out" : "Update", detail: "To the commit recorded, \(each.commit)", icon: "download", run: {
+                repository.run(GitSubmodule.updating(each.path), doing: "Updating \(each.path)…")
+            } },
+        ]
+
+        if let shown = repository.repositories.first(where: { $0.folder == whole || $0.root == whole }) {
+            items.append(PaletteItem { title: "Show Its Changes", detail: "In the Source Control navigator", icon: "source-control", run: {
+                repository.choose(shown)
+            } })
+        }
+
+        palette.toggle(items, placeholder: each.path)
+    }
+}

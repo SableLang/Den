@@ -258,7 +258,9 @@ final class ProjectNavigator {
         letters = [:]
         dotted = [:]
         ignored = []
-        if let git = repository.git, git.exists {
+        // The project's repository first, then those in it: a submodule's
+        // files are lettered as it says, not as an untracked folder.
+        for git in repository.repositories.filter({ $0.exists }) {
             for change in git.status.changes {
                 let whole = git.whole(change.path)
                 if change.isIgnored {

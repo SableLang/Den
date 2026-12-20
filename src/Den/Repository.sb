@@ -5,6 +5,7 @@ import Anbu.Reactive
 import Den.SourceControl
 import Den.Workspace
 import Platform
+import Sable.Concurrency
 import Sable.IO
 
 // Source Control: the repository the project is in (`GitRepository`), and
@@ -12,7 +13,24 @@ import Sable.IO
 // changes, to stage and commit, and its history. What a command does that asks the user, or that
 // opens something, it tells DenApp by the closures below.
 final class Repository {
+    // The repository the navigator shows, which its commands act on: the
+    // project's (`main`), or one in its folder (`nested`: a submodule's, a
+    // clone's), chosen.
     var git: GitRepository? = none
+    var main: GitRepository? = none
+    var nested: GitRepository[] = []
+
+    // Where they are looked for, off the frame loop, and what was found.
+    var folder: String = ""
+    var finding: Bool = false
+    var findAgain: Bool = false
+    let found: ConcurrentQueue<String[]> = ConcurrentQueue()
+
+    // The repository shown, by its folder from the project's, and how many
+    // there are: the navigator offers the others where there are some.
+    let shownName: Signal<String> = Signal("")
+    let count: Signal<Int> = Signal(1)
+    let place: Signal<Int> = Signal(1)
 
     // What git says of the repository: whether there is one, whether git
     // has said yet, why it could not, what it is in the middle of ("merge",
@@ -65,6 +83,10 @@ final class Repository {
     var confirm: ((String, String, String, @escaping () -> Void) -> Void)? = none
     var saveAll: (() -> Bool)? = none
 
+    // Which remote a new branch goes to, where there are several and none
+    // is origin: asked of the user.
+    var chooseRemote: ((String[], @escaping (String) -> Void) -> Void)? = none
+
     // The system's trash, where it has one.
     var trash: (any Trash)? = none
     var changed: (() -> Void)? = none
@@ -74,10 +96,86 @@ final class Repository {
     }
 
     fn show(_ project: Project) {
-        git?.stop()
-        let made = GitRepository("\(project.root)")
+        for each in repositories {
+            each.stop()
+        }
+
+        folder = "\(project.root)"
+        let made = opened(folder)
+        main = made
+        nested = []
+        find()
+        show(made)
+    }
+
+    // Every repository: the project's, then those in its folder.
+    var repositories: GitRepository[] {
+        get {
+            var all: GitRepository[] = []
+            if let first = main {
+                all.append(first)
+            }
+
+            all.append(contentsOf: nested)
+            return all
+        }
+    }
+
+    // The repository a file is in: the deepest whose root holds it.
+    fn owning(_ path: String) -> GitRepository? {
+        var best: GitRepository? = none
+        for each in repositories {
+            if each.exists && path.hasPrefix("\(each.root)/") && each.root.count > (best?.root.count ?? -1) {
+                best = each
+            }
+        }
+
+        return best
+    }
+
+    fn opened(_ at: String) -> GitRepository {
+        let made = GitRepository(at)
         let store = self
         made.told = { result in store.tell(result) }
+        return made
+    }
+
+    // The repositories in the project's folder looked for again, off the
+    // frame loop: at its opening, and after a command that may make or
+    // take one (a submodule's, a clone, a worktree).
+    fn find() {
+        if finding {
+            findAgain = true
+            return
+        }
+
+        finding = true
+        let at = folder
+        let found = self.found
+        _ = Task.spawn {
+            found.enqueue(GitRepository.nested(in: at))
+        }
+    }
+
+    // The navigator shows another repository, and the commands act on it.
+    fn choose(_ chosen: GitRepository) {
+        if chosen !== git {
+            show(chosen)
+            changed?()
+        }
+    }
+
+    // A repository's name as the navigator says it: its folder from the
+    // project's, or the project's own.
+    fn name(of each: GitRepository) -> String {
+        if each === main || !each.folder.hasPrefix("\(folder)/") {
+            return FilePath(each.root.isEmpty ? each.folder : each.root).fileName ?? each.folder
+        }
+
+        return String(each.folder.dropFirst(folder.count + 1))
+    }
+
+    fn show(_ made: GitRepository) {
         git = made
         history.value = []
         chosen.value = ""
@@ -90,6 +188,15 @@ final class Repository {
 
     // Once a frame.
     fn poll() {
+        if let roots = found.dequeue() {
+            finding = false
+            take(roots)
+            if findAgain {
+                findAgain = false
+                find()
+            }
+        }
+
         guard let repository = git else {
             return
         }
@@ -102,15 +209,50 @@ final class Repository {
             }
         }
 
-        if repository.poll() {
+        var any = false
+        for each in repositories {
+            if each.poll() {
+                any = true
+            }
+        }
+
+        if any {
             publish()
             changed?()
         }
     }
 
+    // The repositories found in the folder: those known kept, the new
+    // asked of git, those gone let go of, the one shown with them.
+    fn take(_ roots: String[]) {
+        var kept: GitRepository[] = []
+        for root in roots {
+            if let known = nested.first(where: { $0.folder == root }) {
+                kept.append(known)
+            } else {
+                kept.append(opened(root))
+            }
+        }
+
+        for each in nested {
+            if !kept.contains(where: { $0 === each }) {
+                each.stop()
+                if each === git, let first = main {
+                    show(first)
+                }
+            }
+        }
+
+        nested = kept
+        publish()
+        changed?()
+    }
+
     // Asks git again: files, the index or the refs changed.
     fn refresh() {
-        git?.refresh()
+        for each in repositories {
+            each.refresh()
+        }
     }
 
     // ---- What git says ----------------------------------------------
@@ -127,6 +269,10 @@ final class Repository {
         failure.value = repository.failure
         operation.value = repository.operation
         root.value = repository.root
+        shownName.value = name(of: repository)
+        let known = repositories.filter { $0.exists }
+        count.value = known.count
+        place.value = (known.firstIndex(where: { $0 === repository }) ?? 0) + 1
         self.status.value = status
         sync.value = !repository.exists || status.upstream.isEmpty ? "" : [status.ahead > 0 ? "↑\(status.ahead)" : "", status.behind > 0 ? "↓\(status.behind)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
     }
@@ -146,8 +292,13 @@ final class Repository {
         repository.run(arguments, input: input, then: then)
     }
 
-    // What a command said, in the log; what it refused, as an error.
+    // What a command said, in the log; what it refused, as an error. One
+    // that may make or take a repository has them looked for again.
     fn tell(_ result: GitResult) {
+        if ["submodule", "clone", "init", "worktree"].contains(result.arguments.first ?? "") {
+            find()
+        }
+
         let said = [result.output, result.errors].map { $0.trimmed() }.filter { !$0.isEmpty }.joined(separator: "\n")
         for line in said.lines() {
             log?(line, result.succeeded ? "output" : "error")
@@ -369,8 +520,9 @@ final class Repository {
         }
     }
 
-    // Pushes the branch; one with no upstream to the first remote, setting
-    // it. One refused for what the remote has offers to pull first.
+    // Pushes the branch; one with no upstream to origin or the only remote,
+    // or to the one chosen where there are several, setting it. One
+    // refused for what the remote has offers to pull first.
     fn push(then: @escaping (Bool) -> Void = { _ in }) {
         guard let repository = git else {
             return
@@ -386,15 +538,25 @@ final class Repository {
         let store = self
         if status.upstream.isEmpty {
             run(["remote"], doing: "Pushing…") { result in
-                guard let remote = result.output.lines().first, !remote.isEmpty else {
-                    store.log?("The repository has no remote to push to: add one with git remote add", "warning")
-                    then(false)
-                    return
+                let names = result.output.lines().map { $0.trimmed() }.filter { !$0.isEmpty }.toArray()
+                let pushTo = { (remote: String) in
+                    store.run(["push", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in
+                        store.refused(pushed)
+                        then(pushed.succeeded)
+                    }
                 }
 
-                store.run(["push", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in
-                    store.refused(pushed)
-                    then(pushed.succeeded)
+                if names.isEmpty {
+                    store.log?("The repository has no remote to push to: Source Control ▸ Remotes… adds one", "warning")
+                    store.busy.value = ""
+                    then(false)
+                } else if let remote = GitRemote.pushedTo(names) {
+                    pushTo(remote)
+                } else if let ask = store.chooseRemote {
+                    store.busy.value = ""
+                    ask(names, pushTo)
+                } else {
+                    pushTo(names[0])
                 }
             }
         } else {

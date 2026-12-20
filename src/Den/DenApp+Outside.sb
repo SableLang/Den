@@ -22,7 +22,13 @@ extension DenApp {
     // names them: a worktree's own and the one it shares with the main
     // one, whose refs a commit there moves.
     fn watchGit() {
-        let wanted = repository.git?.foldersOutside ?? []
+        var folders: String[] = []
+        for each in repository.repositories {
+            folders.append(each.gitFolder)
+            folders.append(each.commonFolder)
+        }
+
+        let wanted = GitRepository.outside(folders, of: "\(project.root)")
         if wanted == gitWatched {
             return
         }
@@ -67,6 +73,10 @@ extension DenApp {
         // A manifest or the lock file: the toolchain is asked again what
         // the project is, a member's manifest as well as the root's.
         let rescan = changes.contains(where: { $0.kind == .Rescan })
+        if rescan {
+            repository.find()
+        }
+
         if rescan || changes.contains(where: { $0.path.hasSuffix("/package.sb") || $0.path.hasSuffix("/workspace.sb") || $0.path.hasSuffix("/sable.lock") }) {
             schemes.describe()
         }

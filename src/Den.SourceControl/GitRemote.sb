@@ -1,0 +1,79 @@
+module Den.SourceControl
+
+/// A remote, as `git remote -v` lists it: where it is fetched from and
+/// pushed to.
+///
+/// ```sable
+/// let remotes = GitRemote.read("origin\tgit@github.com:me/den.git (fetch)\norigin\tgit@github.com:me/den.git (push)\nupstream\thttps://github.com/SableLang/Den (fetch)\nupstream\tno_push (push)\n")
+/// assert(remotes.count == 2 && remotes[0].name == "origin" && remotes[0].url == "git@github.com:me/den.git" && remotes[0].pushUrl == remotes[0].url)
+/// assert(remotes[1].name == "upstream" && remotes[1].pushUrl == "no_push")
+/// ```
+@derive(Equatable, Debug)
+public struct GitRemote: Sendable {
+    public var name: String
+
+    /// Where it is fetched from, and pushed to.
+    public var url: String = ""
+    public var pushUrl: String = ""
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// What lists them as `read` reads.
+    public static let listing: String[] = ["remote", "-v"]
+
+    public static fn read(_ said: String) -> GitRemote[] {
+        var found: GitRemote[] = []
+        for line in said.lines() {
+            let parts = line.split("\t")
+            if parts.count < 2 {
+                continue
+            }
+
+            let name = String(parts[0])
+            let rest = String(parts[1])
+            let isPush = rest.hasSuffix(" (push)")
+            let url = rest.hasSuffix(" (push)") || rest.hasSuffix(" (fetch)") ? String(rest[..<rest.lastIndex(of: " ")!]) : rest
+            var at = found.firstIndex(where: { $0.name == name })
+            if at == none {
+                found.append(GitRemote(name: name))
+                at = found.count - 1
+            }
+
+            if isPush {
+                found[at!].pushUrl = url
+            } else {
+                found[at!].url = url
+            }
+        }
+
+        return found
+    }
+
+    /// Whether a name can be a remote's: git refuses spaces, and names
+    /// that begin with a dash or end with a slash.
+    ///
+    /// ```sable
+    /// assert(GitRemote.isName("upstream") && GitRemote.isName("my-fork"))
+    /// assert(!GitRemote.isName("") && !GitRemote.isName("a b") && !GitRemote.isName("-x") && !GitRemote.isName("x/"))
+    /// ```
+    public static fn isName(_ name: String) -> Bool => !name.isEmpty && !name.contains(" ") && !name.hasPrefix("-") && !name.hasSuffix("/")
+
+    /// The remote a branch with no upstream is pushed to first: `origin`
+    /// where there is one, else the only one; none where there are several
+    /// and none is `origin`, which the user is asked.
+    ///
+    /// ```sable
+    /// assert(GitRemote.pushedTo(["upstream", "origin"]) == "origin")
+    /// assert(GitRemote.pushedTo(["fork"]) == "fork")
+    /// assert(GitRemote.pushedTo(["fork", "upstream"]) == none && GitRemote.pushedTo([]) == none)
+    /// ```
+    public static fn pushedTo(_ names: String[]) -> String? {
+        if names.contains("origin") {
+            return "origin"
+        }
+
+        return names.count == 1 ? names[0] : none
+    }
+}

@@ -74,6 +74,55 @@ public final class GitRepository {
         return found
     }
 
+    /// The roots of the repositories in a folder below it, by their whole
+    /// paths in order: a folder with a `.git` in it, a folder or a file (a
+    /// submodule, a worktree), and those in them. `target`, hidden folders
+    /// and `.git` itself are not looked in. `children` names a folder's
+    /// folders; `hasGit` says whether a folder has a `.git`.
+    ///
+    /// ```sable
+    /// let tree: [String: String[]] = ["/p": ["libs", "src", "target"], "/p/libs": ["anbu", "zlib"], "/p/libs/anbu": ["src"], "/p/libs/anbu/src": [], "/p/libs/zlib": [], "/p/src": [], "/p/target": ["dep"]]
+    /// let gits: [String: Bool] = ["/p": true, "/p/libs/anbu": true, "/p/target/dep": true]
+    /// let found = GitRepository.nested(in: "/p", children: { tree[$0] ?? [] }, hasGit: { gits[$0] ?? false })
+    /// assert(found == ["/p/libs/anbu"])
+    /// ```
+    public static fn nested(in folder: String, children: (String) -> String[], hasGit: (String) -> Bool, atMost: Int = 64) -> String[] {
+        var found: String[] = []
+        var waiting = [folder]
+        var next = 0
+        while next < waiting.count && next < 20000 && found.count < atMost {
+            let at = waiting[next]
+            next += 1
+            for name in children(at) {
+                if name.hasPrefix(".") || name == "target" {
+                    continue
+                }
+
+                let path = "\(at)/\(name)"
+                if hasGit(path) {
+                    found.append(path)
+                }
+
+                waiting.append(path)
+            }
+        }
+
+        return found
+    }
+
+    /// `nested` of a folder on disk.
+    public static fn nested(in folder: String) -> String[] {
+        return GitRepository.nested(in: folder, children: { at in
+            guard let names = try? Directory.list(FilePath(at)) else {
+                return []
+            }
+
+            var folders = names.filter { Directory.exists(FilePath("\(at)/\($0)")) }
+            folders.sort()
+            return folders
+        }, hasGit: { at in File.exists(FilePath("\(at)/.git")) || Directory.exists(FilePath("\(at)/.git")) })
+    }
+
     /// `outside` of this repository.
     public var foldersOutside: String[] => GitRepository.outside([gitFolder, commonFolder], of: folder)
 

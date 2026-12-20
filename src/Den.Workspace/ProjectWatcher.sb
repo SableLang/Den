@@ -89,6 +89,7 @@ public final class ProjectWatcher {
     /// ```sable
     /// assert(ProjectWatcher.wants(FilePath("/src/den/.git/worktrees/fix/HEAD"), in: FilePath("/src/den/.git/worktrees/fix"), git: true))
     /// assert(!ProjectWatcher.wants(FilePath("/src/den/.git/objects/ab/cd"), in: FilePath("/src/den/.git"), git: true))
+    /// assert(ProjectWatcher.wants(FilePath("/p/libs/anbu/.git/HEAD"), in: FilePath("/p")) && !ProjectWatcher.wants(FilePath("/p/libs/anbu/.git/objects/ab"), in: FilePath("/p")))
     /// ```
     public static fn wants(_ path: FilePath, in root: FilePath, git: Bool = false) -> Bool {
         let whole = "\(path)"
@@ -100,6 +101,13 @@ public final class ProjectWatcher {
         let inside = String(whole.dropFirst(folder.count))
         if git {
             return ProjectWatcher.isGitState(inside)
+        }
+
+        // A repository's in the project (a submodule's, a clone's): its
+        // .git told of as the project's is.
+        let parts = inside.split("/").map { String($0) }
+        if let at = parts.firstIndex(of: ".git"), at > 0 {
+            return ProjectWatcher.isGitState(parts[(at + 1)...].toArray().joined(separator: "/"))
         }
 
         if inside.hasPrefix(".git/") {
@@ -118,9 +126,32 @@ public final class ProjectWatcher {
     /// assert(ProjectWatcher.isGitState("MERGE_HEAD") && ProjectWatcher.isGitState("rebase-merge/done"))
     /// assert(!ProjectWatcher.isGitState("index.lock") && !ProjectWatcher.isGitState("objects/ab/cd") && !ProjectWatcher.isGitState("logs/HEAD"))
     /// ```
+    ///
+    /// A submodule's git folder (`modules/…`) and a worktree's
+    /// (`worktrees/…`), in the one they share, are told of as it is.
+    ///
+    /// ```sable
+    /// assert(ProjectWatcher.isGitState("modules/libs/anbu/HEAD") && ProjectWatcher.isGitState("worktrees/fix/index"))
+    /// assert(ProjectWatcher.isGitState("modules/libs/anbu/refs/heads/main") && !ProjectWatcher.isGitState("modules/libs/anbu/logs/refs/heads/main"))
+    /// assert(!ProjectWatcher.isGitState("modules/libs/anbu/objects/ab/cd") && !ProjectWatcher.isGitState("modules/a/index.lock"))
+    /// ```
     public static fn isGitState(_ inside: String) -> Bool {
         if inside.hasSuffix(".lock") {
             return false
+        }
+
+        if inside.hasPrefix("modules/") || inside.hasPrefix("worktrees/") {
+            if inside.contains("/logs/") || inside.contains("/objects/") {
+                return false
+            }
+
+            for name in ["HEAD", "index", "packed-refs", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "FETCH_HEAD"] {
+                if inside.hasSuffix("/\(name)") {
+                    return true
+                }
+            }
+
+            return inside.contains("/refs/") || inside.contains("/rebase-merge") || inside.contains("/rebase-apply")
         }
 
         for name in ["HEAD", "index", "packed-refs", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "FETCH_HEAD"] {

@@ -20,14 +20,22 @@
 @event skipped
 @event aborted
 @event stopped
+@event repositoriesShown
 <!-- The Source Control navigator: its changes, by section, to stage,
      discard or resolve, and the commit's message under them; or its history,
      filtered, with the commit chosen and its files. Over them, what git is
      in the middle of; under them, what runs. The message, Amend and Sign off
-     are bound to the store, which the commands read. -->
+     are bound to the store, which the commands read. Where the project holds
+     more than one repository, the one shown is named over them, pressed to
+     choose another. -->
 <style>
     :host { @apply flex flex-col grow min-h-0; }
 </style>
+@if (hasSeveral) {
+    <source-repository class="flex items-center shrink-0 gap-1.5 mx-2 mt-1.5 px-2 py-1 rounded-md text-[12px]" on:click="@showRepositories" use:help="The repository shown: press to show another">
+        <Icon name="source-control"/><repository-name class="grow truncate">@shownName</repository-name><repository-count class="text-[11px] text-muted">@countText</repository-count><Icon name="chevron-down"/>
+    </source-repository>
+}
 <source-modes class="flex items-center shrink-0 gap-1 px-2 pt-1.5 pb-1 @mode">
     <source-mode class="changes" on:click="@showChanges">Changes</source-mode>
     <source-mode class="history" on:click="@showHistory">History</source-mode>
@@ -104,6 +112,14 @@
 @code {
     // What the history is filtered by, as typed.
     var filter = ""
+
+    var hasSeveral: Bool => git.count.value > 1
+    var shownName: String => git.shownName.value
+    var countText: String => "\(git.place.value) of \(git.count.value)"
+
+    fn showRepositories() {
+        repositoriesShown()
+    }
 
     var mode: String => git.mode.value
     var isChanges: Bool => mode == "changes"

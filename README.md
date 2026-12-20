@@ -134,12 +134,26 @@ changes, new, rename, delete, a remote one, a tag), merge and rebase, said
 first what they do; stashes; worktrees (listed, made from a branch, a remote
 one or a new one beside the main one, opened in a window of their own, which
 is another Den, removed asked first, and those whose folders are gone
-forgotten; a worktree's git folders, outside the project's, watched too); the
-history of a file or of its selected lines;
+forgotten; a worktree's git folders, outside the project's, watched too);
+remotes (listed, added and fetched, renamed, given another address, removed
+asked first; a new branch pushed to origin or the only remote, and where there
+are several and none is origin, to the one chosen); submodules (each as it is
+against its record, checked out or updated, one or all); the history of a file
+or of its selected lines;
 Show Authors; cherry-pick, revert, reset and tag the commit chosen; Create
 Repository, Clone Repository, and Set Author for a repository whose author is
 not set. Nothing that loses work happens unasked, and what can be brought back
-is said how. [SableLang/Den#127](https://github.com/SableLang/Den/issues/127) has
+is said how.
+
+A project may hold more than one repository: a submodule, a clone in one of its
+folders. Den finds them as the project opens, after a command that may make one
+(a submodule's, a clone, a worktree) and when the folder is read again; the
+Source Control navigator then names the repository it shows, pressed (or
+Source Control ▸ Repositories…) to show another, each with its branch and how
+many changes it has, and its commands, the commit and the history are that
+one's. The project navigator's letters and the editor's bars are those of the
+repository each file is in, and what git does in each is seen. The toolbar's
+branch is the shown repository's. [SableLang/Den#127](https://github.com/SableLang/Den/issues/127) has
 what is not built.
 
 ### GitHub
@@ -244,7 +258,7 @@ sable run --release -- ~/Projects/SableLang/Anbu --theme light
 |---|---|---|
 | `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
 | `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, naming and moving files; the settings and their file |
-| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, worktrees, a change made into a patch |
+| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, worktrees, remotes, submodules, the repositories in a folder, a change made into a patch |
 | `Den.GitHub` | core | asking GitHub's API, beside the frame loop and with ETags, and reading its answers: a remote's repository, a branch's pull request, runs, jobs and their steps, annotations, a job's log and the errors in it |
 | `Den.Notebook` | core | notebooks: a `.sbnb` file's cells (`// %%`), the program and the package Den runs for one, and reading what SableLang/Notebook's `show` writes: a run's output by cell, its tables paged |
 | `Den` | extension | the application: the stores and the window's wiring |

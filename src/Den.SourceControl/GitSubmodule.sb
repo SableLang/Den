@@ -1,0 +1,75 @@
+module Den.SourceControl
+
+/// A submodule, as `git submodule status --recursive` says it: its path
+/// from the repository's root, the commit checked out (or recorded, where
+/// it is not checked out), and its state.
+///
+/// ```sable
+/// let said = " 7211377aa libs/anbu (v1.2-3-g7211377)\n-6a2c00bb vendor/zlib\n+1a2b3c4d libs/platform (heads/main)\nUffff0000 docs\n"
+/// let modules = GitSubmodule.read(said)
+/// assert(modules.count == 4 && modules[0].path == "libs/anbu" && modules[0].commit == "7211377" && modules[0].described == "v1.2-3-g7211377" && modules[0].state == .Current)
+/// assert(modules[1].state == .NotInitialised && modules[1].name == "zlib" && modules[2].state == .Moved && modules[3].state == .Conflicted)
+/// ```
+@derive(Equatable, Debug)
+public struct GitSubmodule: Sendable {
+    public var path: String
+    public var commit: String = ""
+
+    /// What `git describe` says of the commit, where it says anything.
+    public var described: String = ""
+    public var state: GitSubmoduleState = .Current
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    /// Its folder's name.
+    public var name: String => path.split("/").last.map { String($0) } ?? path
+
+    /// What lists them as `read` reads.
+    public static let listing: String[] = ["submodule", "status", "--recursive"]
+
+    public static fn read(_ said: String) -> GitSubmodule[] {
+        var found: GitSubmodule[] = []
+        for line in said.lines() {
+            if line.count < 3 {
+                continue
+            }
+
+            let mark = String(line.prefix(1))
+            let rest = String(line.dropFirst(1))
+            let words = rest.split(" ", maxSplits: 2)
+            if words.count < 2 {
+                continue
+            }
+
+            var made = GitSubmodule(path: String(words[1]))
+            made.commit = String(words[0].prefix(7))
+            if words.count > 2 {
+                let tail = String(words[2])
+                made.described = tail.hasPrefix("(") && tail.hasSuffix(")") ? String(tail.dropFirst(1).dropLast(1)) : tail
+            }
+
+            made.state = mark == "-" ? .NotInitialised : (mark == "+" ? .Moved : (mark == "U" ? .Conflicted : .Current))
+            found.append(made)
+        }
+
+        return found
+    }
+
+    /// The command that updates it to the commit recorded, initialising it
+    /// first where it is not; all of them, and theirs, without a path.
+    ///
+    /// ```sable
+    /// assert(GitSubmodule.updating("libs/anbu") == ["submodule", "update", "--init", "--recursive", "--", "libs/anbu"])
+    /// assert(GitSubmodule.updating() == ["submodule", "update", "--init", "--recursive"])
+    /// ```
+    public static fn updating(_ path: String = "") -> String[] {
+        var arguments = ["submodule", "update", "--init", "--recursive"]
+        if !path.isEmpty {
+            arguments.append(contentsOf: ["--", path])
+        }
+
+        return arguments
+    }
+}
