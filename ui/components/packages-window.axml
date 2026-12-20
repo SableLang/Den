@@ -18,11 +18,13 @@
     :host { @apply flex flex-col; }
 </style>
 <packages-view class="flex flex-col w-[720px] h-[460px]">
-    <packages-tabs class="flex gap-1 pb-3">
-        <packages-tab class="@dependenciesTab" on:click="@showDependencies">Dependencies</packages-tab>
-        <packages-tab class="@addTab" on:click="@showAdd">Add</packages-tab>
-        <packages-tab class="@installedTab" on:click="@showInstalled">Installed Programs</packages-tab>
-        <packages-tab class="@toolsTab" on:click="@showTools">Tools</packages-tab>
+    <packages-tabs class="flex justify-center pb-3">
+        <SegmentedControl value="@tab" on:chosen="@chooseTab">
+            <Segment value="dependencies" label="Dependencies"/>
+            <Segment value="add" label="Add"/>
+            <Segment value="installed" label="Installed Programs"/>
+            <Segment value="tools" label="Tools"/>
+        </SegmentedControl>
     </packages-tabs>
     @if (hasProblem) {
         <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@problem</packages-problem>
@@ -101,10 +103,6 @@
     var member = ""
 
     var tab: String => packages.tab.value
-    var dependenciesTab: String => tab == "dependencies" ? "chosen" : ""
-    var addTab: String => tab == "add" ? "chosen" : ""
-    var installedTab: String => tab == "installed" ? "chosen" : ""
-    var toolsTab: String => tab == "tools" ? "chosen" : ""
     var dependenciesClass: String => tab == "dependencies" ? "flex" : "hidden"
     var addClass: String => tab == "add" ? "flex" : "hidden"
     var installedClass: String => tab == "installed" ? "flex" : "hidden"
@@ -146,20 +144,8 @@
         return wanted
     }
 
-    fn showDependencies() {
-        tabChosen("dependencies")
-    }
-
-    fn showAdd() {
-        tabChosen("add")
-    }
-
-    fn showInstalled() {
-        tabChosen("installed")
-    }
-
-    fn showTools() {
-        tabChosen("tools")
+    fn chooseTab(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        tabChosen(event.args.value)
     }
 
     fn chooseMember(_ event: RoutedEvent<ValueChangedEvent<String>>) {

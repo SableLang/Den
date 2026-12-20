@@ -24,9 +24,11 @@
 <style>
     :host { @apply flex flex-col grow min-h-0; }
 </style>
-<console-tabs class="flex items-center shrink-0 gap-1 px-2 py-0.5 border-b border-line">
-    <packages-tab class="@consoleTab" on:click="@showConsole">Console</packages-tab>
-    <packages-tab class="@replTab" on:click="@showRepl">REPL</packages-tab>
+<console-tabs class="flex items-center shrink-0 px-2 py-1 border-b border-line">
+    <SegmentedControl class="small" value="@shownTab" on:chosen="@chooseTab">
+        <Segment value="console" label="Console"/>
+        <Segment value="repl" label="REPL"/>
+    </SegmentedControl>
 </console-tabs>
 <console-page class="flex-col grow min-h-0 @consoleClass">
     <ScrollView class="console grow min-h-0" ref="@consoleView">
@@ -74,8 +76,7 @@
     }
 
     var isRepl: Bool => repl.isShown.value
-    var consoleTab: String => isRepl ? "" : "chosen"
-    var replTab: String => isRepl ? "chosen" : ""
+    var shownTab: String => isRepl ? "repl" : "console"
     var consoleClass: String => isRepl ? "hidden" : "flex"
     var replClass: String => isRepl ? "flex" : "hidden"
 
@@ -126,12 +127,12 @@
         repl.usesPackage.value = usesPackage
     }
 
-    fn showConsole() {
-        consoleShown()
-    }
-
-    fn showRepl() {
-        replShown()
+    fn chooseTab(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if event.args.value == "repl" {
+            replShown()
+        } else {
+            consoleShown()
+        }
     }
 
     fn enter() {

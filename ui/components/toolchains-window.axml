@@ -19,10 +19,12 @@
 <style>
     :host { @apply flex flex-col w-[680px] h-[440px]; }
 </style>
-<toolchains-tabs class="flex gap-1 pb-3">
-    <packages-tab class="@toolchainsTab" on:click="@showToolchains">Toolchains</packages-tab>
-    <packages-tab class="@targetsTab" on:click="@showTargets">Linux Sysroots</packages-tab>
-    <packages-tab class="@cacheTab" on:click="@showCache">Cache</packages-tab>
+<toolchains-tabs class="flex justify-center pb-3">
+    <SegmentedControl value="@tab" on:chosen="@chooseTab">
+        <Segment value="toolchains" label="Toolchains"/>
+        <Segment value="targets" label="Linux Sysroots"/>
+        <Segment value="cache" label="Cache"/>
+    </SegmentedControl>
 </toolchains-tabs>
 @if (hasProblem) {
     <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@problem</packages-problem>
@@ -68,9 +70,6 @@
 
 @code {
     var tab: String => toolchains.tab.value
-    var toolchainsTab: String => tab == "toolchains" ? "chosen" : ""
-    var targetsTab: String => tab == "targets" ? "chosen" : ""
-    var cacheTab: String => tab == "cache" ? "chosen" : ""
     var toolchainsClass: String => tab == "toolchains" ? "flex" : "hidden"
     var targetsClass: String => tab == "targets" ? "flex" : "hidden"
     var cacheClass: String => tab == "cache" ? "flex" : "hidden"
@@ -114,16 +113,8 @@
         }
     }
 
-    fn showToolchains() {
-        tabChosen("toolchains")
-    }
-
-    fn showTargets() {
-        tabChosen("targets")
-    }
-
-    fn showCache() {
-        tabChosen("cache")
+    fn chooseTab(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        tabChosen(event.args.value)
     }
 
     fn makeDefault(_ row: ToolchainRow) {
