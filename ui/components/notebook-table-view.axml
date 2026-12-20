@@ -65,17 +65,27 @@
         }
     }
 
-    var columns: (any Any)[] {
+    // A column's head: its name and type, its class, and its tooltip.
+    struct ColumnHead {
+        let name: String
+        let type: String
+        let style: String
+        let help: String
+    }
+
+    // A row of the page: its number and its cells.
+    struct TableRow {
+        let number: String
+        let cells: NotebookTableCell[]
+    }
+
+    var columns: ColumnHead[] {
         get {
-            var made: (any Any)[] = []
+            var made: ColumnHead[] = []
             for column in read?.columns ?? [] {
-                let row = MarkupScope()
-                row.set("name", column.name)
-                row.set("type", column.type)
-                row.set("style", column.isNumeric ? "numeric" : "")
                 let range = column.least.isEmpty ? "" : ", from \(column.least) to \(column.greatest)"
-                row.set("help", "\(column.name): \(column.type), \(column.nulls == 0 ? "no nulls" : "\(column.nulls) null")\(range)")
-                made.append(row)
+                let help = "\(column.name): \(column.type), \(column.nulls == 0 ? "no nulls" : "\(column.nulls) null")\(range)"
+                made.append(ColumnHead(name: column.name, type: column.type, style: column.isNumeric ? "numeric" : "", help: help))
             }
 
             return made
@@ -83,32 +93,27 @@
     }
 
     // The rows of the page shown; those not read yet are asked for.
-    var lines: (any Any)[] {
+    var lines: TableRow[] {
         get {
             guard let frame = read else {
                 return []
             }
 
-            var made: (any Any)[] = []
+            var made: TableRow[] = []
             var at = first
             while at < first + shown && at < frame.rowCount {
                 notebook.need(table, row: at)
-                let line = MarkupScope()
-                line.set("number", "\(at + 1)")
-                var cells: (any Any)[] = []
+                var cells: NotebookTableCell[] = []
                 let values = frame.rows[at]
                 var index = 0
                 for column in frame.columns {
                     let value = values.flatMap { index < $0.count ? $0[index] : none }
-                    let cell = MarkupScope()
-                    cell.set("text", values == none ? "…" : (value ?? "null"))
-                    cell.set("style", "\(column.isNumeric ? "numeric" : "") \(values != none && value == none ? "null" : "")")
-                    cells.append(cell)
+                    let style = "\(column.isNumeric ? "numeric" : "") \(values != none && value == none ? "null" : "")"
+                    cells.append(NotebookTableCell(text: values == none ? "…" : (value ?? "null"), style: style))
                     index += 1
                 }
 
-                line.set("cells", cells)
-                made.append(line)
+                made.append(TableRow(number: "\(at + 1)", cells: cells))
                 at += 1
             }
 

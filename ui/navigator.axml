@@ -1,3 +1,4 @@
+@param den: DenApp
 <!-- The navigators: a tab for each, and the one the shell's class names
      (`nav-project`) under them. The project navigator's tree is filled in
      code (src/Den/Navigators/ProjectNavigator.sb): TreeView takes TreeNodes, which
@@ -18,12 +19,12 @@
 
     <nav-panel class="project">
         <TreeView ref="@tree" class="file-tree grow min-h-0" on:activate="@openNode" on:selectionchanged="@selectNode" on:noderenamed="@renameNode"/>
-        <NameHint files="@files.model"/>
+        <NameHint files="@(den.fileActions)"/>
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
             <tool-button class="small" on:click="@cmd.newSableFile" use:help="New Sable file here"><Icon name="plus"/></tool-button>
             <SearchBox class="filter grow" placeholder="Filter" bind:value="@project.filter"/>
-            @if (project.isWorkspace) {
-                @if (project.byFolder) {
+            @if (den.navigator.isWorkspace.value) {
+                @if (den.navigator.byFolder.value) {
                     <tool-button class="small" on:click="@project.switchView" use:help="Show the workspace's members"><Icon name="package"/></tool-button>
                 } else {
                     <tool-button class="small" on:click="@project.switchView" use:help="Show the folders as they are on the disk"><Icon name="folder-fill"/></tool-button>
@@ -35,52 +36,52 @@
     <nav-panel class="find">
         <find-bar class="flex flex-col shrink-0 gap-1.5 p-2 border-b border-line">
             <SearchBox class="w-full" ref="@findBox" placeholder="Find in project, then Enter" bind:value="@find.query" on:submit="@find.search"/>
-            <FindStatus find="@find.model" on:wholeProject="@find.wholeProject" on:renamed="@find.renameUses"/>
+            <FindStatus find="@(den.finder)" on:wholeProject="@find.wholeProject" on:renamed="@find.renameUses"/>
         </find-bar>
         <ScrollView class="grow min-h-0">
-            <MatchFiles matches="@find.matches" project="@window.project" on:opened="@find.open"/>
+            <MatchFiles matches="@(den.finder.matches.value)" project="@(den.openProject.value)" on:opened="@find.open"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="todos">
-        <TodoList todos="@todos.model" project="@window.project" on:opened="@todos.open" on:refreshed="@todos.refresh"/>
+        <TodoList todos="@(den.todos)" project="@(den.openProject.value)" on:opened="@todos.open" on:refreshed="@todos.refresh"/>
     </nav-panel>
 
     <nav-panel class="issues">
         <ScrollView class="grow min-h-0">
-            <IssueFiles issues="@issues.all" on:opened="@issues.open" on:formatted="@issues.format"/>
+            <IssueFiles issues="@(den.issues.shown.value)" on:opened="@issues.open" on:formatted="@issues.format"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="reports">
         <ScrollView class="grow min-h-0">
-            <ReportList build="@build.model" on:chosen="@build.showReport"/>
+            <ReportList build="@(den.builder)" on:chosen="@build.showReport"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="source">
-        <SourceControlPanel git="@git.model" bind:message="@git.message" bind:amends="@git.amends" bind:signsOff="@git.signsOff" on:changesShown="@git.showChanges" on:historyShown="@git.showHistory" on:chosen="@git.choose" on:staged="@git.stage" on:unstaged="@git.unstage" on:discarded="@git.discard" on:tookOurs="@git.ours" on:tookTheirs="@git.theirs" on:commitChosen="@git.chooseCommit" on:committed="@git.commit" on:committedAndPushed="@git.commitAndPush" on:branchesToggled="@git.toggleAllBranches" on:continued="@cmd.continueOperation" on:skipped="@cmd.skipOperation" on:aborted="@cmd.abortOperation" on:stopped="@git.stop" on:repositoriesShown="@cmd.chooseRepository"/>
+        <SourceControlPanel git="@(den.repository)" bind:message="@git.message" bind:amends="@git.amends" bind:signsOff="@git.signsOff" on:changesShown="@git.showChanges" on:historyShown="@git.showHistory" on:chosen="@git.choose" on:staged="@git.stage" on:unstaged="@git.unstage" on:discarded="@git.discard" on:tookOurs="@git.ours" on:tookTheirs="@git.theirs" on:commitChosen="@git.chooseCommit" on:committed="@git.commit" on:committedAndPushed="@git.commitAndPush" on:branchesToggled="@git.toggleAllBranches" on:continued="@cmd.continueOperation" on:skipped="@cmd.skipOperation" on:aborted="@cmd.abortOperation" on:stopped="@git.stop" on:repositoriesShown="@cmd.chooseRepository"/>
     </nav-panel>
     <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
     <nav-panel class="tests">
-        <TestList tests="@tests.model" on:chosen="@tests.choose" on:ran="@tests.run" on:menu="@tests.menu" on:allRun="@tests.runAll" on:failedRun="@tests.runFailed" on:reportOpened="@tests.openReport" on:coverageToggled="@tests.toggleCoverage"/>
+        <TestList tests="@(den.tests)" on:chosen="@tests.choose" on:ran="@tests.run" on:menu="@tests.menu" on:allRun="@tests.runAll" on:failedRun="@tests.runFailed" on:reportOpened="@tests.openReport" on:coverageToggled="@tests.toggleCoverage"/>
     </nav-panel>
 
     <nav-panel class="debug">
-        <DebugStack debug="@debug.model" on:chosen="@debug.choose"/>
+        <DebugStack debug="@(den.debugger)" on:chosen="@debug.choose"/>
     </nav-panel>
 
     <nav-panel class="breakpoints">
         <ScrollView class="grow min-h-0 py-1">
-            @if (debug.anyBreakpoints) {
-                <nav-row class="break-project"><Icon name="package"/><row-title>@debug.breakHeading</row-title><row-detail class="shrink overflow-hidden whitespace-nowrap text-ellipsis">@debug.breakSummary</row-detail></nav-row>
+            @if (den.debugger.breakpoints.any.value) {
+                <nav-row class="break-project"><Icon name="package"/><row-title>@(den.debugger.breakpoints.heading.value)</row-title><row-detail class="shrink overflow-hidden whitespace-nowrap text-ellipsis">@(den.debugger.breakpoints.summary.value)</row-detail></nav-row>
             }
-            @for (var row in debug.breakpoints) {
+            @for (var row in den.debugger.breakpoints.rows.value) {
                 <BreakpointItem row="@row" on:changed="@debug.change" on:opened="@openBreakpoint" on:menu="@debug.breakMenu" on:folded="@debug.fold" on:groupTurned="@debug.turnGroup"/>
             } @empty {
                 <Empty title="No Breakpoints">A click beside a line's number adds one.</Empty>
             }
-            <WatchpointList debug="@debug.model" on:removed="@debug.unwatch"/>
+            <WatchpointList debug="@(den.debugger)" on:removed="@debug.unwatch"/>
         </ScrollView>
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
             <AddField placeholder="Break in a function: Module.Type.name" on:added="@debug.addFunction"/>
@@ -102,32 +103,32 @@
             <MenuItem label="Markdown" on:click="@cmd.newMarkdown"/>
             <MenuItem label="Empty File…" on:click="@cmd.newEmptyFile"/>
         </Menu>
-        <MenuItem label="New Folder" on:click="@cmd.newFolder"><shortcut>@keys.newFolder</shortcut></MenuItem>
-        @if (project.isWorkspace) {
+        <MenuItem label="New Folder" on:click="@cmd.newFolder"><shortcut>@(den.shortcut(of: "newFolder"))</shortcut></MenuItem>
+        @if (den.navigator.isWorkspace.value) {
             <Separator/>
             <MenuItem label="New Package in Workspace…" on:click="@cmd.newMember"/>
             <MenuItem label="Add Package to Workspace…" on:click="@cmd.addMember"/>
-            <MenuItem label="Remove from Workspace…" isDisabled="@project.noMember" on:click="@cmd.removeMember"/>
+            <MenuItem label="Remove from Workspace…" isDisabled="@(den.navigator.noMember.value)" on:click="@cmd.removeMember"/>
         }
         <Separator/>
         <MenuItem label="Open" on:click="@cmd.openSelected"/>
         <Separator/>
-        <MenuItem label="Cut" isDisabled="@files.noDelete" on:click="@cmd.cutFile"/>
-        <MenuItem label="Copy" isDisabled="@files.noDelete" on:click="@cmd.copyFile"/>
-        <MenuItem label="Paste" isDisabled="@files.noPaste" on:click="@cmd.pasteFile"/>
-        <MenuItem label="Duplicate" isDisabled="@files.noDelete" on:click="@cmd.duplicateFile"/>
+        <MenuItem label="Cut" isDisabled="@(!den.fileActions.canDelete.value)" on:click="@cmd.cutFile"/>
+        <MenuItem label="Copy" isDisabled="@(!den.fileActions.canDelete.value)" on:click="@cmd.copyFile"/>
+        <MenuItem label="Paste" isDisabled="@(!den.fileActions.canPaste.value)" on:click="@cmd.pasteFile"/>
+        <MenuItem label="Duplicate" isDisabled="@(!den.fileActions.canDelete.value)" on:click="@cmd.duplicateFile"/>
         <Separator/>
-        <MenuItem label="Copy Path" on:click="@cmd.copyPath"><shortcut>@keys.copyPath</shortcut></MenuItem>
-        <MenuItem label="Copy Relative Path" on:click="@cmd.copyRelativePath"><shortcut>@keys.copyRelativePath</shortcut></MenuItem>
+        <MenuItem label="Copy Path" on:click="@cmd.copyPath"><shortcut>@(den.shortcut(of: "copyPath"))</shortcut></MenuItem>
+        <MenuItem label="Copy Relative Path" on:click="@cmd.copyRelativePath"><shortcut>@(den.shortcut(of: "copyRelativePath"))</shortcut></MenuItem>
         <Separator/>
-        <MenuItem label="Rename" isDisabled="@files.noRename" on:click="@cmd.renameFile"/>
-        <MenuItem label="Delete" isDisabled="@files.noDelete" on:click="@cmd.deleteFile"/>
+        <MenuItem label="Rename" isDisabled="@(!den.fileActions.canRename.value)" on:click="@cmd.renameFile"/>
+        <MenuItem label="Delete" isDisabled="@(!den.fileActions.canDelete.value)" on:click="@cmd.deleteFile"/>
         <Separator/>
         <MenuItem label="Show in Finder" on:click="@cmd.showInFinder"/>
         <MenuItem label="Open in Terminal" isDisabled="true" use:help="Den has no terminal yet (#13)"/>
         <MenuItem label="Find in Folder…" on:click="@cmd.findInFolder"/>
         <Separator/>
-        <MenuItem label="Compare with Last Commit" isDisabled="@files.noCompare" on:click="@cmd.compareChosenFile"><shortcut>@keys.compareChosenFile</shortcut></MenuItem>
+        <MenuItem label="Compare with Last Commit" isDisabled="@(!den.fileActions.canCompare.value)" on:click="@cmd.compareChosenFile"><shortcut>@(den.shortcut(of: "compareChosenFile"))</shortcut></MenuItem>
         <Separator/>
         <MenuItem label="Collapse All" on:click="@cmd.collapseAll"/>
     </ContextMenu>

@@ -17,7 +17,14 @@
 }
 
 @code {
-    var files: (any Any)[] {
+    // A file's issues, under its name and path.
+    struct IssueFile {
+        let name: String
+        let path: String
+        let issues: Issue[]
+    }
+
+    var files: IssueFile[] {
         get {
             var paths: String[] = []
             for issue in issues {
@@ -26,13 +33,9 @@
                 }
             }
 
-            var made: (any Any)[] = []
+            var made: IssueFile[] = []
             for path in paths {
-                let file = MarkupScope()
-                file.set("name", FilePath(path).fileName ?? path)
-                file.set("path", path)
-                file.set("issues", Rows.boxed(issues.filter { $0.file == path }))
-                made.append(file)
+                made.append(IssueFile(name: FilePath(path).fileName ?? path, path: path, issues: issues.filter { $0.file == path }))
             }
 
             return made

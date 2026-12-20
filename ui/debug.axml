@@ -1,10 +1,11 @@
+@param den: DenApp
 <!-- The debug area: the debug bar, the variables and the console. What of the
-     bar can be used is the debugger's state (`@debug.state`, a class), and
+     bar can be used is the debugger's state (`@(den.debugger.state.value)`, a class), and
      ui/panels.acss does the rest. -->
 <debug-view class="flex flex-col grow min-h-0 bg-editor">
-    <debug-bar class="flex items-center shrink-0 h-[28px] px-2 gap-1 bg-tab border-b border-line @debug.state">
+    <debug-bar class="flex items-center shrink-0 h-[28px] px-2 gap-1 bg-tab border-b border-line @(den.debugger.state.value)">
         <tool-button class="small" on:click="@cmd.toggleDebugArea" use:help="Hide the debug area"><Icon name="chevron-down"/></tool-button>
-        @if (debug.areOff) {
+        @if (den.debugger.breakpoints.isOff.value) {
             <tool-button class="small" on:click="@cmd.activateBreakpoints" use:help="Breakpoints are off: turn them on"><Icon name="breakpoint"/></tool-button>
         } else {
             <tool-button class="small active" on:click="@cmd.activateBreakpoints" use:help="Breakpoints are on: turn them off"><Icon name="breakpoint-fill"/></tool-button>
@@ -16,21 +17,21 @@
         <tool-button class="small when-stopped" on:click="@cmd.stepOut" use:help="Step out"><Icon name="step-out"/></tool-button>
         <tool-button class="small when-live" on:click="@cmd.restart" use:help="Restart"><Icon name="clock"/></tool-button>
         <tool-button class="small when-live" on:click="@cmd.stop" use:help="Stop"><Icon name="stop"/></tool-button>
-        <debug-target class="flex items-center gap-1.5 pl-2 text-[12px] text-muted"><Icon name="terminal"/>@window.title</debug-target>
-        <DebugTrail debug="@debug.model"/>
+        <debug-target class="flex items-center gap-1.5 pl-2 text-[12px] text-muted"><Icon name="terminal"/>@(den.title.value)</debug-target>
+        <DebugTrail debug="@(den.debugger)"/>
     </debug-bar>
     <SplitView class="debug-panes grow min-h-0" ratio="0.4" minimumRatio="0.1">
         <variables-view class="flex flex-col grow min-h-0">
             <ScrollView class="values grow min-h-0">
-                @for (var line in debug.values) {
-                    <ValueItem line="@line" state="@debug.state" on:toggled="@debug.toggle" on:changed="@debug.set" on:watched="@debug.watch" on:removed="@debug.removeWatch"/>
+                @for (var line in den.debugger.values.rows.value) {
+                    <ValueItem line="@line" state="@(den.debugger.state.value)" on:toggled="@debug.toggle" on:changed="@debug.set" on:watched="@debug.watch" on:removed="@debug.removeWatch"/>
                 }
-                <DebugNotice debug="@debug.model"/>
+                <DebugNotice debug="@(den.debugger)"/>
             </ScrollView>
             <watch-bar class="flex items-center shrink-0 px-2 py-1 border-t border-line">
                 <AddField placeholder="Watch an expression" on:added="@debug.addWatch"/>
             </watch-bar>
         </variables-view>
-        <ConsoleArea slot="second" ref="@consoleArea" debug="@debug.model" console="@console.model" repl="@repl.model" bind:entry="@debug.entry" bind:replEntry="@repl.entry" on:entered="@debug.enter" on:recalled="@debug.recall" on:cleared="@console.clear" on:refiltered="@console.follow" on:consoleShown="@repl.showConsole" on:replShown="@repl.showRepl" on:replEntered="@repl.enter" on:replRecalled="@repl.recall" on:replStopped="@repl.stop" on:replRestarted="@repl.restart" on:replCleared="@repl.clear"/>
+        <ConsoleArea slot="second" ref="@consoleArea" debug="@(den.debugger)" console="@(den.console)" repl="@(den.repl)" bind:entry="@debug.entry" bind:replEntry="@repl.entry" on:entered="@debug.enter" on:recalled="@debug.recall" on:cleared="@console.clear" on:refiltered="@console.follow" on:consoleShown="@repl.showConsole" on:replShown="@repl.showRepl" on:replEntered="@repl.enter" on:replRecalled="@repl.recall" on:replStopped="@repl.stop" on:replRestarted="@repl.restart" on:replCleared="@repl.clear"/>
     </SplitView>
 </debug-view>

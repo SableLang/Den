@@ -1,16 +1,17 @@
+@param den: DenApp
 <!-- The editor: its tabs and jump bar (EditorHead), or "No Editor"; one
      CodeEditor whose buffer is the active file's — DenApp swaps it as the
      tab changes — or, for a comparison's tab, the CodeDiffEditor, or for a
      notebook its cells (NotebookEditor); and the bar under them. -->
 <editor-area class="flex flex-col grow min-h-0 bg-editor">
-    <EditorHead docs="@docs.model" project="@window.project" on:selected="@docs.select" on:closed="@docs.close" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
-    @for (var memory in window.memoryShown) {
+    <EditorHead docs="@(den.documents!)" project="@(den.openProject.value)" on:selected="@docs.select" on:closed="@docs.close" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
+    @for (var memory in den.memoryShown.value) {
         <MemoryPane memory="@memory"/>
     }
-    @for (var notebook in window.notebookShown) {
+    @for (var notebook in den.notebookShown.value) {
         <NotebookEditor notebooks="@notebook" on:ran="@cmd.runNotebook" on:stopped="@cmd.stopNotebook"/>
     }
-    <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @window.diffClass"/>
-    <CodeEditor ref="@editor" class="code grow min-h-0 @window.editorClass" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
-    <EditorFoot caret="@window.caret" language="@window.language" vimSaid="@window.vimSaid" vimPending="@window.vimPending" on:debugAreaToggled="@cmd.toggleDebugArea"/>
+    <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @(den.diffClass)"/>
+    <CodeEditor ref="@editor" class="code grow min-h-0 @(den.editorClass)" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
+    <EditorFoot caret="@(den.caret.value)" language="@(den.languageStatus)" vimSaid="@(den.vimSaid.value)" vimPending="@(den.vimPending.value)" on:debugAreaToggled="@cmd.toggleDebugArea"/>
 </editor-area>

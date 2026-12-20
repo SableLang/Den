@@ -33,15 +33,18 @@
     var text: String => line.text
     var classes: String => line.title == chosen ? "chosen" : ""
 
-    var bytes: (any Any)[] {
+    // A byte, as hex, and its class: "changed" where the last step changed it.
+    struct MemoryByte {
+        let text: String
+        let kind: String
+    }
+
+    var bytes: MemoryByte[] {
         get {
-            var made: (any Any)[] = []
+            var made: MemoryByte[] = []
             var at = 0
             for hex in line.hex {
-                let byte = MarkupScope()
-                byte.set("text", hex)
-                byte.set("kind", line.changed[at] ? "changed" : "")
-                made.append(byte)
+                made.append(MemoryByte(text: hex, kind: line.changed[at] ? "changed" : ""))
                 at += 1
             }
 

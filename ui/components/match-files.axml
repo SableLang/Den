@@ -9,13 +9,21 @@
 </style>
 @for (var file in files) {
     <nav-row class="find-file"><Icon name="@file.icon"/><row-title>@file.name</row-title><row-detail>@file.path</row-detail></nav-row>
-    @for (var match in file.matches) {
-        <MatchRow found="@match" on:opened="@open"/>
+    @for (var found in file.matches) {
+        <MatchRow found="@found" on:opened="@open"/>
     }
 }
 
 @code {
-    var files: (any Any)[] {
+    // What was found in a file, under its name, icon and path.
+    struct MatchFile {
+        let name: String
+        let icon: String
+        let path: String
+        let matches: TextMatch[]
+    }
+
+    var files: MatchFile[] {
         get {
             var paths: String[] = []
             for found in matches {
@@ -24,14 +32,10 @@
                 }
             }
 
-            var made: (any Any)[] = []
+            var made: MatchFile[] = []
             for path in paths {
-                let file = MarkupScope()
-                file.set("name", FilePath(path).fileName ?? path)
-                file.set("icon", FileType.of(path).icon)
-                file.set("path", PackageFile.of(path)?.path ?? project?.shortened(path) ?? path)
-                file.set("matches", Rows.boxed(matches.filter { $0.path == path }))
-                made.append(file)
+                let shown = PackageFile.of(path)?.path ?? project?.shortened(path) ?? path
+                made.append(MatchFile(name: FilePath(path).fileName ?? path, icon: FileType.of(path).icon, path: shown, matches: matches.filter { $0.path == path }))
             }
 
             return made

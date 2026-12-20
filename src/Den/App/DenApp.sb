@@ -136,6 +136,14 @@ public final class DenApp {
     // says.
     let caret: Signal<TextPosition> = Signal(TextPosition(line: 0, column: 0))
 
+    // The editor's class and the comparison's: the comparison, a memory tab
+    // or a notebook shows in the editor's place.
+    var editorClass: String => comparing.value || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty ? "hidden" : ""
+    var diffClass: String => comparing.value ? "" : "hidden"
+
+    // What the language server says of itself, in the bar under the editor.
+    var languageStatus: String => language?.status.value ?? ""
+
     // Made once the window is open (`start`); the last two only on a Mac.
     var application: UiApplication? = none
     var files: UiFiles? = none
@@ -636,25 +644,11 @@ public final class DenApp {
         scope.set("docs", documents!.scope())
         scope.set("palette", palette.scope())
         scope.set("cmd", commandScope())
-        scope.set("keys", keyScope())
-        let window = MarkupScope()
-        window.set("title", signal: title)
-        window.set("project", signal: openProject)
-        window.set("branch", signal: repository.branch)
-        window.set("caret", signal: caret)
-        window.set("comparing", signal: comparing)
-        window.set("comparisonTitle", signal: comparisonTitle)
-        let comparing = self.comparing
-        let memoryShown = self.memoryShown
-        window.set("memoryShown", signal: memoryShown)
-        window.set("notebookShown", signal: notebookShown)
-        let notebookShown = self.notebookShown
-        window.set("editorClass", signal: Computed { comparing.value || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty ? "hidden" : "" })
-        window.set("diffClass", signal: Computed { comparing.value ? "" : "hidden" })
-        window.set("language", signal: language!.status)
-        window.set("vimSaid", signal: vimSaid)
-        window.set("vimPending", signal: vimPending)
-        scope.set("window", window)
+        // What the documents read, typed (`@param den: DenApp`). What they
+        // name in `on:`, `bind:` and `change:` is still looked up in the
+        // scopes above, as a path reaches no typed value
+        // (SableLang/Anbu#643); worked round until it does (#154).
+        scope.set("den", self)
         let documents = self.documents!
         scope.on("openNode", taking: RoutedEvent<NodeActivatedEvent>.self) { event in
             if let file = event.args.node as? FileNode {

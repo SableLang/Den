@@ -11,7 +11,7 @@ import Sable.Build
 // Anbu's revision is the one Platform's platform-ui names: the two are the
 // same package in one program, so they move together.
 let platformUrl = "https://github.com/SableLang/Platform"
-let platformRev = "f69692252077f6e5f59044f5d3100050a139cecd"
+let platformRev = "af180e27365c8417148cb27e9000402e0e028aa6"
 
 let manifest = Package {
     name: "den",
@@ -36,10 +36,14 @@ let manifest = Package {
         .extension("Den"),
     ],
     generatorInputs: ["ui/"],
+    // Anbu's markup generator takes more than Sable's default 50,000,000
+    // steps over Den's documents (S3231): SableLang/Anbu#604, worked round
+    // here until it is fixed (#155).
+    generatorStepLimit: 200_000_000,
     dependencies: [
         .git("platform", platformUrl, rev: platformRev),
         .git("platform-ui", platformUrl, rev: platformRev),
         .git("platform-ui-desktop", platformUrl, rev: platformRev),
-        .git("anbu", "https://github.com/SableLang/Anbu", rev: "6c9ea8b19b8b10fceb28a9651f6c0d347a6280a9"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "129ee27d2ce5f02f0ab73e38ad6b00917072c880"),
     ],
 }

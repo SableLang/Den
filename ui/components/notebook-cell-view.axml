@@ -117,11 +117,26 @@
         }
     }
 
+    // What it printed or showed: its kind (text, markdown, picture, table),
+    // its text and class, the picture's name and the table's number.
+    struct CellOutput {
+        let kind: String
+        var text: String = ""
+        var style: String = ""
+        var picture: String = ""
+        var table: Int = 0
+
+        var isText: Bool => kind == "text"
+        var isMarkdown: Bool => kind == "markdown"
+        var isPicture: Bool => kind == "picture"
+        var isTable: Bool => kind == "table"
+    }
+
     // What it printed and showed in the last run, in order.
-    var rows: (any Any)[] {
+    var rows: CellOutput[] {
         get {
             _ = notebooks.version.value
-            var made: (any Any)[] = []
+            var made: CellOutput[] = []
             var at = 0
             for output in notebooks.run.outputs[cell.number] ?? [] {
                 made.append(row(output, at))
@@ -132,49 +147,13 @@
         }
     }
 
-    // A row of a kind: markup's @if takes a name, so each kind is one.
-    fn kind(_ kind: String) -> MarkupScope {
-        let row = MarkupScope()
-        row.set("isText", kind == "text")
-        row.set("isMarkdown", kind == "markdown")
-        row.set("isPicture", kind == "picture")
-        row.set("isTable", kind == "table")
-        row.set("style", "")
-        return row
-    }
-
-    fn row(_ output: NotebookOutput, _ at: Int) -> MarkupScope {
-        let row: MarkupScope
-        match output {
-            case .Printed(let text) => {
-                row = kind("text")
-                row.set("text", text)
-                row.set("style", "printed")
-            }
-            case .Text(let text) => {
-                row = kind("text")
-                row.set("text", text)
-            }
-            case .Markdown(let text) => {
-                row = kind("markdown")
-                row.set("text", text)
-            }
-            case .Svg(_) => {
-                row = kind("picture")
-                row.set("picture", notebooks.pictureName(cell: cell.number, index: at))
-            }
-            case .Table(let id) => {
-                row = kind("table")
-                row.set("table", id)
-            }
-            case .Error(let message) => {
-                row = kind("text")
-                row.set("text", message)
-                row.set("style", "error")
-            }
-        }
-
-        return row
+    fn row(_ output: NotebookOutput, _ at: Int) -> CellOutput => match output {
+        case .Printed(let text)  => CellOutput(kind: "text", text: text, style: "printed")
+        case .Text(let text)     => CellOutput(kind: "text", text: text)
+        case .Markdown(let text) => CellOutput(kind: "markdown", text: text)
+        case .Svg(_)             => CellOutput(kind: "picture", picture: notebooks.pictureName(cell: cell.number, index: at))
+        case .Table(let id)      => CellOutput(kind: "table", table: id)
+        case .Error(let message) => CellOutput(kind: "text", text: message, style: "error")
     }
 
     fn choose() {

@@ -48,25 +48,24 @@
     var hasTimings: Bool => !report.timings.isEmpty
     var fold: String => isOpen ? "chevron-down" : "chevron-right"
 
+    // A phase's or a count's name, what it took or came to, and its tooltip.
+    struct Timing {
+        let name: String
+        let wall: String
+        let help: String
+    }
+
     // The phases timed, slowest first; then the counts and the peak.
-    var timings: (any Any)[] {
+    var timings: Timing[] {
         get {
-            var made: (any Any)[] = []
+            var made: Timing[] = []
             let timed = report.timings.filter { $0.isTimed }.sorted(by: { a, b in a.wall > b.wall })
             for each in timed {
-                let row = MarkupScope()
-                row.set("name", each.name)
-                row.set("wall", each.wallText)
-                row.set("help", "\(each.name): \(each.wallText) on the clock, \(each.cpuText) on the processors, \(each.memory) in use at its end")
-                made.append(row)
+                made.append(Timing(name: each.name, wall: each.wallText, help: "\(each.name): \(each.wallText) on the clock, \(each.cpuText) on the processors, \(each.memory) in use at its end"))
             }
 
             for each in report.timings where !each.isTimed {
-                let row = MarkupScope()
-                row.set("name", each.name)
-                row.set("wall", each.count.map { "\($0)" } ?? each.memory)
-                row.set("help", each.name)
-                made.append(row)
+                made.append(Timing(name: each.name, wall: each.count.map { "\($0)" } ?? each.memory, help: each.name))
             }
 
             return made

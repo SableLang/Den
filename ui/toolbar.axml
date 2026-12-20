@@ -1,3 +1,4 @@
+@param den: DenApp
 <!-- The toolbar, cut where the navigator is, as Xcode's: over the navigator
      its button, and Run or Stop at its end; past it the project and its
      branch, the scheme and the destination, the activity view with the
@@ -7,29 +8,29 @@
     <nav-bar ref="@navBar" class="flex items-center shrink-0 self-stretch gap-1 pl-3 pr-2">
         <tool-button class="no-drag" on:click="@cmd.toggleNavigator" use:help="Show or hide the navigator"><Icon name="sidebar"/></tool-button>
         <tool-space class="grow"/>
-        <tool-button class="no-drag stop @build.state" on:click="@cmd.stop" use:help="Stop"><Icon name="stop"/></tool-button>
-        <tool-button class="no-drag run @build.state" on:click="@cmd.run" use:help="Build and run"><Icon name="play"/></tool-button>
-        <tool-button class="no-drag debug @build.state" on:click="@cmd.debug" use:help="Build and debug"><Icon name="bug"/></tool-button>
+        <tool-button class="no-drag stop @(den.builder.state.value)" on:click="@cmd.stop" use:help="Stop"><Icon name="stop"/></tool-button>
+        <tool-button class="no-drag run @(den.builder.state.value)" on:click="@cmd.run" use:help="Build and run"><Icon name="play"/></tool-button>
+        <tool-button class="no-drag debug @(den.builder.state.value)" on:click="@cmd.debug" use:help="Build and debug"><Icon name="bug"/></tool-button>
     </nav-bar>
     <main-bar class="flex items-center grow min-w-0 self-stretch px-3 gap-2">
         <project-title class="flex flex-col w-40">
-            <project-name class="text-[13px] font-semibold">@window.title</project-name>
-            <project-branch class="no-drag flex items-center gap-1 text-[11px] text-muted" on:click="@cmd.chooseBranch" use:help="Branches"><Icon name="source-control"/><branch-name>@window.branch</branch-name><branch-sync>@git.sync</branch-sync></project-branch>
+            <project-name class="text-[13px] font-semibold">@(den.title.value)</project-name>
+            <project-branch class="no-drag flex items-center gap-1 text-[11px] text-muted" on:click="@cmd.chooseBranch" use:help="Branches"><Icon name="source-control"/><branch-name>@(den.repository.branch.value)</branch-name><branch-sync>@(den.repository.sync.value)</branch-sync></project-branch>
         </project-title>
-        @if (github.hasRemote) {
-            <PullBadge github="@github.model" on:pressed="@cmd.showChecks"/>
+        @if (den.github.hasRemote.value) {
+            <PullBadge github="@(den.github)" on:pressed="@cmd.showChecks"/>
         }
         <tool-space class="grow"/>
         <activity-view class="flex items-center gap-2 h-[28px] px-3 rounded-md bg-field">
-            <scheme class="no-drag flex items-center gap-1.5" on:click="@cmd.chooseScheme" use:help="Choose or edit the scheme"><Icon name="terminal"/>@schemes.chosen</scheme>
+            <scheme class="no-drag flex items-center gap-1.5" on:click="@cmd.chooseScheme" use:help="Choose or edit the scheme"><Icon name="terminal"/>@(den.schemes.chosen.value)</scheme>
             <scheme-arrow class="text-muted">›</scheme-arrow>
-            <destination class="no-drag flex items-center gap-1.5 text-muted @destinations.classes" on:click="@cmd.chooseDestination" use:help="Choose where Build builds for"><Icon name="@destinations.icon"/>@destinations.name</destination>
+            <destination class="no-drag flex items-center gap-1.5 text-muted @(den.destinations.classes.value)" on:click="@cmd.chooseDestination" use:help="Choose where Build builds for"><Icon name="@(den.destinations.icon.value)"/>@(den.destinations.name.value)</destination>
             <activity-rule class="w-px h-4 bg-line"/>
-            <activity-dot class="@build.state"/>
-            <activity-text class="text-fg">@build.activity</activity-text>
-            <activity-detail class="text-muted">@build.detail</activity-detail>
-            <issue-count class="no-drag errors" on:click="@cmd.issuesNavigator" use:help="Errors"><Icon name="error"/>@issues.errors</issue-count>
-            <issue-count class="no-drag warnings" on:click="@cmd.issuesNavigator" use:help="Warnings"><Icon name="warning"/>@issues.warnings</issue-count>
+            <activity-dot class="@(den.builder.state.value)"/>
+            <activity-text class="text-fg">@(den.builder.activity.value)</activity-text>
+            <activity-detail class="text-muted">@(den.builder.detail.value)</activity-detail>
+            <issue-count class="no-drag errors" on:click="@cmd.issuesNavigator" use:help="Errors"><Icon name="error"/>@(den.issues.errors.value)</issue-count>
+            <issue-count class="no-drag warnings" on:click="@cmd.issuesNavigator" use:help="Warnings"><Icon name="warning"/>@(den.issues.warnings.value)</issue-count>
         </activity-view>
         <tool-space class="grow"/>
         <tool-button class="no-drag" on:click="@cmd.openQuickly" use:help="Open Quickly"><Icon name="search"/></tool-button>
