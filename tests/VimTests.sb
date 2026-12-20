@@ -65,7 +65,18 @@ final class Lines: VimText {
     fn line(_ index: Int) -> String => all[index]
     var caret: VimPlace => at
     fn place(_ caret: VimPlace) { at = caret }
-    fn select(from anchor: VimPlace, to caret: VimPlace, lines: Bool) { at = caret }
+
+    // The caret where the editor puts it (EditorVimText.select): past the
+    // character selected last, or at the start of the line after the last
+    // selected.
+    fn select(from anchor: VimPlace, to caret: VimPlace, lines: Bool) {
+        if lines {
+            let last = caret.line + 1 >= all.count
+            at = anchor.line <= caret.line ? (last ? VimPlace(caret.line, all[caret.line].count) : VimPlace(caret.line + 1, 0)) : VimPlace(caret.line, 0)
+        } else {
+            at = caret.isBefore(anchor) ? caret : VimPlace(caret.line, caret.column + 1)
+        }
+    }
 
     fn replace(from start: VimPlace, to end: VimPlace, with text: String) {
         if depth == 0 {
@@ -260,6 +271,9 @@ fn registersUndoAndRepeat(_ before: String, _ keys: String, _ wanted: String) {
     ("|one two", "vld", "|e two"),
     ("|one two", "veyP", "on|eone two"),
     ("a\n|b\nc", "Vjd", "|a"),
+    ("|one\n\ntwo\nend", "Vjjd", "|end"),
+    ("a|bc\n\nxyz", "vjjd", "a|z"),
+    ("one\n\n|two\nend", "Vkkd", "|end"),
     ("|one two", "viwU", "|ONE two"),
     ("|a\nb\nc", "Vj>", "    |a\n    b\nc"),
     ("|abc", "vlrx", "|xxc"),

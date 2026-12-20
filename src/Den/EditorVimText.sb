@@ -38,7 +38,11 @@ final class EditorVimText: VimText {
         if lines {
             let down = anchor.line <= caret.line
             let start = down ? VimPlace(anchor.line, 0) : VimPlace(anchor.line, view.buffer.length(of: anchor.line))
-            let end = down ? VimPlace(caret.line, view.buffer.length(of: caret.line)) : VimPlace(caret.line, 0)
+            // Down, to the start of the line after, so that the caret, drawn
+            // on the character before it, is on the caret's line, empty or
+            // not; the last line has none after it.
+            let last = caret.line + 1 >= view.buffer.lineCount
+            let end = down ? (last ? VimPlace(caret.line, view.buffer.length(of: caret.line)) : VimPlace(caret.line + 1, 0)) : VimPlace(caret.line, 0)
             view.move(to: EditorVimText.position(start))
             view.move(to: EditorVimText.position(end), extending: true)
             return
