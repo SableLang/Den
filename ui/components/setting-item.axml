@@ -5,12 +5,14 @@
 @event reset: SettingRow
 <!-- One setting: its title and what it does, and its control: a switch, a
      list of words, or a field Enter keeps. One that differs from its default
-     is marked, with Reset beside it. -->
+     is marked, with Reset beside it; under its help, where another value is
+     in force for the file shown, which and from where. -->
 <style>
     :host { @apply flex items-center gap-4 px-4 py-2.5 border-b border-line; }
     setting-text { @apply flex flex-col grow shrink min-w-0 gap-0.5; flex-basis: 0px; }
     setting-title { @apply flex items-center gap-1.5 text-[13px] text-fg; }
     setting-help { @apply text-[11px] text-muted; white-space: normal; overflow-wrap: break-word; }
+    setting-note { @apply text-[11px] text-accent; white-space: normal; overflow-wrap: break-word; }
     setting-mark { @apply w-1.5 h-1.5 rounded-full bg-accent; }
     setting-reset { @apply text-[11px] text-accent; }
     setting-control { @apply flex items-center shrink-0 gap-2; }
@@ -23,6 +25,9 @@
         @title
     </setting-title>
     <setting-help>@help</setting-help>
+    @if (hasNote) {
+        <setting-note>@note</setting-note>
+    }
 </setting-text>
 <setting-control>
     @if (differs) {
@@ -50,6 +55,8 @@
     var isField: Bool => row.kind == "number" || row.kind == "text"
     var isOn: Bool => row.value == "true"
     var differs: Bool => row.differs
+    var note: String => row.note
+    var hasNote: Bool => !row.note.isEmpty
     var title: String => row.title
     var help: String => row.help
     var value: String => row.value

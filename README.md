@@ -31,7 +31,7 @@ can be written, run and debugged; what is missing is in the table.
 | Scratch files | File ▸ New Scratch File, kept in `~/.den/scratches`; Editor ▸ Run Scratch File sends each entry to `sable repl` with the package's modules, and what each gives is shown at the end of its last line until the file is edited; an entry stopped after 30 s; the language server's issues, completion and hover in it, as the package's modules are read | listed in the navigator, run as it is typed, compiled by itself, Make It a File of the Project or a Test |
 | Notebooks | File ▸ New Notebook makes a `.sbnb` file with the imports and an empty cell, and New Notebook from Template one with a Markdown cell, a frame and its chart. A notebook can be anywhere in a project, and no `sable` command reads it: Sable whose cells begin at `// %%`, Markdown ones at `// %% [markdown]`, calling [SableLang/Notebook](https://github.com/SableLang/Notebook)'s `show` and `plot`. It opens as a page of cells, as JetBrains' and Jupyter's do: each code cell edited where it is, coloured as Sable, with its run button and run number; each Markdown cell drawn (`MarkdownView`), edited when double-clicked and drawn again by ⇧↩ or Done; the chosen cell's tools move it, turn it to code or Markdown, add a cell after it and delete it; Clear Outputs on the bar (and Editor ▸ Clear Notebook Outputs) clears what every cell showed, and a cell's tools what it did; play becomes stop, with a spinner, while it is read, built or run, and it is not run again meanwhile; each edit written back into the file, which is saved, compared and reverted as any file is. ⇧⌘↩ runs it from the top, ⇧↩ through the chosen cell, built as dev in a package Den writes in the project's target/notebook (or ~/.den/notebooks) with the project's dependencies, the project itself where the notebook imports one of its modules, Notebook and DataFrame. Under each cell, what it printed and showed: text, Markdown, charts (drawn from SVG), frames as tables paged 25 rows at a time, the rest of a large one asked of the program as it is paged to, each column's type, nulls and range in a tooltip; a build's errors and a trap under their cell | each run is from the top and rebuilds (Rikarin/Sable#1185, #1372); a cell's editor has no completion, issues, hover, Vim keys or find (the language server reads no `.sbnb`), and its lines do not wrap, as its height is counted from its lines (#143, SableLang/Anbu#625); its editor and Markdown are found in the page after each change, not bound by the markup (#144, SableLang/Anbu#626, #627); no picture but SVG, no variables view, no export |
 | Projects | Open Recent Project (⌥⌘P) switches in place; each reopens the files it had open (kept in `~/.den/recents.json`); the welcome window (⇧⌘1), shown when the project's window is closed (⇧⌘W) or Den starts with no folder named, as Settings say: New Project, Open, Clone, the projects opened before with their branch, filtered as typed | more than one window; in the welcome window: pinning, Show in Finder and Locate for a recent project, arrows to move in the list, a folder dropped on it, staying open with no window on a Mac ([#78](https://github.com/SableLang/Den/issues/78)) |
-| Settings | the window (⌘,): General (start, reopened files, asking before quitting), Appearance (light, dark or the system's, the accent, reduced motion), Editor (font, size, line height, indentation and taking it from the file, closed brackets, wrapping, line numbers, minimap, sticky scroll, whitespace, guides, rulers, the caret, Vim's keys), Saving (by itself on leaving Den or after a pause, organised imports, format, trailing spaces, a final newline), Source Control and Key Bindings; a search across them, Reset, Open as Text, and each page and setting in Quick Actions; kept in `~/.den/settings` and `~/.den/keys.yaml`, read again when changed by hand or by another Den; a file that cannot be written leaves the change in force until Den ends, and says so; ⌘+ and ⌘− for the editor's font | a project's own settings, `.editorconfig`, themes, the interface's size ([SableLang/Anbu#614](https://github.com/SableLang/Anbu/issues/614)), line endings and encoding, the other pages ([#77](https://github.com/SableLang/Den/issues/77)) |
+| Settings | the window (⌘,): General (start, reopened files, asking before quitting), Appearance (light, dark or the system's, the accent, reduced motion), Editor (font, size, line height, indentation and taking it from the file, closed brackets, wrapping, line numbers, minimap, sticky scroll, whitespace, guides, rulers, the caret, Vim's keys), Saving (by itself on leaving Den or after a pause, organised imports, format, trailing spaces, a final newline), Source Control and Key Bindings; a project's own, `.editorconfig` and settings for one language over them (see [below](#settings)); a search across them, Reset, Open as Text, and each page and setting in Quick Actions; kept in `~/.den/settings` and `~/.den/keys.yaml`, read again when changed by hand or by another Den; a file that cannot be written leaves the change in force until Den ends, and says so; ⌘+ and ⌘− for the editor's font | themes ([#146](https://github.com/SableLang/Den/issues/146)), import from VS Code and export ([#147](https://github.com/SableLang/Den/issues/147)), the other pages ([#148](https://github.com/SableLang/Den/issues/148)), key binding presets ([#149](https://github.com/SableLang/Den/issues/149)), line endings, encoding and the interface's size ([#150](https://github.com/SableLang/Den/issues/150), [SableLang/Anbu#614](https://github.com/SableLang/Anbu/issues/614)), a language's settings and file types in the window ([#151](https://github.com/SableLang/Den/issues/151)), checked by keyboard and screen reader ([#152](https://github.com/SableLang/Den/issues/152)) |
 
 What the editor knows of Sable comes from the toolchain's own language server,
 `sable lsp`, which Den starts with a package and tells of every edit. It checks
@@ -188,6 +188,35 @@ Pull requests and issues of their own are
 
 On macOS the menus are in the system's menu bar and the toolbar is the window's
 title bar; elsewhere the menus are in the window.
+
+## Settings
+
+The settings in force for a file come from, from the least to the most:
+
+1. a setting's default;
+2. **yours**, in `~/.den/settings`, for every project;
+3. yours **for the file's language**: under a `[sable]` line (or
+   `[markdown]`, `[axml]`, by the name the status bar gives the language);
+4. what **`.editorconfig`** says of the file: `indent_style`, `indent_size`,
+   `tab_width`, `trim_trailing_whitespace`, `insert_final_newline` and
+   `max_line_length`, from the file's folder up to one with `root = true`;
+5. **the project's**, in `.den/settings` in it, which can be committed: a
+   value there is over each person's own, also where it is the default;
+6. the project's for the language.
+
+A project, a language and `.editorconfig` give only what is a file's:
+indentation and taking it from the file, closed brackets, rulers, format on
+save, organised imports, trailing spaces and the final newline. A project
+gives the notes listed and checking before a commit too; the rest (the font,
+the theme, Vim's keys, …) is each person's alone. Indentation a project or
+`.editorconfig` gives is not read from the file's text.
+
+With a project open, the Settings window shows **You** or **This Project**;
+under a setting whose value in force for the file shown is another, it says
+which and where from. Reset in This Project takes the setting out of the
+project's file. Open as Text opens the file shown, made where there is none.
+The settings for a language are written in the file; the window shows them
+in force but does not set them.
 
 ## Debugging
 

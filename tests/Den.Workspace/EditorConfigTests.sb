@@ -1,0 +1,95 @@
+module EditorConfigTests
+
+// EditorConfig (Den.Workspace): an .editorconfig's sections by glob, the
+// files over a file, and what they say as Den's settings.
+
+import Den.Workspace
+import Sable.Testing
+
+@test(arguments: ["*.sb|src/a.sb", "src/*.sb|src/a.sb", "/src/**.sb|src/x/y/a.sb", "**/test/*|a/test/b", "Makefile|sub/Makefile", "*|a/b/c", "*|a"])
+fn aGlobTakes(_ line: String) {
+    let parts = line.split("|").map { String($0) }
+    expect(EditorConfig.matches(parts[0], parts[1]), "\(parts[0]) takes \(parts[1])")
+}
+
+@test(arguments: ["*.sb|src/a.sbnb", "src/*.sb|lib/src/a.sb", "src/*.sb|src/x/a.sb", "/a.sb|x/a.sb"])
+fn aGlobRefuses(_ line: String) {
+    let parts = line.split("|").map { String($0) }
+    expect(!EditorConfig.matches(parts[0], parts[1]), "\(parts[0]) refuses \(parts[1])")
+}
+
+@test
+fn bracesAreEitherWord() {
+    expect(EditorConfig.matches("*.{axml,acss}", "ui/app.acss") && EditorConfig.matches("*.{axml,acss}", "ui/app.axml"))
+    expect(!EditorConfig.matches("*.{axml,acss}", "ui/app.css"))
+    expect(EditorConfig.matches("{src,tests}/**.sb", "tests/a/b.sb") && !EditorConfig.matches("{src,tests}/**.sb", "docs/a.sb"))
+}
+
+@test
+fn bracketsAreOneCharacterOfThemOrNoneOfThem() {
+    expect(EditorConfig.matches("file[0-9].?", "file3.c") && !EditorConfig.matches("file[0-9].?", "filex.c"))
+    expect(!EditorConfig.matches("file[!0-9].c", "file3.c") && EditorConfig.matches("file[!0-9].c", "filex.c"))
+}
+
+@test
+fn aRangeIsANumberBetween() {
+    expect(EditorConfig.matches("v{1..12}.txt", "v12.txt") && EditorConfig.matches("v{1..12}.txt", "v1.txt"))
+    expect(!EditorConfig.matches("v{1..12}.txt", "v13.txt") && !EditorConfig.matches("v{1..12}.txt", "v.txt"))
+}
+
+@test
+fn aLaterSectionIsOverAnEarlier() {
+    let config = EditorConfig("[*]\nindent_size = 2\n[*.sb]\nindent_size = 4\n")
+    expect(config.properties(for: "a.sb")["indent_size"] == "4" && config.properties(for: "a.md")["indent_size"] == "2")
+}
+
+@test
+fn namesAndValuesAreReadInLowerCaseAndCommentsLeft() {
+    let config = EditorConfig("; a comment\n# another\nROOT = TRUE\n[*]\nIndent_Style = Space\n")
+    expect(config.isRoot && config.properties(for: "x")["indent_style"] == "space")
+}
+
+let files: [String: String] = [
+    "/p/.editorconfig": "root = true\n[*]\nindent_size = 2\n[*.sb]\nindent_size = 4\n",
+    "/p/docs/.editorconfig": "[*.sb]\nindent_size = 3\n",
+    "/.editorconfig": "[*]\nindent_size = 8\nindent_style = tab\n",
+]
+
+fn found(_ path: String) -> [String: String] {
+    return EditorConfig.properties(for: path, read: { files[$0] })
+}
+
+@test
+fn theNearestFileIsOverThoseUp() {
+    expect(found("/p/docs/a.sb")["indent_size"] == "3")
+    expect(found("/p/src/a.sb")["indent_size"] == "4")
+}
+
+@test
+fn aRootFileIsTheLastLookedIn() {
+    expect(found("/p/a.txt")["indent_size"] == "2" && found("/p/a.txt")["indent_style"] == none)
+    expect(found("/q/a.txt")["indent_style"] == "tab")
+}
+
+@test
+fn aFileWithNoneOverItHasNothing() {
+    expect(EditorConfig.properties(for: "/p/a.sb", read: { _ in none }).isEmpty)
+}
+
+@test
+fn theIndentationIsDens() {
+    expect(EditorConfig.settings(["indent_style": "space", "indent_size": "2"]) == ["editor.insertSpaces": "true", "editor.tabSize": "2"])
+    expect(EditorConfig.settings(["indent_style": "tab", "tab_width": "8"]) == ["editor.insertSpaces": "false", "editor.tabSize": "8"])
+    expect(EditorConfig.settings(["indent_size": "tab", "tab_width": "3"])["editor.tabSize"] == "3")
+}
+
+@test
+fn savingAndTheRulerAreDens() {
+    let made = EditorConfig.settings(["trim_trailing_whitespace": "false", "insert_final_newline": "true", "max_line_length": "100"])
+    expect(made == ["saving.trimTrailingSpaces": "false", "saving.finalNewline": "true", "editor.rulers": "100"])
+}
+
+@test
+fn unsetAndWhatWillNotDoAreLeftOut() {
+    expect(EditorConfig.settings(["indent_style": "unset", "indent_size": "huge", "max_line_length": "off", "charset": "utf-8", "insert_final_newline": "maybe"]).isEmpty)
+}

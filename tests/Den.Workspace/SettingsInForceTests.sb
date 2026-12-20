@@ -1,0 +1,68 @@
+module SettingsInForceTests
+
+// SettingsInForce (Den.Workspace): the settings for a file, from the
+// user's, a language's, .editorconfig and the project's.
+
+import Den.Workspace
+import Sable.Testing
+
+let user = SettingsFile("editor.tabSize = 2\neditor.fontSize = 15\n\n[markdown]\nsaving.trimTrailingSpaces = false\n")
+let project = SettingsFile("editor.fontSize = 20\neditor.noteWords = TODO\neditor.insertSpaces = true\n\n[sable]\neditor.rulers = 100\n", keepsDefaults: true)
+
+fn inForce(_ language: String, editorConfig: [String: String] = [:]) -> SettingsInForce {
+    return SettingsInForce(user: user, project: project, editorConfig: editorConfig, language: language)
+}
+
+@test
+fn nothingGivenIsTheDefault() {
+    let sable = SettingsInForce(user: SettingsFile(), language: "Sable")
+    expect(sable.value("editor.tabSize") == "4" && sable.source("editor.tabSize") == .Default)
+}
+
+@test
+fn theUsersIsOverTheDefault() {
+    expect(inForce("Sable").value("editor.tabSize") == "2" && inForce("Sable").source("editor.tabSize") == .User)
+}
+
+@test
+fn theUsersForTheLanguageIsOverTheirs() {
+    let notes = inForce("Markdown")
+    expect(notes.value("saving.trimTrailingSpaces") == "false" && notes.source("saving.trimTrailingSpaces") == .UserLanguage)
+    expect(inForce("Sable").value("saving.trimTrailingSpaces") == "true")
+}
+
+@test
+fn editorConfigIsOverTheUsers() {
+    let sable = inForce("Markdown", editorConfig: ["saving.trimTrailingSpaces": "true", "editor.tabSize": "3"])
+    expect(sable.value("saving.trimTrailingSpaces") == "true" && sable.source("saving.trimTrailingSpaces") == .EditorConfig)
+    expect(sable.value("editor.tabSize") == "3")
+}
+
+@test
+fn theProjectsIsOverEditorConfigEvenAsTheDefault() {
+    let sable = inForce("Sable", editorConfig: ["editor.insertSpaces": "false"])
+    expect(sable.value("editor.insertSpaces") == "true" && sable.source("editor.insertSpaces") == .Project)
+}
+
+@test
+fn theProjectsForTheLanguageIsOverAll() {
+    let sable = inForce("Sable", editorConfig: ["editor.rulers": "80"])
+    expect(sable.value("editor.rulers") == "100" && sable.source("editor.rulers") == .ProjectLanguage)
+    expect(inForce("Markdown", editorConfig: ["editor.rulers": "80"]).value("editor.rulers") == "80")
+}
+
+@test
+fn aSettingOfTheUsersAloneIsNotTheProjects() {
+    expect(inForce("Sable").value("editor.fontSize") == "15" && inForce("Sable").source("editor.fontSize") == .User)
+}
+
+@test
+fn aSettingOfTheProjectsIsNotForALanguageOrEditorConfig() {
+    let sable = inForce("Sable", editorConfig: ["editor.noteWords": "HACK"])
+    expect(sable.value("editor.noteWords") == "TODO" && sable.source("editor.noteWords") == .Project)
+}
+
+@test
+fn noLanguageHasNoLanguagesSettings() {
+    expect(inForce("").value("editor.rulers") == "120")
+}

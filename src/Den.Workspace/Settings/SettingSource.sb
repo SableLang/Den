@@ -1,0 +1,31 @@
+module Den.Workspace
+
+/// Where the value of a setting in force comes from, from the least to the
+/// most: its default, the user's settings, theirs for the file's language,
+/// `.editorconfig`, the project's settings, the project's for the language.
+@derive(Equatable, Debug)
+public enum SettingSource: Sendable {
+    Default
+    User
+    UserLanguage
+    EditorConfig
+    Project
+    ProjectLanguage
+
+    /// What the Settings window says of it.
+    public var said: String {
+        get {
+            return match self {
+                case .Default         => "its default"
+                case .User            => "your settings"
+                case .UserLanguage    => "your settings for the language"
+                case .EditorConfig    => ".editorconfig"
+                case .Project         => "the project's settings"
+                case .ProjectLanguage => "the project's settings for the language"
+            }
+        }
+    }
+
+    /// Whether the project, or a file in it, gave it.
+    public var isProjects: Bool => self == .EditorConfig || self == .Project || self == .ProjectLanguage
+}

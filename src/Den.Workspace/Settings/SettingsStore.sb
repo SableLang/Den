@@ -2,8 +2,9 @@ module Den.Workspace
 
 import Sable.IO
 
-/// The settings file on the disk, `~/.den/settings`: read at the start and
-/// again when it changes, and written whole as a setting changes.
+/// A settings file on the disk, the user's `~/.den/settings` or a project's
+/// `.den/settings`: read at the start and again when it changes, and
+/// written whole as a setting changes.
 ///
 /// - Another Den's changes are read before one is written, so neither loses
 ///   the other's.
@@ -20,24 +21,42 @@ public final class SettingsStore {
     // The text last read or written: what the disk is expected to hold.
     var known: String
 
-    public init(_ path: FilePath) {
+    /// Whether a value given as the default is kept: a project's is.
+    public let keepsDefaults: Bool
+
+    public init(_ path: FilePath, keepsDefaults: Bool = false) {
         self.path = path
+        self.keepsDefaults = keepsDefaults
         known = (try? File.read(path)) ?? ""
-        file = SettingsFile(known)
+        file = SettingsFile(known, keepsDefaults: keepsDefaults)
     }
 
-    /// Gives a setting a value; none where it was kept, else why it was not.
-    public fn set(_ key: String, _ value: String) -> String? {
-        let disk = (try? File.read(path)) ?? known
-        var next = file
-        if disk != known {
-            next = SettingsFile(disk)
-            known = disk
-        }
-
-        next.set(key, value)
+    /// Gives a setting a value, for a language or for all; none where it
+    /// was kept, else why it was not.
+    public fn set(_ key: String, _ value: String, language: String = "") -> String? {
+        var next = latest()
+        next.set(key, value, language: language)
         file = next
         return write(next.text)
+    }
+
+    /// Takes away what the file gives a setting, for a language or for all.
+    public fn remove(_ key: String, language: String = "") -> String? {
+        var next = latest()
+        next.remove(key, language: language)
+        file = next
+        return next.text == known ? none : write(next.text)
+    }
+
+    // The file as the disk has it now, for another Den's changes to be kept.
+    fn latest() -> SettingsFile {
+        let disk = (try? File.read(path)) ?? known
+        if disk != known {
+            known = disk
+            return SettingsFile(disk, keepsDefaults: keepsDefaults)
+        }
+
+        return file
     }
 
     /// Reads the file again where it changed since; whether it had.
@@ -48,14 +67,17 @@ public final class SettingsStore {
         }
 
         known = disk
-        file = SettingsFile(disk)
+        file = SettingsFile(disk, keepsDefaults: keepsDefaults)
         return true
     }
 
     /// Writes the file where there is none yet, with a comment saying what
     /// it is; none where it is there, else why it could not be.
     public fn create() -> String? {
-        return File.exists(path) ? none : write("# Den's settings: name = value, one a line. Only what differs from the default is here.\n")
+        let comment = keepsDefaults
+            ? "# This project's settings for Den, over each person's own: name = value, one a line; under [sable] and the like, for that language's files.\n"
+            : "# Den's settings: name = value, one a line; under [sable] and the like, for that language's files. Only what differs from the default is here.\n"
+        return File.exists(path) ? none : write(comment)
     }
 
     // Whole or not at all: to a file beside it, then put in its place; a
@@ -74,7 +96,7 @@ public final class SettingsStore {
             try File.write(between, text)
             try File.rename(from: between, to: path, overwrite: true)
             known = text
-            file = SettingsFile(text)
+            file = SettingsFile(text, keepsDefaults: keepsDefaults)
             return none
         } catch {
             _ = try? File.remove(between)

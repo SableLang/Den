@@ -1,10 +1,13 @@
 module Den.Workspace
 
-/// The settings file: text a person can edit, one `name = value` a line,
-/// with `#` comments. Only what differs from the default is written; the
-/// comments, the order and names Den does not know are kept as they are. A
-/// line that cannot be read is left in the file and said in `problems`, and
-/// its setting has its default.
+/// A settings file: text a person can edit, one `name = value` a line,
+/// with `#` comments; under a `[language]` line, what is given for that
+/// language's files alone (`[sable]`, `[markdown]`), over the rest. Only
+/// what differs from the default is written in the user's; a project's
+/// keeps what it is given, as it is over the user's. The comments, the
+/// order and names Den does not know are kept as they are. A line that
+/// cannot be read is left in the file and said in `problems`, and its
+/// setting has its default.
 ///
 /// ```sable
 /// var file = SettingsFile("# Mine\neditor.fontSize = 15\nfuture.thing = 3\neditor.minimap = maybe\n")
@@ -15,16 +18,27 @@ module Den.Workspace
 /// assert(file.text == "# Mine\nfuture.thing = 3\neditor.minimap = maybe\neditor.tabSize = 2\n")
 /// assert(file.differs("editor.tabSize") && !file.differs("editor.fontSize"))
 /// assert(SettingsFile("a = \"two words\"\n").value("a") == "two words")
+///
+/// let languages = SettingsFile("editor.tabSize = 4\n[markdown]\nsaving.trimTrailingSpaces = false\n")
+/// assert(languages.given("saving.trimTrailingSpaces", language: "Markdown") == "false")
 /// ```
 @derive(Equatable)
 public struct SettingsFile: Sendable {
     /// The file's text as it is to be written.
     public private(set) var text: String
     public private(set) var problems: String[] = []
-    var values: Dictionary<String, String> = Dictionary()
 
-    public init(_ text: String = "") {
+    /// Whether a value given as the default is kept: in a project's file,
+    /// where it is over the user's.
+    public let keepsDefaults: Bool
+
+    // By section: "" for the lines above the first `[language]`, else the
+    // language's name in lower case.
+    var values: Dictionary<String, Dictionary<String, String>> = Dictionary()
+
+    public init(_ text: String = "", keepsDefaults: Bool = false) {
         self.text = text
+        self.keepsDefaults = keepsDefaults
         read()
     }
 
@@ -32,8 +46,14 @@ public struct SettingsFile: Sendable {
         values = Dictionary()
         problems = []
         var number = 0
+        var section = ""
         for line in text.lines() {
             number += 1
+            if let name = SettingsFile.header(line) {
+                section = name
+                continue
+            }
+
             guard let (key, value) = SettingsFile.parse(line) else {
                 if !line.trimmed().isEmpty && !line.trimmed().hasPrefix("#") {
                     problems.append("Line \(number): no name = value")
@@ -42,13 +62,30 @@ public struct SettingsFile: Sendable {
                 continue
             }
 
-            if let setting = SettingCatalog.setting(key), !setting.accepts(value) {
-                problems.append("Line \(number): \(value) will not do for \(key)")
-                continue
+            if let setting = SettingCatalog.setting(key) {
+                if !setting.accepts(value) {
+                    problems.append("Line \(number): \(value) will not do for \(key)")
+                    continue
+                }
+
+                if !section.isEmpty && setting.scope != .File {
+                    problems.append("Line \(number): \(key) is not given for a language")
+                    continue
+                }
             }
 
-            values[key] = value
+            values[section, default: [:]][key] = value
         }
+    }
+
+    // A `[language]` line's name, in lower case.
+    static fn header(_ line: String) -> String? {
+        let trimmed = line.trimmed()
+        guard trimmed.count >= 2 && trimmed.hasPrefix("[") && trimmed.hasSuffix("]") else {
+            return none
+        }
+
+        return String(trimmed.dropFirst(1).dropLast(1)).trimmed().lowercased()
     }
 
     // A line's name and value, its quotes taken off.
@@ -76,33 +113,105 @@ public struct SettingsFile: Sendable {
     }
 
     /// A setting's value: the file's, or its default.
-    public fn value(_ key: String) -> String => values[key] ?? SettingCatalog.setting(key)?.byDefault ?? ""
+    public fn value(_ key: String) -> String => given(key) ?? SettingCatalog.setting(key)?.byDefault ?? ""
 
-    /// Whether the file gives it a value of its own.
-    public fn differs(_ key: String) -> Bool => values[key] != none
+    /// What the file itself gives a setting, for a language or for all.
+    public fn given(_ key: String, language: String = "") -> String? => values[language.lowercased()]?[key]
 
-    /// Gives a setting a value: its line changed where it has one, added at
-    /// the end where not, taken away where it is the default.
-    public mutating fn set(_ key: String, _ value: String) {
-        let isDefault = SettingCatalog.setting(key)?.byDefault == value
-        let written = value.contains(" ") || value.contains("#") || value.isEmpty ? "\"\(value)\"" : value
+    /// Whether the file gives it a value of its own, for all languages.
+    public fn differs(_ key: String) -> Bool => given(key) != none
+
+    /// The languages the file gives settings for, by the names it writes.
+    public var languages: String[] {
+        get {
+            var names: String[] = []
+            for (name, _) in values where !name.isEmpty {
+                names.append(name)
+            }
+
+            return names.sorted()
+        }
+    }
+
+    /// Gives a setting a value, for a language or for all: its line changed
+    /// where it has one, added at the end of its section where not (the
+    /// section made where there is none), taken away where it is the
+    /// default and the file does not keep defaults.
+    public mutating fn set(_ key: String, _ value: String, language: String = "") {
+        let section = language.lowercased()
+        let drops = section.isEmpty && !keepsDefaults && SettingCatalog.setting(key)?.byDefault == value
+        write(key, drops ? none : value, section: section)
+    }
+
+    /// Takes away what the file gives a setting, for a language or for all.
+    public mutating fn remove(_ key: String, language: String = "") {
+        write(key, none, section: language.lowercased())
+    }
+
+    mutating fn write(_ key: String, _ value: String?, section: String) {
+        let line = value.map { written in "\(key) = \(written.contains(" ") || written.contains("#") || written.isEmpty ? "\"\(written)\"" : written)" }
         var lines: String[] = []
+        var current = ""
         var found = false
-        for line in text.lines() {
-            if let (name, _) = SettingsFile.parse(line), name == key {
-                if !found && !isDefault {
-                    lines.append("\(key) = \(written)")
-                }
 
-                found = true
+        // Where the section's last line of a setting is, for one added.
+        var last = -1
+        var seen = section.isEmpty
+        for each in text.lines() {
+            if let name = SettingsFile.header(each) {
+                current = name
+                seen = seen || name == section
+                lines.append(each)
                 continue
             }
 
-            lines.append(line)
+            if current == section {
+                if let (name, _) = SettingsFile.parse(each), name == key {
+                    if !found, let made = line {
+                        lines.append(made)
+                        last = lines.count - 1
+                    }
+
+                    found = true
+                    continue
+                }
+
+                if !each.trimmed().isEmpty {
+                    last = lines.count
+                }
+            }
+
+            lines.append(each)
         }
 
-        if !found && !isDefault {
-            lines.append("\(key) = \(written)")
+        if !found, let made = line {
+            if !seen {
+                while let blank = lines.last, blank.trimmed().isEmpty {
+                    lines.removeLast()
+                }
+
+                if !lines.isEmpty {
+                    lines.append("")
+                }
+
+                lines.append("[\(section)]")
+                lines.append(made)
+            } else if last >= 0 {
+                lines.insert(made, at: last + 1)
+            } else if section.isEmpty {
+                // Nothing yet for all, and a section first: above it.
+                lines.insert(made, at: 0)
+                if lines.count > 1 {
+                    lines.insert("", at: 1)
+                }
+            } else {
+                var at = lines.firstIndex(where: { SettingsFile.header($0) == section }).map { $0 + 1 } ?? lines.count
+                while at < lines.count && lines[at].trimmed().hasPrefix("#") {
+                    at += 1
+                }
+
+                lines.insert(made, at: at)
+            }
         }
 
         text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"

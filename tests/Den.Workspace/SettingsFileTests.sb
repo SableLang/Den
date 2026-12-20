@@ -1,0 +1,66 @@
+module SettingsFileTests
+
+// SettingsFile (Den.Workspace): a settings file's sections for a language,
+// and what is written where.
+
+import Den.Workspace
+import Sable.Testing
+
+@test
+fn aSectionsSettingsAreForItsLanguageAlone() {
+    let file = SettingsFile("editor.tabSize = 4\n\n[Markdown]\nsaving.trimTrailingSpaces = false\n")
+    expect(file.given("saving.trimTrailingSpaces", language: "markdown") == "false")
+    expect(file.given("saving.trimTrailingSpaces") == none && file.languages == ["markdown"])
+}
+
+@test
+fn aSettingNotForALanguageInASectionIsAProblem() {
+    let file = SettingsFile("[sable]\neditor.fontSize = 20\n")
+    expect(file.given("editor.fontSize", language: "sable") == none)
+    expect(file.problems == ["Line 2: editor.fontSize is not given for a language"])
+}
+
+@test
+fn aNewSettingForAllGoesAboveTheSections() {
+    var file = SettingsFile("# Mine\n\n[sable]\neditor.rulers = 80\n")
+    file.set("editor.tabSize", "2")
+    expect(file.text == "# Mine\neditor.tabSize = 2\n\n[sable]\neditor.rulers = 80\n")
+}
+
+@test
+fn aFileThatBeginsWithASectionHasItsFirstSettingForAllAboveIt() {
+    var file = SettingsFile("[sable]\neditor.rulers = 80\n")
+    file.set("editor.tabSize", "2")
+    expect(file.text == "editor.tabSize = 2\n\n[sable]\neditor.rulers = 80\n")
+}
+
+@test
+fn aSettingForALanguageGoesInItsSectionMadeWhereThereIsNone() {
+    var file = SettingsFile("editor.tabSize = 2\n")
+    file.set("editor.rulers", "80", language: "Sable")
+    file.set("editor.tabSize", "8", language: "sable")
+    expect(file.text == "editor.tabSize = 2\n\n[sable]\neditor.rulers = 80\neditor.tabSize = 8\n")
+}
+
+@test
+fn aLanguagesSettingIsKeptAsTheDefault() {
+    var file = SettingsFile()
+    file.set("editor.tabSize", "4", language: "sable")
+    expect(file.given("editor.tabSize", language: "sable") == "4")
+}
+
+@test
+fn aProjectsFileKeepsTheDefault() {
+    var file = SettingsFile(keepsDefaults: true)
+    file.set("editor.tabSize", "4")
+    expect(file.given("editor.tabSize") == "4")
+}
+
+@test
+fn removingTakesOnlyItsSectionsLine() {
+    var file = SettingsFile("editor.tabSize = 2\n\n[sable]\neditor.tabSize = 8\n")
+    file.remove("editor.tabSize", language: "sable")
+    expect(file.given("editor.tabSize") == "2" && file.given("editor.tabSize", language: "sable") == none)
+    file.remove("editor.tabSize")
+    expect(file.given("editor.tabSize") == none)
+}

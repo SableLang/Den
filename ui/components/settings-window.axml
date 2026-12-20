@@ -6,10 +6,14 @@
 @event changed: SettingRow
 @event reset: SettingRow
 @event textOpened
+@event layerChosen: Bool
 <!-- The Settings window: the pages and a search on the left, the page on
      the right, each setting of it, or of the search, with its control. The
      search typed is the parent's (`bind:query`), which the commands that
-     open the window clear; Enter searches. What is in the tag is the Key
+     open the window clear; Enter searches. With a project open, the user's
+     settings or the project's own (.den/settings, over each person's) are
+     shown, and each setting says where the value in force for the file
+     shown comes from where it is not these. What is in the tag is the Key
      Bindings page, shown in place of the list. -->
 <style>
     :host { @apply flex w-[820px] h-[520px] -mx-1; }
@@ -23,6 +27,15 @@
     <settings-text class="text-[11px] text-accent px-2 py-1" on:click="@openAsText">Open as Text</settings-text>
 </settings-pages>
 <settings-page class="flex flex-col grow min-w-0 pl-3">
+    @if (hasProject) {
+        <settings-layer class="flex items-center gap-3 pb-3">
+            <SegmentedControl value="@layer" on:chosen="@chooseLayer">
+                <Segment value="user" label="You"/>
+                <Segment value="project" label="This Project"/>
+            </SegmentedControl>
+            <settings-layer-note class="grow min-w-0 text-[11px] text-muted">@layerNote</settings-layer-note>
+        </settings-layer>
+    }
     @if (hasProblems) {
         <settings-problems class="px-4 py-2 mb-2 rounded-md text-[11px]">@problems</settings-problems>
     }
@@ -31,6 +44,9 @@
             <settings-rows class="flex flex-col w-[600px]">
                 @for (var row in rows) {
                     <SettingItem row="@row" on:changed="@change" on:reset="@resetRow"/>
+                }
+                @if (isEmpty) {
+                    <settings-none class="px-4 py-6 text-[12px] text-muted">@nothing</settings-none>
                 }
             </settings-rows>
         </ScrollView>
@@ -45,27 +61,69 @@
 
     var chosen: String => settings.page.value
     var file: SettingsFile => settings.saved.value
+    var project: SettingsFile => settings.projectSaved.value
+    var isProject: Bool => settings.showsProject.value
+    var hasProject: Bool => settings.isProjectOpen.value
+    var layer: String => isProject ? "project" : "user"
 
-    // The settings of the page chosen, or those the search matches.
+    // The file shown, by its name, for the notes.
+    var shownName: String => settings.shownPath.value.split("/").last.map { String($0) } ?? ""
+
+    var layerNote: String {
+        get {
+            return isProject
+                ? "In .den/settings, which can be committed: over each person's own. Reset takes one out of it."
+                : "Yours, in ~/.den/settings, for every project; the project's, .editorconfig's and a language's are over them."
+        }
+    }
+
+    // What is in force for the file shown, and with the project's left out:
+    // what the project's are over.
+    var inForce: SettingsInForce => SettingsInForce(user: file, project: project, editorConfig: settings.shownConfig.value, language: settings.shownLanguage.value)
+    var under: SettingsInForce => SettingsInForce(user: file, editorConfig: settings.shownConfig.value, language: settings.shownLanguage.value)
+
+    // The settings of the page chosen, or those the search matches: the
+    // project's only those a project can give.
     var shown: SettingRow[] {
         get {
             var made: SettingRow[] = []
             for setting in SettingCatalog.all {
-                if wanted.isEmpty ? setting.page == chosen : setting.matches(wanted) {
-                    made.append(SettingRow(setting, file))
+                if !(wanted.isEmpty ? setting.page == chosen : setting.matches(wanted)) || (isProject && !setting.scope.isProjects) {
+                    continue
                 }
+
+                made.append(row(setting))
             }
 
             return made
         }
     }
 
+    fn row(_ setting: Setting) -> SettingRow {
+        let key = setting.key
+        let own = isProject ? project.given(key) : file.given(key)
+        let value = own ?? (isProject ? under.value(key) : setting.byDefault)
+        let source = inForce.source(key)
+        // Said where what is in force is not these settings' own, nor what
+        // the project's are over.
+        let isOwn = source == .User || source == .Default || (isProject && source == .Project)
+        var note = ""
+        if !isOwn && !shownName.isEmpty {
+            note = "In force for \(shownName): \(inForce.value(key)), from \(source.said)"
+        }
+
+        return SettingRow(setting, value: value, differs: isProject ? own != none : file.differs(key), note: note)
+    }
+
+    var isEmpty: Bool => shown.isEmpty
+    var nothing: String => isProject ? "A project gives none of these: they are each person's own." : "No setting is found by \(wanted)."
+
     var rows: (any Any)[] => Rows.boxed(shown)
     var pages: (any Any)[] => Rows.boxed(SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) })
     var isKeys: Bool => wanted.isEmpty && chosen == "Key Bindings"
     var isList: Bool => !isKeys
     var keysClass: String => isKeys ? "flex flex-col grow min-h-0" : "hidden"
-    var problems: String => file.problems.joined(separator: "\n")
+    var problems: String => (isProject ? project : file).problems.joined(separator: "\n")
     var hasProblems: Bool => !problems.isEmpty
 
     fn search() {
@@ -87,5 +145,9 @@
 
     fn openAsText() {
         textOpened()
+    }
+
+    fn chooseLayer(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        layerChosen(event.args.value == "project")
     }
 }

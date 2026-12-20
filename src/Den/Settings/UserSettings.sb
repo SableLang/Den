@@ -5,20 +5,40 @@ import Anbu.Reactive
 import Den.Workspace
 import Sable.IO
 
-// The user's settings: ~/.den/settings, read at the start and again when it
-// changes on the disk, written whole as one changes. Whether the Settings
-// window is shown, its page and its search are here too, as the commands
-// that open it say them; the window (SettingsWindow) works out what it
-// shows from them and the file.
+// The settings: the user's, ~/.den/settings, and the project's own,
+// .den/settings in it, which can be committed; each read at the start and
+// again when it changes on the disk, written whole as one changes. What is
+// in force for a file is SettingsInForce's, with what .editorconfig says of
+// it. Whether the Settings window is shown, its page, its search, and
+// whether it shows the user's or the project's are here too, as the
+// commands that open it say them; the window (SettingsWindow) works out
+// what it shows from them and the files.
 final class UserSettings {
     let saved: Signal<SettingsFile> = Signal(SettingsFile())
     var file: SettingsFile => saved.peek()
     let store: SettingsStore?
+
+    // The project's, where one is open.
+    let projectSaved: Signal<SettingsFile> = Signal(SettingsFile(keepsDefaults: true))
+    var projectStore: SettingsStore? = none
+
+    // Whether a project is open, for the window's switch.
+    let isProjectOpen: Signal<Bool> = Signal(false)
     var frames: Int = 0
 
     let isOpen: Signal<Bool> = Signal(false)
     let page: Signal<String> = Signal("General")
     let query: Signal<String> = Signal("")
+
+    // Whether the window shows the project's settings, not the user's.
+    let showsProject: Signal<Bool> = Signal(false)
+
+    // The file shown, whose settings in force the window says, and its
+    // language by the name a section gives it; and what .editorconfig says
+    // of it.
+    let shownPath: Signal<String> = Signal("")
+    let shownLanguage: Signal<String> = Signal("")
+    let shownConfig: Signal<[String: String]> = Signal([:])
 
     // Told of a setting changed, by its key; of all of them with "".
     var changed: ((String) -> Void)? = none
@@ -33,15 +53,67 @@ final class UserSettings {
         }
     }
 
-    fn value(_ key: String) -> String => file.value(key)
-    fn isOn(_ key: String) -> Bool => file.value(key) == "true"
-    fn number(_ key: String) -> Int => (try? Int.parse(file.value(key))) ?? 0
+    // ---- What is in force -------------------------------------------------------
 
-    // A setting given a value: in force at once, and kept in the file where
-    // it can be (SettingsStore).
+    // With no file: the user's and the project's, for what is not a file's.
+    var inForce: SettingsInForce => SettingsInForce(user: file, project: projectSaved.peek())
+
+    fn value(_ key: String) -> String => inForce.value(key)
+    fn isOn(_ key: String) -> Bool => value(key) == "true"
+    fn number(_ key: String) -> Int => (try? Int.parse(value(key))) ?? 0
+
+    // For a file: its language's, and what .editorconfig says of it, too.
+    fn inForce(for path: String, language: String) -> SettingsInForce {
+        let config = path.isEmpty ? [:] : UserSettings.editorConfig(for: path)
+        return SettingsInForce(user: file, project: projectSaved.peek(), editorConfig: config, language: language)
+    }
+
+    // What the .editorconfig files over a file say, as Den's settings;
+    // looked for from its folder up, to one with `root = true` or the top.
+    static fn editorConfig(for path: String) -> [String: String] {
+        return EditorConfig.settings(EditorConfig.properties(for: path, read: { file in try? File.read(FilePath(file)) }))
+    }
+
+    // The file the window speaks of: the one shown.
+    fn show(_ path: String, language: String) {
+        shownPath.value = path
+        shownLanguage.value = language
+        shownConfig.value = path.isEmpty ? [:] : UserSettings.editorConfig(for: path)
+    }
+
+    // ---- The project's ----------------------------------------------------------
+
+    fn useProject(_ folder: String) {
+        projectStore = folder.isEmpty ? none : SettingsStore(FilePath(folder).appending(".den/settings"), keepsDefaults: true)
+        projectSaved.value = projectStore?.file ?? SettingsFile(keepsDefaults: true)
+        isProjectOpen.value = projectStore != none
+        for problem in projectSaved.peek().problems {
+            log?("The project's settings: \(problem); it is left out", "warning")
+        }
+
+        changed?("")
+    }
+
+    var hasProject: Bool => projectStore != none
+
+    // ---- Changing them ----------------------------------------------------------
+
+    // A setting given a value, in the user's settings or the project's as
+    // the window shows: in force at once, and kept in the file where it can
+    // be (SettingsStore).
     fn set(_ key: String, _ value: String) {
         guard let setting = SettingCatalog.setting(key), setting.accepts(value) else {
             log?("\(value) will not do for \(key)", "warning")
+            return
+        }
+
+        if showsProject.peek() && setting.scope.isProjects, let kept = projectStore {
+            if let why = kept.set(key, value) {
+                log?("The project's settings are in force until Den ends, not kept: \(why)", "error")
+            }
+
+            projectSaved.value = kept.file
+            changed?(key)
             return
         }
 
@@ -57,30 +129,67 @@ final class UserSettings {
         changed?(key)
     }
 
+    // Back to its default in the user's; in the project's, taken out of it,
+    // so that each person's own is in force again.
     fn reset(_ key: String) {
+        if showsProject.peek(), let kept = projectStore {
+            if let why = kept.remove(key) {
+                log?("The project's settings could not be written: \(why)", "error")
+            }
+
+            projectSaved.value = kept.file
+            changed?(key)
+            return
+        }
+
         if let setting = SettingCatalog.setting(key) {
             set(key, setting.byDefault)
         }
     }
 
-    // Once a frame: the file changed by hand, or by another Den, is read
-    // again about once a second.
+    // Once a frame: the files changed by hand, or by another Den, are read
+    // again about once a second, and .editorconfig for the file shown.
     fn poll() {
         frames += 1
-        guard frames % 60 == 0, let kept = store, kept.reload() else {
+        guard frames % 60 == 0 else {
             return
         }
 
-        saved.value = kept.file
-        for problem in file.problems {
-            log?("Settings: \(problem); its default is used", "warning")
+        var any = false
+        if let kept = store, kept.reload() {
+            saved.value = kept.file
+            for problem in file.problems {
+                log?("Settings: \(problem); its default is used", "warning")
+            }
+
+            any = true
         }
 
-        changed?("")
+        if let kept = projectStore, kept.reload() {
+            projectSaved.value = kept.file
+            for problem in kept.file.problems {
+                log?("The project's settings: \(problem); it is left out", "warning")
+            }
+
+            any = true
+        }
+
+        let path = shownPath.peek()
+        if !path.isEmpty {
+            let config = UserSettings.editorConfig(for: path)
+            if config != shownConfig.peek() {
+                shownConfig.value = config
+                any = true
+            }
+        }
+
+        if any {
+            changed?("")
+        }
     }
 
     fn openAsText() {
-        guard let kept = store else {
+        guard let kept = showsProject.peek() ? projectStore : store else {
             return
         }
 
@@ -117,6 +226,7 @@ final class UserSettings {
             settings.page.value = name
         }
 
+        scope.on("chooseLayer", taking: Bool.self) { project in settings.showsProject.value = project && settings.hasProject }
         scope.on("change", taking: SettingRow.self) { row in settings.set(row.key, row.value) }
         scope.on("reset", taking: SettingRow.self) { row in settings.reset(row.key) }
         return scope

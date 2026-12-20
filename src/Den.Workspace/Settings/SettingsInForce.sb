@@ -1,0 +1,74 @@
+module Den.Workspace
+
+/// The settings in force for a file: from the least to the most, a
+/// setting's default, the user's, theirs for the file's language, what
+/// `.editorconfig` says of the file, the project's, the project's for the
+/// language. A setting only the user gives (`SettingScope.User`) is the
+/// user's alone; one a project gives (`.Project`) is not for a language or
+/// `.editorconfig`.
+///
+/// ```sable
+/// let user = SettingsFile("editor.tabSize = 2\neditor.fontSize = 15\n\n[markdown]\nsaving.trimTrailingSpaces = false\n")
+/// let project = SettingsFile("editor.fontSize = 20\neditor.noteWords = TODO\n\n[sable]\neditor.rulers = 100\n", keepsDefaults: true)
+/// let sable = SettingsInForce(user: user, project: project, editorConfig: ["editor.tabSize": "3"], language: "Sable")
+/// assert(sable.value("editor.tabSize") == "3" && sable.source("editor.tabSize") == .EditorConfig)
+/// assert(sable.value("editor.rulers") == "100" && sable.source("editor.rulers") == .ProjectLanguage)
+/// assert(sable.value("editor.fontSize") == "15" && sable.source("editor.fontSize") == .User)
+/// assert(sable.value("editor.noteWords") == "TODO" && sable.source("editor.noteWords") == .Project)
+/// assert(sable.value("editor.insertSpaces") == "true" && sable.source("editor.insertSpaces") == .Default)
+///
+/// let notes = SettingsInForce(user: user, project: project, editorConfig: [:], language: "Markdown")
+/// assert(notes.value("saving.trimTrailingSpaces") == "false" && notes.source("saving.trimTrailingSpaces") == .UserLanguage)
+/// assert(notes.value("editor.tabSize") == "2" && notes.value("editor.rulers") == "120")
+/// ```
+public struct SettingsInForce: Sendable {
+    public let user: SettingsFile
+    public let project: SettingsFile
+    public let editorConfig: [String: String]
+
+    /// The file's language, by the name a settings file's sections give it.
+    public let language: String
+
+    public init(user: SettingsFile, project: SettingsFile = SettingsFile(keepsDefaults: true), editorConfig: [String: String] = [:], language: String = "") {
+        self.user = user
+        self.project = project
+        self.editorConfig = editorConfig
+        self.language = language
+    }
+
+    /// A setting's value in force.
+    public fn value(_ key: String) -> String => found(key).0
+
+    /// Where its value in force comes from.
+    public fn source(_ key: String) -> SettingSource => found(key).1
+
+    public fn isOn(_ key: String) -> Bool => value(key) == "true"
+
+    public fn number(_ key: String) -> Int => (try? Int.parse(value(key))) ?? 0
+
+    fn found(_ key: String) -> (String, SettingSource) {
+        let scope = SettingCatalog.setting(key)?.scope ?? .User
+        let forFile = scope == .File && !language.isEmpty
+        if forFile, let value = project.given(key, language: language) {
+            return (value, .ProjectLanguage)
+        }
+
+        if scope.isProjects, let value = project.given(key) {
+            return (value, .Project)
+        }
+
+        if scope == .File, let value = editorConfig[key] {
+            return (value, .EditorConfig)
+        }
+
+        if forFile, let value = user.given(key, language: language) {
+            return (value, .UserLanguage)
+        }
+
+        if let value = user.given(key) {
+            return (value, .User)
+        }
+
+        return (SettingCatalog.setting(key)?.byDefault ?? "", .Default)
+    }
+}

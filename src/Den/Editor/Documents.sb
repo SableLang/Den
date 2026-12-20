@@ -299,13 +299,13 @@ final class Documents {
     }
 
     // What a file's text becomes as it is saved, by the settings.
-    var tidy: ((String) -> String)? = none
+    var tidy: ((String, String) -> String)? = none
 
     fn write(_ document: OpenDocument) -> Bool {
         do {
             var text = document.buffer.text
             if let change = tidy {
-                let tidied = change(text)
+                let tidied = change(text, document.path)
                 if tidied != text {
                     document.take(tidied)
                     text = document.buffer.text

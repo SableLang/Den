@@ -13,7 +13,16 @@ import Sable.IO
 extension DenApp {
     fn registerSettings() {
         let app = self
-        command("settings", "Settings…", "Den", "Ctrl+Comma") { app.settings.open() }
+        command("settings", "Settings…", "Den", "Ctrl+Comma") {
+            app.settings.showsProject.value = false
+            app.settings.open()
+        }
+
+        command("projectSettings", "Project Settings…", "Den") {
+            app.settings.showsProject.value = app.settings.hasProject
+            app.settings.open(page: "Editor")
+        }
+
         command("keyBindings", "Key Bindings…", "Den") { app.settings.open(page: "Key Bindings") }
         command("openSettingsText", "Open Settings as Text", "Den") { app.settings.openAsText() }
         // In Quick Actions: each page, and each setting, found in the window.
@@ -38,7 +47,7 @@ extension DenApp {
             console.write("Settings: \(problem); its default is used", kind: "warning")
         }
 
-        documents?.tidy = { text in app.tidy(text) }
+        documents?.tidy = { text, path in app.tidy(text, path) }
         readKeys()
         apply("")
     }
@@ -113,7 +122,9 @@ extension DenApp {
             view.setStyle("font-family", family.isEmpty ? "\"JetBrains Mono\", monospace" : "\"\(family)\", \"JetBrains Mono\", monospace")
         }
 
-        if all || key == "editor.tabSize" || key == "editor.insertSpaces" || key == "editor.detectIndentation" || key == "editor.closeBrackets" {
+        // What is a file's: its language's, .editorconfig's and the
+        // project's over the user's.
+        if all || SettingCatalog.setting(key)?.scope == .File {
             fit(showing)
         }
 
@@ -151,37 +162,44 @@ extension DenApp {
             }
         }
 
-        if all || key == "editor.rulers" {
-            var columns: Int[] = []
-            for part in settings.value("editor.rulers").split(",") {
-                if let column = try? Int.parse(part.trimmed()) {
-                    columns.append(column)
-                }
-            }
-
-            view.rulers = columns
-        }
-
         if all || key == "editor.smoothScrolling" {
             view.smoothScrolling = settings.isOn("editor.smoothScrolling")
         }
     }
 
+    // The settings in force for a file: the user's, its language's,
+    // .editorconfig's and the project's.
+    fn settings(for document: OpenDocument) -> SettingsInForce => settings.inForce(for: document.path, language: document.language.name)
+
     // The editor as the file shown asks: its indentation, from the settings
-    // or read from its text, and its language's pairs closed or not.
+    // or read from its text, its rulers, and its language's pairs closed or
+    // not. Indentation .editorconfig or the project gives is not read from
+    // the text.
     fn fit(_ shown: OpenDocument?) {
         guard let view = editor, let document = shown else {
+            settings.show("", language: "")
             return
         }
 
-        view.tabSize = settings.number("editor.tabSize")
-        view.insertSpaces = settings.isOn("editor.insertSpaces")
-        if settings.isOn("editor.detectIndentation") {
+        settings.show(document.path, language: document.language.name)
+        let given = settings(for: document)
+        view.tabSize = given.number("editor.tabSize")
+        view.insertSpaces = given.isOn("editor.insertSpaces")
+        let fromProject = given.source("editor.tabSize").isProjects || given.source("editor.insertSpaces").isProjects
+        if given.isOn("editor.detectIndentation") && !fromProject {
             view.detectIndentation()
         }
 
+        var columns: Int[] = []
+        for part in given.value("editor.rulers").split(",") {
+            if let column = try? Int.parse(part.trimmed()) {
+                columns.append(column)
+            }
+        }
+
+        view.rulers = columns
         var rules = document.language.rules
-        if !settings.isOn("editor.closeBrackets") {
+        if !given.isOn("editor.closeBrackets") {
             rules.autoClosingPairs = []
         }
 
@@ -257,10 +275,11 @@ extension DenApp {
     }
 
     // A file's text as it is saved: trailing spaces off, one newline at its
-    // end, as the settings say.
-    fn tidy(_ text: String) -> String {
+    // end, as the settings in force for it say.
+    fn tidy(_ text: String, _ path: String) -> String {
+        let given = settings.inForce(for: path, language: Language.of(path).name)
         var made = text
-        if settings.isOn("saving.trimTrailingSpaces") {
+        if given.isOn("saving.trimTrailingSpaces") {
             made = made.split("\n").map { line in
                 var kept = line
                 while kept.hasSuffix(" ") || kept.hasSuffix("\t") {
@@ -271,7 +290,7 @@ extension DenApp {
             }.joined(separator: "\n")
         }
 
-        if settings.isOn("saving.finalNewline") && !made.isEmpty && !made.hasSuffix("\n") {
+        if given.isOn("saving.finalNewline") && !made.isEmpty && !made.hasSuffix("\n") {
             made += "\n"
         }
 

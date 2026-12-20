@@ -401,9 +401,9 @@ extension DenApp {
         }
     }
 
-    // Whether files are formatted as they are saved: the project asks, or
-    // the user's settings do.
-    var formatsOnSave: Bool => settings.isOn("saving.format")
+    // Whether a file is formatted as it is saved: as the settings in force
+    // for it say, the project's over the user's.
+    fn formatsOnSave(_ document: OpenDocument) -> Bool => settings(for: document).isOn("saving.format")
 
     // A Sable file just saved, formatted where that is asked for. Saving
     // never waits: the text saved goes to `sable fmt -`, and what it gives
@@ -426,7 +426,7 @@ extension DenApp {
         }
 
         let app = self
-        if document.path.hasSuffix(".sb") && settings.isOn("saving.organizeImports"), let support = language {
+        if document.path.hasSuffix(".sb") && settings(for: document).isOn("saving.organizeImports"), let support = language {
             support.organizeImports(document) { changed in
                 guard let documents = app.documents, documents.items.contains(where: { $0 === document }) else {
                     return
@@ -448,7 +448,7 @@ extension DenApp {
 
     // A file saved, formatted by `sable fmt` where the settings ask.
     fn format(_ document: OpenDocument, _ sent: String) {
-        if !formatsOnSave || !Formatting.formats(document.path, in: "\(project.root)") || sable.formatted[document.path] == sent {
+        if !formatsOnSave(document) || !Formatting.formats(document.path, in: "\(project.root)") || sable.formatted[document.path] == sent {
             return
         }
 

@@ -15,16 +15,26 @@ struct SettingRow {
     var value: String
     var choices: String[] = []
 
-    // Whether the file gives it a value other than its default.
+    // Whether the settings shown give it a value of their own: the user's
+    // other than its default, the project's any.
     var differs: Bool
 
+    // Where what is in force for the file shown is not this value: what it
+    // is, and where it comes from.
+    var note: String = ""
+
     init(_ setting: Setting, _ file: SettingsFile) {
+        self.init(setting, value: file.value(setting.key), differs: file.differs(setting.key))
+    }
+
+    init(_ setting: Setting, value: String, differs: Bool, note: String = "") {
         key = setting.key
         title = setting.title
         help = setting.help
         page = setting.page
-        value = file.value(setting.key)
-        differs = file.differs(setting.key)
+        self.value = value
+        self.differs = differs
+        self.note = note
         match setting.kind {
             case .Switch       => kind = "switch"
             case .Number(_, _) => kind = "number"

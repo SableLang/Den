@@ -1,0 +1,371 @@
+module Den.Workspace
+
+/// An `.editorconfig` file (editorconfig.org): sections by glob, each with
+/// properties; and what the ones over a file say of it, as Den's settings.
+/// Files nearer the file are over those farther up; one with `root = true`
+/// is the last looked in. Of the properties Den follows `indent_style`,
+/// `indent_size`, `tab_width`, `trim_trailing_whitespace`,
+/// `insert_final_newline` and `max_line_length`; `unset` takes one away.
+///
+/// ```sable
+/// let config = EditorConfig("root = true\n\n[*]\nindent_style = space\nindent_size = 4\n\n[*.md]\ntrim_trailing_whitespace = false\n\n[Makefile]\nindent_style = tab\n")
+/// assert(config.isRoot && config.sections.count == 3)
+/// assert(config.properties(for: "docs/a.md")["trim_trailing_whitespace"] == "false")
+/// assert(EditorConfig.settings(config.properties(for: "Makefile")) == ["editor.insertSpaces": "false", "editor.tabSize": "4"])
+/// ```
+@derive(Equatable, Debug)
+public struct EditorConfig: Sendable {
+    public private(set) var isRoot: Bool = false
+    public private(set) var sections: EditorConfigSection[] = []
+
+    /// The file's name.
+    public static let name = ".editorconfig"
+
+    public init(_ text: String) {
+        for line in text.lines() {
+            let trimmed = line.trimmed()
+            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix(";") {
+                continue
+            }
+
+            if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") && trimmed.count >= 2 {
+                sections.append(EditorConfigSection(String(trimmed.dropFirst(1).dropLast(1))))
+                continue
+            }
+
+            guard let (name, value) = trimmed.splitOnce("=") else {
+                continue
+            }
+
+            let key = name.trimmed().lowercased()
+            let said = value.trimmed().lowercased()
+            if sections.isEmpty {
+                if key == "root" {
+                    isRoot = said == "true"
+                }
+
+                continue
+            }
+
+            sections[sections.count - 1].names.append(key)
+            sections[sections.count - 1].values.append(said)
+        }
+    }
+
+    /// What its sections say of a file, by its path from the file's folder:
+    /// a later section over an earlier one.
+    public fn properties(for relative: String) -> [String: String] {
+        var found: [String: String] = [:]
+        for section in sections where EditorConfig.matches(section.pattern, relative) {
+            for index in 0..<section.names.count {
+                found[section.names[index]] = section.values[index]
+            }
+        }
+
+        return found
+    }
+
+    /// What the `.editorconfig` files over a file say of it. `read` gives a
+    /// folder's file's text, or none; the folders are looked in from the
+    /// file's up, to the first with `root = true` or the top.
+    ///
+    /// ```sable
+    /// let read = { (path: String) -> String? in path == "/p/.editorconfig" ? "[*.sb]\nindent_size = 2\n" : none }
+    /// assert(EditorConfig.properties(for: "/p/src/a.sb", read: read)["indent_size"] == "2")
+    /// ```
+    public static fn properties(for path: String, read: (String) -> String?) -> [String: String] {
+        // The files from the nearest up, each with the path from its folder.
+        var found: (EditorConfig, String)[] = []
+        var parts = path.split("/").map { String($0) }
+        let isAbsolute = path.hasPrefix("/")
+        var below = parts.isEmpty ? "" : parts.removeLast()
+        while true {
+            let folder = (isAbsolute ? "/" : "") + parts.filter { !$0.isEmpty }.joined(separator: "/")
+            let file = folder.hasSuffix("/") ? "\(folder)\(name)" : "\(folder)/\(name)"
+            if let text = read(file) {
+                let config = EditorConfig(text)
+                found.append((config, below))
+                if config.isRoot {
+                    break
+                }
+            }
+
+            guard let last = parts.popLast() else {
+                break
+            }
+
+            if last.isEmpty && parts.isEmpty {
+                break
+            }
+
+            below = "\(last)/\(below)"
+        }
+
+        var merged: [String: String] = [:]
+        var index = found.count - 1
+        while index >= 0 {
+            for (name, value) in found[index].0.properties(for: found[index].1) {
+                merged[name] = value
+            }
+
+            index -= 1
+        }
+
+        return merged
+    }
+
+    /// The properties as Den's settings, those it follows; `unset` and what
+    /// will not do are left out.
+    ///
+    /// ```sable
+    /// let made = EditorConfig.settings(["indent_style": "tab", "tab_width": "8", "max_line_length": "100", "insert_final_newline": "unset", "charset": "utf-8"])
+    /// assert(made == ["editor.insertSpaces": "false", "editor.tabSize": "8", "editor.rulers": "100"])
+    /// assert(EditorConfig.settings(["indent_size": "tab", "tab_width": "3"])["editor.tabSize"] == "3")
+    /// assert(EditorConfig.settings(["max_line_length": "off"]).isEmpty)
+    /// ```
+    public static fn settings(_ properties: [String: String]) -> [String: String] {
+        var made: [String: String] = [:]
+        let given = { (name: String) -> String? in
+            guard let value = properties[name], value != "unset" else {
+                return none
+            }
+
+            return value
+        }
+
+        if let style = given("indent_style"), style == "space" || style == "tab" {
+            made["editor.insertSpaces"] = style == "space" ? "true" : "false"
+        }
+
+        // indent_size = tab means tab_width; tab_width is indent_size where
+        // there is none.
+        let size = given("indent_size")
+        let width = given("tab_width")
+        for each in [size == "tab" ? width : size, width] {
+            if made["editor.tabSize"] == none, let text = each, let number = try? Int.parse(text), number >= 1 && number <= 16 {
+                made["editor.tabSize"] = "\(number)"
+            }
+        }
+
+        for (property, key) in [("trim_trailing_whitespace", "saving.trimTrailingSpaces"), ("insert_final_newline", "saving.finalNewline")] {
+            if let value = given(property), value == "true" || value == "false" {
+                made[key] = value
+            }
+        }
+
+        if let length = given("max_line_length"), let number = try? Int.parse(length), number > 0 {
+            made["editor.rulers"] = "\(number)"
+        }
+
+        return made
+    }
+
+    /// Whether a section's glob takes a path from the file's folder: one
+    /// with no `/` takes a file of that name in any folder below; `*` is
+    /// any text but `/`, `**` any at all, `?` a character, `[abc]` and
+    /// `[!abc]` one of those or none of them, `{a,b}` either, `{1..3}` a
+    /// number between.
+    ///
+    /// ```sable
+    /// assert(EditorConfig.matches("*.sb", "src/a.sb") && !EditorConfig.matches("src/*.sb", "src/x/a.sb"))
+    /// assert(EditorConfig.matches("*.{axml,acss}", "ui/app.acss"))
+    /// ```
+    public static fn matches(_ pattern: String, _ path: String) -> Bool {
+        var glob = pattern
+        if glob.hasPrefix("/") {
+            glob = String(glob.dropFirst(1))
+        } else if !glob.contains("/") {
+            glob = "**/\(glob)"
+        }
+
+        let file = path.toArray().map { String([$0]) }
+        for each in expand(glob) {
+            if takes(each.toArray().map { String([$0]) }, 0, file, 0) {
+                return true
+            }
+        }
+
+        // `**/x` takes `x` at the top too.
+        if glob.hasPrefix("**/") {
+            let rest = String(glob.dropFirst(3))
+            for each in expand(rest) {
+                if takes(each.toArray().map { String([$0]) }, 0, file, 0) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    // A glob with `{a,b}` as the globs it is, each with none; `{1..3}` is
+    // kept, for `takes`.
+    static fn expand(_ glob: String) -> String[] {
+        let all = glob.toArray().map { String([$0]) }
+        var depth = 0
+        var start = -1
+        var index = 0
+        while index < all.count {
+            let each = all[index]
+            if each == "\\" {
+                index += 2
+                continue
+            }
+
+            if each == "{" {
+                if depth == 0 {
+                    start = index
+                }
+
+                depth += 1
+            } else if each == "}" && depth > 0 {
+                depth -= 1
+                if depth == 0 {
+                    let inside = all[(start + 1)..<index].toArray().joined(separator: "")
+                    let before = all[0..<start].toArray().joined(separator: "")
+                    let after = all[(index + 1)..<all.count].toArray().joined(separator: "")
+                    if range(inside) != none || !inside.contains(",") {
+                        // A range, or one word: matched as it is, or kept.
+                        let tail = expand(after)
+                        return tail.map { "\(before){\(inside)}\($0)" }
+                    }
+
+                    var made: String[] = []
+                    for word in alternatives(inside) {
+                        made.append(contentsOf: expand("\(before)\(word)\(after)"))
+                    }
+
+                    return made
+                }
+            }
+
+            index += 1
+        }
+
+        return [glob]
+    }
+
+    // `{a,b}`'s words, split at the commas not inside a further brace.
+    static fn alternatives(_ inside: String) -> String[] {
+        var made: String[] = []
+        var current = ""
+        var depth = 0
+        for each in inside.toArray().map({ String([$0]) }) {
+            if each == "," && depth == 0 {
+                made.append(current)
+                current = ""
+                continue
+            }
+
+            if each == "{" {
+                depth += 1
+            } else if each == "}" {
+                depth -= 1
+            }
+
+            current += each
+        }
+
+        made.append(current)
+        return made
+    }
+
+    // `{1..3}`'s bounds.
+    static fn range(_ inside: String) -> (Int, Int)? {
+        let parts = inside.split(".").map { String($0) }
+        guard parts.count == 3 && parts[1].isEmpty, let least = try? Int.parse(parts[0]), let most = try? Int.parse(parts[2]) else {
+            return none
+        }
+
+        return (least, most)
+    }
+
+    // Where a character is in the glob after a place.
+    static fn find(_ wanted: String, in glob: String[], after: Int) -> Int? {
+        var index = after + 1
+        while index < glob.count {
+            if glob[index] == wanted {
+                return index
+            }
+
+            index += 1
+        }
+
+        return none
+    }
+
+    // Whether the glob from `at` takes the path from `from`.
+    static fn takes(_ glob: String[], _ at: Int, _ path: String[], _ from: Int) -> Bool {
+        if at == glob.count {
+            return from == path.count
+        }
+
+        let each = glob[at]
+        if each == "*" {
+            let isDouble = at + 1 < glob.count && glob[at + 1] == "*"
+            let next = isDouble ? at + 2 : at + 1
+            var end = from
+            while true {
+                if takes(glob, next, path, end) {
+                    return true
+                }
+
+                if end == path.count || (!isDouble && path[end] == "/") {
+                    return false
+                }
+
+                end += 1
+            }
+        }
+
+        if from == path.count {
+            return false
+        }
+
+        if each == "?" {
+            return path[from] != "/" && takes(glob, at + 1, path, from + 1)
+        }
+
+        if each == "[" {
+            if let close = find("]", in: glob, after: at) {
+                let set = glob[(at + 1)..<close].toArray()
+                let negated = set.first == "!"
+                let chars = negated ? set.dropFirst(1).toArray() : set
+                var found = false
+                var index = 0
+                while index < chars.count {
+                    if index + 2 < chars.count && chars[index + 1] == "-" {
+                        found = found || (chars[index] <= path[from] && path[from] <= chars[index + 2])
+                        index += 3
+                    } else {
+                        found = found || chars[index] == path[from]
+                        index += 1
+                    }
+                }
+
+                return found != negated && path[from] != "/" && takes(glob, close + 1, path, from + 1)
+            }
+        }
+
+        if each == "{" {
+            if let close = find("}", in: glob, after: at), let (least, most) = range(glob[(at + 1)..<close].toArray().joined(separator: "")) {
+                var end = from
+                while end < path.count && (path[end] >= "0" && path[end] <= "9" || (end == from && path[end] == "-")) {
+                    end += 1
+                }
+
+                guard end > from, let number = try? Int.parse(path[from..<end].toArray().joined(separator: "")) else {
+                    return false
+                }
+
+                return number >= least && number <= most && takes(glob, close + 1, path, end)
+            }
+        }
+
+        if each == "\\" && at + 1 < glob.count {
+            return glob[at + 1] == path[from] && takes(glob, at + 2, path, from + 1)
+        }
+
+        return each == path[from] && takes(glob, at + 1, path, from + 1)
+    }
+}
