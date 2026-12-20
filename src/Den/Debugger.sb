@@ -48,8 +48,13 @@ final class Debugger {
     // The breakpoints that waited for another, which was stopped at.
     var released: Int[] = []
 
-    // The functions asked of Sable's own breakpoint command, once each.
+    // The functions asked of Sable's own breakpoint command, once each, and
+    // the breakpoint lldb made for each one's instances: 0 until it says.
     var tried: String[] = []
+    var instances: [String: Int] = [:]
+
+    // The thread lldb was told each of those stops; none for every thread.
+    var instanceThreads: [String: String] = [:]
 
     // What is stopped at when it is written to: what it is called, and what
     // the debugger knows it by.
@@ -281,6 +286,8 @@ final class Debugger {
 
         released = []
         tried = []
+        instances = [:]
+        instanceThreads = [:]
         watchpoints = []
         partial = ""
         isHeard = false
@@ -318,6 +325,7 @@ final class Debugger {
                 one.condition = each.condition
                 one.hitCount = each.hitCount
                 one.message = each.message
+                one.thread = each.thread
                 made.append(one)
             }
 
@@ -343,7 +351,32 @@ final class Debugger {
     }
 
     fn send() {
-        session?.set(wanted)
+        let given = wanted
+        session?.set(given)
+        // What Sable's own command made goes, or stops another thread, with
+        // the breakpoint it was made for.
+        for (function, id) in instances {
+            let kept = given.first(where: { $0.function == function })
+            if kept == none {
+                instances[function] = none
+                instanceThreads[function] = none
+                tried = tried.filter { $0 != function }
+                if id > 0 {
+                    session?.command(LldbBreakpoint.delete(id)) { _ in }
+                }
+            } else if id > 0 {
+                only(function, id, on: kept!.thread)
+            }
+        }
+    }
+
+    // Tells lldb the thread the breakpoint it made for a function's
+    // instances stops, where it was told another.
+    fn only(_ function: String, _ id: Int, on thread: String) {
+        if (instanceThreads[function] ?? "") != thread {
+            instanceThreads[function] = thread.isEmpty ? none : thread
+            session?.command(LldbBreakpoint.only(thread: thread, id: id)) { _ in }
+        }
     }
 
     fn placed(_ id: Int, _ placement: DebugPlacement) {
@@ -354,9 +387,25 @@ final class Debugger {
             let function = breakpoints.items[at].function
             if !function.isEmpty && !tried.contains(function) {
                 tried.append(function)
+                instances[function] = 0
                 session?.command("sable-break \(function)", [weak self] { said in
                     if !said.trimmed().isEmpty {
                         self?.console.write(said.trimmed(), kind: "tool")
+                    }
+
+                    guard let debugger = self, let id = LldbBreakpoint.made(by: said) else {
+                        return
+                    }
+
+                    // Taken away while lldb was making it.
+                    if debugger.instances[function] == none {
+                        debugger.session?.command(LldbBreakpoint.delete(id)) { _ in }
+                        return
+                    }
+
+                    debugger.instances[function] = id
+                    if let kept = debugger.wanted.first(where: { $0.function == function }) {
+                        debugger.only(function, id, on: kept.thread)
                     }
                 })
             }
@@ -746,7 +795,8 @@ final class Debugger {
         scope.on("choose", taking: FrameRow.self) { row in debugger.choose(row) }
         scope.on("change", taking: Breakpoint.self) { one in debugger.breakpoints.change(one) }
         scope.on("breakMenu", taking: BreakpointPlace.self) { place in debugger.breakpointMenu?(place) }
-        scope.on("fold", taking: String.self) { file in debugger.breakpoints.fold(file) }
+        scope.on("fold", taking: String.self) { key in debugger.breakpoints.fold(key) }
+        scope.on("turnGroup", taking: String.self) { group in debugger.breakpoints.turn(group: group) }
 
         return scope
     }

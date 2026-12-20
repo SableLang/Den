@@ -11,6 +11,8 @@ import Sable.Text
 /// var one = Breakpoint(1, path: "/p/src/main.sb", line: 12)
 /// one.condition = "n > 3"
 /// one.isEnabled = false
+/// one.thread = "worker"
+/// one.group = "Parsing"
 /// kept.breakpoints = [one]
 /// kept.watches = ["n + 1"]
 /// var scheme = Scheme(program: "den")
@@ -119,7 +121,7 @@ public struct ProjectSettings: Sendable {
             members.append(member("line", integer(one.line)))
         }
 
-        for (key, value) in [("path", one.path), ("function", one.function), ("condition", one.condition), ("hitCount", one.hitCount), ("message", one.message), ("after", one.after)] {
+        for (key, value) in [("path", one.path), ("function", one.function), ("condition", one.condition), ("hitCount", one.hitCount), ("message", one.message), ("after", one.after), ("thread", one.thread), ("group", one.group)] {
             if !value.isEmpty {
                 members.append(member(key, text(value)))
             }
@@ -149,6 +151,8 @@ public struct ProjectSettings: Sendable {
             one.hitCount = word(each, "hitCount")
             one.message = word(each, "message")
             one.after = word(each, "after")
+            one.thread = word(each, "thread")
+            one.group = word(each, "group")
             one.isOnce = flag(each, "once", otherwise: false)
             if !one.function.isEmpty || (!one.path.isEmpty && one.line > 0) {
                 made.breakpoints.append(one)

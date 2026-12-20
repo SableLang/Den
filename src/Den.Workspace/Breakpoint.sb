@@ -31,6 +31,13 @@ public struct Breakpoint: Sendable {
     /// there at all, as `file.sb:12` or a function's name; empty for none.
     public var after: String = ""
 
+    /// The one thread it stops, by lldb's number (`#2`) or its name; empty
+    /// for every thread.
+    public var thread: String = ""
+
+    /// The group it is listed in and turned on and off with; empty for none.
+    public var group: String = ""
+
     /// Whether it is there only to run to: not listed, not kept, and gone at
     /// the next stop wherever that is.
     public var isPassing: Bool = false
@@ -59,7 +66,7 @@ public struct Breakpoint: Sendable {
     public var title: String => function.isEmpty ? "\(file):\(line)" : function
 
     /// Whether it does other than stop each time.
-    public var hasOptions: Bool => !condition.isEmpty || !hitCount.isEmpty || !message.isEmpty || isOnce || !after.isEmpty
+    public var hasOptions: Bool => !condition.isEmpty || !hitCount.isEmpty || !message.isEmpty || isOnce || !after.isEmpty || !thread.isEmpty
 
     /// What else it does, in words; empty for nothing.
     ///
@@ -68,6 +75,8 @@ public struct Breakpoint: Sendable {
     /// one.condition = "n == 3"
     /// one.isOnce = true
     /// assert(one.summary == "if n == 3, once")
+    /// one.thread = "#2"
+    /// assert(one.summary == "if n == 3, once, on thread #2")
     /// ```
     public var summary: String {
         get {
@@ -90,6 +99,10 @@ public struct Breakpoint: Sendable {
 
             if !after.isEmpty {
                 parts.append("after \(after)")
+            }
+
+            if !thread.isEmpty {
+                parts.append("on thread \(thread)")
             }
 
             return parts.joined(separator: ", ")

@@ -45,24 +45,40 @@ final class BreakpointList {
     // told, `false` for what only shows otherwise.
     var changed: ((Bool) -> Void)? = none
 
+    // The groups first, each with its row over its files; then those in
+    // none, by their files.
     fn show() {
         var made: (any Any)[] = []
-        for file in files {
-            var isFirst = true
-            let isFolded = folded.contains(file)
-            let text = file.isEmpty ? [] : (lines?(file) ?? [])
-            for each in items.sorted(by: { $0.line < $1.line }) {
-                if each.path == file && !each.isPassing && (isFirst || !isFolded) {
-                    let name = each.function.isEmpty ? SourceLine.enclosing(line: each.line - 1, in: text) : each.function
-                    made.append(BreakpointRow { breakpoint: each, isPlaced: isPlaced(each), isActive: areActive, isFirst: isFirst, name: name, isFolded: isFolded, isChosen: each.id == chosen })
-                    isFirst = false
+        let listed = items.filter { !$0.isPassing }
+        for group in groups {
+            let members = listed.filter { $0.group == group }
+            let groupFolded = !group.isEmpty && folded.contains(BreakpointList.groupKey(group))
+            var isGroupFirst = !group.isEmpty
+            for file in BreakpointList.files(of: members) {
+                var isFirst = true
+                let key = "\(group)\n\(file)"
+                let isFolded = folded.contains(key)
+                let text = file.isEmpty || groupFolded ? [] : (lines?(file) ?? [])
+                for each in members.sorted(by: { $0.line < $1.line }) {
+                    if each.path == file && (isFirst || !isFolded) && (isGroupFirst || !groupFolded) {
+                        let name = each.function.isEmpty ? SourceLine.enclosing(line: each.line - 1, in: text) : each.function
+                        var row = BreakpointRow { breakpoint: each, isPlaced: isPlaced(each), isActive: areActive, isFirst: isFirst, name: name, isFolded: isFolded, isChosen: each.id == chosen }
+                        row.fileKey = key
+                        row.group = group
+                        row.isGroupFirst = isGroupFirst
+                        row.isGroupFolded = groupFolded
+                        row.isGroupOn = members.contains(where: { $0.isEnabled })
+                        row.groupCount = members.count
+                        made.append(row)
+                        isFirst = false
+                        isGroupFirst = false
+                    }
                 }
             }
         }
 
         rows.value = made
         isOff.value = !areActive
-        let listed = items.filter { !$0.isPassing }
         let off = listed.filter { !$0.isEnabled }.count
         heading.value = projectName
         any.value = !listed.isEmpty
@@ -92,14 +108,12 @@ final class BreakpointList {
         changed?(isOwn)
     }
 
-    // The files with some, those of functions (no file) last.
-    var files: String[] {
+    // The groups with some, by name, and none ("") last.
+    var groups: String[] {
         get {
             var found: String[] = []
-            for each in items {
-                if !found.contains(each.path) {
-                    found.append(each.path)
-                }
+            for each in items where !each.isPassing && !found.contains(each.group) {
+                found.append(each.group)
             }
 
             found.sort()
@@ -110,6 +124,27 @@ final class BreakpointList {
 
             return found
         }
+    }
+
+    // What a group's row folds by: no file's key starts so.
+    static fn groupKey(_ group: String) -> String => "\n\(group)"
+
+    // The files some of them are in, those of functions (no file) last.
+    static fn files(of listed: Breakpoint[]) -> String[] {
+        var found: String[] = []
+        for each in listed {
+            if !found.contains(each.path) {
+                found.append(each.path)
+            }
+        }
+
+        found.sort()
+        if found.first == "" {
+            found.remove(at: 0)
+            found.append("")
+        }
+
+        return found
     }
 
     // Takes the place of all there were.
@@ -138,6 +173,30 @@ final class BreakpointList {
             change(there)
         } else {
             add(Breakpoint(nextId, path: path, line: line))
+        }
+    }
+
+    // Turns a group's on where none of them stops, else off.
+    fn turn(group name: String) {
+        let on = items.contains(where: { $0.group == name && !$0.isPassing && $0.isEnabled })
+        var at = 0
+        while at < items.count {
+            if items[at].group == name && !items[at].isPassing {
+                items[at].isEnabled = !on
+            }
+
+            at += 1
+        }
+
+        tell()
+    }
+
+    // Puts one in a group, or in none.
+    fn move(_ id: Int, to group: String) {
+        if let at = index(of: id) {
+            var made = items[at]
+            made.group = group.trimmed()
+            change(made)
         }
     }
 

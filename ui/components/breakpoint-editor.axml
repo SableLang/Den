@@ -4,8 +4,9 @@
 @event changed: Breakpoint
 <!-- Edit Breakpoint, as Xcode's popover has it: whether it stops, where
      it holds, how many hits it lets by, what it says in place of stopping,
-     the one it waits for, and whether it goes once stopped at. Each change
-     is kept as it is made. -->
+     the one it waits for, the one thread it stops, the group it is listed
+     in, and whether it goes once stopped at. Each change is kept as it is
+     made. -->
 <style>
     :host { @apply flex flex-col gap-2.5 px-4 py-3.5 text-[12px]; width: 460px; }
     break-field { @apply flex items-center gap-2.5; }
@@ -37,6 +38,15 @@
 </break-field>
 <field-hint>A breakpoint, as main.sb:12, that must be stopped at first.</field-hint>
 <break-field>
+    <field-name>Thread</field-name>
+    <TextBox class="grow" bind:value="@thread" placeholder="Any" on:submit="@save" on:blur="@save"/>
+</break-field>
+<field-hint>The only thread it stops: its number, as #2 or Thread 2, or its name.</field-hint>
+<break-field>
+    <field-name>Group</field-name>
+    <TextBox class="grow" bind:value="@group" placeholder="None" on:submit="@save" on:blur="@save"/>
+</break-field>
+<break-field>
     <field-name>Options</field-name>
     <CheckBox label="Remove once stopped at" bind:isChecked="@isOnce" on:toggled="@save"/>
 </break-field>
@@ -47,6 +57,8 @@
     var ignored = ""
     var message = ""
     var after = ""
+    var thread = ""
+    var group = ""
     var isOnce = false
 
     var isLine: Bool => breakpoint.function.isEmpty
@@ -59,6 +71,8 @@
         ignored = (try? Int.parse(breakpoint.hitCount)).map { $0 > 1 ? "\($0 - 1)" : "" } ?? ""
         message = breakpoint.message
         after = breakpoint.after
+        thread = breakpoint.thread
+        group = breakpoint.group
         isOnce = breakpoint.isOnce
         link.refresh()
     }
@@ -71,6 +85,8 @@
         made.hitCount = (try? Int.parse(ignored.trimmed())).map { $0 > 0 ? "\($0 + 1)" : "" } ?? ""
         made.message = message
         made.after = after.trimmed()
+        made.thread = thread.trimmed()
+        made.group = group.trimmed()
         made.isOnce = isOnce
         changed(made)
     }

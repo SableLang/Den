@@ -172,3 +172,29 @@ fn aProgramAttachedToIsLeftRunning() {
     session.end()
     expect(render(wire.arguments[wire.last("disconnect")]).contains("\"terminateDebuggee\":false"))
 }
+
+@test
+fn aBreakpointForOneThreadIsToldToLldbOnceItIsPlaced() {
+    var one = DebugBreakpoint(4, path: "/p/src/main.sb", line: 16)
+    one.thread = "#2"
+    let (session, wire) = launched([one])
+    expect(wire.last("evaluate") < 0)
+    wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
+    expect(render(wire.arguments[wire.last("evaluate")]).contains("`breakpoint modify -T '' -x 2 9"))
+
+    // The same again is not said again; every thread again is.
+    let asked = wire.commands.count
+    session.set([one])
+    expect(wire.commands.count == asked)
+    one.thread = ""
+    session.set([one])
+    wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
+    expect(render(wire.arguments[wire.last("evaluate")]).contains("`breakpoint modify -x 4294967295 -T '' 9"))
+}
+
+@test
+fn aBreakpointForEveryThreadSaysNothingToLldb() {
+    let (_, wire) = launched([DebugBreakpoint(4, path: "/p/src/main.sb", line: 16)])
+    wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
+    expect(wire.last("evaluate") < 0)
+}

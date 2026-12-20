@@ -5,21 +5,33 @@
 @event opened: Breakpoint
 @event menu: BreakpointPlace
 @event folded: String
+@event groupTurned: String
 <!-- A breakpoint as Xcode lists it, under its file's row where it is the
      first there: what its line is in and the line, and its flag at the
      right, which turns it on and off. A click goes to its line; the
-     secondary button opens its menu; the file's row folds them. -->
+     secondary button opens its menu; the file's row folds them. The first
+     of a group has the group's row over it, whose flag turns all of it on
+     or off and which folds it. -->
 <style>
     :host { @apply flex flex-col; }
 </style>
-@if (isFirst) {
-    <nav-row class="break-file" on:click="@fold">
+@if (isGroupFirst) {
+    <nav-row class="break-group" on:click="@foldGroup">
+        <fold-arrow class="@groupFoldClass"><Icon name="chevron-down"/></fold-arrow>
+        <Icon name="folder"/>
+        <row-title class="grow overflow-hidden whitespace-nowrap text-ellipsis">@groupName</row-title>
+        <row-detail>@groupCount</row-detail>
+        <break-flag class="@groupMark" on:click="@turnGroup" use:help="@groupHelp"/>
+    </nav-row>
+}
+@if (showsFile) {
+    <nav-row class="@fileClasses" on:click="@fold">
         <fold-arrow class="@foldClass"><Icon name="chevron-down"/></fold-arrow>
         <Icon name="@fileIcon"/>
         <row-title>@file</row-title>
     </nav-row>
 }
-@if (!isFolded) {
+@if (showsBreakpoint) {
     <nav-row class="@classes" on:click="@open" on:pointerdown="@press">
         <break-kind><Icon name="menu"/></break-kind>
         <row-title class="grow overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title>
@@ -37,7 +49,18 @@
     var foldClass: String => isFolded ? "folded" : ""
     var isPlaced: Bool => row.isPlaced
     var title: String => isLine ? "\(row.name.isEmpty ? "unknown" : row.name) \(one.line)" : one.function
-    var classes: String => "break\(one.isEnabled && row.isActive ? "" : " off")\(row.isChosen ? " chosen" : "")\(isPlaced ? "" : " unplaced")"
+    var isGrouped: Bool => !row.group.isEmpty
+    var isGroupFirst: Bool => row.isGroupFirst
+    var isGroupFolded: Bool => row.isGroupFolded
+    var groupName: String => row.group
+    var showsFile: Bool => isFirst && !isGroupFolded
+    var showsBreakpoint: Bool => !isFolded && !isGroupFolded
+    var fileClasses: String => "break-file\(isGrouped ? " grouped" : "")"
+    var groupFoldClass: String => isGroupFolded ? "folded" : ""
+    var groupCount: String => "\(row.groupCount)"
+    var groupMark: String => row.isGroupOn && row.isActive ? "break-on" : "break-off"
+    var groupHelp: String => "\(row.isGroupOn ? "Disable" : "Enable") the group's breakpoints"
+    var classes: String => "break\(isGrouped ? " grouped" : "")\(one.isEnabled && row.isActive ? "" : " off")\(row.isChosen ? " chosen" : "")\(isPlaced ? "" : " unplaced")"
     var mark: String => !one.isEnabled || !row.isActive ? "break-off" : (isPlaced ? (one.hasOptions ? "break-options" : "break-on") : "break-unplaced")
     var flagHelp: String => "\(one.isEnabled ? "Disable" : "Enable") it\(isPlaced ? "" : "; no code is at its line")\(one.hasOptions ? "; \(one.summary)" : "")"
 
@@ -46,7 +69,16 @@
     }
 
     fn fold() {
-        folded(one.path)
+        folded(row.fileKey)
+    }
+
+    fn foldGroup() {
+        folded("\n\(row.group)")
+    }
+
+    fn turnGroup(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        groupTurned(row.group)
     }
 
     fn turn(_ event: RoutedEvent<ClickEvent>) {

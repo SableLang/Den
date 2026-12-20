@@ -1,0 +1,53 @@
+module Den.Toolchain
+
+/// What Den says to lldb itself about a breakpoint, where the protocol has
+/// no word for it: which thread it stops, and taking away one lldb made.
+public struct LldbBreakpoint {
+    /// lldb's for "no thread index".
+    static let anyIndex = "4294967295"
+
+    /// The command that makes breakpoint `id` stop only `thread`: lldb's
+    /// number for it (`#2`, `2`, or `Thread 2` as the Debug navigator names
+    /// one with no name of its own), or its name; empty for every thread.
+    ///
+    /// ```sable
+    /// assert(LldbBreakpoint.only(thread: "#2", id: 7) == "breakpoint modify -T '' -x 2 7")
+    /// assert(LldbBreakpoint.only(thread: "Thread 3", id: 7) == "breakpoint modify -T '' -x 3 7")
+    /// assert(LldbBreakpoint.only(thread: "worker", id: 7) == "breakpoint modify -x 4294967295 -T 'worker' 7")
+    /// assert(LldbBreakpoint.only(thread: "", id: 7) == "breakpoint modify -x 4294967295 -T '' 7")
+    /// ```
+    public static fn only(thread: String, id: Int) -> String {
+        let wanted = thread.trimmed()
+        let number = wanted.hasPrefix("#") ? String(wanted.dropFirst(1)) : (wanted.hasPrefix("Thread ") ? String(wanted.dropFirst(7)).trimmed() : wanted)
+        if let index = try? Int.parse(number), index > 0 {
+            return "breakpoint modify -T '' -x \(index) \(id)"
+        }
+
+        return "breakpoint modify -x \(anyIndex) -T '\(wanted.replacing("'", with: ""))' \(id)"
+    }
+
+    /// Takes away breakpoint `id`.
+    public static fn delete(_ id: Int) -> String => "breakpoint delete \(id)"
+
+    /// The breakpoint lldb said it made (`Breakpoint 3: 2 locations.`);
+    /// none where it made none.
+    ///
+    /// ```sable
+    /// assert(LldbBreakpoint.made(by: "Breakpoint 3: 2 locations.") == 3)
+    /// assert(LldbBreakpoint.made(by: "Breakpoint 12: no locations (pending).\nWARNING: …") == 12)
+    /// assert(LldbBreakpoint.made(by: "error: no function") == none)
+    /// ```
+    public static fn made(by said: String) -> Int? {
+        for line in said.split("\n") {
+            let text = line.trimmed()
+            if text.hasPrefix("Breakpoint ") {
+                let number = String(text.dropFirst(11)).split(":")[0]
+                if let id = try? Int.parse(number) {
+                    return id
+                }
+            }
+        }
+
+        return none
+    }
+}

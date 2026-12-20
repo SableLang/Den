@@ -65,6 +65,10 @@ public final class DebugSession {
     // Whose each of the adapter's own breakpoints is.
     var owners: [Int: Int] = [:]
 
+    // The thread lldb was told each of the adapter's breakpoints stops, by
+    // its id; none for every thread.
+    var onlyOn: [Int: String] = [:]
+
     public init(_ launch: DebugLaunch, over wire: any DebugWire) {
         self.launch = launch
         self.wire = wire
@@ -604,11 +608,22 @@ public final class DebugSession {
             var at = first
             while at < said.count && at - first < wanted.count {
                 let owner = wanted[at - first].id
-                self?.owners[ServerRange.number(said[at], "id")] = owner
+                let id = ServerRange.number(said[at], "id")
+                self?.owners[id] = owner
+                self?.keep(id, to: wanted[at - first].thread)
                 self?.placed?(owner, .read(said[at]))
                 at += 1
             }
         })
+    }
+
+    // Tells lldb which thread one of its breakpoints stops, where that is
+    // not what it was last told.
+    fn keep(_ id: Int, to thread: String) {
+        if id > 0 && (onlyOn[id] ?? "") != thread {
+            onlyOn[id] = thread.isEmpty ? none : thread
+            command(LldbBreakpoint.only(thread: thread, id: id)) { _ in }
+        }
     }
 
     /// Stops where a variable is written: `then` takes what it is known by,

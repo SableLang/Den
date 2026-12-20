@@ -56,6 +56,24 @@ extension DenApp {
         popover.show(at: anchor)
     }
 
+    // A group for a breakpoint, in the palette: one there is, or a new one
+    // by the name typed.
+    fn chooseGroup(for one: Breakpoint) {
+        let list = debugger.breakpoints
+        let palette = self.palette
+        let there = list.groups.filter { !$0.isEmpty && $0 != one.group }
+        let items = there.map { group in
+            PaletteItem { title: group, detail: "Group", icon: "folder", run: { list.move(one.id, to: group) } }
+        }
+
+        palette.toggle(items, placeholder: "A group for \(one.title)", search: { typed in
+            let wanted = typed.trimmed()
+            if !wanted.isEmpty && !there.contains(wanted) && wanted != one.group {
+                palette.add([PaletteItem { title: "New Group “\(wanted)”", detail: "", icon: "folder", run: { list.move(one.id, to: wanted) } }], for: typed)
+            }
+        })
+    }
+
     // The menu of a breakpoint's flag in the gutter.
     fn showBreakpointMenu(_ one: Breakpoint, in document: Document, atX x: F32, y: F32) {
         for each in document.root.children.toArray() where each.hasClass("breakpoint-menu") {
@@ -75,6 +93,14 @@ extension DenApp {
 
         DenApp.item(in: menu, "Disable Other Breakpoints", enabled: others) { list.disableOthers(one.id) }
         DenApp.item(in: menu, "Delete Breakpoint") { list.remove(one.id) }
+        menu.addSeparator()
+        DenApp.item(in: menu, one.group.isEmpty ? "Add to Group…" : "Move to Group…") { app.chooseGroup(for: one) }
+        if !one.group.isEmpty {
+            let on = list.items.contains(where: { $0.group == one.group && !$0.isPassing && $0.isEnabled })
+            DenApp.item(in: menu, "\(on ? "Disable" : "Enable") Group “\(one.group)”") { list.turn(group: one.group) }
+            DenApp.item(in: menu, "Remove from Group") { list.move(one.id, to: "") }
+        }
+
         menu.addSeparator()
         DenApp.item(in: menu, "Reveal in Breakpoint Navigator") { app.layout.show(navigator: "breakpoints") }
         menu.show(atX: x, y: y, in: document)
