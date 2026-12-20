@@ -59,7 +59,8 @@ extension DenApp {
         }
 
         product("analyze", "Analyze", "Ctrl+Shift+B") { .analyze(schemes.current.checkOptions) }
-        product("build", "Build", "Ctrl+B") { .build(schemes.current.buildOptions) }
+        command("build", "Build", "Product", "Ctrl+B") { app.build() }
+        commands.command("build")!.enablement = isIdle
         product("clean", "Clean Build Folder", "Ctrl+Shift+K") { .clean() }
         product("formatProject", "Format Project", "") { .format() }
         command("checkFormatting", "Check Formatting", "Product") { app.checkFormatting() }
@@ -68,6 +69,7 @@ extension DenApp {
         commands.command("fixAll")!.enablement = isIdle
 
         command("chooseScheme", "Choose Scheme…", "Product", "Meta+Number0") { app.chooseScheme() }
+        command("chooseDestination", "Choose Destination…", "Product", "Ctrl+Shift+Number0") { app.chooseDestination() }
         command("editScheme", "Edit Scheme…", "Product", "Ctrl+Shift+Comma") { schemes.edit() }
         command("newScheme", "New Scheme…", "Product") { schemes.edit(copy: true) }
         command("explainIssue", "Explain Issue", "Editor") { app.explainIssue() }
@@ -120,6 +122,7 @@ extension DenApp {
         // The Toolchains window: installs and sysroots through the
         // builder, so their output is in the console and Stop ends them.
         toolchains.runs = { command, then in app.builder.start(command, then: then) }
+        toolchains.sysrootsChanged = { app.destinations.look() }
         toolchains.confirm = packages.confirm
         toolchains.changed = { app.toolchainChanged() }
         schemes.missingToolchain = { version in app.offerToolchain(version) }
@@ -156,6 +159,11 @@ extension DenApp {
     // it; and for Profile Memory with its objects kept, for the heap.
     fn runProgram(keepingObjects: Bool = false) {
         if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        if !destinations.current.isThisComputer {
+            refuseToStart("run")
             return
         }
 
@@ -196,6 +204,67 @@ extension DenApp {
     }
 
     fn isIdle() -> Bool => !builder.isRunning && !debugger.isLive
+
+    // ---- Destinations -------------------------------------------------------------
+
+    // Builds the scheme for the destination chosen; one that needs what this
+    // computer has not says so, and is not built.
+    fn build() {
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        let destination = destinations.current
+        if !destination.isReady {
+            layout.debugAreaShown.value = true
+            console.write("Building for \(destination.name) needs \(destination.missing), \(destination.help)\(destination.addsSysroot ? " (Choose Destination… adds it)" : "")", kind: "error")
+            return
+        }
+
+        var options = schemes.current.buildOptions
+        options.append(contentsOf: destination.buildOptions)
+        builder.start(.build(options))
+    }
+
+    // Only what is built for this computer is started: on a simulator, a
+    // phone or in a browser it is not yet (SableLang/Den#56).
+    fn refuseToStart(_ verb: String) {
+        let destination = destinations.current
+        layout.debugAreaShown.value = true
+        console.write("Den does not \(verb) a program on \(destination.name) yet: Build builds it, into target/\(destination.triple)/; choose This Computer to \(verb) it here", kind: "info")
+    }
+
+    // The destinations, to choose one: each says what it still needs here,
+    // and a Linux one without its sysroot is added from here.
+    fn chooseDestination() {
+        let destinations = self.destinations
+        destinations.look()
+        let chosen = destinations.current.triple
+        var items: PaletteItem[] = []
+        for destination in destinations.all.peek() {
+            var detail = destination.triple.isEmpty ? "What Den runs on" : destination.triple
+            if !destination.isReady {
+                detail += " · needs \(destination.missing)"
+            }
+
+            items.append(PaletteItem { title: destination.name, detail: destination.triple == chosen ? "chosen · \(detail)" : detail, icon: destination.icon, run: { destinations.choose(destination) } })
+        }
+
+        let toolchains = self.toolchains
+        for destination in destinations.all.peek() {
+            if !destination.addsSysroot || destination.isReady {
+                continue
+            }
+
+            var target = SysrootTarget(triple: destination.triple)
+            target.detail = destination.detail
+            items.append(PaletteItem { title: "Add the Sysroot for \(destination.name)…", detail: "sable target add \(destination.triple)", icon: "download", run: {
+                toolchains.add(target)
+            } })
+        }
+
+        palette.toggle(items, placeholder: "Destinations")
+    }
 
     // ---- Schemes -------------------------------------------------------------
 

@@ -1,0 +1,111 @@
+module Den.Toolchain
+
+/// Where Build builds for, as Xcode's run destinations: this computer, or
+/// another machine's target (`sable build --target`), with what it still
+/// needs on this one, said where it is chosen.
+///
+/// What each needs is what `sable` looks for: the Linux sysroots
+/// `sable target list` lists (`SysrootTarget`); for the rest, what was
+/// found on this computer, by the names in `Destination.needs`.
+/// Workaround (SableLang/Den#141, for Rikarin/Sable#1176 and
+/// Rikarin/Sable#1337): `sable target list` lists only the Linux sysroots,
+/// as text, so the rest is looked for as `sable` looks.
+///
+/// ```sable
+/// let linux = SysrootTarget.read(["x86_64-unknown-linux-gnu  Ubuntu 22.04 (jammy), glibc 2.35  not installed"])
+/// let all = Destination.all(sysroots: linux, found: ["simulator"])
+/// assert(all[0].isThisComputer && all[0].isReady && all[0].buildOptions == [])
+/// let simulator = all.first(where: { $0.triple == "arm64-apple-ios-simulator" })!
+/// assert(simulator.isReady && simulator.buildOptions == ["--target", "arm64-apple-ios-simulator"])
+/// let android = all.first(where: { $0.triple == "aarch64-linux-android" })!
+/// assert(!android.isReady && android.missing.contains("NDK"))
+/// let ubuntu = all.first(where: { $0.triple == "x86_64-unknown-linux-gnu" })!
+/// assert(ubuntu.missing == "its sysroot" && ubuntu.help.contains("sable target add"))
+/// assert(!ubuntu.isReady && ubuntu.addsSysroot && ubuntu.detail == "Ubuntu 22.04 (jammy), glibc 2.35")
+/// assert(Destination.named("", in: all).name == "This Computer")
+/// assert(Destination.named("no-such-triple", in: all).isThisComputer)
+/// ```
+@derive(Equatable, Debug)
+public struct Destination: Sendable {
+    /// The target's triple; empty for this computer.
+    public var triple: String
+
+    /// What the toolbar calls it, and its icon.
+    public var name: String
+    public var icon: String
+
+    /// What it is built as, beside its name: a sysroot's system.
+    public var detail: String = ""
+
+    /// What this computer lacks to build for it, in a few words, and
+    /// where it is looked for; empty where nothing is.
+    public var missing: String = ""
+    public var help: String = ""
+
+    /// Whether `sable target add` makes what it lacks.
+    public var addsSysroot: Bool = false
+
+    public init(triple: String, name: String, icon: String) {
+        self.triple = triple
+        self.name = name
+        self.icon = icon
+    }
+
+    public var isThisComputer: Bool => triple.isEmpty
+    public var isReady: Bool => missing.isEmpty
+
+    /// What `sable build` is given for it.
+    public var buildOptions: String[] => triple.isEmpty ? [] : ["--target", triple]
+
+    /// What each of the destinations not given by a sysroot needs, by the
+    /// name `found` gives when this computer has it, and where it is looked
+    /// for.
+    public static let needs: [String: (String, String)] = [
+        "windows": ("a Windows SDK", "in ~/.sable/sysroots/x86_64-pc-windows-msvc, laid out as `xwin splat --use-winsysroot-style` makes it"),
+        "wasi": ("wasi-libc", "from wasi-sdk (WASI_SDK_PATH, /opt/wasi-sdk) or Homebrew's wasi-libc"),
+        "simulator": ("Xcode's iOS Simulator SDK", "which `xcrun --sdk iphonesimulator` finds"),
+        "ndk": ("Android's NDK", "in ANDROID_NDK_HOME, or in Android Studio's SDK (ANDROID_HOME, ~/Library/Android/sdk)"),
+    ]
+
+    /// Every destination, this computer first; `found` names what this
+    /// computer has of `needs`.
+    public static fn all(sysroots: SysrootTarget[], found: String[]) -> Destination[] {
+        var made = [Destination(triple: "", name: "This Computer", icon: "laptop")]
+        made.append(Destination(triple: "x86_64-apple-darwin", name: "Intel Mac", icon: "laptop"))
+        for sysroot in sysroots {
+            var linux = Destination(triple: sysroot.triple, name: "Linux (\(sysroot.triple.split("-").first.map { String($0) } ?? ""))", icon: "display")
+            linux.detail = sysroot.detail
+            linux.addsSysroot = true
+            if !sysroot.isInstalled {
+                linux.missing = "its sysroot"
+                linux.help = "which `sable target add \(sysroot.triple)` downloads"
+            }
+
+            made.append(linux)
+        }
+
+        made.append(needing("windows", found, Destination(triple: "x86_64-pc-windows-msvc", name: "Windows", icon: "display")))
+        made.append(needing("wasi", found, Destination(triple: "wasm32-wasi", name: "WASI", icon: "terminal")))
+        made.append(needing("wasi", found, Destination(triple: "wasm32-browser", name: "Browser", icon: "globe")))
+        made.append(needing("simulator", found, Destination(triple: "arm64-apple-ios-simulator", name: "iOS Simulator", icon: "phone")))
+        made.append(needing("ndk", found, Destination(triple: "aarch64-linux-android", name: "Android (ARM64)", icon: "phone")))
+        made.append(needing("ndk", found, Destination(triple: "x86_64-linux-android", name: "Android (x86_64)", icon: "phone")))
+        return made
+    }
+
+    static fn needing(_ need: String, _ found: String[], _ destination: Destination) -> Destination {
+        var made = destination
+        if !found.contains(need) {
+            made.missing = needs[need]?.0 ?? need
+            made.help = needs[need]?.1 ?? ""
+        }
+
+        return made
+    }
+
+    /// The destination of a triple, kept with the project; this computer
+    /// for one there is not.
+    public static fn named(_ triple: String, in all: Destination[]) -> Destination {
+        return all.first(where: { $0.triple == triple }) ?? all.first(where: { $0.isThisComputer }) ?? Destination(triple: "", name: "This Computer", icon: "laptop")
+    }
+}

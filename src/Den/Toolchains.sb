@@ -43,6 +43,9 @@ final class Toolchains {
     var confirm: (String, @escaping () -> Void) -> Void = { _, then in then() }
     var changed: () -> Void = { }
 
+    // Told when a sysroot was added or removed.
+    var sysrootsChanged: () -> Void = { }
+
     init(project: Project, sable: SableCommands, console: Console) {
         self.project = project
         self.sable = sable
@@ -195,13 +198,19 @@ final class Toolchains {
 
     fn add(_ target: SysrootTarget) {
         let toolchains = self
-        runs?(ToolchainCommand("Add \(target.triple)", "Adding the sysroot for \(target.triple)", ["target", "add", target.triple])) { _ in toolchains.listTargets() }
+        runs?(ToolchainCommand("Add \(target.triple)", "Adding the sysroot for \(target.triple)", ["target", "add", target.triple])) { _ in
+            toolchains.listTargets()
+            toolchains.sysrootsChanged()
+        }
     }
 
     fn remove(target: SysrootTarget) {
         let toolchains = self
         confirm("Remove the sysroot for \(target.triple)? Building for it downloads it again.") {
-            toolchains.sable.run(["target", "remove", target.triple], in: toolchains.folder) { _, _ in toolchains.listTargets() }
+            toolchains.sable.run(["target", "remove", target.triple], in: toolchains.folder) { _, _ in
+                toolchains.listTargets()
+                toolchains.sysrootsChanged()
+            }
         }
     }
 

@@ -1,0 +1,145 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The toolbar's destination: where Build builds for, kept with the project
+// (`ProjectSettings.destination`), and what each one there is still needs
+// on this computer, looked for as the project opens and as the menu does.
+//
+// Workaround (SableLang/Den#141, for Rikarin/Sable#1176 and
+// Rikarin/Sable#1337): `sable target list` names only the Linux sysroots, as
+// text, so what the other targets need is looked for where `sable` looks
+// (its NativeTarget.sysrootCandidates and androidNdks).
+final class Destinations {
+    let schemes: Schemes
+    let sable: SableCommands
+
+    // Every destination, and the one chosen; what the toolbar shows of it.
+    let all: Signal<Destination[]> = Signal(Destination.all(sysroots: [], found: []))
+    let name: Signal<String> = Signal("This Computer")
+    let icon: Signal<String> = Signal("laptop")
+    let classes: Signal<String> = Signal("")
+
+    var sysroots: SysrootTarget[] = []
+    var found: String[] = []
+
+    // `xcrun` while it is asked for the simulator's SDK.
+    var asking: CommandOutput? = none
+
+    init(schemes: Schemes, sable: SableCommands) {
+        self.schemes = schemes
+        self.sable = sable
+    }
+
+    var current: Destination => .named(schemes.settings.destination, in: all.peek())
+
+    fn choose(_ destination: Destination) {
+        schemes.settings.destination = destination.triple
+        schemes.keep()
+        show()
+    }
+
+    fn show() {
+        let chosen = current
+        name.value = chosen.name
+        icon.value = chosen.icon
+        classes.value = chosen.isReady ? "" : "missing"
+    }
+
+    // ---- What this computer has ------------------------------------------------------
+
+    // Looks again for what each needs: the sysroots `sable` lists, the files
+    // it looks for, and Xcode's simulator SDK, which `xcrun` is asked for.
+    fn look() {
+        // The simulator's SDK stays found until xcrun answers again.
+        var have = Destinations.files()
+        have.append(contentsOf: found.filter { $0 == "simulator" })
+        found = have
+        made()
+        let destinations = self
+        sable.run(["target", "list"]) { _, lines in
+            destinations.sysroots = SysrootTarget.read(lines)
+            destinations.made()
+        }
+
+        asking?.stop()
+        asking = CommandOutput(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], in: "/", output: true, then: [weak self] (succeeded, lines) => {
+            guard let destinations = self else {
+                return
+            }
+
+            destinations.asking = none
+            destinations.found = destinations.found.filter { $0 != "simulator" }
+            if succeeded && lines.contains(where: { !$0.trimmed().isEmpty }) {
+                destinations.found.append("simulator")
+            }
+
+            destinations.made()
+        })
+    }
+
+    fn poll() {
+        asking?.poll()
+    }
+
+    fn made() {
+        all.value = Destination.all(sysroots: sysroots, found: found)
+        show()
+    }
+
+    // What of `Destination.needs` is where `sable` looks for it.
+    static fn files() -> String[] {
+        let home = Environment.variable("HOME") ?? ""
+        var have: String[] = []
+        if Directory.exists(FilePath("\(home)/.sable/sysroots/x86_64-pc-windows-msvc")) {
+            have.append("windows")
+        }
+
+        var wasi = ["\(home)/.sable/sysroots/wasm32-wasi", "/opt/wasi-sdk/share/wasi-sysroot", "/opt/homebrew/share/wasi-sysroot", "/usr/local/share/wasi-sysroot", "/usr/share/wasi-sysroot"]
+        if let sysroot = Environment.variable("WASI_SYSROOT"), !sysroot.isEmpty {
+            wasi.append(sysroot)
+        }
+
+        if let sdk = Environment.variable("WASI_SDK_PATH"), !sdk.isEmpty {
+            wasi.append("\(sdk)/share/wasi-sysroot")
+        }
+
+        if wasi.contains(where: { Directory.exists(FilePath($0)) }) {
+            have.append("wasi")
+        }
+
+        var ndks: String[] = []
+        for name in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"] {
+            if let ndk = Environment.variable(name), !ndk.isEmpty {
+                ndks.append(ndk)
+            }
+        }
+
+        for name in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+            if let sdk = Environment.variable(name), !sdk.isEmpty {
+                ndks.append("\(sdk)/ndk")
+            }
+        }
+
+        ndks.append(contentsOf: ["\(home)/Library/Android/sdk/ndk", "\(home)/Android/Sdk/ndk"])
+        if ndks.contains(where: { Directory.exists(FilePath($0)) }) {
+            have.append("ndk")
+        }
+
+        return have
+    }
+
+    // ---- The toolbar ----------------------------------------------------------------------
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("name", signal: name)
+        scope.set("icon", signal: icon)
+        scope.set("classes", signal: classes)
+        return scope
+    }
+}

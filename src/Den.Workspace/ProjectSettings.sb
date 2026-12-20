@@ -20,6 +20,7 @@ import Sable.Text
 /// scheme.profile = "release"
 /// kept.schemes = [scheme]
 /// kept.chosen = "den"
+/// kept.destination = "wasm32-wasi"
 /// assert(ProjectSettings.read(kept.written) == kept)
 /// assert(ProjectSettings.read("no JSON") == ProjectSettings())
 /// ```
@@ -34,6 +35,10 @@ public struct ProjectSettings: Sendable {
     /// The schemes there are, and the name of the one chosen.
     public var schemes: Scheme[] = []
     public var chosen: String = ""
+
+    /// The triple of the destination Build builds for; empty for this
+    /// computer.
+    public var destination: String = ""
 
     public init() { }
 
@@ -98,6 +103,7 @@ public struct ProjectSettings: Sendable {
                 member("watches", array(watches.map { text($0) })),
                 member("schemes", array(schemes.map { ProjectSettings.json($0) })),
                 member("chosen", text(chosen)),
+                member("destination", text(destination)),
             ]), pretty(2))
         }
     }
@@ -174,6 +180,7 @@ public struct ProjectSettings: Sendable {
         }
 
         made.chosen = word(said, "chosen")
+        made.destination = word(said, "destination")
         return made
     }
 
