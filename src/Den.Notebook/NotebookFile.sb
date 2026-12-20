@@ -8,36 +8,15 @@ module Den.Notebook
 /// SableLang/Notebook's `NotebookSession`.
 ///
 /// ```sable
-/// let file = "import Notebook\n// %% [markdown]\n// # Sales\n// %%\nlet a = 1\nshow(a)\n// %%\nshow(a + 1)"
-/// let cells = NotebookFile.cells(file)
-/// assert(cells.count == 4 && cells[0].text == "import Notebook" && cells[0].marker == 0)
-/// assert(cells[1].isMarkdown && cells[1].text == "# Sales" && cells[1].marker == 2)
-/// assert(cells[2].text == "let a = 1\nshow(a)" && cells[2].first == 5 && cells[2].last == 6)
-/// assert(NotebookFile.cell(at: 6, in: cells) == 2 && NotebookFile.cell(at: 7, in: cells) == 3)
-/// let program = NotebookFile.program(file, through: 2)
-/// assert(program.lines().toArray().count == file.lines().toArray().count + 1)
-/// assert(program.lines().toArray()[3] == "NotebookSession.cell(2)")
-/// assert(program.lines().toArray()[6] == "" && program.hasSuffix("NotebookSession.finish()"))
-/// assert(NotebookFile.imports("import DataFrame\n  import Sales.Report\nlet a = 1") == ["DataFrame", "Sales.Report"])
-///
-/// // Cells written back: the same file, but for the lines' spacing.
-/// let written = NotebookFile.text(of: cells)
-/// assert(written == "import Notebook\n\n// %% [markdown]\n// # Sales\n// %%\nlet a = 1\nshow(a)\n// %%\nshow(a + 1)\n")
-/// assert(NotebookFile.cells(written).map { $0.text } == cells.map { $0.text })
-/// var more = cells
-/// more.insert(NotebookCell(number: 0, markdown: true, text: "A note\n\nand another"), at: 0)
-/// assert(NotebookFile.text(of: more).hasPrefix("// %% [markdown]\n// A note\n//\n// and another\n// %%\nimport Notebook\n"))
+/// let cells = NotebookFile.cells("import Notebook\n// %%\nshow(1)")
+/// assert(cells.count == 2 && cells[1].text == "show(1)")
+/// assert(NotebookFile.program("import Notebook\n// %%\nshow(1)").contains("NotebookSession.cell(1)"))
 /// ```
 public enum NotebookFile {
     /// The extension a notebook's file has: `sales.sbnb`.
     public static let suffix = ".sbnb"
 
     /// What a new notebook is: the imports and one empty code cell.
-    ///
-    /// ```sable
-    /// let cells = NotebookFile.cells(NotebookFile.empty)
-    /// assert(cells.count == 2 && cells[1].text.trimmed().isEmpty && !cells[1].isMarkdown)
-    /// ```
     public static let empty = "import DataFrame\nimport Notebook\nimport Notebook.Charts\n\n// %%\n\n"
 
     /// What a notebook made from the template is: a Markdown cell, a frame

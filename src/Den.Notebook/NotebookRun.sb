@@ -7,18 +7,9 @@ module Den.Notebook
 ///
 /// ```sable
 /// var run = NotebookRun()
-/// for line in ["\u{1E}{\"t\":\"cell\",\"cell\":1}", "printed", "\u{1E}{\"t\":\"text\",\"text\":\"shown\"}",
-///              "\u{1E}{\"t\":\"cell\",\"cell\":2}", "\u{1E}{\"t\":\"table\",\"id\":0,\"rows\":300,\"columns\":[{\"name\":\"a\",\"type\":\"I64\"}],\"from\":0,\"page\":[{\"a\":7}]}",
-///              "\u{1E}{\"t\":\"done\"}"] {
-///     run.hear(line)
-/// }
-/// assert(run.outputs[1] == [.Printed(text: "printed"), .Text(text: "shown")] && run.outputs[2] == [.Table(id: 0)])
-/// assert(run.isDone && run.current == 2 && run.tables[0]!.rows[0] == ["7"] && run.ran == [1, 2])
-/// assert(run.tables[0]!.missing(250) == 200 && run.tables[0]!.missing(0) == none)
-/// run.hear("\u{1E}{\"t\":\"page\",\"id\":0,\"from\":200,\"page\":[{\"a\":9}]}")
-/// assert(run.tables[0]!.rows[200] == ["9"])
-/// run.failed("index out of range", at: 2)
-/// assert(run.outputs[2]!.last == .Error(message: "index out of range") && run.failedCell == 2)
+/// run.hear("\u{1E}{\"t\":\"cell\",\"cell\":1}")
+/// run.hear("printed")
+/// assert(run.outputs[1] == [.Printed(text: "printed")] && run.ran == [1])
 /// ```
 public struct NotebookRun: Sendable {
     /// What each cell showed, by its number.

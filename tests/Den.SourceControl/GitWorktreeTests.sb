@@ -1,0 +1,57 @@
+module GitWorktreeTests
+
+// GitWorktree (Den.SourceControl): `git worktree list --porcelain -z`, and
+// the commands that add and remove one.
+
+import Den.SourceControl
+import Sable.Testing
+
+// Three worktrees as git lists them: fields ended by NUL, a record by
+// another.
+let listed = "worktree /src/den\0HEAD 7211377aa\0branch refs/heads/main\0\0worktree /src/den-fix\0HEAD 6a2c00bb\0detached\0locked on a stick\0\0worktree /src/den-old\0HEAD 6a2c00bb\0branch refs/heads/old/work\0prunable gitdir file points to non-existent location\0\0"
+
+@test
+fn theFirstIsTheMainOneOnItsBranch() {
+    let trees = GitWorktree.read(listed)
+    expect(trees.count == 3)
+    expect(trees[0].isMain && trees[0].path == "/src/den" && trees[0].branch == "main" && trees[0].commit == "7211377")
+    expect(!trees[1].isMain && !trees[2].isMain)
+}
+
+@test
+fn aDetachedOneHasNoBranchAndALockSaysWhy() {
+    let tree = GitWorktree.read(listed)[1]
+    expect(tree.isDetached && tree.branch.isEmpty)
+    expect(tree.isLocked && tree.lockReason == "on a stick")
+}
+
+@test
+fn aBranchKeepsItsSlashesAndAGoneFolderIsPrunable() {
+    let tree = GitWorktree.read(listed)[2]
+    expect(tree.branch == "old/work" && tree.name == "den-old" && tree.isPrunable)
+}
+
+@test
+fn theLastRecordCountsWithoutItsEndingNul() {
+    let trees = GitWorktree.read("worktree /a\0HEAD 1234567\0branch refs/heads/main")
+    expect(trees.count == 1 && trees[0].branch == "main")
+}
+
+@test(arguments: ["", "\0", "HEAD 1234567\0\0"])
+fn nothingButFieldsIsNoWorktree(_ said: String) {
+    expect(GitWorktree.read(said).isEmpty)
+}
+
+@test
+fn aNewOneGoesBesideTheMainOneNamedAfterItsBranch() {
+    expect(GitWorktree.place(for: "fix/parser", beside: "/src/den") == "/src/den-fix-parser")
+    expect(GitWorktree.adding(at: "/src/den-fix", branch: "fix") == ["worktree", "add", "/src/den-fix", "fix"])
+    expect(GitWorktree.adding(at: "/x", branch: "b", making: true, from: "origin/b") == ["worktree", "add", "-b", "b", "/x", "origin/b"])
+}
+
+@test
+fn itIsRemovedWithItsChangesOnlyWhenForced() {
+    let tree = GitWorktree(path: "/src/den-fix")
+    expect(tree.removing() == ["worktree", "remove", "/src/den-fix"])
+    expect(tree.removing(force: true) == ["worktree", "remove", "--force", "/src/den-fix"])
+}

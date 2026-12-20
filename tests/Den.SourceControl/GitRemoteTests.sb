@@ -1,0 +1,50 @@
+module GitRemoteTests
+
+// GitRemote (Den.SourceControl): `git remote -v`, a name for a remote,
+// and the one a new branch is pushed to.
+
+import Den.SourceControl
+import Sable.Testing
+
+@test
+fn aRemoteIsOneThoughGitListsItTwice() {
+    let remotes = GitRemote.read("origin\tgit@github.com:me/den.git (fetch)\norigin\tgit@github.com:me/den.git (push)\n")
+    expect(remotes.count == 1)
+    expect(remotes[0].name == "origin" && remotes[0].url == "git@github.com:me/den.git" && remotes[0].pushUrl == remotes[0].url)
+}
+
+@test
+fn itsPushAddressMayDiffer() {
+    let remotes = GitRemote.read("upstream\thttps://github.com/SableLang/Den (fetch)\nupstream\tno_push (push)\n")
+    expect(remotes[0].url == "https://github.com/SableLang/Den" && remotes[0].pushUrl == "no_push")
+}
+
+@test
+fn theyKeepGitsOrder() {
+    let remotes = GitRemote.read("b\t/b (fetch)\nb\t/b (push)\na\t/a (fetch)\na\t/a (push)\n")
+    expect(remotes.map { $0.name } == ["b", "a"])
+}
+
+@test
+fn anAddressWithSpacesIsKeptWhole() {
+    let remotes = GitRemote.read("disk\t/Volumes/My Disk/den.git (fetch)\n")
+    expect(remotes[0].url == "/Volumes/My Disk/den.git")
+}
+
+@test(arguments: ["upstream", "my-fork", "a.b"])
+fn aNameGitTakes(_ name: String) {
+    expect(GitRemote.isName(name))
+}
+
+@test(arguments: ["", "a b", "-x", "x/"])
+fn aNameGitRefuses(_ name: String) {
+    expect(!GitRemote.isName(name))
+}
+
+@test
+fn aNewBranchGoesToOriginOrTheOnlyRemoteElseIsAsked() {
+    expect(GitRemote.pushedTo(["upstream", "origin"]) == "origin")
+    expect(GitRemote.pushedTo(["fork"]) == "fork")
+    expect(GitRemote.pushedTo(["fork", "upstream"]) == none)
+    expect(GitRemote.pushedTo([]) == none)
+}

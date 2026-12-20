@@ -1,0 +1,78 @@
+module NotebookFileTests
+
+// NotebookFile (Den.Notebook): a .sbnb file's cells, the program made of
+// it, and the cells written back.
+
+import Den.Notebook
+import Sable.Testing
+
+let file = "import Notebook\n// %% [markdown]\n// # Sales\n// %%\nlet a = 1\nshow(a)\n// %%\nshow(a + 1)"
+
+@test
+fn theLinesAboveTheFirstMarkerAreACellOfTheirOwn() {
+    let cells = NotebookFile.cells(file)
+    expect(cells.count == 4)
+    expect(cells[0].text == "import Notebook" && cells[0].marker == 0 && !cells[0].hasMarker)
+}
+
+@test
+fn aMarkdownCellIsItsCommentsUnwritten() {
+    let cell = NotebookFile.cells(file)[1]
+    expect(cell.isMarkdown && cell.text == "# Sales" && cell.marker == 2)
+}
+
+@test
+fn aCodeCellKnowsItsLines() {
+    let cells = NotebookFile.cells(file)
+    expect(cells[2].text == "let a = 1\nshow(a)" && cells[2].first == 5 && cells[2].last == 6)
+    expect(NotebookFile.cell(at: 6, in: cells) == 2 && NotebookFile.cell(at: 7, in: cells) == 3)
+}
+
+@test
+fn theImportsAreReadAsWritten() {
+    expect(NotebookFile.imports("import DataFrame\n  import Sales.Report\nlet a = 1") == ["DataFrame", "Sales.Report"])
+    expect(NotebookFile.imports("public import Notebook\n// import Hidden") == ["Notebook"])
+}
+
+@test
+fn theProgramTellsEachCellAndKeepsTheLines() {
+    let program = NotebookFile.program(file).lines().toArray()
+    expect(program.count == file.lines().toArray().count + 1)
+    expect(program[3] == "NotebookSession.cell(2)" && program[6] == "NotebookSession.cell(3)")
+    expect(program.last == "NotebookSession.finish()")
+}
+
+@test
+fn runThroughACellTheRestAreBlankLines() {
+    let program = NotebookFile.program(file, through: 2).lines().toArray()
+    expect(program[6] == "" && program[7] == "")
+    expect(program.count == file.lines().toArray().count + 1)
+}
+
+@test
+fn cellsWrittenBackAreTheSameFileButForSpacing() {
+    let cells = NotebookFile.cells(file)
+    let written = NotebookFile.text(of: cells)
+    expect(written == "import Notebook\n\n// %% [markdown]\n// # Sales\n// %%\nlet a = 1\nshow(a)\n// %%\nshow(a + 1)\n")
+    expect(NotebookFile.cells(written).map { $0.text } == cells.map { $0.text })
+}
+
+@test
+fn aMarkdownCellPutFirstIsMarkedAndItsBlankLinesKept() {
+    var cells = NotebookFile.cells(file)
+    cells.insert(NotebookCell(number: 0, markdown: true, text: "A note\n\nand another"), at: 0)
+    expect(NotebookFile.text(of: cells).hasPrefix("// %% [markdown]\n// A note\n//\n// and another\n// %%\nimport Notebook\n"))
+}
+
+@test
+fn aNewNotebookIsItsImportsAndAnEmptyCodeCell() {
+    let cells = NotebookFile.cells(NotebookFile.empty)
+    expect(cells.count == 2 && !cells[1].isMarkdown && cells[1].text.trimmed().isEmpty)
+    expect(NotebookFile.imports(NotebookFile.empty).contains("Notebook"))
+}
+
+@test
+fn theTemplateHasMarkdownAndCode() {
+    let cells = NotebookFile.cells(NotebookFile.template)
+    expect(cells.contains(where: { $0.isMarkdown }) && cells.filter { !$0.isMarkdown }.count >= 3)
+}

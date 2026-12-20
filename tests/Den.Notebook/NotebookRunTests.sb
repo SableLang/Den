@@ -1,0 +1,62 @@
+module NotebookRunTests
+
+// NotebookRun (Den.Notebook): what a run of a notebook's program said, by
+// cell, and its tables paged.
+
+import Den.Notebook
+import Sable.Testing
+
+fn heard(_ lines: String[]) -> NotebookRun {
+    var run = NotebookRun()
+    for line in lines {
+        run.hear(line)
+    }
+
+    return run
+}
+
+let twoCells = [
+    "\u{1E}{\"t\":\"cell\",\"cell\":1}", "printed", "\u{1E}{\"t\":\"text\",\"text\":\"shown\"}",
+    "\u{1E}{\"t\":\"cell\",\"cell\":2}", "\u{1E}{\"t\":\"table\",\"id\":0,\"rows\":300,\"columns\":[{\"name\":\"a\",\"type\":\"I64\"}],\"from\":0,\"page\":[{\"a\":7}]}",
+    "\u{1E}{\"t\":\"done\"}",
+]
+
+@test
+fn whatACellPrintedAndShowedIsItsInOrder() {
+    let run = heard(twoCells)
+    expect(run.outputs[1] == [.Printed(text: "printed"), .Text(text: "shown")])
+    expect(run.outputs[2] == [.Table(id: 0)])
+}
+
+@test
+fn itKnowsWhereItIsAndWhatRan() {
+    let run = heard(twoCells)
+    expect(run.isDone && run.current == 2 && run.ran == [1, 2])
+}
+
+@test
+fn aTablesMissingRowsAreAskedForByPage() {
+    let run = heard(twoCells)
+    expect(run.tables[0]!.rows[0] == ["7"])
+    expect(run.tables[0]!.missing(250) == 200 && run.tables[0]!.missing(0) == none)
+}
+
+@test
+fn aPageFillsTheRowsItHolds() {
+    var run = heard(twoCells)
+    run.hear("\u{1E}{\"t\":\"page\",\"id\":0,\"from\":200,\"page\":[{\"a\":9}]}")
+    expect(run.tables[0]!.rows[200] == ["9"])
+}
+
+@test
+fn aFailureIsTheCellsLastOutput() {
+    var run = heard(twoCells)
+    run.failed("index out of range", at: 2)
+    expect(run.outputs[2]!.last == .Error(message: "index out of range") && run.failedCell == 2)
+}
+
+@test
+fn whatComesBeforeAnyCellBeginsIsTheFirstCells() {
+    let run = heard(["early", "\u{1E}{\"t\":\"cell\",\"cell\":1}", "later"])
+    expect(run.outputs[0] == [.Printed(text: "early")] && run.outputs[1] == [.Printed(text: "later")])
+}

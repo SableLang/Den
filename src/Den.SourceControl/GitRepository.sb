@@ -79,13 +79,6 @@ public final class GitRepository {
     /// submodule, a worktree), and those in them. `target`, hidden folders
     /// and `.git` itself are not looked in. `children` names a folder's
     /// folders; `hasGit` says whether a folder has a `.git`.
-    ///
-    /// ```sable
-    /// let tree: [String: String[]] = ["/p": ["libs", "src", "target"], "/p/libs": ["anbu", "zlib"], "/p/libs/anbu": ["src"], "/p/libs/anbu/src": [], "/p/libs/zlib": [], "/p/src": [], "/p/target": ["dep"]]
-    /// let gits: [String: Bool] = ["/p": true, "/p/libs/anbu": true, "/p/target/dep": true]
-    /// let found = GitRepository.nested(in: "/p", children: { tree[$0] ?? [] }, hasGit: { gits[$0] ?? false })
-    /// assert(found == ["/p/libs/anbu"])
-    /// ```
     public static fn nested(in folder: String, children: (String) -> String[], hasGit: (String) -> Bool, atMost: Int = 64) -> String[] {
         var found: String[] = []
         var waiting = [folder]
@@ -101,6 +94,9 @@ public final class GitRepository {
                 let path = "\(at)/\(name)"
                 if hasGit(path) {
                     found.append(path)
+                    if found.count >= atMost {
+                        return found
+                    }
                 }
 
                 waiting.append(path)

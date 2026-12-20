@@ -1,0 +1,35 @@
+module NotebookPackageTests
+
+// NotebookPackage (Den.Notebook): the manifest of the package a notebook's
+// program is built in, from what `sable tree --json` says.
+
+import Den.Notebook
+import Sable.Testing
+
+let tree = "{\"members\":[{\"name\":\"sales\",\"directory\":\"/p/sales\",\"modules\":[\"Sales\"],\"targets\":[{\"kind\":\"library\"}],\"dependencies\":[{\"name\":\"anbu\",\"source\":\"path\",\"directory\":\"/p/anbu\"},{\"name\":\"dataframe\",\"source\":\"git\"}]}],\"packages\":[{\"name\":\"dataframe\",\"source\":\"git\",\"git\":\"https://example.com/DataFrame\",\"commit\":\"abc\"}]}"
+
+@test
+fn theProjectsDependenciesComeFromTheSameSources() {
+    let made = NotebookPackage.manifest(tree: tree, member: "/p/sales", imports: ["Sales"])
+    expect(made.contains(".path(\"anbu\", \"/p/anbu\")"))
+    expect(made.contains(".git(\"dataframe\", \"https://example.com/DataFrame\", rev: \"abc\")"))
+}
+
+@test
+fn dataFrameIsNotAddedWhereTheProjectHasIt() {
+    let made = NotebookPackage.manifest(tree: tree, member: "/p/sales", imports: ["Sales"])
+    expect(!made.contains(NotebookPackage.dataFrame) && made.contains(NotebookPackage.notebook))
+}
+
+@test
+fn theProjectIsADependencyOnlyWhereItsModulesAreImported() {
+    expect(NotebookPackage.manifest(tree: tree, member: "/p/sales", imports: ["Sales"]).contains(".path(\"sales\", \"/p/sales\")"))
+    expect(!NotebookPackage.manifest(tree: tree, member: "/p/sales", imports: ["DataFrame"]).contains("\"/p/sales\""))
+}
+
+@test
+fn aNotebookInNoPackageHasNotebookAndDataFrame() {
+    let alone = NotebookPackage.manifest(tree: "", member: "", imports: [])
+    expect(alone.contains(NotebookPackage.dataFrame) && alone.contains(NotebookPackage.notebook))
+    expect(alone.contains(".executable(\"notebook\", path: \"main.sb\")"))
+}

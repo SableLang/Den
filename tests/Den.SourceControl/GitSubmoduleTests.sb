@@ -1,0 +1,38 @@
+module GitSubmoduleTests
+
+// GitSubmodule (Den.SourceControl): `git submodule status --recursive`,
+// each submodule's state by the mark before its commit.
+
+import Den.SourceControl
+import Sable.Testing
+
+@test
+fn aSubmoduleAtItsRecordHasNoMark() {
+    let modules = GitSubmodule.read(" 7211377aa libs/anbu (v1.2-3-g7211377)\n")
+    expect(modules.count == 1)
+    expect(modules[0].path == "libs/anbu" && modules[0].name == "anbu" && modules[0].commit == "7211377")
+    expect(modules[0].described == "v1.2-3-g7211377" && modules[0].state == .Current)
+}
+
+@test
+fn eachMarkIsAState() {
+    let modules = GitSubmodule.read("-6a2c00bb vendor/zlib\n+1a2b3c4d libs/platform (heads/main)\nUffff0000 docs\n")
+    expect(modules.map { $0.state } == [.NotInitialised, .Moved, .Conflicted])
+}
+
+@test
+fn oneNotCheckedOutHasNothingDescribed() {
+    let modules = GitSubmodule.read("-6a2c00bb vendor/zlib\n")
+    expect(modules[0].described.isEmpty && modules[0].path == "vendor/zlib")
+}
+
+@test(arguments: ["", "x", " abc\n"])
+fn aLineWithNoPathIsNoSubmodule(_ said: String) {
+    expect(GitSubmodule.read(said).isEmpty)
+}
+
+@test
+fn anUpdateInitialisesAndGoesIntoTheirsToo() {
+    expect(GitSubmodule.updating("libs/anbu") == ["submodule", "update", "--init", "--recursive", "--", "libs/anbu"])
+    expect(GitSubmodule.updating() == ["submodule", "update", "--init", "--recursive"])
+}

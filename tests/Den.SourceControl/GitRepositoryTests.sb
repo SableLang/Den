@@ -1,0 +1,63 @@
+module GitRepositoryTests
+
+// GitRepository (Den.SourceControl): the repositories in a project's
+// folder, and the git folders to watch apart from it.
+
+import Den.SourceControl
+import Sable.Testing
+
+// A folder's folders, and which have a .git.
+fn found(_ tree: [String: String[]], gits: String[], in folder: String = "/p") -> String[] {
+    return GitRepository.nested(in: folder, children: { tree[$0] ?? [] }, hasGit: { gits.contains($0) })
+}
+
+@test
+fn aSubmoduleOrACloneInTheFolderIsFound() {
+    let tree = ["/p": ["libs", "src"], "/p/libs": ["anbu", "zlib"], "/p/libs/anbu": ["src"], "/p/libs/anbu/src": [], "/p/libs/zlib": [], "/p/src": []]
+    expect(found(tree, gits: ["/p", "/p/libs/anbu"]) == ["/p/libs/anbu"])
+}
+
+@test
+fn theFolderItselfIsNotOneOfThem() {
+    expect(found(["/p": []], gits: ["/p"]).isEmpty)
+}
+
+@test
+fn targetAndHiddenFoldersAreNotLookedIn() {
+    let tree = ["/p": ["target", ".build", "src"], "/p/target": ["dep"], "/p/.build": ["x"], "/p/src": []]
+    expect(found(tree, gits: ["/p/target/dep", "/p/.build/x", "/p/target", "/p/.build"]).isEmpty)
+}
+
+@test
+fn oneInsideAnotherIsFoundToo() {
+    let tree = ["/p": ["a"], "/p/a": ["b"], "/p/a/b": []]
+    expect(found(tree, gits: ["/p/a", "/p/a/b"]) == ["/p/a", "/p/a/b"])
+}
+
+@test
+fn nearerOnesComeFirst() {
+    let tree = ["/p": ["deep", "near"], "/p/deep": ["down"], "/p/deep/down": [], "/p/near": []]
+    expect(found(tree, gits: ["/p/deep/down", "/p/near"]) == ["/p/near", "/p/deep/down"])
+}
+
+@test
+fn itStopsAtAsManyAsItIsTold() {
+    let tree = ["/p": ["a", "b", "c"], "/p/a": [], "/p/b": [], "/p/c": []]
+    let first = GitRepository.nested(in: "/p", children: { tree[$0] ?? [] }, hasGit: { $0 != "/p" }, atMost: 2)
+    expect(first == ["/p/a", "/p/b"])
+}
+
+@test
+fn aWorktreesGitFoldersAreOutsideIt() {
+    expect(GitRepository.outside(["/src/den/.git/worktrees/fix", "/src/den/.git"], of: "/src/den-fix") == ["/src/den/.git/worktrees/fix", "/src/den/.git"])
+}
+
+@test
+fn theProjectsOwnGitFolderIsNot() {
+    expect(GitRepository.outside(["/src/den/.git", "/src/den/.git"], of: "/src/den").isEmpty)
+}
+
+@test
+fn aFolderBelowTheRootWatchesTheRootsOnce() {
+    expect(GitRepository.outside(["/src/.git", "/src/.git", ""], of: "/src/den") == ["/src/.git"])
+}
