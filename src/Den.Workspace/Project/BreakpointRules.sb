@@ -1,0 +1,38 @@
+module Den.Workspace
+
+/// Which of a project's breakpoints a program debugged is given, and which
+/// are left once it has stopped: those that are off, that wait for another,
+/// that stop once, and the one there only to run to. One is made for each
+/// time something is debugged, shared by the programs debugged together.
+///
+/// ```sable
+/// let first = Breakpoint(1, path: "/p/main.sb", line: 3)
+/// var second = Breakpoint(2, function: "App.run")
+/// second.after = "main.sb:3"
+/// var rules = BreakpointRules()
+/// assert(rules.given([first, second], areActive: true).map { $0.id } == [1])
+/// _ = rules.stopped(at: [1], among: [first, second])
+/// assert(rules.given([first, second], areActive: true).map { $0.id } == [1, 2])
+/// ```
+public struct BreakpointRules: Sendable {
+    // Those that waited for another, which was stopped at.
+    var released: Int[] = []
+
+    public init() { }
+
+    /// Those a program is to have now. The one to run to is there even with
+    /// the others turned off, as it was asked for since.
+    public fn given(_ all: Breakpoint[], areActive: Bool) -> Breakpoint[] => all.filter { $0.isPassing || (areActive && $0.isEnabled && ($0.after.isEmpty || released.contains($0.id))) }
+
+    /// Takes that a program stopped at some of them, or for another reason
+    /// at none, and gives those that stay. What waited for one of them no
+    /// longer does.
+    public mutating fn stopped(at ids: Int[], among all: Breakpoint[]) -> Breakpoint[] {
+        let titles = all.filter { ids.contains($0.id) }.map { $0.title }
+        for each in all where titles.contains(each.after) && !released.contains(each.id) {
+            released.append(each.id)
+        }
+
+        return all.filter { !$0.isPassing && !($0.isOnce && ids.contains($0.id)) }
+    }
+}

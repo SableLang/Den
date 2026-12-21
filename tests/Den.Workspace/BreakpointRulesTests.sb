@@ -1,0 +1,90 @@
+module BreakpointRulesTests
+
+// BreakpointRules (Den.Workspace): which breakpoints a program is given, and
+// which stay once it has stopped.
+
+import Den.Workspace
+import Sable.Testing
+
+fn line(_ id: Int, _ number: Int, after: String = "") -> Breakpoint {
+    var made = Breakpoint(id, path: "/p/src/main.sb", line: number)
+    made.after = after
+    return made
+}
+
+fn passing(_ id: Int, _ number: Int) -> Breakpoint {
+    var made = line(id, number)
+    made.isPassing = true
+    return made
+}
+
+fn ids(_ all: Breakpoint[]) -> Int[] => all.map { $0.id }
+
+@test
+fn oneTurnedOffIsNotGiven() {
+    var off = line(2, 5)
+    off.isEnabled = false
+    expect(ids(BreakpointRules().given([line(1, 3), off], areActive: true)) == [1])
+}
+
+@test
+fn withAllTurnedOffOnlyTheOneToRunToIsGiven() {
+    expect(ids(BreakpointRules().given([line(1, 3), passing(2, 9)], areActive: false)) == [2])
+}
+
+@test
+fn oneThatWaitsIsGivenOnceTheOtherWasStoppedAt() {
+    let all = [line(1, 3), line(2, 5, after: "main.sb:3"), line(3, 7, after: "main.sb:5")]
+    var rules = BreakpointRules()
+    expect(ids(rules.given(all, areActive: true)) == [1])
+    // Stopped for another reason, nothing is released.
+    expect(ids(rules.stopped(at: [], among: all)) == [1, 2, 3])
+    expect(ids(rules.given(all, areActive: true)) == [1])
+    _ = rules.stopped(at: [1], among: all)
+    expect(ids(rules.given(all, areActive: true)) == [1, 2])
+    _ = rules.stopped(at: [2], among: all)
+    expect(ids(rules.given(all, areActive: true)) == [1, 2, 3])
+    // The next time debugged, they wait again.
+    expect(ids(BreakpointRules().given(all, areActive: true)) == [1])
+}
+
+@test
+fn oneThatWaitedStaysReleasedAsItsLinesMove() {
+    var rules = BreakpointRules()
+    _ = rules.stopped(at: [1], among: [line(1, 3), line(2, 5, after: "main.sb:3")])
+    expect(ids(rules.given([line(1, 4), line(2, 6, after: "main.sb:4")], areActive: true)) == [1, 2])
+}
+
+@test
+fn oneThatWaitedAndIsTurnedOffIsNotGiven() {
+    var waiting = line(2, 5, after: "main.sb:3")
+    var rules = BreakpointRules()
+    _ = rules.stopped(at: [1], among: [line(1, 3), waiting])
+    waiting.isEnabled = false
+    expect(ids(rules.given([line(1, 3), waiting], areActive: true)) == [1])
+}
+
+@test
+fn oneThatStopsOnceGoesOnlyWhenItIsStoppedAt() {
+    var once = line(1, 3)
+    once.isOnce = true
+    let all = [once, line(2, 5)]
+    var rules = BreakpointRules()
+    expect(ids(rules.stopped(at: [2], among: all)) == [1, 2])
+    expect(ids(rules.stopped(at: [1], among: all)) == [2])
+}
+
+@test
+fn whatWaitedForOneThatStopsOnceIsStillReleased() {
+    var once = line(1, 3)
+    once.isOnce = true
+    var rules = BreakpointRules()
+    let stay = rules.stopped(at: [1], among: [once, line(2, 5, after: "main.sb:3")])
+    expect(ids(stay) == [2] && ids(rules.given(stay, areActive: true)) == [2])
+}
+
+@test
+fn theOneToRunToGoesWhereverItStops() {
+    var rules = BreakpointRules()
+    expect(ids(rules.stopped(at: [], among: [line(1, 3), passing(2, 9)])) == [1])
+}

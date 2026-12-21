@@ -252,6 +252,17 @@ final class BreakpointList {
         }
     }
 
+    // Leaves only some of them, telling nobody: the others went as the
+    // program stopped or ended.
+    fn keep(_ stays: Breakpoint[]) {
+        for each in items where !stays.contains(where: { $0.id == each.id }) {
+            placements[each.id] = none
+            forget(each.id)
+        }
+
+        items = stays
+    }
+
     fn removeAll() {
         for (id, _) in tracked {
             forget(id)

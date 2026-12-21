@@ -41,8 +41,9 @@ final class Debugger: ProjectPart {
     // listed.
     let chores: Commands = Commands()
 
-    // The breakpoints that waited for another, which was stopped at.
-    var released: Int[] = []
+    // Which breakpoints the programs are given, anew each time something is
+    // debugged.
+    var rules: BreakpointRules = BreakpointRules()
 
     // The instructions stopped at in the one looked at, by address, and
     // those the debugger placed.
@@ -264,7 +265,7 @@ final class Debugger: ProjectPart {
             return
         }
 
-        released = []
+        rules = BreakpointRules()
         wentWell = true
         byInstruction = false
         values.before = [:]
@@ -389,11 +390,7 @@ final class Debugger: ProjectPart {
     // Those a program is to have now.
     fn wanted(of program: DebuggedProgram) -> DebugBreakpoint[] {
         var made: DebugBreakpoint[] = []
-        for each in breakpoints.items {
-            if !each.isPassing && (!breakpoints.areActive || !each.isEnabled || (!each.after.isEmpty && !released.contains(each.id))) {
-                continue
-            }
-
+        for each in rules.given(breakpoints.items, areActive: breakpoints.areActive) {
             var one = each.function.isEmpty ? DebugBreakpoint(each.id, path: Debugger.source(each.path), line: program.debuggee.builtLines[each.id] ?? each.line) : DebugBreakpoint(each.id, function: each.function)
             one.condition = each.condition
             one.hitCount = each.hitCount
@@ -577,26 +574,9 @@ final class Debugger: ProjectPart {
 
     fn halted(_ program: DebuggedProgram, _ stop: DebugStop) {
         flush(program)
-        var stays: Breakpoint[] = []
-        for each in breakpoints.items {
-            if !each.isPassing && !(each.isOnce && stop.breakpoints.contains(each.id)) {
-                stays.append(each)
-            }
-        }
-
-        for id in stop.breakpoints {
-            if let at = breakpoints.index(of: id) {
-                let title = breakpoints.items[at].title
-                for each in breakpoints.items {
-                    if each.after == title && !released.contains(each.id) {
-                        released.append(each.id)
-                    }
-                }
-            }
-        }
-
+        let stays = rules.stopped(at: stop.breakpoints, among: breakpoints.items)
         if stays.count != breakpoints.items.count {
-            breakpoints.items = stays
+            breakpoints.keep(stays)
             breakpoints.tell()
         } else {
             send()
@@ -641,7 +621,10 @@ final class Debugger: ProjectPart {
         program.tab?.write(ended, code == 0 || code == none ? "tool" : "warning")
         program.adapter.stop()
         programs = programs.filter { $0 !== program }
-        breakpoints.items = breakpoints.items.filter { !$0.isPassing || !self.programs.isEmpty }
+        if programs.isEmpty {
+            breakpoints.keep(breakpoints.items.filter { !$0.isPassing })
+        }
+
         if let next = programs.first(where: { $0.isStopped }) ?? programs.first {
             for each in breakpoints.items {
                 place(each.id)
