@@ -3,16 +3,19 @@ module Den
 import Den.Toolchain
 import Sable.Time
 
-// One of the programs a scheme started together: what runs it, and a
-// console of its own, a tab beside Den's.
+// One of the programs a scheme started together: what runs it, none where the
+// debugger does, and a console of its own, a tab beside Den's.
 final class RunningProgram {
     let name: String
 
     // Its tab's value, which no other tab of the debug area has.
     var tab: String => "program \(name)"
-    let run: ToolchainRun
+    let run: ToolchainRun?
     let console: Console = Console()
     let started: Instant = .now()
+
+    // Whether it runs, and here: one debugged is the debugger's to end.
+    var isLive: Bool => run != none && !isOver
 
     // Whether it has ended, and how: well, badly, or as it was stopped.
     var isOver: Bool = false
@@ -21,7 +24,7 @@ final class RunningProgram {
     // Its lines, for the report.
     var written: (String, String)[] = []
 
-    init(name: String, run: ToolchainRun) {
+    init(name: String, run: ToolchainRun? = none) {
         self.name = name
         self.run = run
     }
@@ -33,7 +36,7 @@ final class RunningProgram {
 
     // Takes what has come from it; whether it ended now.
     fn poll(isStopped: Bool) -> Bool {
-        if isOver {
+        guard let run = self.run, !isOver else {
             return false
         }
 

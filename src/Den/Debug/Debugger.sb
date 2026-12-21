@@ -8,8 +8,8 @@ import Den.Workspace
 import Sable.IO
 import Sable.Time
 
-// Debugging: builds the program, runs it under the debugger and shows where
-// it is. It owns the session and the adapter, what is kept of debugging with
+// Debugging: runs a program under the debugger, or several together, and
+// shows where the one looked at is. It owns their sessions, what is kept of debugging with
 // the project (with its schemes, `Schemes`), and what the debug area and the two navigators
 // show. What the editor shows is worked out in `DenApp+Debug`.
 final class Debugger {
@@ -31,48 +31,27 @@ final class Debugger {
     let schemes: Schemes
     var folder: FilePath? = none
 
-    var adapter: DebugAdapter? = none
-    var session: DebugSession? = none
+    // The programs debugged, and the one looked at: what the views show, and
+    // the commands go on, is its. Breakpoints are all of theirs.
+    var programs: DebuggedProgram[] = []
+    var current: DebuggedProgram? = none
+    var session: DebugSession? => current?.session
 
     // What runs for the debugger: the formatters being written, the tests
     // listed.
     var chores: CommandOutput[] = []
 
-    // When a program asked to end is ended the hard way.
-    var deadline: Instant? = none
-
-    // Where the program was in the files when it was built, by breakpoint:
-    // text edited since moves them here and not there.
-    var builtLines: [Int: Int] = [:]
-
     // The breakpoints that waited for another, which was stopped at.
     var released: Int[] = []
 
-    // The functions asked of Sable's own breakpoint command, once each, and
-    // the breakpoint lldb made for each one's instances: 0 until it says.
-    var tried: String[] = []
-    var instances: [String: Int] = [:]
-
-    // The thread lldb was told each of those stops; none for every thread.
-    var instanceThreads: [String: String] = [:]
-
-    // The instructions to stop at, by address, for this run only, and
+    // The instructions stopped at in the one looked at, by address, and
     // those the debugger placed.
-    var instructionBreaks: String[] = []
-    var placedInstructions: String[] = []
+    var instructionBreaks: String[] => current?.instructionBreaks ?? []
+    var placedInstructions: String[] => current?.placedInstructions ?? []
 
     // Whether the last step was by an instruction: where it stops with no
     // source, the disassembly is shown.
     var byInstruction: Bool = false
-
-    // What is stopped at when it is written to: what it is called, and what
-    // the debugger knows it by.
-    var watchpoints: (String, String)[] = []
-
-    // The output's line that has not ended yet, and what wrote it.
-    var partial: String = ""
-    var partialKind: String = "output"
-    var isHeard: Bool = false
 
     // "idle", "launching", "running" or "stopped"; why it stopped; what is
     // debugged; and why it could not be, where the adapter said nothing.
@@ -81,9 +60,11 @@ final class Debugger {
     let target: Signal<String> = Signal("")
     let advice: Signal<String> = Signal("")
 
-    // The process, 0 where there is none; its threads, the one looked at
-    // and its calls, and the call chosen. The debug area and the debug
-    // navigator work out what they show from these.
+    // Every program debugged, for the debug navigator, told again as one of
+    // them goes on or stops; and of the one looked at, its process, 0 where
+    // there is none, its threads, the one looked at and its calls, and the
+    // call chosen.
+    let shown: Signal<DebuggedProgram[]> = Signal([], in: .shared, equals: (a, b) => false)
     let process: Signal<Int> = Signal(0)
     let threads: Signal<DebugThread[]> = Signal([])
     let looked: Signal<Int> = Signal(0)
@@ -113,8 +94,9 @@ final class Debugger {
     var chose: (() -> Void)? = none
     var marked: (() -> Void)? = none
 
-    // Told once, as the scheme's program has ended, and whether well.
+    // Told once, as the scheme's programs have all ended, and whether well.
     var finished: ((Bool) -> Void)? = none
+    var wentWell: Bool = true
 
     // Asked for a breakpoint's menu, from the navigator.
     var breakpointMenu: ((BreakpointPlace) -> Void)? = none
@@ -136,13 +118,19 @@ final class Debugger {
         values.declares = [weak self] (name, line) => self?.text?(line).map { SourceLine.declares(name, in: $0) } ?? false
         values.isArgument = [weak self] (line) => self?.text?(line).map { SourceLine.names(in: $0).contains("fn") } ?? false
         values.changed = [weak self] () => self?.marked?()
+        builder.programs.chose = [weak self] (tab) => {
+            if let debugger = self, let program = debugger.programs.first(where: { $0.tab === tab }) {
+                debugger.look(at: program)
+            }
+        }
+
         schemes.read = [weak self] () => self?.takeKept()
     }
 
-    var isLive: Bool => session != none
+    var isLive: Bool => !programs.isEmpty
 
     // Whether it is stopped and its stack is known, which comes after.
-    var isStopped: Bool => session?.state == .Stopped && session?.stop != none
+    var isStopped: Bool => current?.isStopped ?? false
     var isRunning: Bool => session?.state == .Running
 
     // ---- What is kept ------------------------------------------------------------
@@ -185,17 +173,19 @@ final class Debugger {
     // The folder a scheme's program starts in.
     fn folder(of scheme: Scheme) -> String => scheme.folder.isEmpty ? "\(project.root)" : "\(project.root.appending(scheme.folder))"
 
-    // Debugs a scheme's program once it is built; `then` is told as it has
-    // ended.
-    fn launch(_ scheme: Scheme, _ name: String, _ environment: String[], then: @escaping (Bool) -> Void) {
-        let launch = DebugLaunch(
-            program: "\(built(name, by: scheme))",
-            arguments: ShellWords.split(scheme.arguments),
-            environment: environment,
-            workingDirectory: folder(of: scheme)
-        )
+    // Debugs a scheme's program once it is built, or several together, given
+    // the scheme, the program's name and its environment; `then` is told
+    // once all have ended.
+    fn launch(_ all: (Scheme, String, String[])[], then: @escaping (Bool) -> Void) {
         finished = then
-        begin(launch, called: name)
+        begin(all.map { scheme, name, environment in
+            (all.count > 1 ? scheme.name : name, DebugLaunch(
+                program: "\(self.built(name, by: scheme))",
+                arguments: ShellWords.split(scheme.arguments),
+                environment: environment,
+                workingDirectory: self.folder(of: scheme)
+            ))
+        })
     }
 
     // Debugs one test: the tests' harness is built for it, and runs it alone.
@@ -241,92 +231,178 @@ final class Debugger {
         chores.append(CommandOutput(command, in: "\(project.root)", then: then))
     }
 
-    // Has Sable's formatters written, then starts the adapter.
     fn begin(_ launch: DebugLaunch, called name: String) {
+        begin([(name, launch)])
+    }
+
+    // Has Sable's formatters written, then starts an adapter for each.
+    fn begin(_ all: (String, DebugLaunch)[]) {
         guard let place = folder, !isLive else {
             return
         }
 
         let formatters = "\(place.appending("debug").appending("sable_lldb.py"))"
         _ = try? Directory.create(place.appending("debug"), recursive: true)
-        target.value = name
+        target.value = all.map { $0.0 }.joined(separator: ", ")
         advice.value = ""
         run(["sable", "debug", "--write-plugin", formatters], [weak self] { succeeded, lines in
-            var ready = launch
+            var ready = all
             if succeeded {
-                ready.formatters = formatters
+                for at in 0..<ready.count {
+                    ready[at].1.formatters = formatters
+                }
             } else {
                 self?.console.write("Values are shown as the debugger has them, without Sable's formatters: \(lines.last ?? "sable debug failed")", kind: "warning")
             }
 
-            self?.connect(ready, called: name)
+            self?.connect(ready)
         })
     }
 
-    fn connect(_ launch: DebugLaunch, called name: String) {
+    fn connect(_ all: (String, DebugLaunch)[]) {
         if isLive {
             return
         }
 
-        let adapter = DebugAdapter()
-        let session = DebugSession(launch, over: adapter)
-        self.adapter = adapter
-        self.session = session
-        builtLines = [:]
-        for each in breakpoints.items {
-            builtLines[each.id] = each.line
-        }
-
         released = []
-        tried = []
-        instances = [:]
-        instanceThreads = [:]
-        instructionBreaks = []
-        placedInstructions = []
+        wentWell = true
         byInstruction = false
-        watchpoints = []
-        partial = ""
-        isHeard = false
-        deadline = none
         values.before = [:]
         values.now = [:]
-        adapter.told = [weak self, weak session] { event, body in
-            self?.isHeard = true
-            session?.hear(event, body)
+        programs = all.map { name, launch in DebuggedProgram(name: name, launch, tab: all.count > 1 ? RunningProgram(name: name) : none) }
+        current = programs.first
+        target.value = current?.name ?? ""
+        if all.count > 1 {
+            console.write("Debugging \(all.map { $0.0 }.joined(separator: ", ")) together", kind: "tool")
+            builder.programs.begin(programs.compactMap { $0.tab })
         }
 
-        adapter.ended = [weak session] { reason in session?.lost(reason) }
-        session.changed = [weak self] { self?.show() }
-        session.stopped = [weak self] { stop in self?.halted(stop) }
-        session.printed = [weak self] { text, isError, isTool in self?.take(text, isTool ? "tool" : (isError ? "error" : "output")) }
-        session.placed = [weak self] { id, placement in self?.placed(id, placement) }
-        session.ended = [weak self] { code, reason in self?.over(code, reason) }
-        builder.say("Debugging \(name)", "", "working")
-        session.start(wanted)
+        sayDebugging()
+        // One that cannot be started leaves the list as it says so.
+        let started = programs
+        for each in started {
+            start(each)
+        }
+
         show()
+    }
+
+    fn start(_ program: DebuggedProgram) {
+        for each in breakpoints.items {
+            program.builtLines[each.id] = each.line
+        }
+
+        let session = program.session
+        program.adapter.told = [weak program] { event, body in
+            program?.isHeard = true
+            program?.session.hear(event, body)
+        }
+
+        program.adapter.ended = [weak session] { reason in session?.lost(reason) }
+        session.changed = [weak self] { self?.show() }
+        session.stopped = [weak self, weak program] { stop in
+            if let one = program {
+                self?.halted(one, stop)
+            }
+        }
+
+        session.printed = [weak self, weak program] { text, isError, isTool in
+            if let one = program {
+                self?.take(one, text, isTool ? "tool" : (isError ? "error" : "output"))
+            }
+        }
+
+        session.placed = [weak self, weak program] { id, placement in
+            if let one = program {
+                self?.placed(one, id, placement)
+            }
+        }
+
+        session.ended = [weak self, weak program] { code, reason in
+            if let one = program {
+                self?.over(one, code, reason)
+            }
+        }
+
+        session.start(wanted(of: program))
+    }
+
+    fn sayDebugging() {
+        builder.say("Debugging \(programs.map { $0.name }.joined(separator: ", "))", "", "working")
+    }
+
+    // Says in the activity view where a program is stopped, and which one
+    // where there are several.
+    fn sayStopped(_ program: DebuggedProgram) {
+        guard let stop = program.session.stop else {
+            return
+        }
+
+        let place = program.session.frame.map { "\($0.title), line \($0.line)" } ?? ""
+        builder.say(stop.isFatal ? stop.reason : (programs.count > 1 ? "\(program.name) Stopped" : "Stopped"), place, "working")
+    }
+
+    // Shows another of the programs debugged: its console, and where it is
+    // where it is stopped. The variables are its as they come (`show`).
+    fn look(at program: DebuggedProgram, showing: Bool = true) {
+        if program === current {
+            return
+        }
+
+        current = program
+        target.value = program.name
+        reason.value = program.isStopped ? program.session.stop?.reason ?? "" : ""
+        values.before = [:]
+        values.now = [:]
+        values.clear()
+        for gauge in gauges {
+            gauge.clear()
+        }
+
+        showWatchpoints()
+        if let tab = program.tab, builder.programs.shown.peek() != tab.name {
+            builder.programs.show(tab.name)
+        }
+
+        show()
+        if program.isStopped {
+            sayStopped(program)
+            if showing {
+                chose?()
+            }
+        } else {
+            sayDebugging()
+        }
+    }
+
+    // Writes in a program's own console, or in Den's where it has none.
+    fn write(_ program: DebuggedProgram?, _ text: String, _ kind: String) {
+        if let tab = program?.tab {
+            tab.write(text, kind)
+        } else {
+            console.write(text, kind: kind)
+        }
     }
 
     // ---- Breakpoints -----------------------------------------------------------------
 
-    // Those the session is to have now.
-    var wanted: DebugBreakpoint[] {
-        get {
-            var made: DebugBreakpoint[] = []
-            for each in breakpoints.items {
-                if !each.isPassing && (!breakpoints.areActive || !each.isEnabled || (!each.after.isEmpty && !released.contains(each.id))) {
-                    continue
-                }
-
-                var one = each.function.isEmpty ? DebugBreakpoint(each.id, path: Debugger.source(each.path), line: builtLines[each.id] ?? each.line) : DebugBreakpoint(each.id, function: each.function)
-                one.condition = each.condition
-                one.hitCount = each.hitCount
-                one.message = each.message
-                one.thread = each.thread
-                made.append(one)
+    // Those a program is to have now.
+    fn wanted(of program: DebuggedProgram) -> DebugBreakpoint[] {
+        var made: DebugBreakpoint[] = []
+        for each in breakpoints.items {
+            if !each.isPassing && (!breakpoints.areActive || !each.isEnabled || (!each.after.isEmpty && !released.contains(each.id))) {
+                continue
             }
 
-            return made
+            var one = each.function.isEmpty ? DebugBreakpoint(each.id, path: Debugger.source(each.path), line: program.builtLines[each.id] ?? each.line) : DebugBreakpoint(each.id, function: each.function)
+            one.condition = each.condition
+            one.hitCount = each.hitCount
+            one.message = each.message
+            one.thread = each.thread
+            made.append(one)
         }
+
+        return made
     }
 
     // A file as the program's debug information names it: the standard
@@ -347,61 +423,81 @@ final class Debugger {
     }
 
     fn send() {
-        let given = wanted
-        session?.set(given)
+        for each in programs {
+            send(to: each)
+        }
+    }
+
+    fn send(to program: DebuggedProgram) {
+        let given = wanted(of: program)
+        program.session.set(given)
         // What Sable's own command made goes, or stops another thread, with
         // the breakpoint it was made for.
-        for (function, id) in instances {
+        for (function, id) in program.instances {
             let kept = given.first(where: { $0.function == function })
             if kept == none {
-                instances[function] = none
-                instanceThreads[function] = none
-                tried = tried.filter { $0 != function }
+                program.instances[function] = none
+                program.instanceThreads[function] = none
+                program.tried = program.tried.filter { $0 != function }
                 if id > 0 {
-                    session?.command(LldbBreakpoint.delete(id)) { _ in }
+                    program.session.command(LldbBreakpoint.delete(id)) { _ in }
                 }
             } else if id > 0 {
-                only(function, id, on: kept!.thread)
+                only(program, function, id, on: kept!.thread)
             }
         }
     }
 
     // Tells lldb the thread the breakpoint it made for a function's
     // instances stops, where it was told another.
-    fn only(_ function: String, _ id: Int, on thread: String) {
-        if (instanceThreads[function] ?? "") != thread {
-            instanceThreads[function] = thread.isEmpty ? none : thread
-            session?.command(LldbBreakpoint.only(thread: thread, id: id)) { _ in }
+    fn only(_ program: DebuggedProgram, _ function: String, _ id: Int, on thread: String) {
+        if (program.instanceThreads[function] ?? "") != thread {
+            program.instanceThreads[function] = thread.isEmpty ? none : thread
+            program.session.command(LldbBreakpoint.only(thread: thread, id: id)) { _ in }
         }
     }
 
-    fn placed(_ id: Int, _ placement: DebugPlacement) {
-        breakpoints.place(id, placement)
+    // A breakpoint is where any of the programs has it: most are in the code
+    // of one and nowhere in the others.
+    fn place(_ id: Int) {
+        let all = programs.compactMap { $0.placements[id] }
+        if let placement = all.first(where: { $0.isPlaced }) ?? all.first {
+            breakpoints.place(id, placement)
+        }
+    }
+
+    fn placed(_ program: DebuggedProgram, _ id: Int, _ placement: DebugPlacement) {
+        program.placements[id] = placement
+        place(id)
         // A generic function has an instance per type, whose names Sable's
         // own command finds.
-        if let at = breakpoints.index(of: id), !placement.isPlaced && isRunning {
+        if let at = breakpoints.index(of: id), !placement.isPlaced && program.session.state == .Running {
             let function = breakpoints.items[at].function
-            if !function.isEmpty && !tried.contains(function) {
-                tried.append(function)
-                instances[function] = 0
-                session?.command("sable-break \(function)", [weak self] { said in
-                    if !said.trimmed().isEmpty {
-                        self?.console.write(said.trimmed(), kind: "tool")
+            if !function.isEmpty && !program.tried.contains(function) {
+                program.tried.append(function)
+                program.instances[function] = 0
+                program.session.command("sable-break \(function)", [weak self, weak program] { said in
+                    guard let debugger = self, let one = program else {
+                        return
                     }
 
-                    guard let debugger = self, let id = LldbBreakpoint.made(by: said) else {
+                    if !said.trimmed().isEmpty {
+                        debugger.write(one, said.trimmed(), "tool")
+                    }
+
+                    guard let id = LldbBreakpoint.made(by: said) else {
                         return
                     }
 
                     // Taken away while lldb was making it.
-                    if debugger.instances[function] == none {
-                        debugger.session?.command(LldbBreakpoint.delete(id)) { _ in }
+                    if one.instances[function] == none {
+                        one.session.command(LldbBreakpoint.delete(id)) { _ in }
                         return
                     }
 
-                    debugger.instances[function] = id
-                    if let kept = debugger.wanted.first(where: { $0.function == function }) {
-                        debugger.only(function, id, on: kept.thread)
+                    one.instances[function] = id
+                    if let kept = debugger.wanted(of: one).first(where: { $0.function == function }) {
+                        debugger.only(one, function, id, on: kept.thread)
                     }
                 })
             }
@@ -411,15 +507,19 @@ final class Debugger {
     // Puts a breakpoint on an instruction, by its address, or takes the one
     // there away.
     fn toggleInstruction(_ address: String) {
-        if instructionBreaks.contains(address) {
-            instructionBreaks = instructionBreaks.filter { $0 != address }
+        guard let program = current else {
+            return
+        }
+
+        if program.instructionBreaks.contains(address) {
+            program.instructionBreaks = program.instructionBreaks.filter { $0 != address }
         } else {
-            instructionBreaks.append(address)
+            program.instructionBreaks.append(address)
         }
 
         marked?()
-        session?.setInstructionBreakpoints(instructionBreaks, [weak self] { placed in
-            self?.placedInstructions = placed
+        program.session.setInstructionBreakpoints(program.instructionBreaks, [weak self, weak program] { placed in
+            program?.placedInstructions = placed
             self?.marked?()
         })
     }
@@ -432,28 +532,35 @@ final class Debugger {
 
     // Stops where a variable is next written to.
     fn watch(_ row: ValueRow) {
-        session?.watchable(row.value, in: row.container, [weak self] { id, why in
-            if id.isEmpty {
-                self?.console.write("\(row.value.name) cannot be watched: \(why)", kind: "warning")
+        guard let program = current else {
+            return
+        }
+
+        program.session.watchable(row.value, in: row.container, [weak self, weak program] { id, why in
+            guard let debugger = self, let one = program else {
                 return
             }
 
-            if !(self?.watchpoints.contains(where: { $0.1 == id }) ?? true) {
-                self?.watchpoints.append((row.value.name, id))
-                self?.sendWatchpoints()
+            if id.isEmpty {
+                debugger.write(one, "\(row.value.name) cannot be watched: \(why)", "warning")
+            } else if !one.watchpoints.contains(where: { $0.1 == id }) {
+                one.watchpoints.append((row.value.name, id))
+                debugger.sendWatchpoints(of: one)
             }
         })
     }
 
     fn unwatch(_ name: String) {
-        watchpoints = watchpoints.filter { $0.0 != name }
-        sendWatchpoints()
+        if let program = current {
+            program.watchpoints = program.watchpoints.filter { $0.0 != name }
+            sendWatchpoints(of: program)
+        }
     }
 
-    fn sendWatchpoints() {
-        session?.watch(watchpoints.map { $0.1 }, [weak self] { all in
+    fn sendWatchpoints(of program: DebuggedProgram) {
+        program.session.watch(program.watchpoints.map { $0.1 }, [weak self, weak program] { all in
             if !all {
-                self?.console.write("Not every variable could be watched: a processor watches only a few places at once", kind: "warning")
+                self?.write(program, "Not every variable could be watched: a processor watches only a few places at once", "warning")
             }
         })
 
@@ -461,12 +568,15 @@ final class Debugger {
     }
 
     fn showWatchpoints() {
-        watched.value = watchpoints.map { $0.0 }
+        watched.value = current?.watchpoints.map { $0.0 } ?? []
     }
 
     // ---- While it runs -----------------------------------------------------------------
 
+    // Shows where they are: every program in the navigator, and the one
+    // looked at everywhere.
     fn show() {
+        shown.value = programs
         guard let current = session else {
             return
         }
@@ -525,8 +635,8 @@ final class Debugger {
         })
     }
 
-    fn halted(_ stop: DebugStop) {
-        flush()
+    fn halted(_ program: DebuggedProgram, _ stop: DebugStop) {
+        flush(program)
         var stays: Breakpoint[] = []
         for each in breakpoints.items {
             if !each.isPassing && !(each.isOnce && stop.breakpoints.contains(each.id)) {
@@ -552,36 +662,68 @@ final class Debugger {
             send()
         }
 
-        reason.value = stop.reason
-        let place = session?.frame.map { "\($0.title), line \($0.line)" } ?? ""
-        builder.say(stop.isFatal ? stop.reason : "Stopped", place, "working")
+        let place = program.session.frame.map { "\($0.title), line \($0.line)" } ?? ""
         if stop.isFatal {
-            console.write("\(stop.reason) — \(place)", kind: "error")
+            write(program, "\(stop.reason) — \(place)", "error")
         }
 
+        // One looked at where it stopped is not taken from under the user:
+        // the navigator has the other, to be chosen.
+        if program !== current {
+            if isStopped {
+                console.write("\(program.name) stopped as well: \(stop.reason.isEmpty ? place : "\(stop.reason), \(place)")", kind: "info")
+                shown.value = programs
+                return
+            }
+
+            look(at: program, showing: false)
+        }
+
+        reason.value = stop.reason
+        sayStopped(program)
         stopped?()
     }
 
-    fn over(_ code: Int?, _ why: String) {
-        flush()
-        let name = target.peek()
+    fn over(_ program: DebuggedProgram, _ code: Int?, _ why: String) {
+        flush(program)
+        let name = program.name
+        let isWell = why.isEmpty && (code ?? 0) == 0
+        wentWell = wentWell && isWell
         if !why.isEmpty {
-            console.write(why, kind: "error")
-            if !isHeard {
-                console.write(DebugAdapter.advice, kind: "warning")
+            write(program, why, "error")
+            if !program.isHeard {
+                write(program, DebugAdapter.advice, "warning")
             }
         }
 
         let ended = code.map { "\(name) ended with exit code \($0)" } ?? "\(name) is no longer debugged"
         console.write(ended, kind: code == 0 || code == none ? "tool" : "warning")
-        builder.say(ended, "", why.isEmpty && (code ?? 0) == 0 ? "idle" : "failed")
-        adapter?.stop()
-        adapter = none
-        session = none
-        deadline = none
+        program.tab?.write(ended, code == 0 || code == none ? "tool" : "warning")
+        program.adapter.stop()
+        programs = programs.filter { $0 !== program }
+        breakpoints.items = breakpoints.items.filter { !$0.isPassing || !self.programs.isEmpty }
+        if let next = programs.first(where: { $0.isStopped }) ?? programs.first {
+            for each in breakpoints.items {
+                place(each.id)
+            }
+
+            sayDebugging()
+            if program === current {
+                // Not while they are all being stopped.
+                look(at: next, showing: next.deadline == none)
+            } else {
+                shown.value = programs
+            }
+
+            return
+        }
+
+        current = none
+        shown.value = []
+        builder.say(ended, "", wentWell ? "idle" : "failed")
         state.value = "idle"
         reason.value = ""
-        advice.value = !why.isEmpty && !isHeard ? DebugAdapter.advice : ""
+        advice.value = !why.isEmpty && !program.isHeard ? DebugAdapter.advice : ""
         process.value = 0
         threads.value = []
         looked.value = 0
@@ -591,45 +733,43 @@ final class Debugger {
             gauge.clear()
         }
 
-        watchpoints = []
         showWatchpoints()
         values.clear()
-        breakpoints.items = breakpoints.items.filter { !$0.isPassing }
         breakpoints.unplace()
         let next = finished
         finished = none
-        next?(why.isEmpty && (code ?? 0) == 0)
+        next?(wentWell)
     }
 
     // What was written, a line at a time: it comes in pieces.
-    fn take(_ text: String, _ kind: String) {
-        if kind != partialKind {
-            flush()
-            partialKind = kind
+    fn take(_ program: DebuggedProgram, _ text: String, _ kind: String) {
+        if kind != program.partialKind {
+            flush(program)
+            program.partialKind = kind
         }
 
-        partial += text.replacing("\r", with: "")
-        var lines = partial.split("\n")
-        partial = lines.remove(at: lines.count - 1)
+        program.partial += text.replacing("\r", with: "")
+        var lines = program.partial.split("\n")
+        program.partial = lines.remove(at: lines.count - 1)
         for line in lines {
-            say(line, kind)
+            say(program, line, kind)
         }
     }
 
-    fn flush() {
-        if !partial.isEmpty {
-            say(partial, partialKind)
-            partial = ""
+    fn flush(_ program: DebuggedProgram) {
+        if !program.partial.isEmpty {
+            say(program, program.partial, program.partialKind)
+            program.partial = ""
         }
     }
 
     // The adapter tells of the commands it runs for Den too.
-    fn say(_ line: String, _ kind: String) {
+    fn say(_ program: DebuggedProgram, _ line: String, _ kind: String) {
         if kind == "tool" && (line.trimmed().isEmpty || line.hasPrefix("(lldb)") || line.hasPrefix("Running initCommands") || (line.hasPrefix("Process ") && line.contains(" exited with status")) || line.hasPrefix("To get started with the debug console")) {
             return
         }
 
-        console.write(line, kind: kind)
+        write(program, line, kind)
     }
 
     fn poll() {
@@ -638,35 +778,45 @@ final class Debugger {
         }
 
         chores = chores.filter { !$0.isOver }
-        adapter?.poll()
-        measure()
-        if let at = deadline, Instant.now() >= at {
-            // It did not end when it was asked to.
-            deadline = none
-            adapter?.stop()
-            session?.lost("\(target.peek()) was ended, as it did not answer")
+        let live = programs
+        for each in live {
+            each.adapter.poll()
+            if let at = each.deadline, Instant.now() >= at {
+                // It did not end when it was asked to.
+                each.deadline = none
+                each.adapter.stop()
+                each.session.lost("\(each.name) was ended, as it did not answer")
+            }
         }
+
+        measure()
 
         values.publish()
     }
 
-    // Asks the program to end, or lets go of one that was there before.
+    // Asks the programs to end; or lets go of the one looked at, which was
+    // there before.
     fn stop(detaching: Bool = false) {
-        if deadline != none {
-            deadline = .now()
-            return
-        }
+        let all = detaching ? current.map { [$0] } ?? [] : programs
+        for each in all {
+            if each.deadline != none {
+                each.deadline = .now()
+                continue
+            }
 
-        if isLive {
-            deadline = .now() + Duration.seconds(detaching ? Debugger.detachPatience : Debugger.patience)
-            session?.end(detaching: detaching)
+            each.deadline = .now() + Duration.seconds(detaching ? Debugger.detachPatience : Debugger.patience)
+            each.session.end(detaching: detaching)
         }
     }
 
     // Ends what is debugged, for another project to be opened.
     fn drop() {
-        adapter?.stop()
-        session?.lost("\(target.peek()) was ended")
+        finished = none
+        let all = programs
+        for each in all {
+            each.adapter.stop()
+            each.session.lost("\(each.name) was ended")
+        }
     }
 
     // Ends everything at once, as Den itself does.
@@ -676,7 +826,9 @@ final class Debugger {
         }
 
         chores = []
-        adapter?.stop()
+        for each in programs {
+            each.adapter.stop()
+        }
     }
 
     // ---- The console -----------------------------------------------------------------
@@ -701,6 +853,7 @@ final class Debugger {
             return
         }
 
+        let program = self.current
         if !wanted.isEmpty {
             typed.append(line)
         }
@@ -708,21 +861,21 @@ final class Debugger {
         typedAt = typed.count
         if wanted.hasPrefix("lldb ") || wanted.hasPrefix("`") {
             let command = String(wanted.dropFirst(wanted.hasPrefix("`") ? 1 : 5))
-            console.write("(lldb) \(command)", kind: "tool")
+            write(program, "(lldb) \(command)", "tool")
             current.command(command, in: current.frame?.id, [weak self] { said in
                 for each in said.trimmed().lines() {
-                    self?.console.write(each, kind: "output")
+                    self?.write(program, each, "output")
                 }
             })
         } else if current.state == .Running {
             current.write("\(line)\n")
         } else if !wanted.isEmpty {
-            console.write("> \(wanted)", kind: "tool")
+            write(program, "> \(wanted)", "tool")
             current.evaluate(wanted, context: "watch", [weak self] { found, why in
                 if let value = found {
-                    self?.console.write("(\(value.type)) \(value.shown)", kind: "output")
+                    self?.write(program, "(\(value.type)) \(value.shown)", "output")
                 } else {
-                    self?.console.write(why, kind: "error")
+                    self?.write(program, why, "error")
                 }
 
                 // It may have written to something.
@@ -770,9 +923,17 @@ final class Debugger {
         })
     }
 
-    // Shows a frame, or the thread its row is.
+    // Shows a frame, or the thread or the program its row is.
     fn choose(_ row: FrameRow) {
+        if let program = row.program, program !== current {
+            look(at: program)
+        }
+
         guard let current = session else {
+            return
+        }
+
+        if row.isProgram {
             return
         }
 

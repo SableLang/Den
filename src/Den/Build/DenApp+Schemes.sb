@@ -29,12 +29,6 @@ extension DenApp {
         }
 
         let scheme = schemes.current
-        if debugging && !scheme.together.isEmpty {
-            layout.debugAreaShown.value = true
-            console.write("\(scheme.name) starts \(scheme.together.joined(separator: ", ")), and Den debugs one program at a time as yet (SableLang/Den#101): choose one of them to debug it, or Run this and attach to one", kind: "warning")
-            return
-        }
-
         if scheme.together.isEmpty && debugger.program(of: scheme) == none {
             console.write("\(project.name) has no program to \(verb): \(project.tree == none ? "the toolchain has not said what it builds yet" : "it builds none") (Product ▸ Test runs its tests)", kind: "error")
             return
@@ -90,16 +84,14 @@ extension DenApp {
                 programs.append((one, name, environment))
             }
 
-            if programs.count > 1 {
+            if debugging && !isStep {
+                app.debugger.launch(programs, then: then)
+            } else if programs.count > 1 {
                 app.builder.start(together: programs.map { one, name, environment in
                     RunningProgram(name: one.name, run: ToolchainRun(program: "\(app.debugger.built(name, by: one))", arguments: ShellWords.split(one.arguments), called: name, in: app.debugger.folder(of: one), environment: environment))
                 }, then: then)
             } else if let (one, name, environment) = programs.first {
-                if debugging && !isStep {
-                    app.debugger.launch(one, name, environment, then: then)
-                } else {
-                    app.builder.start(program: "\(app.debugger.built(name, by: one))", arguments: ShellWords.split(one.arguments), called: name, in: app.debugger.folder(of: one), environment: environment, then: then)
-                }
+                app.builder.start(program: "\(app.debugger.built(name, by: one))", arguments: ShellWords.split(one.arguments), called: name, in: app.debugger.folder(of: one), environment: environment, then: then)
             }
         }
 

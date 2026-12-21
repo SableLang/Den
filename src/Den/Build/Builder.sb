@@ -98,7 +98,7 @@ final class Builder {
     var runsProgram: Bool => programs.isRunning || (running?.isProgram ?? false)
 
     // The process of the program running, as it was started.
-    var programProcess: Int? => programs.running?.run.processId ?? (runsProgram ? running?.processId : none)
+    var programProcess: Int? => programs.running?.run?.processId ?? (runsProgram ? running?.processId : none)
 
     // Whether nothing runs; says what does where something does.
     fn isFree() -> Bool {
@@ -172,8 +172,8 @@ final class Builder {
         detail.value = all.map { $0.name }.joined(separator: ", ")
         write("Running \(detail.peek()) together", "tool")
         programs.begin(all)
-        if let first = all.first {
-            began?(first.run)
+        if let run = all.first?.run {
+            began?(run)
         }
     }
 
@@ -190,9 +190,9 @@ final class Builder {
         if clear {
             console.clear()
             written = []
+            programs.clear()
         }
 
-        programs.clear()
         step = ""
 
         activity.value = "\(progress) \(project.name)"
@@ -212,7 +212,7 @@ final class Builder {
     // Gives the program running a line of its input.
     fn write(input line: String) {
         if let program = programs.running {
-            program.run.write(line)
+            program.run?.write(line)
             program.write(line, "input")
             return
         }

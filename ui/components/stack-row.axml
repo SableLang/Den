@@ -7,7 +7,9 @@
 <style>
     :host { @apply flex flex-col; }
 </style>
-@if (isThread) {
+@if (row.isProgram) {
+    <nav-row class="@classes" on:click="@choose"><Icon name="terminal"/><row-title class="font-semibold overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title><row-detail class="text-muted">@state</row-detail></nav-row>
+} else if (isThread) {
     <nav-row class="@classes" on:click="@choose"><stack-arrow><Icon name="@arrow"/></stack-arrow><thread-mark><Icon name="pause"/></thread-mark><row-title class="overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title></nav-row>
 } else {
     <nav-row class="@classes" on:click="@choose"><call-mark><Icon name="@icon"/></call-mark><row-title class="overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title></nav-row>
@@ -19,10 +21,16 @@
 @code {
     var isThread: Bool => row.frame == none
     var hasGap: Bool => row.hasGap
-    var title: String => row.frame.map { "\(row.index) \($0.title)" } ?? Debugger.title(of: row.thread)
+    var state: String => match row.program?.session.state {
+        case .Some(.Stopped) => "stopped"
+        case .Some(.Running) => "running"
+        case _               => "starting"
+    }
+
+    var title: String => row.isProgram ? row.program?.name ?? "" : row.frame.map { "\(row.index) \($0.title)" } ?? Debugger.title(of: row.thread)
     var arrow: String => row.isChosen ? "chevron-down" : "chevron-right"
     var icon: String => row.frame.map { $0.hasSource } ?? false ? "person" : "package"
-    var classes: String => "\(row.frame == none ? "thread" : "frame")\(row.isChosen ? " chosen" : "")\(row.frame.map { $0.hasSource ? "" : " sourceless" } ?? "")"
+    var classes: String => "\(row.isProgram ? "program" : (row.frame == none ? "thread" : "frame"))\(row.isChosen ? " chosen" : "")\(row.frame.map { $0.hasSource ? "" : " sourceless" } ?? "")"
 
     fn choose() {
         chosen(row)

@@ -16,13 +16,16 @@ final class ProgramGroup {
     // Told as one ends, and as the last does, with whether all went well.
     var oneEnded: ((RunningProgram) -> Void)? = none
     var allEnded: ((Bool) -> Void)? = none
+
+    // Told as a tab is chosen: the debugger looks at its program.
+    var chose: ((RunningProgram) -> Void)? = none
     var isStopped: Bool = false
 
     init(console: Console) {
         self.console = console
     }
 
-    var isRunning: Bool => items.peek().contains(where: { !$0.isOver })
+    var isRunning: Bool => items.peek().contains(where: { $0.isLive })
 
     var current: RunningProgram? {
         get {
@@ -34,7 +37,7 @@ final class ProgramGroup {
     // The one shown while it runs, or the first that does.
     var running: RunningProgram? {
         get {
-            let live = items.peek().filter { !$0.isOver }
+            let live = items.peek().filter { $0.isLive }
             let name = shown.peek()
             return live.first(where: { $0.name == name }) ?? live.first
         }
@@ -60,13 +63,17 @@ final class ProgramGroup {
             each.console.isFollowed = each.name == name
         }
 
-        (items.peek().first(where: { $0.name == name })?.console ?? console).follow()
+        let tab = items.peek().first(where: { $0.name == name })
+        (tab?.console ?? console).follow()
+        if let program = tab {
+            chose?(program)
+        }
     }
 
     fn stop() {
         isStopped = true
-        for each in items.peek() where !each.isOver {
-            each.run.stop()
+        for each in items.peek() where each.isLive {
+            each.run?.stop()
         }
     }
 

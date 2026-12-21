@@ -161,7 +161,11 @@ A scheme can also have:
   but not when you close the project or quit.
 - **Several schemes started together,** a server and its client for one:
   tick them under Together. Each has its own tab beside the console, a line
-  typed there is that program's input, and Stop ends them all.
+  typed there is that program's input, and Stop ends them all. Debug (⇧⌘R)
+  debugs them together: breakpoints stop whichever program gets to them, and
+  the Debug navigator lists each program with its threads. The variables,
+  the editor and the step buttons are those of the program you choose there
+  or by its tab.
 - **Shared:** tick it to keep the scheme in the project's
   `.den/schemes.json`, to be committed. Look at the steps of a project you
   did not write before you run it.
@@ -347,8 +351,8 @@ Each has an issue with what it will take.
 - **Projects:** more than one window, and the rest of the welcome window
   ([#78](https://github.com/SableLang/Den/issues/78)).
 - **Schemes** ([#101](https://github.com/SableLang/Den/issues/101)):
-  debugging several programs together, running in a terminal, arguments asked
-  for at each run, and restarting as files are saved.
+  running in a terminal, arguments asked for at each run, and restarting as
+  files are saved.
 - **Building and testing:** running on a destination other than this
   computer; dependencies in the navigator and the profiler
   ([#80](https://github.com/SableLang/Den/issues/80)).
