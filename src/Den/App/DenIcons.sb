@@ -1,22 +1,22 @@
 module Den
 
 import Anbu.Controls
+import Anbu.Symbols
 import Sable.Drawing
 
-// Den's icons: Anbu's standard set, and those of an IDE's chrome it lacks,
-// on the same 24-square grid and drawn in the icon's `color`.
+// Den's icons, by what each is for: Material Design Icons' art from Anbu's
+// library (`Anbu.Symbols`), and what no library has, drawn here on the same
+// 24-square grid.
 enum DenIcons {
     static fn made() -> IconSet {
         let icons = IconSet.standard()
-        for (name, data) in lines {
-            icons.register(name, IconArt([IconPath(Path2D.parse(data)!, fill: .nothing, stroke: .foreground, width: 1.8)]))
+        let library = SymbolLibrary.material
+        for (name, symbol) in symbols {
+            icons.register(name, library.art(named: symbol)!)
         }
 
         icons.register("sable", IconArt(sable.map { (color, data) in IconPath(Path2D.parse(data)!, fill: .of(.rgb(hex: color))) }))
-
-        for (name, data) in shapes {
-            icons.register(name, .of(Path2D.parse(data)!))
-        }
+        icons.register("thread", .of(Path2D.parse("M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z")!))
 
         var badged: [String: IconArt] = [:]
         for (name, token, data) in badges {
@@ -48,36 +48,84 @@ enum DenIcons {
         return icons
     }
 
-    static let lines: (String, String)[] = [
-        // What files are (`FileType.icon`).
-        ("package", "M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"),
-        ("markup", "M8 6l-5 6 5 6 M16 6l5 6-5 6 M14 4l-4 16"),
-        ("sheet", "M9 4L7 20 M17 4l-2 16 M4 9h17 M3 15h17"),
-        ("document", "M6 3h8l4 4v14H6z M9 11h6 M9 15h6"),
-        ("data", "M4 5h16v14H4z M4 10h16 M10 10v9"),
-        ("picture", "M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 5"),
-
-        // The navigators.
-        ("bookmark", "M7 3h10v18l-5-4-5 4z"),
-        ("test", "M12 2l10 10-10 10L2 12z M8 12l3 3 5-6"),
-        ("breakpoint", "M3 7h12l6 5-6 5H3z"),
-        ("report", "M5 4h14v16H5z M8 9h8 M8 13h8 M8 17h5"),
-        ("fix", "M4.5 14.5l10-10a3.5 3.5 0 0 1 5 5l-10 10a3.5 3.5 0 0 1-5-5z M9.5 9.5l5 5 M11 12h.01 M12 11h.01 M13 12h.01 M12 13h.01"),
-        ("coverage", "M4 20h16 M7 20v-6 M12 20V6 M17 20v-10"),
-
-        // The toolbar, the jump bar, the debug bar and the inspectors.
-        ("laptop", "M5 5h14v10H5z M2 19h20"),
-        ("display", "M3 4h18v12H3z M8 20h8 M12 16v4"),
-        ("phone", "M7 2h10v20H7z M11 18h2"),
-        ("globe", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18"),
-        ("inspectors", "M3 4h18v16H3z M15 4v16"),
-        ("related", "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"),
-        ("step-over", "M4 14a8 8 0 0 1 15-2 M20 6v6h-6 M11 19h2"),
-        ("step-into", "M12 3v11 M7 9l5 5 5-5 M9 20h6"),
-        ("step-out", "M12 15V4 M7 9l5-5 5 5 M9 20h6"),
-        ("clock", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 7v5l3 3"),
-        ("help", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1 1-1 1.7 M12 16v1.5"),
-        ("hammer", "M4 20l9-9 M9 7l5-4 7 7-4 4z"),
+    // Den's name for an icon, and the library's.
+    static let symbols: (String, String)[] = [
+        ("arrow-down", "arrow-down"),
+        ("arrow-left", "arrow-left"),
+        ("arrow-right", "arrow-right"),
+        ("arrow-up", "arrow-up"),
+        ("bell", "bell-outline"),
+        ("bookmark", "bookmark-outline"),
+        ("breakpoint", "label-outline"),
+        ("breakpoint-fill", "label"),
+        ("bug", "bug-outline"),
+        ("check", "check"),
+        ("chevron-down", "chevron-down"),
+        ("chevron-left", "chevron-left"),
+        ("chevron-right", "chevron-right"),
+        ("chevron-up", "chevron-up"),
+        ("clock", "clock-outline"),
+        ("close", "close"),
+        ("copy", "content-copy"),
+        ("coverage", "chart-bar"),
+        ("data", "table"),
+        ("display", "monitor"),
+        ("document", "file-document-outline"),
+        ("download", "download"),
+        ("edit", "pencil-outline"),
+        ("error", "close-circle-outline"),
+        ("extensions", "puzzle-outline"),
+        ("eye", "eye-outline"),
+        ("file", "file-outline"),
+        ("files", "file-multiple-outline"),
+        ("filter", "filter-outline"),
+        ("fix", "bandage"),
+        ("folder", "folder-outline"),
+        ("folder-fill", "folder"),
+        ("folder-open", "folder-open-outline"),
+        ("globe", "web"),
+        ("hammer", "hammer"),
+        ("help", "help-circle-outline"),
+        ("home", "home-outline"),
+        ("info", "information-outline"),
+        ("inspectors", "dock-right"),
+        ("laptop", "laptop"),
+        ("link", "link-variant"),
+        ("markup", "code-tags"),
+        ("menu", "menu"),
+        ("minus", "minus"),
+        ("more", "dots-horizontal"),
+        ("package", "package-variant-closed"),
+        ("panel", "dock-bottom"),
+        ("pause", "pause"),
+        ("person", "account"),
+        ("phone", "cellphone"),
+        ("picture", "image-outline"),
+        ("play", "play"),
+        ("plus", "plus"),
+        ("redo", "redo"),
+        ("refresh", "refresh"),
+        ("related", "view-grid-outline"),
+        ("report", "text-box-outline"),
+        ("save", "content-save-outline"),
+        ("search", "magnify"),
+        ("settings", "cog-outline"),
+        ("sheet", "pound"),
+        ("sidebar", "dock-left"),
+        ("source-control", "source-branch"),
+        ("star", "star-outline"),
+        ("step-into", "debug-step-into"),
+        ("step-out", "debug-step-out"),
+        ("step-over", "debug-step-over"),
+        ("stop", "stop"),
+        ("symbol-text", "format-text"),
+        ("terminal", "console"),
+        ("test", "check-decagram-outline"),
+        ("trash", "trash-can-outline"),
+        ("undo", "undo"),
+        ("upload", "upload"),
+        ("user", "account-outline"),
+        ("warning", "alert-outline"),
     ]
 
     // Sable's mark, in its own colours, which no theme changes: what a Sable
@@ -98,14 +146,6 @@ enum DenIcons {
         (0x008a55, "M10.71,15.48C10.83,15.7 10.89,15.64 10.91,15.65C11.3,15.75 12.63,16.11 15.28,18.13C18.67,20.72 19.96,20.96 22.64,20.35C22.47,20.69 17.96,24.95 12.64,20.55C11.68,19.75 8.96,16.22 4.49,16.51C4.43,16.51 3.62,16.68 3.87,16.49C3.9,16.47 5.72,15.91 6.26,15.79C8.54,15.28 9.77,15.43 10.71,15.48Z"),
         (0x1fd58b, "M10.71,15.48C10.71,15.48 11.93,15.59 13.6,16.23C14.66,16.64 15.23,16.95 16.07,17.35C16.43,17.52 20.32,19.71 23.7,18.43C23.72,18.43 24,18.32 23.95,18.46C23.88,18.63 23.44,19.8 22.64,20.35C19.96,20.96 18.67,20.72 15.28,18.13C12.63,16.11 11.3,15.75 10.91,15.65C10.89,15.64 10.83,15.7 10.71,15.48Z"),
         (0x01301a, "M12.55,3.1C10.91,3.92 10.96,4 10.42,4.46C10.35,4.52 10.35,4.49 10.26,4.48C10.25,4.28 10.12,2.32 10.79,1.99C11.26,1.77 12.32,2.97 12.55,3.1Z"),
-    ]
-
-    static let shapes: (String, String)[] = [
-        ("folder-fill", "M3 5h7l2 2h9v12H3z"),
-        ("breakpoint-fill", "M5 6h10a2.5 2.5 0 0 1 1.8.8l4.5 4.5a1 1 0 0 1 0 1.4l-4.5 4.5a2.5 2.5 0 0 1-1.8.8H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"),
-        // The program's own calls on a stack, and the system's.
-        ("person", "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M4 21c0-5 3-8 8-8s8 3 8 8z"),
-        ("thread", "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z"),
     ]
 
     // A letter on a plate, for what a completion is: Anbu's name for each
