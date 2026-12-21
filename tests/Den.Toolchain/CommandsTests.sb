@@ -1,0 +1,130 @@
+module CommandsTests
+
+// Commands (Den.Toolchain): the commands a store has running, over a runner
+// that starts nothing: what is told, and what no longer is once stopped.
+
+import Den.Toolchain
+import Sable.Testing
+
+// A command that ends when a test answers it.
+final class Canned: RunningCommand {
+    let command: String[]
+    let folder: String
+    var then: ((Bool, String[]) -> Void)?
+    var answer: (Bool, String[])? = none
+    var wasStopped: Bool = false
+
+    init(_ command: String[], in folder: String, then: @escaping (Bool, String[]) -> Void) {
+        self.command = command
+        self.folder = folder
+        self.then = then
+    }
+
+    var isOver: Bool => then == none
+
+    fn poll() {
+        if let (succeeded, lines) = answer, let tell = then {
+            then = none
+            tell(succeeded, lines)
+        }
+    }
+
+    fn stop() {
+        then = none
+        wasStopped = true
+    }
+}
+
+// Starts nothing, and keeps what was asked.
+final class CannedCommands: CommandRunning {
+    var asked: Canned[] = []
+
+    fn start(_ command: String[], in folder: String, output: Bool, input: String?, then: @escaping (Bool, String[]) -> Void) -> any RunningCommand {
+        let made = Canned(command, in: folder, then: then)
+        asked.append(made)
+        return made
+    }
+}
+
+@test
+fn anAnswerIsToldOnceAsItIsPolled() {
+    let runner = CannedCommands()
+    let commands = Commands(through: runner)
+    var told: String[][] = []
+    commands.run(["sable", "test", "--list"], in: "/shop") { succeeded, lines in told.append(succeeded ? lines : ["failed"]) }
+    expect(runner.asked[0].command == ["sable", "test", "--list"] && runner.asked[0].folder == "/shop")
+    commands.poll()
+    expect(told.isEmpty && commands.isBusy)
+    runner.asked[0].answer = (true, ["one", "two"])
+    expect(told.isEmpty)
+    commands.poll()
+    commands.poll()
+    expect(told == [["one", "two"]] && !commands.isBusy)
+}
+
+@test
+fn whatIsStoppedTellsNothing() {
+    let runner = CannedCommands()
+    let commands = Commands(through: runner)
+    var told: String[] = []
+    commands.run(["a"], in: "/") { _, lines in told.append(contentsOf: lines) }
+    runner.asked[0].answer = (true, ["of the project before"])
+    commands.stop()
+    expect(runner.asked[0].wasStopped && !commands.isBusy)
+    commands.run(["a"], in: "/") { _, lines in told.append(contentsOf: lines) }
+    runner.asked[1].answer = (true, ["of this one"])
+    commands.poll()
+    expect(told == ["of this one"])
+}
+
+@test
+fn severalEndInAnyOrder() {
+    let runner = CannedCommands()
+    let commands = Commands(through: runner)
+    var told: String[] = []
+    for name in ["a", "b"] {
+        commands.run([name], in: "/") { succeeded, _ in told.append("\(name) \(succeeded)") }
+    }
+
+    runner.asked[1].answer = (false, [])
+    commands.poll()
+    expect(told == ["b false"] && commands.isBusy)
+    runner.asked[0].answer = (true, [])
+    commands.poll()
+    expect(told == ["b false", "a true"] && !commands.isBusy)
+}
+
+// As the schemes do: what is told asks the next question.
+@test
+fn whatIsToldMayAskAgain() {
+    let runner = CannedCommands()
+    let commands = Commands(through: runner)
+    var busy: Bool[] = []
+    commands.run(["first"], in: "/") { _, _ in
+        busy.append(commands.isBusy)
+        commands.run(["second"], in: "/") { _, _ in }
+    }
+
+    runner.asked[0].answer = (true, [])
+    commands.poll()
+    expect(busy == [false])
+    expect(runner.asked.count == 2 && commands.isBusy)
+}
+
+// As a project is closed by what is told.
+@test
+fn whatIsToldMayStopTheRest() {
+    let runner = CannedCommands()
+    let commands = Commands(through: runner)
+    var told: String[] = []
+    commands.run(["a"], in: "/") { _, _ in
+        told.append("a")
+        commands.stop()
+    }
+
+    commands.run(["b"], in: "/") { _, _ in told.append("b") }
+    runner.asked[0].answer = (true, [])
+    runner.asked[1].answer = (true, [])
+    commands.poll()
+    expect(told == ["a"] && runner.asked[1].wasStopped && !commands.isBusy)
+}

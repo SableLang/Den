@@ -13,7 +13,7 @@ import Sable.Time
 // Benchmarks window with what they were compared with, one with its samples
 // and its history drawn. Baselines and the history are kept by `sable` in
 // `target/bench`.
-final class Benchmarks {
+final class Benchmarks: ProjectPart {
     let console: Console
     var project: Project
 
@@ -34,7 +34,7 @@ final class Benchmarks {
     // The benchmarks there are, as `sable bench --list` says, and the
     // listing while it runs.
     var cases: BenchCase[] = []
-    var listing: CommandOutput? = none
+    let listing: Commands = Commands()
 
     // Each file's text when its benchmarks last ran, for the times shown in
     // the editor until it is edited.
@@ -70,6 +70,7 @@ final class Benchmarks {
     var current: BenchResult[] => results.peek().filter { $0.job.isEmpty || $0.job == "this" }
 
     fn show(_ opened: Project) {
+        close()
         project = opened
         results.value = []
         against.value = ""
@@ -86,14 +87,13 @@ final class Benchmarks {
 
     // Stops the listing, which builds the benchmarks first and may take
     // minutes: left running, it keeps Den from ending.
-    fn stop() {
-        listing?.stop()
-        listing = none
+    fn close() {
+        listing.stop()
     }
 
     // Asks `sable bench --list` for the benchmarks, again.
     fn list() {
-        listing?.stop()
+        listing.stop()
         if !project.isPackage && !project.isWorkspace {
             return
         }
@@ -104,20 +104,18 @@ final class Benchmarks {
             arguments.append(contentsOf: ["-p", of])
         }
 
-        let asked = project
-        listing = CommandOutput(arguments, in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
-            guard let benchmarks = self, asked === benchmarks.project else {
+        listing.run(arguments, in: "\(project.root)", then: [weak self] { succeeded, lines in
+            guard let benchmarks = self else {
                 return
             }
 
-            benchmarks.listing = none
             benchmarks.cases = succeeded ? lines.compactMap { BenchCase.read($0) } : []
             benchmarks.listed?(benchmarks.cases)
         })
     }
 
     fn poll() {
-        listing?.poll()
+        listing.poll()
     }
 
     // ---- Running ------------------------------------------------------------------

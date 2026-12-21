@@ -3,6 +3,7 @@ module Den
 import Anbu.Reactive
 import Den.Notebook
 import Den.Toolchain
+import Den.Workspace
 import Sable.IO
 
 // Notebooks: `.sbnb` files anywhere in a project, which no `sable` command
@@ -21,14 +22,14 @@ import Sable.IO
 // into the file's buffer, which is saved as any file's is, and an edit of
 // the file's buffer by anyone else (a revert, a change on disk) is read
 // into the cells again.
-final class Notebooks {
+final class Notebooks: ProjectPart {
     let console: Console
 
     var running: ToolchainRun? = none
 
     // `sable tree --json`, asked before each run; the program to run once
     // it has answered, and the cell to run it through.
-    var asking: CommandOutput? = none
+    let asking: Commands = Commands()
     var program: String = ""
 
     // The file run, its cells, and what the run gave.
@@ -76,7 +77,7 @@ final class Notebooks {
 
     // Whether a run is under way: its dependencies read, it built or run.
     // A program that ran its last cell is kept only to page its tables.
-    var isBusy: Bool => asking != none || (running != none && !run.isDone)
+    var isBusy: Bool => asking.isBusy || (running != none && !run.isDone)
 
     // Runs the file from the top, through a cell, or all of it; not while
     // a run is under way, which is stopped first.
@@ -85,7 +86,7 @@ final class Notebooks {
             return
         }
 
-        stop(saying: false)
+        close()
         self.path = path
         cells = NotebookFile.cells(text)
         run = NotebookRun()
@@ -109,7 +110,7 @@ final class Notebooks {
 
         said.value = "Reading the package's dependencies…"
         changed()
-        asking = CommandOutput([SableProgram.path(), "tree", "--json"], in: package, output: true, then: [weak self] (succeeded, lines) => {
+        asking.run([SableProgram.path(), "tree", "--json"], in: package, then: [weak self] (succeeded, lines) => {
             self?.build(in: "\(package)/target/notebook", member: package, tree: succeeded ? lines.joined(separator: "\n") : "", imports: imports, through: last)
         })
 
@@ -134,7 +135,6 @@ final class Notebooks {
     }
 
     fn build(in folder: String, member: String, tree: String, imports: String[], through last: Int?) {
-        asking = none
         do {
             try Directory.create(folder, recursive: true)
             try File.write("\(folder)/package.sb", NotebookPackage.manifest(tree: tree, member: member, imports: imports))
@@ -149,6 +149,10 @@ final class Notebooks {
         said.value = last.map { "Building, to run through cell \($0 + 1)…" } ?? "Building…"
         changed()
         changed()
+    }
+
+    fn show(_ opened: Project) {
+        close()
     }
 
     // The notebook shown, or none.
@@ -293,7 +297,7 @@ final class Notebooks {
 
     // Once a frame.
     fn poll() {
-        asking?.poll()
+        asking.poll()
         guard let process = running else {
             return
         }
@@ -364,19 +368,20 @@ final class Notebooks {
         }
     }
 
-    fn stop(saying: Bool = true) {
+    // The notebook stopped by the user, who is told so.
+    fn stop() {
         let was = isBusy || running != none
-        asking?.stop()
-        asking = none
-        if let process = running {
-            process.stop()
-            running = none
-        }
-
-        if was && saying {
+        close()
+        if was {
             said.value = "Stopped"
             changed()
         }
+    }
+
+    fn close() {
+        asking.stop()
+        running?.stop()
+        running = none
     }
 
     // What the cells printed and showed, cleared: all of it, or one cell's.

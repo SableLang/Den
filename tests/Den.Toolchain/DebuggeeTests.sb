@@ -1,0 +1,190 @@
+module DebuggeeTests
+
+// Debuggee (Den.Toolchain): one program debugged, over a wire that keeps
+// what is asked and answers as lldb-dap does, when the test says.
+
+import Den.Toolchain
+import Sable.Serialize.Json
+import Sable.Testing
+import Sable.Time
+
+final class Lldb: DebugWire {
+    var commands: String[] = []
+    var arguments: JsonValue[] = []
+    var answers: ((DebugAnswer) -> Void)[] = []
+
+    fn request(_ command: String, _ arguments: JsonValue, _ answer: @escaping (DebugAnswer) -> Void) {
+        commands.append(command)
+        self.arguments.append(arguments)
+        answers.append(answer)
+    }
+
+    // The expressions asked of lldb's console, in order.
+    var typed: String[] {
+        get {
+            var made: String[] = []
+            for (at, command) in commands.enumerated() where command == "evaluate" {
+                made.append(render(arguments[at]))
+            }
+
+            return made
+        }
+    }
+
+    fn answer(_ command: String, _ body: String = "{}") {
+        var at = commands.count - 1
+        while at >= 0 && commands[at] != command {
+            at -= 1
+        }
+
+        if at < 0 {
+            expect(false, "\(command) was not asked")
+            return
+        }
+
+        answers[at](DebugAnswer(try! parse(body)))
+    }
+}
+
+// A program running with the breakpoints given.
+fn running(_ breakpoints: DebugBreakpoint[]) -> (Debuggee, Lldb) {
+    let wire = Lldb()
+    let program = Debuggee(name: "api", DebugLaunch(program: "/p/target/dev/api", workingDirectory: "/p"), over: wire)
+    program.start(breakpoints)
+    wire.answer("initialize")
+    program.session.hear("initialized", .Null)
+    expect(program.session.state == .Running)
+    return (program, wire)
+}
+
+fn texts(_ lines: (String, String)[]) -> String[] => lines.map { "\($0.1): \($0.0)" }
+
+// ---- Its output ----------------------------------------------------------------------
+
+@test
+fn aLineIsGivenOnceItEnds() {
+    let (program, _) = running([])
+    expect(program.take("hel", "output").isEmpty)
+    expect(texts(program.take("lo\r\nwor", "output")) == ["output: hello"])
+    expect(texts(program.take("ld\n", "output")) == ["output: world"])
+}
+
+@test
+fn aLineOfAnotherKindEndsTheOneBefore() {
+    let (program, _) = running([])
+    _ = program.take("half", "output")
+    expect(texts(program.take("wrong\n", "error")) == ["output: half", "error: wrong"])
+    _ = program.take("left", "error")
+    expect(texts(program.flush()) == ["error: left"] && program.flush().isEmpty)
+}
+
+@test
+fn whatTheDebuggerSaysOfItsOwnCommandsIsLeftOut() {
+    let (program, _) = running([])
+    let said = program.take("(lldb) breakpoint list\nRunning initCommands:\nProcess 42 exited with status = 0\nformatters loaded\n", "tool")
+    expect(texts(said) == ["tool: formatters loaded"])
+    // The program's own output is never left out.
+    expect(texts(program.take("(lldb) is a prompt\n", "output")) == ["output: (lldb) is a prompt"])
+}
+
+// ---- A generic function's instances --------------------------------------------------
+
+@test
+fn aFunctionNotPlacedIsAskedOfSablesCommandOnce() {
+    let (program, wire) = running([DebugBreakpoint(4, function: "Box.put")])
+    var said: String[] = []
+    program.placed(4, DebugPlacement(isPlaced: false), said: { said.append($0) })
+    program.placed(4, DebugPlacement(isPlaced: false), said: { said.append($0) })
+    expect(wire.typed.count == 1 && wire.typed[0].contains("sable-break Box.put"))
+    wire.answer("evaluate", "{\"result\":\"Breakpoint 12: 3 locations.\"}")
+    expect(said == ["Breakpoint 12: 3 locations."])
+    // Placed or not, it is known where it is.
+    expect(program.placements[4] == DebugPlacement(isPlaced: false))
+}
+
+@test
+fn aFunctionPlacedOrALineIsNotAsked() {
+    let (program, wire) = running([DebugBreakpoint(4, function: "add"), DebugBreakpoint(5, path: "/p/src/main.sb", line: 3)])
+    program.placed(4, DebugPlacement(isPlaced: true, line: 9), said: { _ in })
+    program.placed(5, DebugPlacement(isPlaced: false), said: { _ in })
+    expect(wire.typed.isEmpty)
+}
+
+@test
+fn theInstancesStopTheThreadTheBreakpointNames() {
+    var wanted = DebugBreakpoint(4, function: "Box.put")
+    wanted.thread = "#2"
+    let (program, wire) = running([wanted])
+    program.placed(4, DebugPlacement(isPlaced: false), said: { _ in })
+    wire.answer("evaluate", "{\"result\":\"Breakpoint 12: 3 locations.\"}")
+    expect(wire.typed.last?.contains(LldbBreakpoint.only(thread: "#2", id: 12)) ?? false)
+    // Given again as it was, lldb is not told again.
+    let asked = wire.typed.count
+    program.set([wanted])
+    expect(wire.typed.count == asked)
+    wanted.thread = ""
+    program.set([wanted])
+    expect(wire.typed.last?.contains(LldbBreakpoint.only(thread: "", id: 12)) ?? false)
+}
+
+@test
+fn theInstancesGoWithTheirBreakpoint() {
+    let (program, wire) = running([DebugBreakpoint(4, function: "Box.put")])
+    program.placed(4, DebugPlacement(isPlaced: false), said: { _ in })
+    wire.answer("evaluate", "{\"result\":\"Breakpoint 12: 3 locations.\"}")
+    program.set([])
+    expect(wire.typed.last?.contains(LldbBreakpoint.delete(12)) ?? false)
+    // And are asked for again if it comes back.
+    program.set([DebugBreakpoint(4, function: "Box.put")])
+    program.placed(4, DebugPlacement(isPlaced: false), said: { _ in })
+    expect(wire.typed.last?.contains("sable-break Box.put") ?? false)
+}
+
+@test
+fn theInstancesMadeAfterTheirBreakpointWentAreTakenAway() {
+    let (program, wire) = running([DebugBreakpoint(4, function: "Box.put")])
+    program.placed(4, DebugPlacement(isPlaced: false), said: { _ in })
+    program.set([])
+    wire.answer("evaluate", "{\"result\":\"Breakpoint 12: 3 locations.\"}")
+    expect(wire.typed.last?.contains(LldbBreakpoint.delete(12)) ?? false)
+}
+
+@test
+fn aBreakpointIsWhereAnyProgramPlacedIt() {
+    let (api, _) = running([])
+    let (web, _) = running([])
+    api.placements[4] = DebugPlacement(isPlaced: false)
+    web.placements[4] = DebugPlacement(isPlaced: true, line: 7)
+    expect(Debuggee.placement(of: 4, among: [api, web]) == DebugPlacement(isPlaced: true, line: 7))
+    expect(Debuggee.placement(of: 5, among: [api, web]) == none)
+    api.placements[5] = DebugPlacement(isPlaced: false)
+    expect(Debuggee.placement(of: 5, among: [api, web]) == DebugPlacement(isPlaced: false))
+}
+
+// ---- Ending ----------------------------------------------------------------------------
+
+// Workaround: `Duration.seconds`, as `start + .seconds(n)` does not compile
+// (Rikarin/Sable#1427); undone with SableLang/Den#171.
+
+@test
+fn oneAskedToEndIsOverdueOnceItsPatienceIsOut() {
+    let (program, wire) = running([])
+    let start = Instant.now()
+    program.end(detaching: false, at: start, patience: .seconds(3))
+    expect(wire.commands.contains("disconnect") || wire.commands.contains("terminate"))
+    expect(!program.isOverdue(at: start + Duration.seconds(2)))
+    expect(program.isOverdue(at: start + Duration.seconds(3)))
+    // Once.
+    expect(!program.isOverdue(at: start + Duration.seconds(4)) && program.deadline == none)
+}
+
+@test
+fn oneAskedTwiceIsDueAtOnce() {
+    let (program, wire) = running([])
+    let start = Instant.now()
+    program.end(detaching: true, at: start, patience: .seconds(20))
+    let asked = wire.commands.count
+    program.end(detaching: true, at: start + Duration.seconds(1), patience: .seconds(20))
+    expect(wire.commands.count == asked)
+    expect(program.isOverdue(at: start + Duration.seconds(1)))
+}

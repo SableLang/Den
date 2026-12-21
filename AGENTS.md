@@ -29,6 +29,13 @@ commands; this file is what to hold to while changing things.
   commands share, or what outlives the view (`Documents`, `LanguageSupport`,
   `Builder`); what needs no window stays in the core modules. `@code` is
   compiled, so a change to it needs a build; the markup around it does not.
+- **What belongs to the project is a `ProjectPart`.** A store that is shown the
+  project, is polled or runs something for it adopts the protocol
+  (`src/Den/App/ProjectPart.sb`) and goes in `DenApp.parts`; its `close` ends
+  every child it started, as one left running keeps Den from ending.
+- **A command run for what it prints goes through `Commands`**
+  (`Den.Toolchain`): stop it, then run, to ask again. Its runner is a protocol
+  (`CommandRunning`), so a test answers without starting anything.
 - **Say what is not there.** A part that is not built says so where it would
   be, and under README.md's "Not there yet", with its issue; no made-up data.
 - **README.md is written for users.** A change they would notice goes in

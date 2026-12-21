@@ -11,7 +11,7 @@ import Sable.Time
 // sends each of its entries to a `sable repl` of its own, with the open
 // package's modules, and what each wrote is shown at the end of its last
 // line until the file is edited. A run is stopped after a time.
-final class Scratches {
+final class Scratches: ProjectPart {
     static let limit: Duration = .seconds(30)
 
     var project: Project
@@ -72,7 +72,7 @@ final class Scratches {
     }
 
     fn run(_ path: String, _ lines: String[]) {
-        stop(saying: false)
+        close()
         entries = ScratchEntry.split(lines)
         said = [:]
         failed = [:]
@@ -103,6 +103,10 @@ final class Scratches {
         changed()
     }
 
+    fn show(_ opened: Project) {
+        project = opened
+    }
+
     // Once a frame.
     fn poll() {
         guard let running = session else {
@@ -126,7 +130,7 @@ final class Scratches {
             running.stop()
             console.write("The scratch file ran", kind: "info")
         } else if Instant.now() - started > Scratches.limit {
-            stop(saying: false)
+            close()
             console.write("The scratch file was stopped: an entry ran longer than \(Scratches.limit.inSeconds) s; those after it show nothing", kind: "warning")
         }
 
@@ -135,14 +139,17 @@ final class Scratches {
         }
     }
 
-    fn stop(saying: Bool = true) {
-        if let running = session {
-            running.stop()
-            session = none
-            if saying {
-                console.write("The scratch file was stopped", kind: "warning")
-            }
+    // The scratch file stopped by the user, who is told so.
+    fn stop() {
+        if session != none {
+            close()
+            console.write("The scratch file was stopped", kind: "warning")
         }
+    }
+
+    fn close() {
+        session?.stop()
+        session = none
     }
 
     var isRunning: Bool => session != none

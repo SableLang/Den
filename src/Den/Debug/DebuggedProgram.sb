@@ -1,57 +1,23 @@
 module Den
 
 import Den.Toolchain
-import Sable.Time
 
-// One program being debugged: its session and the adapter under it, and what
-// is known of it alone. The debugger has several where a scheme starts them
-// together, each with a tab beside the console.
+// One program being debugged in the window: what is decided of it
+// (`Debuggee`), the adapter under it, and its tab. The debugger has several
+// where a scheme starts them together, each with a tab beside the console.
 final class DebuggedProgram {
-    let name: String
     let adapter: DebugAdapter = DebugAdapter()
-    let session: DebugSession
+    let debuggee: Debuggee
 
     // Its own console; none for one alone, which writes in Den's.
     let tab: RunningProgram?
 
-    // When it is ended the hard way, once it has been asked to end.
-    var deadline: Instant? = none
-
-    // Where the program was in the files when it was built, by breakpoint:
-    // text edited since moves them here and not there.
-    var builtLines: [Int: Int] = [:]
-
-    // Where its debugger put each breakpoint.
-    var placements: [Int: DebugPlacement] = [:]
-
-    // The functions asked of Sable's own breakpoint command, once each, and
-    // the breakpoint lldb made for each one's instances: 0 until it says.
-    var tried: String[] = []
-    var instances: [String: Int] = [:]
-
-    // The thread lldb was told each of those stops; none for every thread.
-    var instanceThreads: [String: String] = [:]
-
-    // The instructions to stop at, by address, for this run only, and
-    // those the debugger placed.
-    var instructionBreaks: String[] = []
-    var placedInstructions: String[] = []
-
-    // What is stopped at when it is written to: what it is called, and what
-    // the debugger knows it by.
-    var watchpoints: (String, String)[] = []
-
-    // The output's line that has not ended yet, and what wrote it.
-    var partial: String = ""
-    var partialKind: String = "output"
-    var isHeard: Bool = false
-
     init(name: String, _ launch: DebugLaunch, tab: RunningProgram? = none) {
-        self.name = name
         self.tab = tab
-        session = DebugSession(launch, over: adapter)
+        debuggee = Debuggee(name: name, launch, over: adapter)
     }
 
-    // Whether it is stopped and its stack is known, which comes after.
-    var isStopped: Bool => session.state == .Stopped && session.stop != none
+    var name: String => debuggee.name
+    var session: DebugSession => debuggee.session
+    var isStopped: Bool => debuggee.isStopped
 }

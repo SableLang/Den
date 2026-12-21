@@ -20,7 +20,7 @@ import Sable.Time
 // press on a module, opens it in the editor. The module graph is read in a
 // task, polled once a frame; a type's neighbours are asked of the language
 // server.
-final class Diagrams {
+final class Diagrams: ProjectPart {
     var project: Project
 
     let isOpen: Signal<Bool> = Signal(false)
@@ -105,6 +105,9 @@ final class Diagrams {
             read.enqueue((root, .read(tree, standard: standard)))
         }
     }
+
+    // Nothing to end: a graph being read is let finish.
+    fn close() { }
 
     fn poll() {
         if waiting && project.tree != none && isOpen.peek() && kind.peek() == "modules" {

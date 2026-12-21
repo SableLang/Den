@@ -10,7 +10,7 @@ import Sable.IO
 // `sable tree --json` says, asked again when a manifest or the lock file
 // changes, and the schemes kept with the project (`ProjectSettings`), one
 // chosen in the toolbar for Run, Debug and Test.
-final class Schemes {
+final class Schemes: ProjectPart {
     let console: Console
     var project: Project
 
@@ -29,7 +29,7 @@ final class Schemes {
     let editor: SchemeEditor = SchemeEditor()
 
     // `sable tree` while it runs.
-    var asking: CommandOutput? = none
+    let asking: Commands = Commands()
 
     // Told when the toolchain has said what the project is; and what waits
     // for it to have said, once.
@@ -38,7 +38,7 @@ final class Schemes {
     var waiting: (() -> Void)[] = []
 
     // Whether the toolchain is being asked.
-    var isAsking: Bool => asking != none
+    var isAsking: Bool => asking.isBusy
 
     // Told when the settings are read again, for what else they keep.
     var read: (() -> Void)? = none
@@ -54,6 +54,7 @@ final class Schemes {
     // Makes a project the one shown, with what was kept of it, and asks the
     // toolchain what it is.
     fn show(_ opened: Project) {
+        close()
         project = opened
         settings = ProjectSettings()
         if let file = kept, let text = try? File.read(file) {
@@ -128,25 +129,23 @@ final class Schemes {
     }
 
     // Ends the asking, telling nobody: as its project closes, or Den stops.
-    fn stop() {
-        asking?.stop()
-        asking = none
+    fn close() {
+        asking.stop()
     }
 
     // Asks `sable tree --json`, again.
     fn describe() {
-        asking?.stop()
+        asking.stop()
         if !project.isPackage && !project.isWorkspace {
             return
         }
 
         let asked = project
-        asking = CommandOutput([SableProgram.path(), "tree", "--json"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
-            guard let schemes = self, asked === schemes.project else {
+        asking.run([SableProgram.path(), "tree", "--json"], in: "\(project.root)", then: [weak self] { succeeded, lines in
+            guard let schemes = self else {
                 return
             }
 
-            schemes.asking = none
             let first = lines.firstIndex(where: { $0.hasPrefix("{") }) ?? lines.count
             if succeeded, let tree = PackageTree.read(lines[first...].toArray().joined(separator: "\n")) {
                 asked.tree = tree
@@ -181,7 +180,7 @@ final class Schemes {
     }
 
     fn poll() {
-        asking?.poll()
+        asking.poll()
     }
 
     // ---- The schemes ------------------------------------------------------------

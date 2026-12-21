@@ -66,12 +66,10 @@ extension DenApp {
     fn leaveProject() {
         schemeRun?.drop()
         schemeRun = none
-        builder.stop()
-        debugger.kill()
+        closeParts()
         language?.stop()
         watcher?.stop()
         watcher = none
-        stopCommands()
         if let documents = self.documents {
             while !documents.items.isEmpty {
                 documents.remove(documents.items[documents.items.count - 1])
@@ -83,16 +81,11 @@ extension DenApp {
         showWelcome()
     }
 
-    // The project's commands still running: the scheme's, the tests' and the
-    // benchmarks' lists and sable's own. A child left running keeps Den from ending: the runtime
-    // waits for the tasks that read it.
-    fn stopCommands() {
-        schemes.stop()
-        tests.stop()
-        benchmarks.stop()
-        fuzzing.stop()
-        sable.stop()
-        canvas.stop()
+    // Ends what the project's parts have running (`ProjectPart.close`).
+    fn closeParts() {
+        for part in parts {
+            part.close()
+        }
     }
 
     fn showWelcome() {

@@ -122,6 +122,10 @@ public final class DenApp {
     let compiled: CompiledCode
     let profiler: Memory = Memory()
 
+    // Those of them that belong to the project, in the order they are shown
+    // it: the destinations after the schemes and `sable`, which they ask.
+    let parts: (any ProjectPart)[]
+
     // What the toolbar and the bar under the editor say.
     let title: Signal<String> = Signal("")
 
@@ -290,6 +294,7 @@ public final class DenApp {
         benchmarks = Benchmarks(project: opened, console: console)
         fuzzing = Fuzzing(project: opened, console: console)
         compiled = CompiledCode(project: opened, console: console)
+        parts = [builder, debugger, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, profiler, benchmarks, fuzzing, compiled, navigator, repository]
     }
 
     // Where Den's own view is: the `ui` folder beside the program or above
@@ -354,16 +359,13 @@ public final class DenApp {
         let code = DesktopUiApplication.run(options, desktop: desktop)
         // However it ended: a program waits for the tasks that read what
         // it started.
-        builder.stop()
-        debugger.kill()
+        closeParts()
         language?.stop()
         watcher?.stop()
         for each in gitWatchers {
             each.stop()
         }
 
-        stopCommands()
-        profiler.stop()
         return code
     }
 
@@ -855,33 +857,16 @@ public final class DenApp {
         hasProject = true
         settings.useProject("\(opened.root)")
         openProject.value = opened
-        builder.project = opened
-        finder.show(opened)
-        todos.show(opened)
-        diagrams.show(opened)
-        canvas.show(opened)
         issues.root = opened.root
-        debugger.show(opened)
-        schemes.show(opened)
-        tests.show(opened)
-        sable.project = opened
-        destinations.look()
-        packages.project = opened
-        toolchains.project = opened
         snippets.use(project: "\(opened.root)")
-        repl.opened(opened)
-        scratches.project = opened
-        notebooks.stop(saying: false)
-        profiler.folder = "\(opened.root)"
-        benchmarks.show(opened)
-        fuzzing.show(opened)
-        compiled.project = opened
+        for part in parts {
+            part.show(opened)
+        }
+
         language?.start(opened)
-        navigator.show(opened)
         watch(opened)
         title.value = opened.name
         navigator.open(folders: memory.folders(of: opened))
-        repository.show(opened)
         application?.window.title = opened.name
         leaveWelcome()
         offerWorkspace(opened)
@@ -915,7 +900,8 @@ public final class DenApp {
         }
 
         let isNotebook = shown.map { Notebooks.isNotebook($0.path) && $0.comparison == none } ?? false
-        notebooks.show(isNotebook ? shown : none)
+        let written = isNotebook ? shown : none
+        notebooks.show(written)
         let notebook: (any Any)[] = isNotebook ? [notebooks] : []
         if notebook.count != notebookShown.peek().count {
             notebookShown.value = notebook
@@ -1230,21 +1216,17 @@ public final class DenApp {
         markCommandItems()
         dialogs?.poll()
         files?.poll()
-        navigator.poll()
         settings.poll()
         saveAfterPause()
         watchRename()
         showRefusal()
         fileActions.poll()
-        builder.poll()
-        debugger.poll()
-        schemes.poll()
-        tests.poll()
+        canvas.follow(documents?.items ?? [])
+        for part in parts {
+            part.poll()
+        }
+
         vim?.poll()
-        sable.poll()
-        destinations.poll()
-        compiled.poll()
-        repository.poll()
         pollClone()
         if isLeaving && !debugger.isLive && !closing {
             quit()
@@ -1264,19 +1246,8 @@ public final class DenApp {
             }
         }
 
-        profiler.poll()
-        benchmarks.poll()
-        fuzzing.poll()
-        toolchains.poll()
         github.poll()
-        todos.poll()
-        diagrams.poll()
-        canvas.follow(documents?.items ?? [])
-        canvas.poll()
         canvas.fit(in: canvasHost)
-        repl.poll()
-        scratches.poll()
-        notebooks.poll()
         bindNotebookViews()
 
         followNavigator()

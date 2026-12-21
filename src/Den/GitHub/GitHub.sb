@@ -93,7 +93,7 @@ final class GitHub {
     var asking: Int = 0
     var wasRunning: Bool = false
     var readingRemotes: Bool = false
-    var signing: CommandOutput? = none
+    let signing: Commands = Commands()
 
     init(settings: UserSettings, console: Console) {
         self.settings = settings
@@ -107,10 +107,7 @@ final class GitHub {
     // taken.
     fn poll() {
         _ = client.poll()
-        signing?.poll()
-        if signing?.isOver ?? false {
-            signing = none
-        }
+        signing.poll()
 
         guard let repository = git(), repository.isKnown else {
             return
@@ -210,7 +207,8 @@ final class GitHub {
 
         if settings.isOn("github.useGh") {
             let github = self
-            signing = CommandOutput(["gh", "auth", "token", "--hostname", remote.host], in: root, output: true) { succeeded, lines in
+            signing.stop()
+            signing.run(["gh", "auth", "token", "--hostname", remote.host], in: root) { succeeded, lines in
                 let given = lines.first(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
                 if succeeded && !given.isEmpty {
                     github.use(given, from: "gh")
@@ -702,6 +700,7 @@ final class GitHub {
 
     // As Den quits: the requests still waiting are let go.
     fn close() {
+        signing.stop()
         client.close()
     }
 

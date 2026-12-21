@@ -12,7 +12,7 @@ import Sable.IO
 // `sable fuzz --status` and its failing inputs under target/fuzz, for the
 // Fuzzing window (FuzzWindow). On a Mac, `sable fuzz` is given LLVM's clang
 // where one is installed, as Apple's has no libFuzzer (`FuzzClang`).
-final class Fuzzing {
+final class Fuzzing: ProjectPart {
     let console: Console
     var project: Project
 
@@ -28,8 +28,8 @@ final class Fuzzing {
     // The targets there are, as `sable fuzz --list` says, and the listing
     // and the status while they run.
     var targets: FuzzTarget[] = []
-    var listing: CommandOutput? = none
-    var asking: CommandOutput? = none
+    let listing: Commands = Commands()
+    let asking: Commands = Commands()
 
     // Told to run a command with an environment, and when it ends; to open
     // a file at a line; to ask before something is removed; that the targets
@@ -45,7 +45,7 @@ final class Fuzzing {
     }
 
     fn show(_ opened: Project) {
-        stop()
+        close()
         project = opened
         targets = []
         statuses.value = []
@@ -65,27 +65,23 @@ final class Fuzzing {
 
     // Stops the listing and the status, which build the targets first and
     // may take minutes: left running, they keep Den from ending.
-    fn stop() {
-        listing?.stop()
-        listing = none
-        asking?.stop()
-        asking = none
+    fn close() {
+        listing.stop()
+        asking.stop()
     }
 
     // Asks `sable fuzz --list` for the targets, and then what is kept.
     fn list() {
-        listing?.stop()
+        listing.stop()
         if !project.isPackage {
             return
         }
 
-        let asked = project
-        listing = CommandOutput([SableProgram.path(), "fuzz", "--list"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
-            guard let fuzzing = self, asked === fuzzing.project else {
+        listing.run([SableProgram.path(), "fuzz", "--list"], in: "\(project.root)", then: [weak self] { succeeded, lines in
+            guard let fuzzing = self else {
                 return
             }
 
-            fuzzing.listing = none
             fuzzing.targets = succeeded ? lines.compactMap { FuzzTarget.read($0) } : []
             fuzzing.changed?()
             if !fuzzing.targets.isEmpty {
@@ -97,18 +93,16 @@ final class Fuzzing {
     // Asks `sable fuzz --status`, which builds and runs nothing, and reads
     // the inputs that fail.
     fn refresh() {
-        asking?.stop()
+        asking.stop()
         if !project.isPackage {
             return
         }
 
-        let asked = project
-        asking = CommandOutput([SableProgram.path(), "fuzz", "--status"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
-            guard let fuzzing = self, asked === fuzzing.project else {
+        asking.run([SableProgram.path(), "fuzz", "--status"], in: "\(project.root)", then: [weak self] { succeeded, lines in
+            guard let fuzzing = self else {
                 return
             }
 
-            fuzzing.asking = none
             fuzzing.statuses.value = succeeded ? FuzzStatus.read(lines) : []
             fuzzing.readFailures()
             fuzzing.changed?()
@@ -116,8 +110,8 @@ final class Fuzzing {
     }
 
     fn poll() {
-        listing?.poll()
-        asking?.poll()
+        listing.poll()
+        asking.poll()
     }
 
     // Each target's failing inputs, from target/fuzz/<target>/crashes: an

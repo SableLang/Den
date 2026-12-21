@@ -1,0 +1,24 @@
+module Den
+
+import Den.Workspace
+
+// What DenApp keeps for the project open: a navigator, the builder, the
+// REPL. DenApp has them in one list (`parts`), so that each is shown the
+// project, polled and closed with it. `close` has no default: a child left
+// running keeps Den from ending, as the runtime waits for the tasks that
+// read it, so each part says what it does.
+protocol ProjectPart: AnyObject {
+    // Takes a project in the place of the one before.
+    fn show(_ opened: Project)
+
+    // Once a frame: takes what its tasks and commands have answered.
+    fn poll()
+
+    // Ends what it has running, telling nobody: the project is closed, or
+    // Den ends. It may be called again, and `show` may follow.
+    fn close()
+}
+
+extension ProjectPart {
+    fn poll() { }
+}

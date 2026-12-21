@@ -12,7 +12,7 @@ import Sable.IO
 // and the build cache. Every change is a `sable` command. Which toolchains
 // there are to install cannot be asked yet (Rikarin/Sable#1178), so a
 // version is typed.
-final class Toolchains {
+final class Toolchains: ProjectPart {
     var project: Project
     let sable: SableCommands
     let console: Console
@@ -34,7 +34,7 @@ final class Toolchains {
     let status: Signal<String> = Signal("")
     let problem: Signal<String> = Signal("")
 
-    var measuring: CommandOutput[] = []
+    let measuring: Commands = Commands()
 
     // What DenApp does: a run with its output in the console and Stop
     // (the builder's); to ask before a change; after the project's
@@ -65,12 +65,17 @@ final class Toolchains {
         }
     }
 
-    fn poll() {
-        for each in measuring {
-            each.poll()
-        }
+    fn show(_ opened: Project) {
+        project = opened
+    }
 
-        measuring = measuring.filter { !$0.isOver }
+    // The sizes being measured; its lists are SableCommands' to end.
+    fn close() {
+        measuring.stop()
+    }
+
+    fn poll() {
+        measuring.poll()
     }
 
     // ---- The toolchains --------------------------------------------------------------
@@ -102,13 +107,13 @@ final class Toolchains {
         for each in installed.peek() where each.isInstalled && sizes.peek()[each.version] == none {
             let place = each.folder.isEmpty ? "\(Toolchains.home)/.sable/toolchains/\(each.version)" : each.folder
             let version = each.version
-            measuring.append(CommandOutput(["du", "-sk", place], in: Toolchains.home, output: true) { succeeded, lines in
+            measuring.run(["du", "-sk", place], in: Toolchains.home) { succeeded, lines in
                 if succeeded, let first = lines.first, let kilobytes = try? Int.parse(String(first.split("\t").first ?? "")) {
                     var measured = toolchains.sizes.peek()
                     measured[version] = Memory.size(kilobytes * 1024)
                     toolchains.sizes.value = measured
                 }
-            })
+            }
         }
     }
 

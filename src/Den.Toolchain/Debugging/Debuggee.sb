@@ -1,0 +1,200 @@
+module Den.Toolchain
+
+import Sable.Time
+
+/// One program being debugged, over a wire to its debugger (`DebugWire`):
+/// its session, and what is known of it alone. The window shows it; what
+/// it does with what the session tells is decided here: the lines its
+/// output makes, the breakpoints Sable's own command makes for a generic
+/// function's instances, and when one asked to end is ended the hard way.
+///
+/// ```sable
+/// let program = Debuggee(name: "api", DebugLaunch(program: "/p/api", workingDirectory: "/p"), over: NoDebugger())
+/// assert(program.take("one\ntw", "output").map { $0.0 } == ["one"])
+/// assert(program.take("o\n", "output").map { $0.0 } == ["two"])
+/// ```
+public final class Debuggee {
+    /// What the scheme calls it.
+    public let name: String
+    public let session: DebugSession
+
+    /// Where the program was in the files when it was built, by breakpoint:
+    /// text edited since moves them here and not there.
+    public var builtLines: [Int: Int] = [:]
+
+    /// Where its debugger put each breakpoint.
+    public var placements: [Int: DebugPlacement] = [:]
+
+    /// The instructions to stop at, by address, for this run only, and
+    /// those the debugger placed.
+    public var instructionBreaks: String[] = []
+    public var placedInstructions: String[] = []
+
+    /// What is stopped at when it is written to: what it is called, and
+    /// what the debugger knows it by.
+    public var watchpoints: (String, String)[] = []
+
+    /// Whether its debugger has said anything: where it has not, it was not
+    /// there to start.
+    public var isHeard: Bool = false
+
+    /// When it is ended the hard way, once it has been asked to end.
+    public private(set) var deadline: Instant? = none
+
+    // The breakpoints it was last given.
+    var wanted: DebugBreakpoint[] = []
+
+    // The functions asked of Sable's own breakpoint command, once each; the
+    // breakpoint lldb made for each one's instances, 0 until it says; and
+    // the thread lldb was told each of those stops, none for every thread.
+    var tried: String[] = []
+    var instances: [String: Int] = [:]
+    var instanceThreads: [String: String] = [:]
+
+    // The output's line that has not ended yet, and what wrote it.
+    var partial: String = ""
+    var partialKind: String = "output"
+
+    public init(name: String, _ launch: DebugLaunch, over wire: any DebugWire) {
+        self.name = name
+        session = DebugSession(launch, over: wire)
+    }
+
+    /// Whether it is stopped and its stack is known, which comes after.
+    public var isStopped: Bool => session.state == .Stopped && session.stop != none
+
+    // ---- Breakpoints -----------------------------------------------------------------
+
+    /// Starts it, with the breakpoints it is to have.
+    public fn start(_ breakpoints: DebugBreakpoint[]) {
+        wanted = breakpoints
+        session.start(breakpoints)
+    }
+
+    /// Gives it the breakpoints it is to have now. What Sable's own command
+    /// made goes, or stops another thread, with the breakpoint it was made
+    /// for.
+    public fn set(_ breakpoints: DebugBreakpoint[]) {
+        wanted = breakpoints
+        session.set(breakpoints)
+        for (function, id) in instances {
+            let kept = breakpoints.first(where: { $0.function == function })
+            if kept == none {
+                instances[function] = none
+                instanceThreads[function] = none
+                tried = tried.filter { $0 != function }
+                if id > 0 {
+                    session.command(LldbBreakpoint.delete(id)) { _ in }
+                }
+            } else if id > 0 {
+                only(function, id, on: kept!.thread)
+            }
+        }
+    }
+
+    /// Where its debugger put a breakpoint. One on a function it could not
+    /// place while the program runs may be generic, with an instance per
+    /// type, whose names Sable's own command finds: asked once, and what it
+    /// says given to `said`.
+    public fn placed(_ id: Int, _ placement: DebugPlacement, said: @escaping (String) -> Void) {
+        placements[id] = placement
+        guard !placement.isPlaced && session.state == .Running, let function = wanted.first(where: { $0.id == id })?.function, !function.isEmpty, !tried.contains(function) else {
+            return
+        }
+
+        tried.append(function)
+        instances[function] = 0
+        session.command("sable-break \(function)", [weak self] { answer in
+            guard let program = self else {
+                return
+            }
+
+            if !answer.trimmed().isEmpty {
+                said(answer.trimmed())
+            }
+
+            guard let made = LldbBreakpoint.made(by: answer) else {
+                return
+            }
+
+            // Taken away while lldb was making it.
+            if program.instances[function] == none {
+                program.session.command(LldbBreakpoint.delete(made)) { _ in }
+                return
+            }
+
+            program.instances[function] = made
+            if let kept = program.wanted.first(where: { $0.function == function }) {
+                program.only(function, made, on: kept.thread)
+            }
+        })
+    }
+
+    // Tells lldb the thread the breakpoint it made for a function's
+    // instances stops, where it was told another.
+    fn only(_ function: String, _ id: Int, on thread: String) {
+        if (instanceThreads[function] ?? "") != thread {
+            instanceThreads[function] = thread.isEmpty ? none : thread
+            session.command(LldbBreakpoint.only(thread: thread, id: id)) { _ in }
+        }
+    }
+
+    /// Where any of several programs has a breakpoint: most are in the code
+    /// of one and nowhere in the others.
+    public static fn placement(of id: Int, among programs: Debuggee[]) -> DebugPlacement? {
+        let all = programs.compactMap { $0.placements[id] }
+        return all.first(where: { $0.isPlaced }) ?? all.first
+    }
+
+    // ---- Its output ------------------------------------------------------------------
+
+    /// What it wrote, as it comes, in pieces: the lines it ends, each with
+    /// what wrote it ("output", "error" or "tool"). What the debugger says
+    /// of the commands it runs for Den is left out.
+    public fn take(_ text: String, _ kind: String) -> (String, String)[] {
+        var made = kind != partialKind ? flush() : []
+        partialKind = kind
+        partial += text.replacing("\r", with: "")
+        var lines = partial.split("\n").map { String($0) }
+        partial = lines.remove(at: lines.count - 1)
+        for line in lines where !Debuggee.isNoise(line, kind) {
+            made.append((line, kind))
+        }
+
+        return made
+    }
+
+    /// The line it has not ended, as it stops or ends.
+    public fn flush() -> (String, String)[] {
+        let line = partial
+        partial = ""
+        return line.isEmpty || Debuggee.isNoise(line, partialKind) ? [] : [(line, partialKind)]
+    }
+
+    static fn isNoise(_ line: String, _ kind: String) -> Bool => kind == "tool" && (line.trimmed().isEmpty || line.hasPrefix("(lldb)") || line.hasPrefix("Running initCommands") || (line.hasPrefix("Process ") && line.contains(" exited with status")) || line.hasPrefix("To get started with the debug console"))
+
+    // ---- Ending ----------------------------------------------------------------------
+
+    /// Asks it to end, or to be let go of, by a time; asked again, it is due
+    /// at once.
+    public fn end(detaching: Bool, at now: Instant, patience: Duration) {
+        if deadline != none {
+            deadline = now
+            return
+        }
+
+        deadline = now + patience
+        session.end(detaching: detaching)
+    }
+
+    /// Whether it was asked to end and did not by now: once, as it is then
+    /// ended the hard way.
+    public fn isOverdue(at now: Instant) -> Bool {
+        guard let due = deadline, now >= due else {
+            return false
+        }
+
+        deadline = none
+        return true
+    }
+}

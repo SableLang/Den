@@ -3,6 +3,7 @@ module Den
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
+import Den.Workspace
 import Sable.IO
 import Sable.Time
 
@@ -11,7 +12,7 @@ import Sable.Time
 // and its counters once a second. Den runs every program it starts with
 // SABLE_DIAGNOSTICS=1, and Profile Memory with SABLE_CHECK_LEAKS=1 too,
 // which the heap needs.
-final class Memory {
+final class Memory: ProjectPart {
     var folder: String = "."
 
     // The program Den started, while it runs.
@@ -31,7 +32,7 @@ final class Memory {
     let tasks: Signal<String> = Signal("")
     let note: Signal<String> = Signal("Run the program with Product ▸ Profile Memory.")
 
-    var chores: CommandOutput[] = []
+    let chores: Commands = Commands()
     var process: Int? = none
     var resolvedFrom: Int = 0
     var measured: Instant = .now()
@@ -42,26 +43,21 @@ final class Memory {
     }
 
     fn run(_ command: String[], then: @escaping (Bool, String[]) -> Void) {
-        chores.append(CommandOutput(command, in: folder, output: true, then: then))
+        chores.run(command, in: folder, then: then)
     }
 
-    // Ends what it has running, telling nobody: as Den stops.
-    fn stop() {
-        for chore in chores {
-            chore.stop()
-        }
+    fn show(_ opened: Project) {
+        folder = "\(opened.root)"
+    }
 
-        chores = []
+    fn close() {
+        chores.stop()
     }
 
     // Once a frame: the program's process found, its counters once a second
     // while the window is open, and what is done.
     fn poll() {
-        for chore in chores {
-            chore.poll()
-        }
-
-        chores = chores.filter { !$0.isOver }
+        chores.poll()
         guard let first = started() else {
             process = none
             resolvedFrom = 0
@@ -73,7 +69,7 @@ final class Memory {
             process = first
         }
 
-        guard isOpen.peek(), chores.isEmpty, let id = process, Instant.now() - measured >= Duration.seconds(1) else {
+        guard isOpen.peek(), !chores.isBusy, let id = process, Instant.now() - measured >= Duration.seconds(1) else {
             return
         }
 

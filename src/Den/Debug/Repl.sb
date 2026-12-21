@@ -13,7 +13,7 @@ import Sable.IO
 // the session with what was entered (Rikarin/Sable#1179); the next entry
 // starts another. What was entered is kept in the project's target folder,
 // to recall with Up and Down.
-final class Repl {
+final class Repl: ProjectPart {
     static let kept: Int = 400
 
     var project: Project
@@ -46,8 +46,8 @@ final class Repl {
 
     var historyFile: String => "\(project.root)/target/den/repl-history.txt"
 
-    fn opened(_ opened: Project) {
-        stop(saying: false)
+    fn show(_ opened: Project) {
+        close()
         project = opened
         typed = ((try? File.read(historyFile)) ?? "").split("\n").map { String($0) }.filter { !$0.isEmpty }
         typedAt = typed.count
@@ -141,7 +141,7 @@ final class Repl {
         }
     }
 
-    fn stop(saying: Bool = true) {
+    fn close() {
         guard let running = session else {
             return
         }
@@ -150,13 +150,18 @@ final class Repl {
         session = none
         isRunning.value = false
         said.value = "Stopped: an entry starts it again"
-        if saying {
+    }
+
+    // The session ended by the user, who is told what goes with it.
+    fn stop() {
+        if session != none {
+            close()
             write("Stopped. An entry cannot be stopped alone yet, so the session ended with it, and what was entered in it is gone.", kind: "warning")
         }
     }
 
     fn restart() {
-        stop(saying: false)
+        close()
         write("Restarted: what was entered before is gone.", kind: "info")
         start()
     }

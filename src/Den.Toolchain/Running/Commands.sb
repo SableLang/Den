@@ -1,0 +1,48 @@
+module Den.Toolchain
+
+/// The commands someone has running for what they print: polled together,
+/// and stopped together, after which none of them tells anything. Whoever
+/// asks a question again, or of another project, stops first, so that an
+/// answer is never one to an earlier question.
+public final class Commands {
+    let runner: any CommandRunning
+    var running: (any RunningCommand)[] = []
+
+    /// None yet; a test gives a runner of its own.
+    public init(through runner: any CommandRunning = SystemCommands()) {
+        self.runner = runner
+    }
+
+    /// Whether one is running that has not told how it ended: the one
+    /// telling it is not.
+    public var isBusy: Bool => running.contains(where: { !$0.isOver })
+
+    /// Starts one beside those running; `then` takes whether it went well
+    /// and what it wrote. With `output`, its errors are given only where it
+    /// failed. `input` is written to its standard input.
+    public fn run(_ command: String[], in folder: String, output: Bool = true, input: String? = none, then: @escaping (Bool, String[]) -> Void) {
+        running.append(runner.start(command, in: folder, output: output, input: input, then: then))
+    }
+
+    /// Once a frame: those that have ended tell it, and may start others.
+    public fn poll() {
+        if running.isEmpty {
+            return
+        }
+
+        for each in running {
+            each.poll()
+        }
+
+        running = running.filter { !$0.isOver }
+    }
+
+    /// Ends them all, telling nobody.
+    public fn stop() {
+        for each in running {
+            each.stop()
+        }
+
+        running = []
+    }
+}

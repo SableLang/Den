@@ -11,7 +11,7 @@ import Sable.IO
 // last time it ran; and the coverage the last run measured. Its view
 // (TestList) works out the rows, filtered as typed, and what it says of the
 // run; the report's (CoverageReport) its rows.
-final class TestNavigator {
+final class TestNavigator: ProjectPart {
     let console: Console
     var project: Project
 
@@ -21,7 +21,7 @@ final class TestNavigator {
     let results: Signal<[String: TestResult]> = Signal([:])
     let current: Signal<String> = Signal("")
     let progress: Signal<TestProgress> = Signal(TestProgress())
-    var listing: CommandOutput? = none
+    let listing: Commands = Commands()
 
     // What the tests ran of each file, by its whole path, and the file's
     // text then: coverage is not shown on a file changed since.
@@ -69,6 +69,7 @@ final class TestNavigator {
     }
 
     fn show(_ opened: Project) {
+        close()
         project = opened
         listed.value = []
         results.value = [:]
@@ -80,21 +81,18 @@ final class TestNavigator {
     }
 
     // Ends the listing, telling nobody: as its project closes, or Den stops.
-    fn stop() {
-        listing?.stop()
-        listing = none
+    fn close() {
+        listing.stop()
     }
 
     // Asks the toolchain for the tests, again.
     fn list() {
-        listing?.stop()
-        let asked = project
-        listing = CommandOutput(["sable", "test", "--list", "--json", "-"], in: "\(project.root)", output: true, then: [weak self] { succeeded, lines in
-            guard let navigator = self, asked === navigator.project else {
+        listing.stop()
+        listing.run(["sable", "test", "--list", "--json", "-"], in: "\(project.root)", then: [weak self] { succeeded, lines in
+            guard let navigator = self else {
                 return
             }
 
-            navigator.listing = none
             if succeeded {
                 navigator.listed.value = lines.compactMap { TestCase.read($0) }
                 navigator.notice.value = "The package has no tests."
@@ -105,7 +103,7 @@ final class TestNavigator {
     }
 
     fn poll() {
-        listing?.poll()
+        listing.poll()
     }
 
     // ---- A run ------------------------------------------------------------------

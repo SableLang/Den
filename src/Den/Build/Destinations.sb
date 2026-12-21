@@ -14,7 +14,7 @@ import Sable.IO
 // Rikarin/Sable#1337): `sable target list` names only the Linux sysroots, as
 // text, so what the other targets need is looked for where `sable` looks
 // (its NativeTarget.sysrootCandidates and androidNdks).
-final class Destinations {
+final class Destinations: ProjectPart {
     let schemes: Schemes
     let sable: SableCommands
 
@@ -28,7 +28,7 @@ final class Destinations {
     var found: String[] = []
 
     // `xcrun` while it is asked for the simulator's SDK.
-    var asking: CommandOutput? = none
+    let asking: Commands = Commands()
 
     init(schemes: Schemes, sable: SableCommands) {
         self.schemes = schemes
@@ -66,13 +66,12 @@ final class Destinations {
             destinations.made()
         }
 
-        asking?.stop()
-        asking = CommandOutput(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], in: "/", output: true, then: [weak self] (succeeded, lines) => {
+        asking.stop()
+        asking.run(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], in: "/", then: [weak self] (succeeded, lines) => {
             guard let destinations = self else {
                 return
             }
 
-            destinations.asking = none
             destinations.found = destinations.found.filter { $0 != "simulator" }
             if succeeded && lines.contains(where: { !$0.trimmed().isEmpty }) {
                 destinations.found.append("simulator")
@@ -82,8 +81,16 @@ final class Destinations {
         })
     }
 
+    fn show(_ opened: Project) {
+        look()
+    }
+
+    fn close() {
+        asking.stop()
+    }
+
     fn poll() {
-        asking?.poll()
+        asking.poll()
     }
 
     fn made() {

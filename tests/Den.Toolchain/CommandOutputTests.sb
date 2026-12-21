@@ -1,0 +1,51 @@
+module CommandOutputTests
+
+// CommandOutput (Den.Toolchain): a command's lines, given together as it
+// ends. The programs run are the system's, not `sable`.
+
+import Den.Toolchain
+import Sable.Concurrency
+import Sable.Testing
+
+// What a command told, waited for.
+async fn told(_ command: String[], output: Bool, input: String? = none) -> (Bool, String[]) {
+    var answer: (Bool, String[])? = none
+    let commands = Commands()
+    commands.run(command, in: "/", output: output, input: input) { succeeded, lines in answer = (succeeded, lines) }
+    while true {
+        commands.poll()
+        if let given = answer {
+            return given
+        }
+
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+#if !os(windows)
+
+@test(timeout: .seconds(30))
+fn theErrorsOfOneThatWentWellAreLeftOut() async {
+    let (succeeded, lines) = await told(["sh", "-c", "echo out; echo warning >&2"], output: true)
+    expect(succeeded && lines == ["out"])
+}
+
+@test(timeout: .seconds(30))
+fn theErrorsOfOneThatFailedAreGiven() async {
+    let (succeeded, lines) = await told(["sh", "-c", "echo out; echo wrong >&2; exit 2"], output: true)
+    expect(!succeeded && lines == ["out", "wrong"])
+}
+
+@test(timeout: .seconds(30))
+fn itIsGivenItsInput() async {
+    let (succeeded, lines) = await told(["cat"], output: true, input: "one\ntwo\n")
+    expect(succeeded && lines == ["one", "two"])
+}
+
+@test(timeout: .seconds(30))
+fn oneThatIsNotThereFails() async {
+    let (succeeded, lines) = await told(["/no/such/program"], output: true)
+    expect(!succeeded && !lines.isEmpty)
+}
+
+#endif
