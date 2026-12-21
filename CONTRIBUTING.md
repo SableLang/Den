@@ -19,6 +19,19 @@
 | `ui/theme.acss` | the palette as tokens, light and dark, and the utilities' (`@theme`) |
 | `ui/shell.acss` and the rest | what depends on a state; layout is utility classes in the markup |
 
+## The modules
+
+| Module | Tier | What it is |
+|---|---|---|
+| `Den.Toolchain` | core | running `sable` and the programs it builds, and reading what it says: commands, runs, issues, tests, coverage, fixes, and its language server |
+| `Den.Workspace` | core | the project on disk: files, kinds, the package as the toolchain describes it, schemes, what is kept of it, searching, naming and moving files; the settings and their file; snippets |
+| `Den.SourceControl` | core | running `git` and reading what it says: the state of the repository, branches, history and its graph, blame, stashes, worktrees, remotes, submodules, the repositories in a folder, a change made into a patch |
+| `Den.GitHub` | core | asking GitHub's API, beside the frame loop and with ETags, and reading its answers: a remote's repository, a branch's pull request, runs, jobs and their steps, annotations, a job's log and the errors in it |
+| `Den.Notebook` | core | notebooks: a `.sbnb` file's cells (`// %%`), the program and the package Den runs for one, and reading what SableLang/Notebook's `show` writes: a run's output by cell, its tables paged |
+| `Den` | extension | the application: the stores and the window's wiring |
+
+A core module knows nothing of a window, so it is tested without one.
+
 ## How the application fits together
 
 `DenApp` makes the stores, mounts the documents and runs the loop. A store
@@ -39,6 +52,10 @@ both, with what is kept of debugging for the project, and `DenApp+Debug.sb`
 has its commands and what the editor shows.
 
 ## The commands
+
+Run `sable` by its full path (`~/.sable/bin/sable`): one found on the path
+gets another build id, and the two take each other's cache for another
+compiler's ([Rikarin/Sable#1410](https://github.com/Rikarin/Sable/issues/1410)).
 
 ```bash
 sable check --deny-warnings

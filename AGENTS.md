@@ -1,9 +1,9 @@
 # Working on Den: notes for coding agents
 
 Den is an IDE for Sable, shaped like Xcode, written in Sable on Anbu and
-Platform. [README.md](README.md) has what works and what does not;
-[CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the commands; this file
-is what to hold to while changing things.
+Platform. [README.md](README.md) is for Den's users: what it does, and what
+is not there yet; [CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the
+commands; this file is what to hold to while changing things.
 
 ## Ground rules
 
@@ -30,7 +30,10 @@ is what to hold to while changing things.
   `Builder`); what needs no window stays in the core modules. `@code` is
   compiled, so a change to it needs a build; the markup around it does not.
 - **Say what is not there.** A part that is not built says so where it would
-  be, and in README.md's table; no made-up data.
+  be, and under README.md's "Not there yet", with its issue; no made-up data.
+- **README.md is written for users.** A change they would notice goes in
+  its tour, in their words: what to press and what happens. Workarounds and
+  upstream issues go in the Den issue, not there.
 - **The frame loop never waits.** What blocks runs in a task and is polled.
 - **Breaking changes are fine:** there are no users. No deprecation shims.
 - **One type per file, named after it.** `python3 -I
