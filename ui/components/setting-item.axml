@@ -39,7 +39,7 @@
     @if (isChoice) {
         <Select class="w-40" value="@value" on:chosen="@choose">
             @for (var word in choices) {
-                <Option value="@word" label="@word"/>
+                <Option value="@word" label="@shown(word)"/>
             }
         </Select>
     }
@@ -61,6 +61,18 @@
     var help: String => row.help
     var value: String => row.value
     var choices: (any Any)[] => Rows.boxed(row.choices)
+
+    // A choice as it is shown: each word's first letter capital ("on
+    // leaving" is "On Leaving"), the value kept as the settings file has it.
+    fn shown(_ word: any Any) -> String {
+        var made: String[] = []
+        for part in "\(word)".split(separator: ' ') {
+            let text = "\(part)"
+            made.append(String(text.prefix(1)).uppercased() + String(text.dropFirst(1)))
+        }
+
+        return made.joined(separator: " ")
+    }
 
     fn appeared(_ link: MarkupCodeLink) {
         typed = row.value

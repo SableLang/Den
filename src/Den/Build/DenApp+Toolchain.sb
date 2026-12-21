@@ -425,25 +425,37 @@ extension DenApp {
             fuzzing.list()
         }
 
-        let app = self
-        if document.path.hasSuffix(".sb") && settings(for: document).isOn("saving.organizeImports"), let support = language {
-            support.organizeImports(document) { changed in
-                guard let documents = app.documents, documents.items.contains(where: { $0 === document }) else {
-                    return
-                }
+        tidy(document, sent, steps: [("saving.organizeImports", "source.organizeImports"), ("saving.fixLints", "source.fixAll")])
+    }
 
-                // Saved again, and so formatted after.
-                if changed {
-                    _ = documents.write(document)
-                } else {
-                    app.format(document, sent)
-                }
-            }
-
+    // The language server's steps a file's settings ask for, one after the
+    // other, then formatting. One that changes the text saves the file
+    // again, which starts them again from the first, finding nothing left
+    // to do in the steps already made.
+    fn tidy(_ document: OpenDocument, _ sent: String, steps: (String, String)[]) {
+        guard let (key, kind) = steps.first else {
+            format(document, sent)
             return
         }
 
-        format(document, sent)
+        let rest = steps.dropFirst(1).toArray()
+        guard document.path.hasSuffix(".sb") && settings(for: document).isOn(key), let support = language else {
+            tidy(document, sent, steps: rest)
+            return
+        }
+
+        let app = self
+        support.applySource(kind, to: document) { changed in
+            guard let documents = app.documents, documents.items.contains(where: { $0 === document }) else {
+                return
+            }
+
+            if changed {
+                _ = documents.write(document)
+            } else {
+                app.tidy(document, sent, steps: rest)
+            }
+        }
     }
 
     // A file saved, formatted by `sable fmt` where the settings ask.

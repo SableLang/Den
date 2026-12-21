@@ -429,10 +429,11 @@ extension LanguageSupport {
         }
     }
 
-    // A file's imports sorted, each once, by the server's "Organize imports";
-    // told whether its text changed. Nothing is made where the file was
-    // typed in while the server was asked.
-    fn organizeImports(_ document: OpenDocument, then: @escaping (Bool) -> Void) {
+    // A file's imports sorted, each once, by the server's "Organize imports"
+    // (`source.organizeImports`), or the lints' fixes made, as `sable fix`
+    // makes them (`source.fixAll`); told whether its text changed. Nothing
+    // is made where the file was typed in while the server was asked.
+    fn applySource(_ kind: String, to document: OpenDocument, then: @escaping (Bool) -> Void) {
         guard let running = server, isRunning, serves(document) else {
             then(false)
             return
@@ -444,9 +445,9 @@ extension LanguageSupport {
         running.request("textDocument/codeAction", object([
             member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
             member("range", json(TextRange(start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 0)), in: document.buffer)),
-            member("context", object([member("diagnostics", array([])), member("only", array([text("source.organizeImports")]))])),
+            member("context", object([member("diagnostics", array([])), member("only", array([text(kind)]))])),
         ])) { answer in
-            let offered = itemsOf(answer ?? .Null).filter { BuildMessage.text(of: $0, "kind") == "source.organizeImports" }
+            let offered = itemsOf(answer ?? .Null).filter { BuildMessage.text(of: $0, "kind") == kind || BuildMessage.text(of: $0, "kind").hasPrefix("\(kind).") }
             support.resolve(offered, [], document, cancelled: { document.buffer.version != version }) { actions in
                 guard let chosen = actions.first, document.buffer.version == version else {
                     then(false)
