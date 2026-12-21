@@ -4,8 +4,10 @@ import Anbu
 import Anbu.Charts
 import Anbu.Controls
 import Anbu.Controls.Advanced
+import Anbu.Input
 import Anbu.Markup
 import Anbu.Markup.Core
+import Anbu.Previews
 import Anbu.Reactive
 import Anbu.Text
 import Den.SourceControl
@@ -102,6 +104,7 @@ public final class DenApp {
     let finder: FindNavigator
     let todos: TodoNavigator
     let diagrams: Diagrams
+    let canvas: Canvas
     let packages: Packages
     let renaming: Renaming = Renaming()
     let toolchains: Toolchains
@@ -272,6 +275,7 @@ public final class DenApp {
         finder = FindNavigator(project: opened)
         todos = TodoNavigator(project: opened)
         diagrams = Diagrams(project: opened)
+        canvas = Canvas(project: opened)
         packages = Packages(project: opened, sable: sable, console: console)
         toolchains = Toolchains(project: opened, sable: sable, console: console)
         destinations = Destinations(schemes: schemes, sable: sable)
@@ -379,13 +383,16 @@ public final class DenApp {
         registerCommands()
 
         let document = application.document
-        let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), document: document, types: elementTypes(), console: console)
+        let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), document: document, types: DenApp.elementTypes(icons: icons), console: console)
         files = host
         host.components(Views.markupComponents())
         showIcon(in: window)
-        loadFonts(document)
+        for problem in DenApp.loadFonts(document, from: besideUi("fonts")) {
+            console.write(problem, kind: "warning")
+        }
+
         applyTheme(document)
-        for sheet in ["theme.acss", "controls.acss", "shell.acss", "navigator.acss", "editor.acss", "panels.acss"] {
+        for sheet in DenApp.sheets {
             host.sheet(sheet)
         }
 
@@ -514,6 +521,7 @@ public final class DenApp {
         wireSettings()
         wireSnippets()
         wireDiagrams()
+        wireCanvas()
         wirePackages()
         wireBenchmarks()
         wireFuzzing()
@@ -581,10 +589,10 @@ public final class DenApp {
     // the window, JetBrains Mono for code; without them, the stylesheets fall
     // back to the system's. Beside ui/ and not in it, where a font stops the
     // build (SableLang/Anbu#565). NL is the cut with no ligatures: "->" stays
-    // two characters, as in Xcode.
-    fn loadFonts(_ document: Document) {
+    // two characters, as in Xcode. What could not be loaded, a line each.
+    static fn loadFonts(_ document: Document, from folder: FilePath) -> String[] {
+        var problems: String[] = []
         let fonts = document.fontCollection ?? FontCollection()
-        let folder = besideUi("fonts")
         let faces = [
             ("Inter-Regular.ttf", "Inter"), ("Inter-Medium.ttf", "Inter"), ("Inter-SemiBold.ttf", "Inter"), ("Inter-Bold.ttf", "Inter"),
             ("JetBrainsMonoNL-Medium.ttf", "JetBrains Mono"), ("JetBrainsMonoNL-Bold.ttf", "JetBrains Mono"),
@@ -593,7 +601,7 @@ public final class DenApp {
             do {
                 _ = try fonts.register(contentsOf: folder.appending(name), named: family)
             } catch {
-                console.write("The font \(name) could not be loaded: \(error)", kind: "warning")
+                problems.append("The font \(name) could not be loaded: \(error)")
             }
         }
 
@@ -603,6 +611,7 @@ public final class DenApp {
 
         // Faces are seen once the collection is set.
         document.fontCollection = fonts
+        return problems
     }
 
     // On a Mac, the menu bar at the top of the screen and the toolbar in the
@@ -623,7 +632,7 @@ public final class DenApp {
 
     // The controls, with Den's icons, the advanced controls, the documents'
     // code, and the events the markup names that Anbu does not register.
-    fn elementTypes() -> ElementTypes {
+    static fn elementTypes(icons: IconSet) -> ElementTypes {
         var types = ControlTypes.registry(icons: icons)
         AdvancedTypes.register(into: &types)
         ChartTypes.register(into: &types)
@@ -633,6 +642,7 @@ public final class DenApp {
         types.register(event: "toggled", ValueChangedEvent<Bool>.self)
         types.register(event: "chosen", ValueChangedEvent<String>.self)
         types.register(event: "nodemoved", NodeMovedEvent.self)
+        PreviewTypes.register(into: &types)
         types.register(code: Views.markupCode())
         return types
     }
@@ -661,6 +671,7 @@ public final class DenApp {
         scope.set("toolchains", toolchains.scope())
         scope.set("snippets", snippets.scope())
         scope.set("diagrams", diagrams.scope())
+        scope.set("canvas", canvas.scope())
         scope.set("github", github.scope())
         scope.set("renaming", renaming.scope())
         scope.set("repl", repl.scope())
@@ -839,6 +850,7 @@ public final class DenApp {
         finder.show(opened)
         todos.show(opened)
         diagrams.show(opened)
+        canvas.show(opened)
         issues.root = opened.root
         debugger.show(opened)
         schemes.show(opened)
@@ -899,6 +911,9 @@ public final class DenApp {
         if notebook.count != notebookShown.peek().count {
             notebookShown.value = notebook
         }
+
+        let isText = shown.map { $0.comparison == none && $0.memory == none } ?? false
+        canvas.show(isText ? shown!.path : "", isText ? shown!.onDisk : "")
 
         marksStale = true
         justShown = true
@@ -1077,7 +1092,9 @@ public final class DenApp {
     // Does the next thing `--do` asked for, once it can be: a command, by its
     // id; `>text`, which chooses in the palette by what is typed; or `=text`
     // and `<text`, a line typed under the console where the program is
-    // stopped and while it runs.
+    // stopped and while it runs; `@120x80`, the pointer put at a point of
+    // the window, `!120x80`, a press there, and `~text`, text typed: with a
+    // canvas open, once it shows something.
     fn doNext() {
         guard let wanted = todo.first else {
             return
@@ -1100,6 +1117,12 @@ public final class DenApp {
 
             debugger.entry.value = text
             debugger.enter()
+        } else if wanted.hasPrefix("@") || wanted.hasPrefix("!") || wanted.hasPrefix("~") {
+            if canvas.isShown && canvas.previews.peek().isEmpty {
+                return
+            }
+
+            act(wanted, text)
         } else if commands.command(wanted)?.canExecute ?? true {
             commands.execute(wanted)
         } else {
@@ -1107,6 +1130,28 @@ public final class DenApp {
         }
 
         todo.remove(at: 0)
+    }
+
+    fn act(_ wanted: String, _ text: String) {
+        guard let document = application?.document else {
+            return
+        }
+
+        if wanted.hasPrefix("~") {
+            document.dispatch(TextInputEvent(text: text))
+            return
+        }
+
+        let place = text.split("x")
+        guard place.count == 2, let x = try? Int.parse("\(place[0])"), let y = try? Int.parse("\(place[1])") else {
+            return
+        }
+
+        document.dispatch(PointerEvent(phase: .Move, x: F32(x), y: F32(y)))
+        if wanted.hasPrefix("!") {
+            document.dispatch(PointerEvent(phase: .Down, x: F32(x), y: F32(y), button: .Primary))
+            document.dispatch(PointerEvent(phase: .Up, x: F32(x), y: F32(y), button: .Primary))
+        }
     }
 
     // The toolbar is cut where the navigator ends, as the split is dragged;
@@ -1192,6 +1237,8 @@ public final class DenApp {
         github.poll()
         todos.poll()
         diagrams.poll()
+        canvas.follow(documents?.items ?? [])
+        canvas.poll()
         repl.poll()
         scratches.poll()
         notebooks.poll()

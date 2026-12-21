@@ -1,0 +1,56 @@
+@component PreviewFrame
+@tag preview-frame
+@param preview: CanvasPreview
+@param isAlone: Bool
+@event chosen: String
+@event placed: CanvasPreview
+@event mistaken: Issue
+<!-- A preview in the canvas: its name, pressed to show it alone or all
+     again, and the way to where it is written; what is wrong, pressed to go
+     there; and the component itself, which takes the pointer and the keys.
+     Dimmed while its program is not there to answer, or cannot read the file
+     as it is. No wider than the canvas. -->
+<style>
+    :host { @apply flex flex-col items-start gap-1.5 shrink-0; }
+    preview-name { @apply text-[11px] font-medium text-muted cursor-pointer; }
+    preview-name:hover, preview-name.alone { @apply text-fg; }
+    preview-title { @apply flex items-center gap-2; }
+    preview-place { @apply text-[11px] text-muted cursor-pointer; }
+    preview-place:hover { @apply text-fg underline; }
+    preview-sheet { @apply border border-line; max-width: 100%; border-radius: 4px; overflow: hidden; }
+    preview-sheet.stale { opacity: 0.4; }
+    preview-sheet preview-view { max-width: 100%; height: auto; }
+</style>
+<preview-title>
+    <preview-name class="@nameClass" on:click="@choose" use:help="@help">@name</preview-name>
+    <preview-place on:click="@place" use:help="Go to where it is written">Show Source</preview-place>
+</preview-title>
+@for (var problem in problems) {
+    <IssueRow issue="@problem" on:opened="@mistake"/>
+}
+@if (hasPicture) {
+    <preview-sheet class="@sheetClass"><PreviewView session="@session" isInteractive="@isLive"/></preview-sheet>
+}
+
+@code {
+    var name: String => preview.entry.name
+    var nameClass: String => isAlone ? "alone" : ""
+    var help: String => isAlone ? "Show every preview" : "Show this one alone"
+    var problems: (any Any)[] => Rows.boxed(preview.issues)
+    var hasPicture: Bool => preview.hasPicture.value
+    var isLive: Bool => preview.isLive.value
+    var session: PreviewSession? => preview.session
+    var sheetClass: String => !isLive || preview.issues.contains(where: { $0.severity == .Error }) ? "stale" : ""
+
+    fn choose() {
+        chosen(preview.entry.name)
+    }
+
+    fn place() {
+        placed(preview)
+    }
+
+    fn mistake(_ issue: Issue) {
+        mistaken(issue)
+    }
+}

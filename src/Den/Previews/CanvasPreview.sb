@@ -1,0 +1,44 @@
+module Den
+
+import Anbu.Previews
+import Anbu.Reactive
+import Den.Toolchain
+
+// A preview open in the canvas: its session with the program, and what the
+// session has that a component is to see change.
+final class CanvasPreview {
+    let entry: PreviewEntry
+    let session: PreviewSession
+
+    // Kept while its last picture is shown: the fonts it is drawn in are
+    // the link's client's.
+    let link: PreviewLink
+
+    // Whether the program is there to take what is done to it.
+    let isLive: Signal<Bool> = Signal(true)
+    let hasPicture: Signal<Bool> = Signal(false)
+    let problems: Signal<PreviewProblem[]> = Signal([])
+
+    init(_ entry: PreviewEntry, _ session: PreviewSession, of link: PreviewLink) {
+        self.entry = entry
+        self.session = session
+        self.link = link
+    }
+
+    // What is wrong, as an issue is listed.
+    var issues: Issue[] {
+        get => problems.value.map { Issue($0.isError ? .Error : .Warning, code: $0.code, message: $0.message, file: $0.path, line: $0.line, column: $0.column) }
+    }
+
+    var isDrawn: Bool => session.picture != none || !session.problems.isEmpty
+
+    fn update() {
+        if hasPicture.peek() != (session.picture != none) {
+            hasPicture.value = session.picture != none
+        }
+
+        if problems.peek() != session.problems {
+            problems.value = session.problems
+        }
+    }
+}

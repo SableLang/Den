@@ -1,0 +1,397 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Previews
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The canvas (View ▸ Canvas, ⌥⌘↩): beside an `.axml` file, the previews
+// it declares (`@preview`), live. The project's own program is built and run
+// with `ANBU_PREVIEW`, and connects back (`PreviewLink`): it draws the
+// components, Den shows what it draws and sends it the pointer, the keys
+// and what is typed in the file. A change that needs a build ends the
+// program, and it is built and run again, with what it last drew left in
+// place; a build that failed is tried again on the next save. Nothing is run
+// while no `.axml` file is shown beside an open canvas, nor for a program
+// that does not answer the request, as it would open its window.
+final class Canvas {
+    static var links: Int = 0
+
+    var project: Project
+
+    // Whether it is wanted, and the `.axml` file shown, empty for none.
+    let isOn: Signal<Bool> = Signal(false)
+    let path: Signal<String> = Signal("")
+
+    // What the file declares, the previews shown, the one shown alone
+    // (empty for all), what is going on, and what a build found wrong.
+    let source: Signal<PreviewSource> = Signal(PreviewSource())
+    let previews: Signal<CanvasPreview[]> = Signal([], in: .shared, equals: (a, b) => false)
+    let chosen: Signal<String> = Signal("")
+    let said: Signal<String> = Signal("")
+    let problems: Signal<Issue[]> = Signal([])
+
+    // Whether the program can draw previews: "", "asking", "yes", "no" (it
+    // does not answer) or "none" (there is no program).
+    let answers: Signal<String> = Signal("")
+
+    var running: ToolchainRun? = none
+    var link: PreviewLink? = none
+
+    // Those opened, until each has something to show; and whose.
+    var coming: CanvasPreview[] = []
+    var opened: String = ""
+
+    // The version of each unsaved file's text the program was told.
+    var told: [String: Int] = [:]
+    var lastLine: String = ""
+
+    // The member's folder the program is run in, and its name.
+    var folder: String = ""
+    var program: String = ""
+
+    // What a task found of whether a folder's program answers.
+    let found: ConcurrentQueue<(String, Bool)> = ConcurrentQueue()
+
+    var open: ((String, Int, Int) -> Void)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    var isShown: Bool => isOn.value && !path.value.isEmpty
+
+    fn show(_ opened: Project) {
+        stop()
+        project = opened
+        path.value = ""
+        folder = ""
+        answers.value = ""
+        forget()
+    }
+
+    // The file the editor shows: its previews, where it is an `.axml`.
+    fn show(_ file: String, _ text: String) {
+        let next = file.hasSuffix(".axml") ? file : ""
+        if next != path.peek() {
+            path.value = next
+            chosen.value = ""
+        }
+
+        if !next.isEmpty {
+            source.value = .read(text)
+            start()
+        }
+    }
+
+    fn toggle() {
+        isOn.value = !isOn.peek()
+        if isOn.peek() {
+            start()
+        } else {
+            stop()
+        }
+    }
+
+    // One of the previews alone, or all again.
+    fn choose(_ name: String) {
+        chosen.value = chosen.peek() == name ? "" : name
+    }
+
+    // ---- The program ------------------------------------------------------
+
+    // Runs the program of the file's member, where it is not running: first
+    // asking, in a task, whether it answers.
+    fn start() {
+        if !isOn.peek() || path.peek().isEmpty {
+            return
+        }
+
+        guard let member = project.tree?.member(holding: path.peek()) else {
+            said.value = project.tree == none ? "Waiting for the toolchain to describe the package…" : "The file is in no package"
+            return
+        }
+
+        if member.directory != folder {
+            stop()
+            forget()
+            folder = member.directory
+            program = member.programs.first ?? ""
+            answers.value = program.isEmpty ? "none" : ""
+        }
+
+        if program.isEmpty || running != none || answers.peek() == "asking" {
+            return
+        }
+
+        if answers.peek() == "yes" {
+            run()
+            return
+        }
+
+        answers.value = "asking"
+        let asked = folder
+        let found = self.found
+        _ = Task.spawn {
+            var does = false
+            for file in Project.files(in: FilePath(asked)) where file.path.hasSuffix(".sb") {
+                if let text = try? File.read(FilePath(file.path)), PreviewSource.answers(text) {
+                    does = true
+                    break
+                }
+            }
+
+            found.enqueue((asked, does))
+        }
+    }
+
+    fn run() {
+        problems.value = []
+        said.value = "Building the program…"
+        lastLine = ""
+        Canvas.links += 1
+        disconnect()
+        do {
+            let made = try PreviewLink.listen(name: "den-canvas-\(Runtime.processId())-\(Canvas.links)")
+            link = made
+            let command = ToolchainCommand("Preview", "Drawing previews", ["run", "--message-format", "json", "--bin", program])
+            running = ToolchainRun(command, in: folder, environment: ["\(PreviewRequest.environmentName)=\(made.request.environmentValue)", "SABLE_LINE_BUFFERED=1"])
+        } catch {
+            said.value = "The previews could not be listened for: \(error)"
+        }
+    }
+
+    fn stop() {
+        running?.stop()
+        running = none
+        disconnect()
+    }
+
+    // Lets the program go. What it drew stays, and takes no input.
+    fn disconnect() {
+        link?.close()
+        link = none
+        coming = []
+        opened = ""
+        told = [:]
+        for preview in previews.peek() {
+            preview.isLive.value = false
+        }
+    }
+
+    // Again, from the start: the program built and run.
+    fn again() {
+        stop()
+        if answers.peek() == "no" {
+            answers.value = ""
+        }
+
+        start()
+    }
+
+    // A file of the project's was saved: a program that is running sees it
+    // itself; one that was not built, or did not answer, is tried again.
+    fn saved(_ file: String) {
+        if isOn.peek() && running == none && (file.hasSuffix(".axml") || file.hasSuffix(".sb") || file.hasSuffix(".acss")) {
+            again()
+        }
+    }
+
+    // ---- What it tells ------------------------------------------------------
+
+    fn poll() {
+        while let (asked, does) = found.dequeue() {
+            if asked == folder {
+                answers.value = does ? "yes" : "no"
+                start()
+            }
+        }
+
+        // Opened before the toolchain had described the package.
+        if folder.isEmpty && project.tree != none && isOn.peek() && !path.peek().isEmpty {
+            start()
+        }
+
+        while let event = running?.next() {
+            match event {
+                case .Said(let message) => hear(message)
+                case .Ended(_) => {
+                    running = none
+                    ended()
+                }
+                case .Refused(let reason) => {
+                    running = none
+                    said.value = "It could not be run: \(reason)"
+                }
+            }
+        }
+
+        exchange()
+    }
+
+    // What the program drew, and what there is to tell it.
+    fn exchange() {
+        guard let link = link else {
+            return
+        }
+
+        _ = link.poll()
+        if let failure = link.client.failure {
+            said.value = failure
+            stop()
+            return
+        }
+
+        if !link.client.isConnected {
+            return
+        }
+
+        openPreviews(link)
+        for preview in coming {
+            preview.update()
+        }
+
+        if !coming.isEmpty && !coming.contains(where: { !$0.isDrawn }) {
+            previews.value = coming
+            coming = []
+        }
+
+        for preview in previews.peek() where preview.isLive.peek() {
+            preview.update()
+        }
+    }
+
+    // Opens the previews of the file's component, and closes another's.
+    fn openPreviews(_ link: PreviewLink) {
+        let component = source.peek().component
+        if component == opened {
+            return
+        }
+
+        var last = previews.peek()
+        last.append(contentsOf: coming)
+        for preview in last {
+            if preview.link === link {
+                preview.session.close()
+                preview.isLive.value = false
+            }
+        }
+
+        opened = component
+        coming = []
+        for entry in link.client.previews where entry.component == component {
+            coming.append(CanvasPreview(entry, link.client.open(entry.key), of: link))
+        }
+
+        said.value = "Live"
+        link.send()
+    }
+
+    // The files open in the editor: what is typed in a component or a
+    // stylesheet is drawn before it is saved, and taken back when it is
+    // saved or let go.
+    fn follow(_ documents: OpenDocument[]) {
+        if !isShown {
+            return
+        }
+
+        let connected = link?.client.isConnected ?? false
+        var unsaved: [String: Bool] = [:]
+        for document in documents where document.comparison == none && (document.path.hasSuffix(".axml") || document.path.hasSuffix(".acss")) {
+            let file = document.path
+            if !document.dirty.peek() {
+                continue
+            }
+
+            unsaved[file] = true
+            let version = document.buffer.version
+            if !connected || told[file] == version {
+                continue
+            }
+
+            told[file] = version
+            let text = document.buffer.text
+            link?.client.edited(file, text)
+            if file == path.peek() {
+                source.value = .read(text)
+            }
+        }
+
+        var gone: String[] = []
+        for (file, _) in told where unsaved[file] == none {
+            gone.append(file)
+        }
+
+        for file in gone {
+            told.remove(file)
+            link?.client.saved(file)
+        }
+    }
+
+    fn hear(_ message: BuildMessage) {
+        match message {
+            case .Progress(let progress) => said.value = "Building the program: \(progress.said)"
+            case .Found(let issue) => {
+                if issue.severity == .Error {
+                    var all = problems.peek()
+                    all.append(issue)
+                    problems.value = all
+                }
+            }
+            case .Output(let text) => {
+                if !text.trimmed().isEmpty {
+                    lastLine = text.trimmed()
+                }
+            }
+            case _ => { }
+        }
+    }
+
+    fn ended() {
+        // The last it said may be that it needs a build.
+        _ = link?.poll()
+        let client = link?.client
+        let needsBuild = client?.buildReason != none
+        let wasConnected = client?.isConnected ?? false
+        disconnect()
+        if needsBuild {
+            run()
+        } else if !problems.peek().isEmpty {
+            said.value = "Not built: drawn again once it is saved without the errors"
+        } else if wasConnected {
+            said.value = "The program stopped\(lastLine.isEmpty ? "" : ": \(lastLine)")"
+        } else {
+            said.value = lastLine.isEmpty ? "The program stopped before it had drawn: tried again on the next save" : lastLine
+        }
+    }
+
+    fn forget() {
+        previews.value = []
+        problems.value = []
+        said.value = ""
+    }
+
+    // Those the pane shows: the file's component's, one or all.
+    var shown: CanvasPreview[] {
+        get {
+            let component = source.value.component
+            let only = chosen.value
+            return previews.value.filter { $0.entry.component == component && (only.isEmpty || $0.entry.name == only) }
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let canvas = self
+        scope.on("again") { canvas.again() }
+        scope.on("open", taking: Issue.self) { issue in canvas.open?(issue.file, issue.line, issue.column) }
+        scope.on("place", taking: CanvasPreview.self) { preview in
+            canvas.open?(canvas.path.peek(), canvas.source.peek().line(of: preview.entry.name), 1)
+        }
+
+        return scope
+    }
+}

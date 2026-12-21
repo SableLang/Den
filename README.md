@@ -80,6 +80,16 @@ seconds; the bar under the editor says so.
   standard library. Navigate ▸ Type Diagram draws the type at the caret with
   its supertypes and subtypes: press a type to add its next level, press it
   again to open it. Export PNG or SVG saves the picture.
+- **Canvas:** View ▸ Canvas (⌥⌘↩) shows an Anbu component beside its
+  `.axml` file, once for each `@preview` the file declares, and live: point
+  at it, press it, scroll it and type in it as in the program. What you type
+  in the markup or in a stylesheet shows as you type, before you save. Press
+  a preview's name to see it alone, and Show Source to go to where it is
+  written. A mistake leaves the last good preview, dimmed, with the mistake
+  above it: press it to go to the line. The component runs in your own
+  program, so its `main` has to answer when it is asked; the canvas shows
+  the lines to add. The first time waits for a debug build, and so does a
+  change to `@code` or to a preview's values once it is saved.
 - **Changing code:** Rename across the project (F2), worked out whole and
   shown first where it touches more than one file, undone everywhere by one
   Undo; code actions and fixes (⇧⌘.); Expand and Shrink Selection; Editor ▸
@@ -270,7 +280,8 @@ sable run --release -- <folder> [options]
 - `--navigator <name>`: the navigator to start on (`project`, `find`,
   `issues`, …).
 - `--do <commands>`: commands to run once the window is open, by their ids,
-  with commas between (`build`, `test`, …).
+  with commas between (`build`, `test`, …); `@120x80` points there, `!120x80`
+  presses there and `~text` types.
 - `--hot-reload`: read Den's own markup and stylesheets again as they are
   saved, for working on Den.
 - `--ui-capture <folder> --ui-frames N --ui-size WxH`: draw with no window and
@@ -285,6 +296,11 @@ Each has an issue with what it will take.
   ([#87](https://github.com/SableLang/Den/issues/87)); inlay hints and code
   lenses ([#83](https://github.com/SableLang/Den/issues/83)); the call and
   type hierarchies as trees; in Vim's keys, macros, marks and visual block.
+- **Canvas:** both appearances or several sizes side by side, and
+  selecting an element in the preview, are still to come
+  ([#167](https://github.com/SableLang/Den/issues/167)), as is editing
+  attributes in the inspector
+  ([#93](https://github.com/SableLang/Den/issues/93)).
 - **Diagrams** ([#102](https://github.com/SableLang/Den/issues/102)): a
   type's members, call graphs, dragging nodes, and a diagram of the code
   you pick; a module's imports are read from its files, so one under a

@@ -1,0 +1,45 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Previews
+import Sable.IO
+
+// Den's own components drawn alone, as their files' `@preview`s say
+// (`anbu preview`, or Den's canvas with Den open in it): each in a document
+// set up as the window's is.
+extension DenApp {
+    // The stylesheets, in the order the window loads them.
+    static var sheets: String[] => ["theme.acss", "controls.acss", "shell.acss", "navigator.acss", "editor.acss", "panels.acss"]
+
+    // Draws what is asked for, from the package's folder; the program's
+    // exit status.
+    public static fn servePreviews(_ request: PreviewRequest) -> Int {
+        let folder = FilePath("ui")
+        let paths = DenApp.sheets.map { folder.appending($0) }
+        let utilities = PreviewUtilities(Views.markupComponents(), sheets: paths.map { (try? File.read($0)) ?? "" })
+        let board = PreviewBoard(
+            previews: Views.markupPreviews(),
+            components: utilities.components,
+            types: DenApp.elementTypes(icons: DenIcons.made()),
+            sheets: paths,
+            width: 420,
+            height: 120,
+            prepare: { document in
+                for problem in DenApp.loadFonts(document, from: FilePath("fonts")) {
+                    print(problem)
+                }
+
+                let isDark = document.media.colorScheme == .Dark
+                document.theme = isDark ? AdvancedTheme.dark : AdvancedTheme.light
+                document.root.addClass(isDark ? "theme-dark" : "theme-light")
+                document.load(utilities.sheet)
+            },
+            read: { path in
+                (try? File.read(path)).map { utilities.expanded($0, path: "\(path)") }
+            }
+        )
+
+        return board.serve(request)
+    }
+}

@@ -1,0 +1,68 @@
+module Den.Toolchain
+
+/// The previews a component's `.axml` file declares, by the lines that say
+/// so: `@component QuestCard` and `@preview "Wide" (…) { … }`.
+///
+/// ```sable
+/// let source = PreviewSource.read("@component Badge\n@param count: Int\n<pill>@count</pill>\n\n@preview \"None\" { count: 0 }\n@preview \"Many, wide\" (width: 60) {\n    count: 12\n}\n")
+/// assert(source.component == "Badge" && source.names == ["None", "Many, wide"] && source.lines == [5, 6])
+/// assert(source.line(of: "Many, wide") == 6 && source.line(of: "Gone") == 1)
+/// assert(PreviewSource.read("<card/>").component.isEmpty)
+/// ```
+@derive(Equatable)
+public struct PreviewSource: Sendable {
+    /// The component the file declares; empty for a page.
+    public var component: String = ""
+
+    /// Its previews' names, in order, and the line each is on, from 1.
+    public var names: String[] = []
+    public var lines: Int[] = []
+
+    public init() { }
+
+    public static fn read(_ text: String) -> PreviewSource {
+        var made = PreviewSource()
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            let said = "\(line)".trimmed()
+            if said.hasPrefix("@component ") && made.component.isEmpty {
+                made.component = "\(said.dropFirst("@component ".count))".trimmed()
+            } else if said.hasPrefix("@preview ") {
+                let parts = said.split("\"")
+                if parts.count > 1 {
+                    made.names.append("\(parts[1])")
+                    made.lines.append(number)
+                }
+            }
+        }
+
+        return made
+    }
+
+    /// The line a preview is declared on; 1 for one that is not.
+    public fn line(of name: String) -> Int => names.firstIndex(of: name).map { lines[$0] } ?? 1
+
+    /// Whether a program's source draws its previews when it is asked to:
+    /// it reads the request `ANBU_PREVIEW` holds. One that does not would
+    /// open its window instead, so it is not run for them.
+    ///
+    /// ```sable
+    /// assert(PreviewSource.answers("fn main() {\n    if let request = PreviewRequest.fromEnvironment() {\n"))
+    /// assert(!PreviewSource.answers("// PreviewRequest.fromEnvironment() is what it would call\nfn main() { }"))
+    /// ```
+    public static fn answers(_ text: String) -> Bool {
+        if !text.contains("PreviewRequest.fromEnvironment()") {
+            return false
+        }
+
+        for line in text.lines() {
+            let said = "\(line)".trimmed()
+            if said.contains("PreviewRequest.fromEnvironment()") && !said.hasPrefix("//") {
+                return true
+            }
+        }
+
+        return false
+    }
+}

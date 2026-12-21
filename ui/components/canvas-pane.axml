@@ -1,0 +1,87 @@
+@component CanvasPane
+@tag canvas-pane
+@param canvas: Canvas
+@event placed: CanvasPreview
+@event opened: Issue
+@event again
+@event closed
+<!-- The canvas beside an .axml file (Canvas): the file's previews, live in
+     the project's program, one under the other; what the build found
+     wrong; or how to write the first. -->
+<style>
+    :host { @apply flex flex-col shrink-0 min-h-0 bg-side border-l border-line; width: 42%; }
+    canvas-bar { @apply flex items-center shrink-0 gap-2 px-3 h-[30px] border-b border-line; }
+    canvas-said { @apply grow min-w-0 truncate text-[11px] text-muted; }
+    canvas-list { @apply flex flex-col gap-5 p-4; width: 0; min-width: 100%; }
+    canvas-code { @apply font-mono text-[11px] whitespace-pre text-fg p-2 bg-field; border-radius: 4px; }
+    canvas-help { @apply flex flex-col gap-2 p-4 text-[12px] text-muted; }
+    help-title { @apply text-[13px] font-semibold text-fg; }
+</style>
+<canvas-bar>
+    <canvas-said>@said</canvas-said>
+    <tool-button class="small" on:click="@refresh" use:help="Build the program and draw again"><Icon name="refresh"/></tool-button>
+    <tool-button class="small" on:click="@close" use:help="Hide the canvas"><Icon name="close"/></tool-button>
+</canvas-bar>
+<ScrollView class="grow min-h-0">
+    @for (var issue in problems) {
+        <IssueRow issue="@issue" on:opened="@open"/>
+    }
+    @if (isUnanswered) {
+        <canvas-help>
+            <help-title>@unansweredTitle</help-title>
+            <help-text>@unansweredText</help-text>
+            @if (hasProgram) { <canvas-code>@mainCode</canvas-code> }
+        </canvas-help>
+    }
+    @if (isEmpty) {
+        <canvas-help>
+            <help-title>@emptyTitle</help-title>
+            <help-text>@emptyText</help-text>
+            @if (isComponent) { <canvas-code>@previewCode</canvas-code> }
+        </canvas-help>
+    }
+    <canvas-list>
+        @for (var preview in previews) {
+            <PreviewFrame preview="@preview" isAlone="@isAlone" on:chosen="@choose" on:placed="@place" on:mistaken="@open"/>
+        }
+    </canvas-list>
+</ScrollView>
+
+@code {
+    var said: String => isEmpty ? "Canvas" : (canvas.said.value.isEmpty ? "Canvas" : canvas.said.value)
+    var problems: (any Any)[] => Rows.boxed(canvas.problems.value)
+    var previews: CanvasPreview[] => canvas.shown
+    var isAlone: Bool => !canvas.chosen.value.isEmpty
+
+    var isComponent: Bool => !canvas.source.value.component.isEmpty
+    var isEmpty: Bool => canvas.source.value.names.isEmpty
+    var emptyTitle: String => isComponent ? "No Previews" : "Not a Component"
+    var emptyText: String => isComponent ? "Say at the end of the file what to show \(canvas.source.value.component) with, a value for each @param, and save:" : "A component's previews are shown here: a file that starts with @component."
+    var previewCode: String => "@preview \"Name\" (width: 300, height: 100) {\n    param: value\n}"
+
+    var hasProgram: Bool => canvas.answers.value == "no"
+    var isUnanswered: Bool => !isEmpty && (hasProgram || canvas.answers.value == "none")
+    var unansweredTitle: String => hasProgram ? "The Program Does Not Draw Previews" : "No Program"
+    var unansweredText: String => hasProgram ? "Previews are drawn by the project's own program, asked at its start. Import Anbu.Previews, and begin main with:" : "Previews are drawn by a program of the package the file is in, and it has none."
+    var mainCode: String => "if let request = PreviewRequest.fromEnvironment() {\n    let board = PreviewBoard(\n        previews: Views.markupPreviews(),\n        components: Views.markupComponents())\n    Runtime.exit(board.serve(request))\n}"
+
+    fn choose(_ name: String) {
+        canvas.choose(name)
+    }
+
+    fn place(_ preview: CanvasPreview) {
+        placed(preview)
+    }
+
+    fn open(_ issue: Issue) {
+        opened(issue)
+    }
+
+    fn refresh() {
+        again()
+    }
+
+    fn close() {
+        closed()
+    }
+}
