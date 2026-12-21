@@ -32,7 +32,7 @@ extension DenApp {
             }
 
             let detail = said.joined(separator: " · ")
-            items.append(PaletteItem { title: repository.name(of: each), detail: detail, icon: "source-control", run: {
+            items.append(PaletteItem { title: repository.name(of: each), detail: detail, icon: "source-branch", run: {
                 repository.choose(each)
             } })
         }
@@ -69,17 +69,17 @@ extension DenApp {
         let repository = self.repository
         palette.toggle([
             PaletteItem { title: "Fetch", detail: "Its branches and tags", icon: "download", run: { repository.run(["fetch", "--prune", remote.name], doing: "Fetching \(remote.name)…") } },
-            PaletteItem { title: "Rename…", detail: "Its branches followed under the new name", icon: "edit", run: {
+            PaletteItem { title: "Rename…", detail: "Its branches followed under the new name", icon: "pencil-outline", run: {
                 app.ask("Rename \(remote.name) to", { name in
                     GitRemote.isName(name) ? (name, "\(remote.name) is named this") : none
                 }) { name in repository.run(["remote", "rename", remote.name, name]) }
             } },
-            PaletteItem { title: "Change Address…", detail: remote.url, icon: "edit", run: {
+            PaletteItem { title: "Change Address…", detail: remote.url, icon: "pencil-outline", run: {
                 app.ask("The new address of \(remote.name)", { url in
                     url.contains(" ") ? none : (url, "Fetched from and pushed to here")
                 }) { url in repository.run(["remote", "set-url", remote.name, url]) }
             } },
-            PaletteItem { title: "Remove…", detail: "Its branches here with it", icon: "trash", run: {
+            PaletteItem { title: "Remove…", detail: "Its branches here with it", icon: "trash-can-outline", run: {
                 app.confirm("Remove the remote \(remote.name)?", "Its remote branches go, and the branches following them follow nothing; git remote add \(remote.name) \(remote.url) adds it again.", "Remove") {
                     repository.run(["remote", "remove", remote.name])
                 }
@@ -116,7 +116,7 @@ extension DenApp {
             var items: PaletteItem[] = []
             for each in modules {
                 let detail = [each.state.said, each.described.isEmpty ? each.commit : "\(each.commit) (\(each.described))"].joined(separator: " · ")
-                let icon = each.state == .Current ? "source-control" : (each.state == .NotInitialised ? "download" : "warning")
+                let icon = each.state == .Current ? "source-branch" : (each.state == .NotInitialised ? "download" : "alert-outline")
                 items.append(PaletteItem { title: each.path, detail: detail, icon: icon, run: { app.submodule(each, in: git) } })
             }
 
@@ -140,7 +140,7 @@ extension DenApp {
         ]
 
         if let shown = repository.repositories.first(where: { $0.folder == whole || $0.root == whole }) {
-            items.append(PaletteItem { title: "Show Its Changes", detail: "In the Source Control navigator", icon: "source-control", run: {
+            items.append(PaletteItem { title: "Show Its Changes", detail: "In the Source Control navigator", icon: "source-branch", run: {
                 repository.choose(shown)
             } })
         }

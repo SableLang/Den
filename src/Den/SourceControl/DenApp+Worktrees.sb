@@ -28,14 +28,14 @@ extension DenApp {
                     tree.isPrunable ? "its folder is gone" : "",
                     tree.path,
                 ].filter { !$0.isEmpty }.joined(separator: " · ")
-                items.append(PaletteItem { title: tree.name, detail: detail, icon: "source-control", run: { app.worktree(tree, here: here) } })
+                items.append(PaletteItem { title: tree.name, detail: detail, icon: "source-branch", run: { app.worktree(tree, here: here) } })
             }
 
             items.append(PaletteItem { title: "New Worktree…", detail: "A branch checked out in a folder of its own", icon: "plus", run: {
                 app.newWorktree(beside: trees.first?.path ?? git.root, taken: trees.map { $0.branch })
             } })
             if trees.contains(where: { $0.isPrunable }) {
-                items.append(PaletteItem { title: "Forget Worktrees Whose Folders Are Gone", detail: "git worktree prune", icon: "trash", run: {
+                items.append(PaletteItem { title: "Forget Worktrees Whose Folders Are Gone", detail: "git worktree prune", icon: "trash-can-outline", run: {
                     app.repository.run(["worktree", "prune"])
                 } })
             }
@@ -48,11 +48,11 @@ extension DenApp {
     fn worktree(_ tree: GitWorktree, here: Bool) {
         let app = self
         var items = [
-            PaletteItem { title: "Open in a New Window", detail: tree.path, icon: "folder", isEnabled: !here && !tree.isPrunable, run: { app.openWindow(tree.path) } },
+            PaletteItem { title: "Open in a New Window", detail: tree.path, icon: "folder-outline", isEnabled: !here && !tree.isPrunable, run: { app.openWindow(tree.path) } },
         ]
 
         if !tree.isMain {
-            items.append(PaletteItem { title: "Remove…", detail: here ? "Not the one this window has open" : "Its folder deleted; its branch kept", icon: "trash", isEnabled: !here, run: { app.removeWorktree(tree) } })
+            items.append(PaletteItem { title: "Remove…", detail: here ? "Not the one this window has open" : "Its folder deleted; its branch kept", icon: "trash-can-outline", isEnabled: !here, run: { app.removeWorktree(tree) } })
         }
 
         palette.toggle(items, placeholder: tree.name)
@@ -84,7 +84,7 @@ extension DenApp {
             let lowered = wanted.lowercased()
             for branch in locals where lowered.isEmpty || branch.name.lowercased().contains(lowered) {
                 let place = GitWorktree.place(for: branch.name, beside: main)
-                items.append(PaletteItem { title: branch.name, detail: "At \(place)", icon: "source-control", run: {
+                items.append(PaletteItem { title: branch.name, detail: "At \(place)", icon: "source-branch", run: {
                     app.addWorktree(GitWorktree.adding(at: place, branch: branch.name), at: place)
                 } })
             }

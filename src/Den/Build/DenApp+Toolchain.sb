@@ -252,13 +252,13 @@ extension DenApp {
         for scheme in schemes.all {
             let what = scheme.together.isEmpty ? [scheme.member, scheme.profile, scheme.features] : [scheme.together.joined(separator: " + ")]
             let detail = [what, [scheme.isShared ? "shared" : ""]].flatMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            items.append(PaletteItem { title: scheme.name, detail: scheme.name == chosen ? "chosen · \(detail)" : detail, icon: "terminal", run: { schemes.choose(scheme.name) } })
+            items.append(PaletteItem { title: scheme.name, detail: scheme.name == chosen ? "chosen · \(detail)" : detail, icon: "console", run: { schemes.choose(scheme.name) } })
         }
 
-        items.append(PaletteItem { title: "Edit Scheme…", detail: chosen, icon: "edit", shortcut: shortcut(of: "editScheme"), run: { schemes.edit() } })
+        items.append(PaletteItem { title: "Edit Scheme…", detail: chosen, icon: "pencil-outline", shortcut: shortcut(of: "editScheme"), run: { schemes.edit() } })
         items.append(PaletteItem { title: "New Scheme…", detail: "Like \(chosen)", icon: "plus", run: { schemes.edit(copy: true) } })
         if schemes.settings.schemes.contains(where: { $0.name == chosen }) {
-            items.append(PaletteItem { title: "Remove Scheme", detail: chosen, icon: "trash", run: { schemes.remove(chosen) } })
+            items.append(PaletteItem { title: "Remove Scheme", detail: chosen, icon: "trash-can-outline", run: { schemes.remove(chosen) } })
         }
 
         palette.toggle(items, placeholder: "Schemes")
@@ -274,7 +274,7 @@ extension DenApp {
         }
 
         let app = self
-        return [PaletteItem { title: "$ \(wanted)", detail: "Run in the console", icon: "terminal", run: {
+        return [PaletteItem { title: "$ \(wanted)", detail: "Run in the console", icon: "console", run: {
             if !command.writesFiles || (app.documents?.saveAll() ?? true) {
                 app.builder.start(command)
                 app.layout.debugAreaShown.value = true
@@ -311,7 +311,7 @@ extension DenApp {
         var items: PaletteItem[] = []
         for each in codes {
             let code = each.0
-            items.append(PaletteItem { title: code, detail: each.1, icon: "info", run: { app.explain(code) } })
+            items.append(PaletteItem { title: code, detail: each.1, icon: "information-outline", run: { app.explain(code) } })
         }
 
         palette.toggle(items, placeholder: "Explain")
@@ -338,10 +338,10 @@ extension DenApp {
                 return
             }
 
-            var items = [PaletteItem { title: fixes.count == 1 ? "Apply the fix" : "Apply all \(fixes.count) fixes", detail: "sable fix", icon: "sparkle", run: { app.builder.start(.fix()) } }]
+            var items = [PaletteItem { title: fixes.count == 1 ? "Apply the fix" : "Apply all \(fixes.count) fixes", detail: "sable fix", icon: "creation", run: { app.builder.start(.fix()) } }]
             for fix in fixes {
                 let path = fix.file.hasPrefix("/") ? fix.file : "\(app.project.root.appending(fix.file))"
-                items.append(PaletteItem { title: fix.text, detail: "\(fix.file):\(fix.line)", icon: "edit", run: { app.open(path, line: fix.line, column: 1) } })
+                items.append(PaletteItem { title: fix.text, detail: "\(fix.file):\(fix.line)", icon: "pencil-outline", run: { app.open(path, line: fix.line, column: 1) } })
             }
 
             app.palette.toggle(items, placeholder: "Fix All")
@@ -493,7 +493,7 @@ extension DenApp {
             }
 
             palette.add(["--bin", "--lib"].map { kind in
-                PaletteItem { title: name, detail: kind == "--bin" ? "A program, in \(parent)" : "A library, in \(parent)", icon: "package", run: {
+                PaletteItem { title: name, detail: kind == "--bin" ? "A program, in \(parent)" : "A library, in \(parent)", icon: "package-variant-closed", run: {
                     app.sable.run(["new", name, kind], in: parent) { succeeded, lines in
                         if succeeded && app.hasProject && app.project.isWorkspace && Project.isInside("\(parent)/\(name)", "\(app.project.root)") {
                             // `sable new` has made it a member.
@@ -530,8 +530,8 @@ extension DenApp {
         }
 
         palette.toggle([
-            PaletteItem { title: "A program", detail: "sable init --bin in \(project.root.fileName ?? "")", icon: "terminal", run: { make("--bin") } },
-            PaletteItem { title: "A library", detail: "sable init --lib in \(project.root.fileName ?? "")", icon: "package", run: { make("--lib") } },
+            PaletteItem { title: "A program", detail: "sable init --bin in \(project.root.fileName ?? "")", icon: "console", run: { make("--bin") } },
+            PaletteItem { title: "A library", detail: "sable init --lib in \(project.root.fileName ?? "")", icon: "package-variant-closed", run: { make("--lib") } },
         ], placeholder: "New Package Here")
     }
 

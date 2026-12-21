@@ -167,7 +167,7 @@ extension DenApp {
                 return
             }
 
-            palette.add([PaletteItem { title: title, detail: detail, icon: "source-control", run: { accept(wanted) } }], for: typed)
+            palette.add([PaletteItem { title: title, detail: detail, icon: "source-branch", run: { accept(wanted) } }], for: typed)
         })
     }
 
@@ -362,18 +362,18 @@ extension DenApp {
         var items: PaletteItem[] = []
         for branch in git.branches {
             let detail = branch.isTag ? "tag · \(branch.commit)" : (branch.isRemote ? "remote · \(branch.commit)" : ([branch.isCurrent ? "checked out" : "", branch.upstream, branch.track, branch.commit].filter { !$0.isEmpty }.joined(separator: " · ")))
-            let icon = branch.isTag ? "tag" : (branch.isRemote ? "download" : "source-control")
+            let icon = branch.isTag ? "tag" : (branch.isRemote ? "download" : "source-branch")
             items.append(PaletteItem { title: branch.name, detail: detail, icon: icon, isEnabled: !branch.isCurrent, run: { app.switchTo(branch) } })
         }
 
         items.append(PaletteItem { title: "New Branch…", detail: "From \(git.title)", icon: "plus", run: { app.newBranch() } })
         if !current.isEmpty {
-            items.append(PaletteItem { title: "Rename Branch…", detail: current, icon: "edit", run: { app.renameBranch() } })
+            items.append(PaletteItem { title: "Rename Branch…", detail: current, icon: "pencil-outline", run: { app.renameBranch() } })
         }
 
-        items.append(PaletteItem { title: "Delete Branch…", detail: "One not checked out", icon: "trash", run: { app.deleteBranch() } })
-        items.append(PaletteItem { title: "Merge into \(git.title)…", detail: "Another branch's commits", icon: "source-control", run: { app.mergeOrRebase(rebase: false) } })
-        items.append(PaletteItem { title: "Rebase \(git.title) onto…", detail: "Its commits replayed on another branch", icon: "source-control", run: { app.mergeOrRebase(rebase: true) } })
+        items.append(PaletteItem { title: "Delete Branch…", detail: "One not checked out", icon: "trash-can-outline", run: { app.deleteBranch() } })
+        items.append(PaletteItem { title: "Merge into \(git.title)…", detail: "Another branch's commits", icon: "source-branch", run: { app.mergeOrRebase(rebase: false) } })
+        items.append(PaletteItem { title: "Rebase \(git.title) onto…", detail: "Its commits replayed on another branch", icon: "source-branch", run: { app.mergeOrRebase(rebase: true) } })
         palette.toggle(items, placeholder: "Branches and tags of \(FilePath(git.root).fileName ?? git.root)")
     }
 
@@ -431,7 +431,7 @@ extension DenApp {
         let repository = self.repository
         var items: PaletteItem[] = []
         for branch in git.branches.filter({ $0.kind == "local" && !$0.isCurrent }) {
-            items.append(PaletteItem { title: branch.name, detail: branch.commit, icon: "trash", run: {
+            items.append(PaletteItem { title: branch.name, detail: branch.commit, icon: "trash-can-outline", run: {
                 app.confirm("Delete the branch \(branch.name)?", "Its last commit is \(branch.commit): git branch \(branch.name) \(branch.commit) brings it back.", "Delete") {
                     repository.run(["branch", "--delete", branch.name]) { result in
                         if !result.succeeded && result.errors.contains("not fully merged") {
@@ -459,7 +459,7 @@ extension DenApp {
         var items: PaletteItem[] = []
         for branch in git.branches.filter({ !$0.isCurrent && !$0.isTag }) {
             let detail = rebase ? "Replays \(current)'s own commits on \(branch.name): they are written again" : "Brings \(branch.name)'s commits into \(current), with a merge commit where both moved"
-            items.append(PaletteItem { title: branch.name, detail: detail, icon: "source-control", run: {
+            items.append(PaletteItem { title: branch.name, detail: detail, icon: "source-branch", run: {
                 repository.run(rebase ? ["rebase", branch.name] : ["merge", "--no-edit", branch.name], doing: rebase ? "Rebasing…" : "Merging…")
             } })
         }
@@ -542,10 +542,10 @@ extension DenApp {
             for each in GitStash.read(result.output) {
                 items.append(PaletteItem { title: each.message, detail: each.name, icon: "download", run: {
                     app.palette.toggle([
-                        PaletteItem { title: "Look at \(each.name)", detail: "What it changes, in the console", icon: "eye", run: { repository.run(["stash", "show", "--stat", "--include-untracked", each.name]) } },
+                        PaletteItem { title: "Look at \(each.name)", detail: "What it changes, in the console", icon: "eye-outline", run: { repository.run(["stash", "show", "--stat", "--include-untracked", each.name]) } },
                         PaletteItem { title: "Apply", detail: "Its changes put back; it is kept", icon: "upload", run: { repository.run(["stash", "apply", each.name]) } },
                         PaletteItem { title: "Pop", detail: "Its changes put back; it is dropped where they go in cleanly", icon: "upload", run: { repository.run(["stash", "pop", each.name]) } },
-                        PaletteItem { title: "Drop…", detail: "Thrown away", icon: "trash", run: {
+                        PaletteItem { title: "Drop…", detail: "Thrown away", icon: "trash-can-outline", run: {
                             app.confirm("Drop \(each.name)?", "\(each.message). git fsck --unreachable finds it again, while git keeps it.", "Drop") {
                                 repository.run(["stash", "drop", each.name])
                             }
@@ -621,7 +621,7 @@ extension DenApp {
         palette.toggle([
             PaletteItem { title: "Soft", detail: "\(git.title) moves to \(short); what it leaves is staged", icon: "undo", run: { repository.run(["reset", "--soft", id]) } },
             PaletteItem { title: "Mixed", detail: "\(git.title) moves to \(short); what it leaves is in the files, not staged", icon: "undo", run: { repository.run(["reset", "--mixed", id]) } },
-            PaletteItem { title: "Hard…", detail: "\(git.title) moves to \(short); every change in the files is lost", icon: "trash", run: {
+            PaletteItem { title: "Hard…", detail: "\(git.title) moves to \(short); every change in the files is lost", icon: "trash-can-outline", run: {
                 app.confirm("Reset hard to \(short)?", "Every change not committed is lost. The commits left behind stay in the reflog: git reset --hard \(git.status.commit) goes back.", "Reset") {
                     repository.run(["reset", "--hard", id])
                 }

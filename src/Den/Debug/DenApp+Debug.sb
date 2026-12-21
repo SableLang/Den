@@ -145,7 +145,7 @@ extension DenApp {
         console.write("Listing the tests…", kind: "tool")
         debugger.listTests { found in
             let items = found.map { test in
-                PaletteItem { title: test.0, detail: "\(test.1), line \(test.2)", icon: "test", run: {
+                PaletteItem { title: test.0, detail: "\(test.1), line \(test.2)", icon: "check-decagram-outline", run: {
                     app.beginDebugging()
                     app.debugger.start(test: test.0)
                 } }
@@ -163,7 +163,7 @@ extension DenApp {
 
         let debugger = self.debugger
         let items = SourceLine.calls(in: text).map { name in
-            PaletteItem { title: name, detail: "Step into", icon: "step-into", run: { debugger.session?.step(into: name) } }
+            PaletteItem { title: name, detail: "Step into", icon: "debug-step-into", run: { debugger.session?.step(into: name) } }
         }
 
         palette.toggle(items, placeholder: "Step Into")
@@ -186,7 +186,7 @@ extension DenApp {
 
                 let path = String(line.trimmed().dropFirst(words[0].count)).trimmed()
                 let name = path.split("/").last ?? path
-                items.append(PaletteItem { title: name, detail: "\(id)  \(path)", icon: "terminal", run: {
+                items.append(PaletteItem { title: name, detail: "\(id)  \(path)", icon: "console", run: {
                     app.beginDebugging()
                     app.debugger.attach(to: id, called: name)
                 } })
@@ -276,7 +276,7 @@ extension DenApp {
         for row in debugger.values.locals {
             let value = row.value
             if !row.isUnset {
-                items.append(PaletteItem { title: value.name, detail: "\(value.type)\(value.memory.isEmpty ? "" : "  \(value.memory)")", icon: "data", run: {
+                items.append(PaletteItem { title: value.name, detail: "\(value.type)\(value.memory.isEmpty ? "" : "  \(value.memory)")", icon: "table", run: {
                     if !value.memory.isEmpty {
                         app.showMemory(at: value.memory, called: "Memory of \(value.name)")
                         return
