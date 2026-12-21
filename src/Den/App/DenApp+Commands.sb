@@ -22,11 +22,12 @@ extension DenApp {
     }
 
     // One that can be run only while `when` says so: its menus' items and
-    // its key are off otherwise.
+    // its key are off otherwise, and while a question is asked.
     fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", when: @escaping () -> Bool, _ run: @escaping () -> Void) {
         let made = EditorCommand(id, title: title, run: run)
         made.category = category
-        made.enablement = when
+        let app = self
+        made.enablement = { !(app.dialogs?.isAsking ?? false) && when() }
         commands.add(made)
         if let parsed = KeyChord.parse(chord) {
             keys.setDefault(id, parsed)

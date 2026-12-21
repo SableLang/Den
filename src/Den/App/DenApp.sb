@@ -379,7 +379,7 @@ public final class DenApp {
             sizeToScreen(window, platform)
         }
 
-        let dialogs = DialogRunner(platform: platform, window: window)
+        let dialogs = DialogRunner(platform: platform, window: window, document: application.document)
         self.dialogs = dialogs
         let documents = Documents(dialogs: dialogs, console: console)
         self.documents = documents
@@ -1046,13 +1046,18 @@ public final class DenApp {
             return
         }
 
+        // Asked already: the window's close button pressed again.
+        if dialogs.isAsking {
+            return
+        }
+
         var options = MessageBoxOptions()
         options.title = "Unsaved changes"
         options.message = "\(documents.countDirty()) file(s) have unsaved changes. Save them before \(doing)?"
         options.buttons = .YesNoCancel
         options.severity = .Warning
         let app = self
-        dialogs.message(options) { answer in
+        dialogs.message(options, yes: "Save", no: "Don't Save") { answer in
             match answer {
                 case .Yes => {
                     _ = documents.saveAll()

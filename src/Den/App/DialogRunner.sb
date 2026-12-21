@@ -1,22 +1,27 @@
 module Den
 
+import Anbu
+import Anbu.Controls
 import Platform
 import Sable.Concurrency
 import Sable.IO
 
-// The platform's pickers and message boxes, for code that is not async: a
-// dialog is awaited by a task of its own, and its answer handed back on the
-// main thread, at the next frame (`poll`), to the closure that asked.
+// The platform's file pickers, and Den's own questions. A picker is awaited
+// by a task of its own, and its answer handed back on the main thread, at
+// the next frame (`poll`), to the closure that asked. A question is a dialog
+// in the window, the same on every platform, one at a time.
 final class DialogRunner {
     let platform: any Platform
     let window: any Platform.Window
+    let questions: DialogService
     let answers: ConcurrentQueue<DialogAnswer> = ConcurrentQueue()
     var waiting: [Int: (DialogAnswer) -> Void] = [:]
     var next: Int = 1
 
-    init(platform: any Platform, window: any Platform.Window) {
+    init(platform: any Platform, window: any Platform.Window, document: Document) {
         self.platform = platform
         self.window = window
+        questions = DialogService(document)
     }
 
     fn openFile(_ options: FileDialogOptions, answered: @escaping (String?) -> Void) {
@@ -31,8 +36,42 @@ final class DialogRunner {
         run(DialogAnswer(kind: "openFolder", files: options)) { answer in answered(answer.paths.first) }
     }
 
-    fn message(_ options: MessageBoxOptions, answered: @escaping (MessageBoxResult) -> Void) {
-        run(DialogAnswer(kind: "message", message: options)) { answer in answered(answer.button) }
+    // Whether a question waits for its answer: no command runs meanwhile.
+    var isAsking: Bool => questions.isOpen
+
+    // Asks a question. Return presses the last button, which does what is
+    // asked, and Escape answers as the first; `yes` and `no` are what those
+    // buttons say in place of OK or Yes, and No.
+    fn message(_ options: MessageBoxOptions, yes: String = "", no: String = "", answered: @escaping (MessageBoxResult) -> Void) {
+        let buttons = DialogRunner.buttons(options.buttons, yes: yes, no: no)
+        questions.show(options.title, dismissed: buttons[0].1, build: { session in
+            session.dialog.addClass("question")
+            session.body.append(TextBlock(options.message))
+            for index in 0..<buttons.count {
+                let result = buttons[index].1
+                let isLast = index == buttons.count - 1
+                let button = session.addButton(buttons[index].0, result: { result }, variant: isLast ? .Primary : .Default)
+                if isLast {
+                    // Opened, a dialog gives its first button the focus.
+                    EventRouter.addHandler(OpenChangedEvent.self, on: session.dialog) { element, event in
+                        if event.args.isOpen {
+                            element.document?.focus(button)
+                        }
+                    }
+                }
+            }
+        }, then: answered)
+    }
+
+    static fn buttons(_ kind: MessageBoxButtons, yes: String, no: String) -> (String, MessageBoxResult)[] {
+        let accept = yes.isEmpty ? "Yes" : yes
+        let refuse = no.isEmpty ? "No" : no
+        return match kind {
+            case .Ok          => [("OK", .Ok)]
+            case .OkCancel    => [("Cancel", .Cancel), (yes.isEmpty ? "OK" : yes, .Ok)]
+            case .YesNo       => [(refuse, .No), (accept, .Yes)]
+            case .YesNoCancel => [("Cancel", .Cancel), (refuse, .No), (accept, .Yes)]
+        }
     }
 
     // Awaits the dialog in a task, and keeps `answered` for its answer.
@@ -70,9 +109,7 @@ final class DialogRunner {
                     answer.paths = ["\(path)"]
                 }
             }
-            case _ => {
-                answer.button = await dialogs.showMessage(request.message, owner: owner)
-            }
+            case _ => { }
         }
 
         return answer
