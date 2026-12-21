@@ -1,5 +1,6 @@
 module Den
 
+import Anbu
 import Anbu.Markup.Core
 import Anbu.Previews
 import Anbu.Reactive
@@ -26,13 +27,23 @@ final class Canvas {
     let isOn: Signal<Bool> = Signal(false)
     let path: Signal<String> = Signal("")
 
-    // What the file declares, the previews shown, the one shown alone
-    // (empty for all), what is going on, and what a build found wrong.
+    // What the file declares, its previews, the name of the one shown (empty
+    // for the first), what is going on, and what a build found wrong.
     let source: Signal<PreviewSource> = Signal(PreviewSource())
     let previews: Signal<CanvasPreview[]> = Signal([], in: .shared, equals: (a, b) => false)
     let chosen: Signal<String> = Signal("")
     let said: Signal<String> = Signal("")
     let problems: Signal<Issue[]> = Signal([])
+
+    // The size a preview is shown in (`CanvasSize`), the one dragged to, 0
+    // for none, and what the pane says of it.
+    let size: Signal<String> = Signal("own")
+    var dragged: (Int, Int) = (0, 0)
+    let sizeSaid: Signal<String> = Signal("")
+
+    // The size it is laid out in, and the room there is.
+    var laid: (Int, Int) = (0, 0)
+    var room: (Int, Int) = (0, 0)
 
     // Whether the program can draw previews: "", "asking", "yes", "no" (it
     // does not answer) or "none" (there is no program).
@@ -96,9 +107,70 @@ final class Canvas {
         }
     }
 
-    // One of the previews alone, or all again.
     fn choose(_ name: String) {
-        chosen.value = chosen.peek() == name ? "" : name
+        chosen.value = name
+    }
+
+    fn choose(size id: String) {
+        // Responsive starts from the size it is shown in.
+        if id == "responsive" && dragged == (0, 0) {
+            dragged = laid
+        }
+
+        size.value = id
+    }
+
+    // Kept within the room as it is laid out (`CanvasSize.points`).
+    fn drag(to wanted: (Int, Int)) {
+        dragged = (wanted.0 < CanvasSize.least ? CanvasSize.least : wanted.0, wanted.1 < CanvasSize.least ? CanvasSize.least : wanted.1)
+    }
+
+    // Sizes the preview shown to the room its pane has, which only the
+    // document knows once it is laid out: asked each frame.
+    fn fit(in host: Element?) {
+        guard isShown, let preview = shown, let stage = host.flatMap({ Canvas.find("canvas-stage", in: $0) }), let sheet = Canvas.find("preview-sheet", in: stage) else {
+            return
+        }
+
+        // What the stage keeps free round the preview.
+        room = (Int(stage.bounds.width) - 40, Int(stage.bounds.height) - 40)
+        if room.0 <= 0 || room.1 <= 0 {
+            return
+        }
+
+        let wanted = CanvasSize.named(size.peek()).points(width: room.0, height: room.1, dragged: dragged)
+        preview.lay(wanted ?? (0, 0))
+        guard let now = wanted ?? preview.pictureSize else {
+            return
+        }
+
+        laid = now
+        let scale = CanvasSize.scale(of: now, in: room)
+        let width = "\(Int(F32(now.0) * scale))px"
+        let height = "\(Int(F32(now.1) * scale))px"
+        if sheet.style("width") != width || sheet.style("height") != height {
+            sheet.setStyle("width", width)
+            sheet.setStyle("height", height)
+        }
+
+        let said = "\(now.0) × \(now.1)\(scale < 1 ? " at \(Int(scale * 100))%" : "")"
+        if sizeSaid.peek() != said {
+            sizeSaid.value = said
+        }
+    }
+
+    static fn find(_ tag: String, in element: Element) -> Element? {
+        if element.tag == tag {
+            return element
+        }
+
+        for child in element.children {
+            if let found = find(tag, in: child) {
+                return found
+            }
+        }
+
+        return none
     }
 
     // ---- The program ------------------------------------------------------
@@ -275,8 +347,7 @@ final class Canvas {
         last.append(contentsOf: coming)
         for preview in last {
             if preview.link === link {
-                preview.session.close()
-                preview.isLive.value = false
+                preview.close()
             }
         }
 
@@ -374,12 +445,19 @@ final class Canvas {
         said.value = ""
     }
 
-    // Those the pane shows: the file's component's, one or all.
-    var shown: CanvasPreview[] {
+    // Whether its pane is there, as a class of the split it is in.
+    var splitClass: String => isShown ? "shown" : ""
+
+    // The names of the file's previews, and the one shown: the first until
+    // one is chosen, and where the one chosen is gone.
+    var names: String[] => source.value.names
+    var name: String => names.contains(chosen.value) ? chosen.value : (names.first ?? "")
+
+    var shown: CanvasPreview? {
         get {
             let component = source.value.component
-            let only = chosen.value
-            return previews.value.filter { $0.entry.component == component && (only.isEmpty || $0.entry.name == only) }
+            let wanted = name
+            return previews.value.first(where: { $0.entry.component == component && $0.entry.name == wanted })
         }
     }
 

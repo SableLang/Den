@@ -114,17 +114,17 @@ final class EditorVimText: VimText {
     }
 
     // The lines selected, for the editor's own command on them.
-    fn onLines(_ first: Int, _ last: Int, _ command: String) -> Bool {
+    fn onLines(_ first: Int, _ last: Int, _ run: (CodeEditor) -> Bool) -> Bool {
         let was = view.caret
         view.move(to: TextPosition(line: first, column: 0))
         view.move(to: TextPosition(line: last, column: view.buffer.length(of: last)), extending: true)
-        let done = view.execute(command)
+        let done = run(view)
         view.move(to: view.buffer.clamp(was))
         return done
     }
 
-    fn format(from first: Int, to last: Int) -> Bool => onLines(first, last, CodeEditorCommands.formatSelection)
-    fn comment(from first: Int, to last: Int) -> Bool => onLines(first, last, CodeEditorCommands.toggleLineComment)
+    fn format(from first: Int, to last: Int) -> Bool => onLines(first, last) { $0.execute(CodeEditorCommands.formatSelection) }
+    fn comment(from first: Int, to last: Int) -> Bool => onLines(first, last) { $0.toggleComments() }
 
     fn highlight(_ pattern: String?) {
         keys.highlight(pattern)

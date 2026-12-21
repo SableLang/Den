@@ -1,0 +1,71 @@
+module Den.Workspace
+
+/// How a part of a file is commented, and which of its lines the part is:
+/// an .axml file's markup in `<!-- -->`, its `<style>` in `/* */`, and its
+/// `@code` in `//`.
+///
+/// ```sable
+/// let lines = ["<card/>", "<style>", "    a { }", "</style>", "@code {", "    let x = 1", "}"]
+/// assert(CommentStyle.markup(lines, at: 0).opener == "<!--")
+/// assert(CommentStyle.markup(lines, at: 2) == CommentStyle(opener: "/*", closer: "*/", first: 2, last: 2))
+/// assert(CommentStyle.markup(lines, at: 5) == CommentStyle(opener: "//", closer: "", first: 5, last: 5))
+/// assert(CommentStyle.markup(lines, at: 6).opener == "<!--")
+/// ```
+@derive(Equatable, Debug)
+public struct CommentStyle: Sendable {
+    public let opener: String
+
+    /// What ends a comment; empty where the line's end does.
+    public let closer: String
+    public let first: Int
+    public let last: Int
+
+    public init(opener: String, closer: String, first: Int, last: Int) {
+        self.opener = opener
+        self.closer = closer
+        self.first = first
+        self.last = last
+    }
+
+    /// The part of an .axml file a line is in. A line that opens or closes
+    /// a part is the markup's.
+    public static fn markup(_ lines: String[], at line: Int) -> CommentStyle {
+        var opener = "<!--"
+        var closer = "-->"
+        var first = 0
+        for (index, text) in lines.enumerated() {
+            let word = text.trimmed()
+            let ends = match opener {
+                case "/*" => word.hasPrefix("</style")
+                case "//" => text.hasPrefix("}")
+                case _    => false
+            }
+
+            var next = ends ? "<!--" : ""
+            if opener == "<!--" {
+                if word.hasPrefix("<style") && !word.contains("</style") {
+                    next = "/*"
+                } else if text.hasPrefix("@code") && word.hasSuffix("{") {
+                    next = "//"
+                }
+            }
+
+            if next.isEmpty {
+                continue
+            }
+
+            // The part ends above the line that closes it, and below the
+            // one that opens the next.
+            let last = ends ? index - 1 : index
+            if line <= last {
+                return CommentStyle(opener: opener, closer: closer, first: first, last: last)
+            }
+
+            opener = next
+            closer = next == "<!--" ? "-->" : (next == "/*" ? "*/" : "")
+            first = last + 1
+        }
+
+        return CommentStyle(opener: opener, closer: closer, first: first, last: lines.count - 1)
+    }
+}

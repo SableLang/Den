@@ -1,0 +1,105 @@
+module Den.Toolchain
+
+/// A size the canvas shows a preview in: the preview's own, all the room
+/// there is, one dragged to, the largest of a shape the room takes, or a
+/// screen's.
+///
+/// ```sable
+/// let wide = CanvasSize.named("16:9")
+/// assert(wide.points(width: 320, height: 400, dragged: (0, 0))! == (320, 180))
+/// assert(CanvasSize.named("full").points(width: 320, height: 400, dragged: (0, 0))! == (320, 400))
+/// assert(CanvasSize.named("own").points(width: 320, height: 400, dragged: (0, 0)) == none)
+/// assert(CanvasSize.named("gone").id == "own")
+/// ```
+@derive(Equatable, Debug)
+public struct CanvasSize: Sendable {
+    public let id: String
+    public let label: String
+
+    /// A shape's sides, or a screen's size in points.
+    public let across: Int
+    public let down: Int
+    public let isShape: Bool
+
+    init(_ id: String, _ label: String, _ across: Int = 0, _ down: Int = 0, isShape: Bool = false) {
+        self.id = id
+        self.label = label
+        self.across = across
+        self.down = down
+        self.isShape = isShape
+    }
+
+    public static let all: CanvasSize[] = [
+        CanvasSize("own", "Preview's Size"),
+        CanvasSize("full", "Full"),
+        CanvasSize("responsive", "Responsive"),
+        CanvasSize("16:9", "16:9", 16, 9, isShape: true),
+        CanvasSize("4:3", "4:3", 4, 3, isShape: true),
+        CanvasSize("1:1", "1:1", 1, 1, isShape: true),
+        CanvasSize("3:4", "3:4", 3, 4, isShape: true),
+        CanvasSize("9:16", "9:16", 9, 16, isShape: true),
+        CanvasSize("phone", "Phone", 390, 844),
+        CanvasSize("tablet", "Tablet", 820, 1180),
+        CanvasSize("desktop", "Desktop", 1440, 900),
+    ]
+
+    /// The size of an id; the preview's own for one there is none of.
+    public static fn named(_ id: String) -> CanvasSize => all.first(where: { $0.id == id }) ?? all[0]
+
+    /// The least a size is dragged to.
+    public static let least: Int = 40
+
+    /// How large the preview is laid out in a room, in whole points; none
+    /// for its own size. A dragged size is kept within the room, and is all
+    /// of it until something was dragged.
+    public fn points(width: Int, height: Int, dragged: (Int, Int)) -> (Int, Int)? {
+        if id == "own" || width <= 0 || height <= 0 {
+            return none
+        }
+
+        if id == "full" {
+            return (width, height)
+        }
+
+        if id == "responsive" {
+            return (CanvasSize.kept(dragged.0, width), CanvasSize.kept(dragged.1, height))
+        }
+
+        if !isShape {
+            return (across, down)
+        }
+
+        let tall = width * down / across
+        if tall <= height {
+            return (width, tall < 1 ? 1 : tall)
+        }
+
+        let wide = height * across / down
+        return (wide < 1 ? 1 : wide, height)
+    }
+
+    static fn kept(_ given: Int, _ room: Int) -> Int {
+        if given <= 0 || given > room {
+            return room
+        }
+
+        return given < least && least < room ? least : given
+    }
+
+    /// How much smaller than life a size is drawn for all of it to be in the
+    /// room, 1 where it fits.
+    ///
+    /// ```sable
+    /// assert(CanvasSize.scale(of: (400, 800), in: (400, 400)) == 0.5 && CanvasSize.scale(of: (40, 80), in: (400, 400)) == 1)
+    /// ```
+    public static fn scale(of size: (Int, Int), in room: (Int, Int)) -> F32 {
+        if size.0 <= 0 || size.1 <= 0 || room.0 <= 0 || room.1 <= 0 {
+            return 1
+        }
+
+        let wide = F32(room.0) / F32(size.0)
+        let tall = F32(room.1) / F32(size.1)
+        let least = wide < tall ? wide : tall
+        return least < 1 ? least : 1
+    }
+}

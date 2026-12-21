@@ -1,0 +1,65 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Workspace
+
+// ⌘/ where the language has no comment that ends with its line, which the
+// editor's own command leaves alone: SableLang/Anbu#659, SableLang/Den#169.
+extension CodeEditor {
+    var canToggleComments: Bool => canExecute(CodeEditorCommands.toggleLineComment) || (!isReadOnly && language.hasBlockComment)
+
+    // The lines of every caret and selection commented, or uncommented.
+    @discardable
+    fn toggleComments() -> Bool {
+        if language.hasLineComment || !canToggleComments {
+            return execute(CodeEditorCommands.toggleLineComment)
+        }
+
+        let lines = buffer.lines
+        let was = selections
+        var edits: CommentEdit[] = []
+        for each in was {
+            let start = each.range.start
+            let end = each.range.end
+            // A selection down to a line's start has nothing of that line.
+            let last = end.line > start.line && end.column == 0 ? end.line - 1 : end.line
+            for edit in CommentToggle.edits(lines, from: start.line, to: last, commentStyle(lines, at: start.line)) where !edits.contains(edit) {
+                edits.append(edit)
+            }
+        }
+
+        if edits.isEmpty {
+            return false
+        }
+
+        edits.sort { $0.line == $1.line ? $0.column > $1.column : $0.line > $1.line }
+        beginUndoGroup()
+        for edit in edits {
+            move(to: TextPosition(line: edit.line, column: edit.column))
+            move(to: TextPosition(line: edit.line, column: edit.column + edit.removed), extending: true)
+            insert(edit.added)
+        }
+
+        endUndoGroup()
+        selections = was.map { each in
+            let from = each.isEmpty ? each.caret : each.range.start
+            let start = CodeEditor.moved(from, by: edits, stays: !each.isEmpty)
+            let end = CodeEditor.moved(each.range.end, by: edits, stays: false)
+            return each.isReversed ? CodeSelection(anchor: end, caret: start) : CodeSelection(anchor: start, caret: end)
+        }
+
+        return true
+    }
+
+    fn commentStyle(_ lines: String[], at line: Int) -> CommentStyle {
+        if language.blockCommentStart == "<!--" {
+            return .markup(lines, at: line)
+        }
+
+        return CommentStyle(opener: language.blockCommentStart, closer: language.blockCommentEnd, first: 0, last: lines.count - 1)
+    }
+
+    static fn moved(_ at: TextPosition, by edits: CommentEdit[], stays: Bool) -> TextPosition {
+        return TextPosition(line: at.line, column: CommentToggle.moved(line: at.line, column: at.column, by: edits, stays: stays))
+    }
+}

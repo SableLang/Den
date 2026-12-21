@@ -1,0 +1,214 @@
+module Den.Workspace
+
+/// Lines commented, or uncommented where all there is on them is a comment,
+/// for a language whose comments have an end (`/* */`, `<!-- -->`) and for
+/// one whose comments end with the line.
+///
+/// A comment with an end goes once round all the lines, from the first
+/// one's text to the last one's. These do not nest, so a comment already
+/// there is left as it is and what is before and after it gets its own. A
+/// comment the lines are only a part of is taken out whole.
+///
+/// ```sable
+/// let style = CommentStyle(opener: "/*", closer: "*/", first: 0, last: 1)
+/// let lines = ["  color: red;", "  top: 0;"]
+/// let edits = CommentToggle.edits(lines, from: 0, to: 1, style)
+/// assert(CommentToggle.made(edits, in: lines) == ["  /* color: red;", "  top: 0; */"])
+/// ```
+public enum CommentToggle {
+    /// The changes, none of them over another, from the last to the first.
+    public static fn edits(_ lines: String[], from first: Int, to last: Int, _ style: CommentStyle) -> CommentEdit[] {
+        let end = last > style.last ? style.last : last
+        if first > end || first < 0 || end >= lines.count {
+            return []
+        }
+
+        return style.closer.isEmpty ? byLine(lines, first, end, style.opener) : wrapped(lines, first, end, style)
+    }
+
+    /// The lines with the changes made.
+    public static fn made(_ edits: CommentEdit[], in lines: String[]) -> String[] {
+        var made = lines
+        for edit in edits {
+            made[edit.line] = edit.made(in: made[edit.line])
+        }
+
+        return made
+    }
+
+    /// Where a column of a line is once the changes are made: what goes in
+    /// at the column itself goes before it, unless it `stays`, as the start
+    /// of a selection does.
+    public static fn moved(line: Int, column: Int, by edits: CommentEdit[], stays: Bool = false) -> Int {
+        var now = column
+        for edit in edits where edit.line == line {
+            if edit.removed > 0 && column > edit.column {
+                let past = column - edit.column
+                now -= past < edit.removed ? past : edit.removed
+            } else if edit.removed == 0 && (column > edit.column || (column == edit.column && !stays)) {
+                now += edit.added.count
+            }
+        }
+
+        return now
+    }
+
+    static fn indent(_ line: Char[]) -> Int => line.firstIndex(where: { !$0.isWhitespace }) ?? line.count
+
+    static fn has(_ word: Char[], in line: Char[], at column: Int) -> Bool {
+        if column + word.count > line.count {
+            return false
+        }
+
+        for (index, character) in word.enumerated() where line[column + index] != character {
+            return false
+        }
+
+        return true
+    }
+
+    static fn byLine(_ lines: String[], _ first: Int, _ last: Int, _ opener: String) -> CommentEdit[] {
+        let word = opener.map { $0 }
+        var filled: (Int, Char[])[] = []
+        for line in first...last {
+            let text = lines[line].map { $0 }
+            if indent(text) < text.count {
+                filled.append((line, text))
+            }
+        }
+
+        var least = Int.max
+        var commented = true
+        for (_, text) in filled {
+            let at = indent(text)
+            least = at < least ? at : least
+            commented = commented && has(word, in: text, at: at)
+        }
+
+        var edits: CommentEdit[] = []
+        for (line, text) in filled {
+            if commented {
+                let at = indent(text)
+                let spaced = at + word.count < text.count && text[at + word.count] == ' '
+                edits.insert(CommentEdit(line: line, column: at, removed: word.count + (spaced ? 1 : 0)), at: 0)
+            } else {
+                edits.insert(CommentEdit(line: line, column: least, added: opener + " "), at: 0)
+            }
+        }
+
+        return edits
+    }
+
+    // A place in the part's text, as one run of characters with each line's
+    // end among them.
+    static fn wrapped(_ lines: String[], _ first: Int, _ last: Int, _ style: CommentStyle) -> CommentEdit[] {
+        let opener = style.opener.map { $0 }
+        let closer = style.closer.map { $0 }
+        var text: Char[] = []
+        var starts: Int[] = []
+        for line in style.first...style.last {
+            starts.append(text.count)
+            text.append(contentsOf: lines[line].map { $0 })
+            text.append('\n')
+        }
+
+        let comments = found(opener, closer, in: text)
+        var start = starts[first - style.first]
+        var end = last == style.last ? text.count : starts[last - style.first + 1]
+        while start < end && text[start].isWhitespace {
+            start += 1
+        }
+
+        while end > start && text[end - 1].isWhitespace {
+            end -= 1
+        }
+
+        if start == end {
+            return []
+        }
+
+        for (from, to) in comments where from < end && to > start {
+            start = from < start ? from : start
+            end = to > end ? to : end
+        }
+
+        // What is between the comments, white space at its ends aside.
+        var bare: (Int, Int)[] = []
+        var inside: (Int, Int)[] = []
+        var at = start
+        for (from, to) in comments where from >= start && to <= end {
+            bare.append((at, from))
+            inside.append((from, to))
+            at = to
+        }
+
+        bare.append((at, end))
+        var changes: (Int, Int, String)[] = []
+        for (from, to) in bare {
+            var low = from
+            var high = to
+            while low < high && text[low].isWhitespace {
+                low += 1
+            }
+
+            while high > low && text[high - 1].isWhitespace {
+                high -= 1
+            }
+
+            if low < high {
+                changes.append((low, 0, style.opener + " "))
+                changes.append((high, 0, " " + style.closer))
+            }
+        }
+
+        if changes.isEmpty {
+            for (from, to) in inside {
+                let low = from + opener.count
+                let high = to - closer.count
+                let leads = low < high && text[low] == ' '
+                let trails = high - 1 > low && text[high - 1] == ' '
+                changes.append((from, opener.count + (leads ? 1 : 0), ""))
+                changes.append((high - (trails ? 1 : 0), closer.count + (trails ? 1 : 0), ""))
+            }
+        }
+
+        var edits: CommentEdit[] = []
+        for (place, removed, added) in changes {
+            var line = 0
+            while line + 1 < starts.count && starts[line + 1] <= place {
+                line += 1
+            }
+
+            edits.insert(CommentEdit(line: style.first + line, column: place - starts[line], removed: removed, added: added), at: 0)
+        }
+
+        return edits
+    }
+
+    // The comments of a text, each from its opener to past its closer; one
+    // that is not closed is none.
+    static fn found(_ opener: Char[], _ closer: Char[], in text: Char[]) -> (Int, Int)[] {
+        var all: (Int, Int)[] = []
+        var at = 0
+        while at < text.count {
+            if !has(opener, in: text, at: at) {
+                at += 1
+                continue
+            }
+
+            var end = at + opener.count
+            while end < text.count && !has(closer, in: text, at: end) {
+                end += 1
+            }
+
+            if end >= text.count {
+                break
+            }
+
+            all.append((at, end + closer.count))
+            at = end + closer.count
+        }
+
+        return all
+    }
+}

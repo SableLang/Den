@@ -14,10 +14,14 @@
     }
     <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @(den.diffClass)"/>
     <editor-row class="flex grow min-h-0 @(den.editorClass)">
-        <CodeEditor ref="@editor" class="code grow min-w-0 min-h-0" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
-        @if (den.canvas.isShown) {
-            <CanvasPane canvas="@(den.canvas)" on:placed="@canvas.place" on:opened="@canvas.open" on:again="@canvas.again" on:closed="@cmd.toggleCanvas"/>
-        }
+        <SplitView class="canvas-split grow min-w-0 min-h-0 @(den.canvas.splitClass)" ratio="0.55" minimumRatio="0.15">
+            <CodeEditor ref="@editor" class="code grow min-w-0 min-h-0" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
+            <canvas-host slot="second" class="flex flex-col grow min-w-0 min-h-0" ref="@canvasHost">
+                @if (den.canvas.isShown) {
+                    <CanvasPane canvas="@(den.canvas)" on:placed="@canvas.place" on:opened="@canvas.open" on:again="@canvas.again" on:closed="@cmd.toggleCanvas"/>
+                }
+            </canvas-host>
+        </SplitView>
     </editor-row>
     <EditorFoot caret="@(den.caret.value)" language="@(den.languageStatus)" vimSaid="@(den.vimSaid.value)" vimPending="@(den.vimPending.value)" on:debugAreaToggled="@cmd.toggleDebugArea"/>
 </editor-area>

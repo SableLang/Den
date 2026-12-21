@@ -5,23 +5,44 @@
 @event opened: Issue
 @event again
 @event closed
-<!-- The canvas beside an .axml file (Canvas): the file's previews, live in
-     the project's program, one under the other; what the build found
-     wrong; or how to write the first. -->
+<!-- The canvas beside an .axml file (Canvas): a tab for each of the file's
+     previews, and the one chosen, live in the project's program, in the size
+     chosen; what the build found wrong; or how to write the first. -->
 <style>
-    :host { @apply flex flex-col shrink-0 min-h-0 bg-side border-l border-line; width: 42%; }
+    :host { @apply flex flex-col grow min-w-0 min-h-0 bg-side; }
     canvas-bar { @apply flex items-center shrink-0 gap-2 px-3 h-[30px] border-b border-line; }
-    canvas-said { @apply grow min-w-0 truncate text-[11px] text-muted; }
-    canvas-list { @apply flex flex-col gap-5 p-4; width: 0; min-width: 100%; }
+    canvas-said { @apply min-w-0 truncate text-[11px] text-muted; }
+    canvas-tabs { @apply flex items-center grow min-w-0 gap-1; overflow: hidden; }
+    canvas-place { @apply shrink-0 text-[11px] text-muted cursor-pointer; }
+    canvas-place:hover { @apply text-fg underline; }
+    canvas-gap { @apply grow; }
     canvas-code { @apply font-mono text-[11px] whitespace-pre text-fg p-2 bg-field; border-radius: 4px; }
     canvas-help { @apply flex flex-col gap-2 p-4 text-[12px] text-muted; }
     help-title { @apply text-[13px] font-semibold text-fg; }
 </style>
 <canvas-bar>
     <canvas-said>@said</canvas-said>
+    <canvas-tabs>
+        @for (var tab in tabs) {
+            <CanvasTab name="@tab" chosen="@shownName" on:picked="@choose"/>
+        }
+    </canvas-tabs>
     <tool-button class="small" on:click="@refresh" use:help="Build the program and draw again"><Icon name="refresh"/></tool-button>
     <tool-button class="small" on:click="@close" use:help="Hide the canvas"><Icon name="close"/></tool-button>
 </canvas-bar>
+@if (hasPreview) {
+    <canvas-bar>
+        <Select class="w-32" value="@size" on:chosen="@chooseSize">
+            @for (var each in sizes) {
+                <Option value="@(each.id)" label="@(each.label)"/>
+            }
+        </Select>
+        <canvas-said>@sizeSaid</canvas-said>
+        <canvas-gap/>
+        <canvas-place on:click="@place" use:help="Go to where it is written">Show Source</canvas-place>
+    </canvas-bar>
+}
+@if (hasNotes) {
 <ScrollView class="grow min-h-0">
     @for (var issue in problems) {
         <IssueRow issue="@issue" on:opened="@open"/>
@@ -40,18 +61,25 @@
             @if (isComponent) { <canvas-code>@previewCode</canvas-code> }
         </canvas-help>
     }
-    <canvas-list>
-        @for (var preview in previews) {
-            <PreviewFrame preview="@preview" isAlone="@isAlone" on:chosen="@choose" on:placed="@place" on:mistaken="@open"/>
-        }
-    </canvas-list>
 </ScrollView>
+}
+@for (var preview in shown) {
+    <PreviewFrame preview="@preview" canvas="@canvas" on:mistaken="@open"/>
+}
 
 @code {
     var said: String => isEmpty ? "Canvas" : (canvas.said.value.isEmpty ? "Canvas" : canvas.said.value)
     var problems: (any Any)[] => Rows.boxed(canvas.problems.value)
-    var previews: CanvasPreview[] => canvas.shown
-    var isAlone: Bool => !canvas.chosen.value.isEmpty
+    var hasNotes: Bool => isEmpty || isUnanswered || !canvas.problems.value.isEmpty
+
+    var tabs: String[] => canvas.names
+    var shownName: String => canvas.name
+    var shown: CanvasPreview[] => canvas.shown.map { [$0] } ?? []
+    var hasPreview: Bool => canvas.shown != none
+
+    var sizes: CanvasSize[] => CanvasSize.all
+    var size: String => canvas.size.value
+    var sizeSaid: String => canvas.sizeSaid.value
 
     var isComponent: Bool => !canvas.source.value.component.isEmpty
     var isEmpty: Bool => canvas.source.value.names.isEmpty
@@ -69,8 +97,14 @@
         canvas.choose(name)
     }
 
-    fn place(_ preview: CanvasPreview) {
-        placed(preview)
+    fn chooseSize(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        canvas.choose(size: event.args.value)
+    }
+
+    fn place() {
+        if let preview = canvas.shown {
+            placed(preview)
+        }
     }
 
     fn open(_ issue: Issue) {

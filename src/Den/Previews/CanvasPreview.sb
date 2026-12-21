@@ -8,7 +8,12 @@ import Den.Toolchain
 // session has that a component is to see change.
 final class CanvasPreview {
     let entry: PreviewEntry
-    let session: PreviewSession
+    let session: Signal<PreviewSession>
+
+    // The one that takes its place once it is drawn, in the size wanted now,
+    // and that size, (0, 0) for the preview's own.
+    var coming: PreviewSession? = none
+    var size: (Int, Int) = (0, 0)
 
     // Kept while its last picture is shown: the fonts it is drawn in are
     // the link's client's.
@@ -21,7 +26,7 @@ final class CanvasPreview {
 
     init(_ entry: PreviewEntry, _ session: PreviewSession, of link: PreviewLink) {
         self.entry = entry
-        self.session = session
+        self.session = Signal(session)
         self.link = link
     }
 
@@ -30,9 +35,40 @@ final class CanvasPreview {
         get => problems.value.map { Issue($0.isError ? .Error : .Warning, code: $0.code, message: $0.message, file: $0.path, line: $0.line, column: $0.column) }
     }
 
-    var isDrawn: Bool => session.picture != none || !session.problems.isEmpty
+    var isDrawn: Bool => CanvasPreview.isDrawn(session.peek())
+    static fn isDrawn(_ session: PreviewSession) -> Bool => session.picture != none || !session.problems.isEmpty
+
+    var pictureSize: (Int, Int)? => session.peek().picture.map { (Int($0.width), Int($0.height)) }
+
+    // Laid out in another size. A session keeps the size it is opened in, so
+    // it is opened again, and what was done in it is lost:
+    // SableLang/Anbu#660, SableLang/Den#170. One at a time: the last size
+    // wanted follows once this one is drawn.
+    fn lay(_ wanted: (Int, Int)) {
+        if wanted == size || coming != none || !isLive.peek() {
+            return
+        }
+
+        size = wanted
+        coming = link.client.open(entry.key, in: PreviewSetting(width: F32(wanted.0), height: F32(wanted.1)))
+    }
+
+    fn close() {
+        coming?.close()
+        coming = none
+        session.peek().close()
+        isLive.value = false
+    }
 
     fn update() {
+        if let next = coming, CanvasPreview.isDrawn(next) {
+            let last = session.peek()
+            coming = none
+            session.value = next
+            last.close()
+        }
+
+        let session = self.session.peek()
         if hasPicture.peek() != (session.picture != none) {
             hasPicture.value = session.picture != none
         }

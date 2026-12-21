@@ -1,13 +1,15 @@
 module Den.Toolchain
 
 /// The previews a component's `.axml` file declares, by the lines that say
-/// so: `@component QuestCard` and `@preview "Wide" (…) { … }`.
+/// so: `@component QuestCard` and `@preview "Wide" (…) { … }`. One in a
+/// comment is none.
 ///
 /// ```sable
 /// let source = PreviewSource.read("@component Badge\n@param count: Int\n<pill>@count</pill>\n\n@preview \"None\" { count: 0 }\n@preview \"Many, wide\" (width: 60) {\n    count: 12\n}\n")
 /// assert(source.component == "Badge" && source.names == ["None", "Many, wide"] && source.lines == [5, 6])
 /// assert(source.line(of: "Many, wide") == 6 && source.line(of: "Gone") == 1)
 /// assert(PreviewSource.read("<card/>").component.isEmpty)
+/// assert(PreviewSource.read("@component A\n<!--\n@preview \"Off\" { }\n-->\n<!-- one -->\n@preview \"On\" { }").names == ["On"])
 /// ```
 @derive(Equatable)
 public struct PreviewSource: Sendable {
@@ -23,9 +25,21 @@ public struct PreviewSource: Sendable {
     public static fn read(_ text: String) -> PreviewSource {
         var made = PreviewSource()
         var number = 0
+        var commented = false
         for line in text.lines() {
             number += 1
             let said = "\(line)".trimmed()
+            let wasCommented = commented
+            if let open = said.split("<!--").last, said.contains("<!--") {
+                commented = !"\(open)".contains("-->")
+            } else if said.contains("-->") {
+                commented = false
+            }
+
+            if wasCommented {
+                continue
+            }
+
             if said.hasPrefix("@component ") && made.component.isEmpty {
                 made.component = "\(said.dropFirst("@component ".count))".trimmed()
             } else if said.hasPrefix("@preview ") {

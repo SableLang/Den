@@ -1,5 +1,8 @@
 module Den
 
+import Anbu
+import Anbu.Controls
+import Anbu.Input
 import Sable.IO
 
 // View ▸ Canvas, and where a press in the canvas goes.
@@ -7,6 +10,29 @@ extension DenApp {
     fn registerCanvas() {
         let app = self
         command("toggleCanvas", "Show or Hide Canvas", "View", "Ctrl+Alt+Enter") { app.canvas.toggle() }
+    }
+
+    // Enter with Option and Command (Alt and Control) runs the command it is
+    // bound to before the editor hears it, which would begin a new line:
+    // SableLang/Anbu#658, SableLang/Den#168.
+    fn commandsByEnter(_ document: Document) {
+        let app = self
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
+            let args = event.args
+            guard args.phase == .Down && args.key == .Enter && args.modifiers.contains(.Alt) && app.editor?.renameInput == none else {
+                return
+            }
+
+            let chord = KeyChord.of(args).forPlatform(.current)
+            guard chord.modifiers.contains(.Control), let id = app.keys.command(for: chord, in: app.commands.context) else {
+                return
+            }
+
+            event.handled = true
+            if !args.isRepeat {
+                app.commands.execute(id)
+            }
+        }
     }
 
     fn wireCanvas() {
