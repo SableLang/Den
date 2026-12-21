@@ -1,0 +1,127 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Den.Toolchain
+
+// A failed test's result in the editor, under the line where it failed, as
+// Xcode shows one: a zone of the editor's rows (`CodeViewZone`) holding
+// `test-result.axml`, made again only when the file shown or the failures
+// in it change.
+extension DenApp {
+    // How many lines of what a test printed are shown under it.
+    static var printedAtMost: Int => 8
+
+    // What a test printed, as its zone shows it: its first lines, and how
+    // many more there are.
+    static fn printed(_ result: TestResult) -> String[] {
+        let text = result.output.trimmed()
+        if text.isEmpty {
+            return []
+        }
+
+        let lines = text.lines().map { "\($0)" }
+        if lines.count <= DenApp.printedAtMost {
+            return lines
+        }
+
+        var made = lines[0..<DenApp.printedAtMost].toArray()
+        made.append("… \(lines.count - DenApp.printedAtMost) more lines")
+        return made
+    }
+
+    // How many of the editor's rows a failure's zone takes: why, the two
+    // values, its buttons, and what it printed under a heading.
+    static fn failureRows(_ result: TestResult) -> Int {
+        var rows = 1
+        if result.comparison != none {
+            rows += 2
+        }
+
+        if result.snapshot != none || result.seed != none {
+            rows += 1
+        }
+
+        let printed = DenApp.printed(result)
+        if !printed.isEmpty {
+            rows += 1 + printed.count
+        }
+
+        return rows
+    }
+
+    // The failed tests of the last run whose failure is in a file, in the
+    // order they are listed; one of a past run chosen in Reports over the
+    // last run's; none hidden since the run.
+    fn failures(in path: String) -> TestResult[] {
+        var made: TestResult[] = []
+        let chosen = tests.chosen.peek()
+        for test in tests.cases where !hiddenFailures.contains(test.name) {
+            guard var result = tests.results.peek()[test.name] else {
+                continue
+            }
+
+            if let past = chosen, past.name == test.name {
+                result = past
+            }
+
+            if result.isFailed, let (file, _, _) = result.failedAt, tests.whole(file) == path {
+                made.append(result)
+            }
+        }
+
+        return made
+    }
+
+    // The failures of the file shown, each in a zone under its line.
+    fn showTestFailures(in view: CodeEditor, path: String) {
+        let shown = failures(in: path)
+        let key = "\(path)\n" + shown.map { "\($0.name) \($0.errors.count) \($0.output.count)" }.joined(separator: "\n")
+        if key == failuresKey && failureView === view {
+            return
+        }
+
+        failuresKey = key
+        for zone in failureZones {
+            failureView?.removeZone(zone)
+        }
+
+        failureZones = []
+        failureView = view
+        for result in shown {
+            guard let (_, line, _) = result.failedAt, line >= 1 && line <= view.buffer.lineCount else {
+                continue
+            }
+
+            let element = Element("test-failure-zone")
+            let scope = MarkupScope()
+            scope.set("result", result)
+            scope.set("failure", failureScope())
+            files?.mount("test-result.axml", in: element, scope: scope)
+            let zone = CodeViewZone(afterLine: line - 1, rows: DenApp.failureRows(result), element: element)
+            view.addZone(zone)
+            failureZones.append(zone)
+        }
+    }
+
+    // What a failure's buttons do: hide it until the next run, run its
+    // property case again by its seed, compare its snapshot.
+    fn failureScope() -> MarkupScope {
+        let scope = MarkupScope()
+        let app = self
+        scope.on("hide", taking: TestResult.self) { result in
+            app.hiddenFailures.append(result.name)
+            app.marksStale = true
+        }
+
+        scope.on("runSeed", taking: TestResult.self) { result in app.tests.runSeed(result) }
+        scope.on("compare", taking: TestResult.self) { result in
+            if let snapshot = result.snapshot {
+                app.compare(snapshot: snapshot)
+            }
+        }
+
+        return scope
+    }
+}

@@ -49,6 +49,12 @@ final class Builder {
     var passed: Int = 0
     var failed: Int = 0
 
+    // The tests of the run, as each ended, kept with its report.
+    var ran: TestResult[] = []
+
+    // Told of a test of a past run chosen in the Reports navigator.
+    var testChosen: ((TestResult) -> Void)? = none
+
     // Told when a command begins and when it has ended, and whether well.
     var began: ((ToolchainRun) -> Void)? = none
     var ended: ((ToolchainRun, Bool) -> Void)? = none
@@ -147,6 +153,7 @@ final class Builder {
         stopped = false
         passed = 0
         failed = 0
+        ran = []
         self.then = then
     }
 
@@ -231,6 +238,7 @@ final class Builder {
     // A test's result, a line in the console; a failure's with why; and
     // under it what the test printed, passed or failed, as Xcode shows it.
     fn hear(_ result: TestResult) {
+        ran.append(result)
         passed += result.outcome == "passed" ? 1 : 0
         failed += result.isFailed ? 1 : 0
         if result.isFailed {
@@ -269,7 +277,7 @@ final class Builder {
         count += 1
         var all = reports.peek()
         let timings = !run.isProgram && run.command.arguments.contains("--timings") ? BuildTiming.read(written.map { $0.0 }) : []
-        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count, timings: timings }, at: 0)
+        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count, timings: timings, tests: ran }, at: 0)
         if all.count > Builder.kept {
             all.removeLast()
         }
@@ -301,6 +309,7 @@ final class Builder {
         scope.set("model", self)
         let builder = self
         scope.on("showReport", taking: BuildReport.self) { report in builder.show(report) }
+        scope.on("chooseTest", taking: TestResult.self) { result in builder.testChosen?(result) }
         return scope
     }
 }

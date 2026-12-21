@@ -31,6 +31,10 @@ final class TestNavigator {
     // Whether coverage is shown in the editor (Editor ▸ Show Code Coverage).
     let showsCoverage: Signal<Bool> = Signal(true)
 
+    // A test of a past run chosen in the Reports navigator, whose failure
+    // the editor shows over the last run's.
+    let chosen: Signal<TestResult?> = Signal(none, in: .shared, equals: (a, b) => false)
+
     // Whether the coverage report is open.
     let reportOpen: Signal<Bool> = Signal(false)
 
@@ -71,6 +75,7 @@ final class TestNavigator {
         progress.value = TestProgress()
         coverage.value = [:]
         coveredText = [:]
+        chosen.value = none
         notice.value = opened.isPackage || opened.isWorkspace ? "Listing the tests…" : "No package, so no tests."
     }
 
@@ -106,6 +111,7 @@ final class TestNavigator {
     // ---- A run ------------------------------------------------------------------
 
     fn began(_ command: ToolchainCommand) {
+        chosen.value = none
         measures.value = command.measuresCoverage
         var now = progress.peek()
         now.began()
@@ -124,6 +130,10 @@ final class TestNavigator {
                 var all = results.peek()
                 all[result.name] = result
                 results.value = all
+                if chosen.peek()?.name == result.name {
+                    chosen.value = result
+                }
+
                 current.value = ""
                 if result.isFailed, let (file, line, column) = result.failedAt {
                     let values = result.compared.map { ": left \($0.0), right \($0.1)" } ?? ""
@@ -146,6 +156,19 @@ final class TestNavigator {
                 now.ended(passed: passed, failed: failed, skipped: skipped)
                 progress.value = now
             }
+        }
+    }
+
+    // A workspace's members, each named and its folder from the
+    // workspace's; none for a package.
+    var members: (String, String)[] {
+        get {
+            guard project.isWorkspace, let tree = project.tree else {
+                return []
+            }
+
+            let root = "\(project.root)/"
+            return tree.members.filter { $0.directory.hasPrefix(root) }.map { ($0.name, String($0.directory.dropFirst(root.count))) }
         }
     }
 
@@ -234,7 +257,24 @@ final class TestNavigator {
         }
 
         made.append(.of(.of("All files", relative), kind: "all"))
-        for folder in CoverageTotal.byFolder(relative) {
+        let folders = members.map { $0.1 }
+        if folders.isEmpty {
+            made.append(contentsOf: folderRows(relative))
+            return made
+        }
+
+        for member in CoverageTotal.byMember(relative, members: folders) {
+            made.append(.of(member, kind: "member"))
+            made.append(contentsOf: folderRows(member.files))
+        }
+
+        return made
+    }
+
+    // Some files' rows by folder, each folder's files after it.
+    fn folderRows(_ files: FileCoverage[]) -> CoverageRow[] {
+        var made: CoverageRow[] = []
+        for folder in CoverageTotal.byFolder(files) {
             made.append(.of(folder, kind: "folder"))
             for file in folder.files {
                 let path = whole(file.path)
@@ -325,7 +365,7 @@ final class TestNavigator {
     }
 
     // What changes the marks, to know when to draw them again.
-    var marksKey: String => "\(cases.count) \(results.peek().count) \(current.peek())"
+    var marksKey: String => "\(cases.count) \(results.peek().count) \(current.peek()) \(chosen.peek()?.name ?? "")"
 
     fn run(test: TestCase) {
         runs?(.test(["--exact", test.name], coverage: measures.peek()))
@@ -343,9 +383,10 @@ final class TestNavigator {
         }
 
         let selection = match row.kind {
-            case "suite" => ["--filter", "name:\(row.name).*"]
-            case "cases" => ["--filter", "name:\(row.name)(*"]
-            case _       => ["--exact", row.name]
+            case "member" => ["-p", row.name]
+            case "suite"  => ["--filter", "name:\(row.name).*"]
+            case "cases"  => ["--filter", "name:\(row.name)(*"]
+            case _        => ["--exact", row.name]
         }
 
         runs?(.test(selection, coverage: measures.peek()))
@@ -361,8 +402,10 @@ final class TestNavigator {
             return
         }
 
-        // What it printed, under the run in the console.
-        if let result = results.peek()[row.name], !result.output.trimmed().isEmpty {
+        // The last run's result, not a past one's; and what one that passed
+        // printed, in the console, as a failure shows it under its line.
+        chosen.value = none
+        if let result = results.peek()[row.name], !result.isFailed, !result.output.trimmed().isEmpty {
             console.write("What \(row.name) printed:", kind: "tool")
             for line in result.output.lines() {
                 console.write("  \(line)", kind: "output")
@@ -374,6 +417,31 @@ final class TestNavigator {
         } else if !row.file.isEmpty {
             open?(whole(row.file), row.line)
         }
+    }
+
+    // A test of a past run, from the Reports navigator: shown, and opened
+    // where it failed, else where it is.
+    fn show(_ result: TestResult) {
+        chosen.value = result
+        if result.isFailed, let (file, line, _) = result.failedAt {
+            open?(whole(file), line)
+        } else {
+            let place = result.location.split(":")
+            if !place[0].isEmpty {
+                open?(whole(place[0]), place.count > 1 ? ((try? Int.parse(place[1])) ?? 1) : 1)
+            }
+        }
+    }
+
+    // The chosen test's property case, made again by its seed.
+    fn runSeed(_ result: TestResult) {
+        guard let seed = result.seed else {
+            return
+        }
+
+        var options = ["--exact", result.name]
+        options.append(contentsOf: seed)
+        runs?(.test(options))
     }
 
     fn whole(_ file: String) -> String => file.hasPrefix("/") ? file : "\(project.root.appending(file))"
@@ -424,6 +492,7 @@ final class TestNavigator {
         scope.on("run", taking: TestRow.self) { row in navigator.run(row) }
         scope.on("menu", taking: TestRowPlace.self) { place in navigator.menuWanted?(place) }
         scope.on("choose", taking: TestRow.self) { row in navigator.choose(row) }
+
         return scope
     }
 }

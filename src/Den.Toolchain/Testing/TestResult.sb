@@ -83,6 +83,18 @@ public struct TestResult: Sendable {
         }
     }
 
+    /// The two values of a failed comparison, cut where they differ.
+    ///
+    /// ```sable
+    /// var result = TestResult(name: "T.a", outcome: "failed")
+    /// result.errors = "assertion failed: the values differ (tests/a.sb:12)\n   left: 13\n  right: 14\n"
+    /// assert(result.comparison!.left == ["1", "3", ""])
+    /// ```
+    public var comparison: TestComparison? => compared.map { TestComparison(left: $0.0, right: $0.1) }
+
+    /// The snapshot its value differs from; none where it compared none.
+    public var snapshot: TestSnapshot? => TestSnapshot.read(errors.isEmpty ? message : errors)
+
     /// What `sable test` is given to make a property test's failing case
     /// again (`--seed 42`, and `--cases-scale` where it was), from the
     /// failure's "'sable test --seed 42' runs it again"; none where it did
@@ -114,7 +126,7 @@ public struct TestResult: Sendable {
 
     // The place a failure's line ends with, "(tests/a.sb:12)": the file,
     // its line, and how many characters it takes.
-    static fn place(in text: String) -> (String, Int, Int)? {
+    public static fn place(in text: String) -> (String, Int, Int)? {
         if !text.hasSuffix(")") {
             return none
         }

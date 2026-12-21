@@ -6,7 +6,7 @@ import Den.Toolchain
 // test with arguments, with how it last went.
 @derive(Debug)
 struct TestRow {
-    // "suite", "test", "cases" or "case".
+    // "member", "suite", "test", "cases" or "case".
     let kind: String
 
     // What it shows, and the name it is run by: a whole test's or case's,
@@ -64,12 +64,37 @@ struct TestRow {
         return result.outcome == "skipped" ? result.reason : "\(Int(result.seconds * 1000)) ms"
     }
 
-    // The rows of the tests navigator: the tests by module, a test with
-    // arguments by case, those a filter typed has (in the name, or a tag
-    // whole), the failed alone where asked; then the benchmarks, as the
+    // The rows of the tests navigator: a workspace's tests by member (each
+    // named and its folder from the workspace's), then by module, a test
+    // with arguments by case, those a filter typed has (in the name, or a
+    // tag whole), the failed alone where asked; then the benchmarks, as the
     // filter has them, with their last times, unless only the failed are.
-    static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool) -> TestRow[] {
+    static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool, members: (String, String)[] = []) -> TestRow[] {
         let wanted = filter.lowercased()
+        let shownCases = cases.filter { (!onlyFailed || TestRow.status($0.name, results: results, current: current) == "failed") && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
+        var made: TestRow[] = []
+        if members.isEmpty {
+            made.append(contentsOf: TestRow.suites(shownCases, results: results, current: current, depth: 0))
+        } else {
+            for (name, folder) in members {
+                let inMember = shownCases.filter { $0.file.hasPrefix("\(folder)/") }
+                if inMember.isEmpty {
+                    continue
+                }
+
+                let passed = inMember.filter { TestRow.status($0.name, results: results, current: current) == "passed" }.count
+                made.append(TestRow(kind: "member", title: name, name: name, depth: 0, status: TestRow.status(of: inMember, results: results, current: current), detail: "\(passed)/\(inMember.count)", file: "", line: 0))
+                made.append(contentsOf: TestRow.suites(inMember, results: results, current: current, depth: 1))
+            }
+        }
+
+        made.append(contentsOf: TestRow.benchmarks(benches, times: times, statuses: statuses, wanted: wanted, onlyFailed: onlyFailed))
+        return made
+    }
+
+    // The tests by module, from a depth: each module, its tests, and a
+    // test's cases.
+    static fn suites(_ cases: TestCase[], results: [String: TestResult], current: String, depth: Int) -> TestRow[] {
         var made: TestRow[] = []
         var suites: String[] = []
         for test in cases {
@@ -79,13 +104,9 @@ struct TestRow {
         }
 
         for suite in suites {
-            let inSuite = cases.filter { $0.suite == suite && (!onlyFailed || TestRow.status($0.name, results: results, current: current) == "failed") && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
-            if inSuite.isEmpty {
-                continue
-            }
-
+            let inSuite = cases.filter { $0.suite == suite }
             let passed = inSuite.filter { TestRow.status($0.name, results: results, current: current) == "passed" }.count
-            made.append(TestRow(kind: "suite", title: suite, name: suite, depth: 0, status: TestRow.status(of: inSuite, results: results, current: current), detail: "\(passed)/\(inSuite.count)", file: inSuite[0].file, line: 1))
+            made.append(TestRow(kind: "suite", title: suite, name: suite, depth: depth, status: TestRow.status(of: inSuite, results: results, current: current), detail: "\(passed)/\(inSuite.count)", file: inSuite[0].file, line: 1))
             var functions: String[] = []
             for test in inSuite {
                 if functions.contains(test.function) {
@@ -95,18 +116,24 @@ struct TestRow {
                 functions.append(test.function)
                 let title = String(test.function.dropFirst(suite.count + 1))
                 if test.caseName.isEmpty {
-                    made.append(TestRow(kind: "test", title: title, name: test.name, depth: 1, status: test.skip.isEmpty ? TestRow.status(test.name, results: results, current: current) : "skipped", detail: TestRow.detail(test, results: results), file: test.file, line: test.line))
+                    made.append(TestRow(kind: "test", title: title, name: test.name, depth: depth + 1, status: test.skip.isEmpty ? TestRow.status(test.name, results: results, current: current) : "skipped", detail: TestRow.detail(test, results: results), file: test.file, line: test.line))
                     continue
                 }
 
                 let group = inSuite.filter { $0.function == test.function }
-                made.append(TestRow(kind: "cases", title: title, name: test.function, depth: 1, status: TestRow.status(of: group, results: results, current: current), detail: "\(group.count) cases", file: test.file, line: test.line))
+                made.append(TestRow(kind: "cases", title: title, name: test.function, depth: depth + 1, status: TestRow.status(of: group, results: results, current: current), detail: "\(group.count) cases", file: test.file, line: test.line))
                 for one in group {
-                    made.append(TestRow(kind: "case", title: "(\(one.caseName))", name: one.name, depth: 2, status: TestRow.status(one.name, results: results, current: current), detail: TestRow.detail(one, results: results), file: one.file, line: one.line))
+                    made.append(TestRow(kind: "case", title: "(\(one.caseName))", name: one.name, depth: depth + 2, status: TestRow.status(one.name, results: results, current: current), detail: TestRow.detail(one, results: results), file: one.file, line: one.line))
                 }
             }
         }
 
+        return made
+    }
+
+    // The benchmarks, as the filter has them, with their last times.
+    static fn benchmarks(_ benches: BenchCase[], times: [String: String], statuses: [String: String], wanted: String, onlyFailed: Bool) -> TestRow[] {
+        var made: TestRow[] = []
         let shown = benches.filter { wanted.isEmpty || $0.name.lowercased().contains(wanted) }
         if onlyFailed || shown.isEmpty {
             return made

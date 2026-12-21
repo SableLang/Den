@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 import Den.SourceControl
+import Den.Toolchain
 import Den.Workspace
 import Platform
 import Sable.IO
@@ -275,22 +276,8 @@ extension DenApp {
             }
         }
 
-        let made = { (original: String, compared: CodeBuffer, isReadOnly: Bool) in
-            let tab = documents.items.first(where: { $0.comparison.map { $0.isSame(as: wanted) } ?? false })
-                ?? OpenDocument(path: "", title: wanted.title, text: "")
-            tab.isGenerated = true
-            tab.comparison = wanted
-            tab.original = CodeBuffer(original)
-            tab.compared = compared
-            tab.comparedIsReadOnly = isReadOnly
-            let at = documents.index(of: tab)
-            if at >= 0 {
-                documents.select(at)
-            } else {
-                documents.add(tab)
-            }
-        }
-
+        let app = self
+        let made = { (original: String, compared: CodeBuffer, isReadOnly: Bool) in app.showCompared(wanted, original, compared, isReadOnly: isReadOnly) }
         read(wanted.original, wanted.originalPath.isEmpty ? wanted.relative : wanted.originalPath) { original in
             if wanted.modified.isEmpty {
                 if let document = documents.quietly(open: whole) {
@@ -300,6 +287,34 @@ extension DenApp {
                 read(wanted.modified, wanted.relative) { modified in made(original, CodeBuffer(modified), true) }
             }
         }
+    }
+
+    // A comparison's tab, made or chosen again, with its two sides.
+    fn showCompared(_ wanted: Comparison, _ original: String, _ compared: CodeBuffer, isReadOnly: Bool) {
+        guard let documents = documents else {
+            return
+        }
+
+        let tab = documents.items.first(where: { $0.comparison.map { $0.isSame(as: wanted) } ?? false })
+            ?? OpenDocument(path: "", title: wanted.title, text: "")
+        tab.isGenerated = true
+        tab.comparison = wanted
+        tab.original = CodeBuffer(original)
+        tab.compared = compared
+        tab.comparedIsReadOnly = isReadOnly
+        let at = documents.index(of: tab)
+        if at >= 0 {
+            documents.select(at)
+        } else {
+            documents.add(tab)
+        }
+    }
+
+    // A snapshot a test's value differs from: what it keeps on the left,
+    // what the test gave on the right, read-only, as no file holds it.
+    fn compare(snapshot: TestSnapshot) {
+        let name = FilePath(snapshot.path).fileName ?? snapshot.path
+        showCompared(Comparison(title: "\(name) — the snapshot, and what the test gave", relative: snapshot.path, original: "snapshot", modified: "test"), snapshot.kept, CodeBuffer(snapshot.given), isReadOnly: true)
     }
 
     // A comparison's tab shown in the diff editor, its file's language

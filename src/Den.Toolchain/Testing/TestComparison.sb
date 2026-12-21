@@ -1,0 +1,53 @@
+module Den.Toolchain
+
+/// The two values of a failed comparison, each cut where they differ: what
+/// both begin with, what differs, and what both end with, to be shown one
+/// above the other with the difference marked.
+///
+/// ```sable
+/// let compared = TestComparison(left: "\"the quick brown fox\"", right: "\"the quick green fox\"")
+/// assert(compared.left == ["\"the quick ", "brow", "n fox\""])
+/// assert(compared.right == ["\"the quick ", "gree", "n fox\""])
+/// let longer = TestComparison(left: "[1, 2]", right: "[1, 2, 3]")
+/// assert(longer.left == ["[1, 2", "", "]"] && longer.right == ["[1, 2", ", 3", "]"])
+/// let same = TestComparison(left: "3", right: "3")
+/// assert(same.left == ["3", "", ""])
+/// ```
+@derive(Equatable, Debug)
+public struct TestComparison: Sendable {
+    /// Each value in three: before the difference, the difference, after.
+    public let left: String[]
+    public let right: String[]
+
+    public init(left: String, right: String) {
+        let a = TestComparison.chars(left)
+        let b = TestComparison.chars(right)
+        var before = 0
+        while before < a.count && before < b.count && a[before] == b[before] {
+            before += 1
+        }
+
+        // The end both share, never into what they begin with.
+        var after = 0
+        while after < a.count - before && after < b.count - before && a[a.count - 1 - after] == b[b.count - 1 - after] {
+            after += 1
+        }
+
+        self.left = TestComparison.cut(a, before, after)
+        self.right = TestComparison.cut(b, before, after)
+    }
+
+    static fn chars(_ text: String) -> Char[] {
+        var made: Char[] = []
+        for c in text {
+            made.append(c)
+        }
+
+        return made
+    }
+
+    static fn cut(_ chars: Char[], _ before: Int, _ after: Int) -> String[] {
+        let text = (from: Int, to: Int) => chars[from..<to].toArray().map { "\($0)" }.joined(separator: "")
+        return [text(0, before), text(before, chars.count - after), text(chars.count - after, chars.count)]
+    }
+}

@@ -2,10 +2,13 @@
 @tag report-row
 @param report: BuildReport
 @event chosen: BuildReport
+@event testChosen: TestResult
 <!-- A command that has ended; pressed, its lines are shown again. A build
      with a timing summary unfolds into its phases, slowest first, each
      with its time on the clock, and on the processors and the memory at its
-     end in its tooltip; then what it counted and its peak memory. -->
+     end in its tooltip; then what it counted and its peak memory. A run of
+     tests unfolds into its tests, the failed first, each pressed to show
+     how it went then. -->
 <style>
     :host { @apply flex flex-col; }
     row-fold { @apply flex items-center justify-center w-4 shrink-0 text-muted; }
@@ -16,7 +19,7 @@
     timing-value { @apply shrink-0 text-right font-mono text-muted; }
 </style>
 <nav-row class="@classes" on:click="@show">
-    @if (hasTimings) {
+    @if (folds) {
         <row-fold on:click.stop="@toggle"><Icon name="@fold"/></row-fold>
     }
     <Icon name="@icon"/><row-title>@title</row-title><row-detail>@detail</row-detail>
@@ -28,6 +31,9 @@
                 <timing-name>@timing.name</timing-name>
                 <timing-value>@timing.wall</timing-value>
             </timing-row>
+        }
+        @for (var test in tests) {
+            <RanTest class="@test.outcome" test="@test" on:chosen="@chooseTest"/>
         }
     </timing-rows>
 }
@@ -45,7 +51,20 @@
     }
 
     var detail: String => "\(report.outcome.name) · \(report.time) · \(report.seconds) s"
-    var hasTimings: Bool => !report.timings.isEmpty
+    var folds: Bool => !report.timings.isEmpty || !report.tests.isEmpty
+
+    // Its tests, the failed first, else as they ran.
+    var tests: TestResult[] {
+        get {
+            var made = report.tests.filter { $0.isFailed }
+            made.append(contentsOf: report.tests.filter { !$0.isFailed })
+            return made
+        }
+    }
+
+    fn chooseTest(_ test: TestResult) {
+        testChosen(test)
+    }
     var fold: String => isOpen ? "chevron-down" : "chevron-right"
 
     // A phase's or a count's name, what it took or came to, and its tooltip.

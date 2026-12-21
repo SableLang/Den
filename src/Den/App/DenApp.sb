@@ -197,6 +197,14 @@ public final class DenApp {
     var breakPopover: Popover? = none
     var breakAnchor: Element? = none
     var marksStale: Bool = true
+
+    // The failed tests' zones in the editor (`showTestFailures`), the
+    // editor and what they were made for, and the tests hidden since the
+    // run.
+    var failureZones: CodeViewZone[] = []
+    weak var failureView: CodeEditor? = none
+    var failuresKey: String = ""
+    var hiddenFailures: String[] = []
     var isLeaving: Bool = false
 
     // Whether the stack was shown in this debugging session.
@@ -464,6 +472,7 @@ public final class DenApp {
 
             if run.command.runsTests {
                 app.tests.began(run.command)
+                app.hiddenFailures = []
             }
         }
 
@@ -488,6 +497,11 @@ public final class DenApp {
         tests.covered = { app.marksStale = true }
         tests.failed = { issue in app.issues.add(issue) }
         tests.menuWanted = { place in app.showTestRowMenu(place) }
+        builder.testChosen = { result in
+            app.layout.show(navigator: "tests")
+            app.tests.show(result)
+        }
+
         tests.openFile = { path in
             app.documents?.items.first(where: { $0.path == path }).map { $0.buffer.text }
         }

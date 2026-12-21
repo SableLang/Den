@@ -1,0 +1,45 @@
+module Den.Toolchain
+
+/// A snapshot a test's value differs from, as `sable test` says it: the
+/// snapshot's file, from the package's folder, what it keeps, and what the
+/// test gave, both made again from the runner's diff of their lines.
+///
+/// ```sable
+/// let said = "expectation failed: the value is not that of its snapshot '__snapshots__/T.a.snap' (SABLE_UPDATE_SNAPSHOTS=1 makes it so); the text differs (-left +right) (tests/T.sb:7)\n  one\n- two\n+ TWO\n  three\n+ four\n"
+/// let snapshot = TestSnapshot.read(said)!
+/// assert(snapshot.path == "tests/__snapshots__/T.a.snap")
+/// assert(snapshot.kept == "one\ntwo\nthree")
+/// assert(snapshot.given == "one\nTWO\nthree\nfour")
+/// assert(TestSnapshot.read("assertion failed: the values differ (tests/a.sb:12)\n") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct TestSnapshot: Sendable {
+    public var path: String
+    public var kept: String
+    public var given: String
+
+    public static fn read(_ errors: String) -> TestSnapshot? {
+        let lines = errors.lines()
+        guard let first = lines.first, first.contains("its snapshot '"), let (file, _, _) = TestResult.place(in: first.trimmed()) else {
+            return none
+        }
+
+        let named = first.split("its snapshot '")[1].split("'")[0]
+        let folder = CoverageTotal.folder(of: file)
+        var kept: String[] = []
+        var given: String[] = []
+        for line in lines.dropFirst(1) {
+            let text = "\(line)"
+            if text.hasPrefix("  ") {
+                kept.append(String(text.dropFirst(2)))
+                given.append(String(text.dropFirst(2)))
+            } else if text.hasPrefix("- ") {
+                kept.append(String(text.dropFirst(2)))
+            } else if text.hasPrefix("+ ") {
+                given.append(String(text.dropFirst(2)))
+            }
+        }
+
+        return TestSnapshot(path: folder == "." ? named : "\(folder)/\(named)", kept: kept.joined(separator: "\n"), given: given.joined(separator: "\n"))
+    }
+}

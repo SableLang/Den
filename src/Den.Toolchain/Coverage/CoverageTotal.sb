@@ -64,7 +64,29 @@ public struct CoverageTotal: Sendable {
         return made.sorted(by: { a, b in a.missing != b.missing ? a.missing > b.missing : a.name < b.name })
     }
 
-    static fn folder(of path: String) -> String {
+    /// The files by the workspace's member each is in, by the member's
+    /// folder from the workspace's (`alpha`), the members kept by name; a
+    /// file in none is left out.
+    ///
+    /// ```sable
+    /// let files = FileCoverage.read("SF:alpha/src/a.sb\nDA:1,1\nend_of_record\nSF:beta/src/b.sb\nDA:1,0\nend_of_record\nSF:other.sb\nDA:1,0\nend_of_record\n")
+    /// let members = CoverageTotal.byMember(files, members: ["beta", "alpha"])
+    /// assert(members.map { $0.name } == ["alpha", "beta"])
+    /// assert(members[0].percent == 100 && members[1].files[0].path == "beta/src/b.sb")
+    /// ```
+    public static fn byMember(_ files: FileCoverage[], members: String[]) -> CoverageTotal[] {
+        var made: CoverageTotal[] = []
+        for member in members.sorted() {
+            let inside = files.filter { $0.path.hasPrefix("\(member)/") }
+            if !inside.isEmpty {
+                made.append(.of(member, inside))
+            }
+        }
+
+        return made
+    }
+
+    public static fn folder(of path: String) -> String {
         let parts = path.split("/")
         return parts.count > 1 ? parts[0..<(parts.count - 1)].toArray().joined(separator: "/") : "."
     }

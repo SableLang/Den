@@ -3,7 +3,8 @@ module Den.Toolchain
 /// How far a run of `sable test` has got, as its events (`TestEvent`) say,
 /// and the share of lines it ran where it measured coverage: what the tests
 /// navigator says over its list. Before a run, or after one that ran none,
-/// it says how many tests there are.
+/// it says how many tests there are. A workspace's members each run and
+/// end in turn, and each adds to what the run says.
 ///
 /// ```sable
 /// var progress = TestProgress()
@@ -15,10 +16,11 @@ module Den.Toolchain
 /// assert(progress.said(tests: 12) == "Running 3 tests…")
 /// progress.ended(passed: 2, failed: 1, skipped: 0)
 /// assert(progress.said(tests: 12) == "2 passed, 1 failed")
+/// progress.running(2)
+/// assert(progress.said(tests: 12) == "Running 5 tests…")
+/// progress.ended(passed: 1, failed: 0, skipped: 1)
 /// progress.covered = 75
-/// assert(progress.said(tests: 12) == "2 passed, 1 failed · 75% of lines ran")
-/// progress.ended(passed: 2, failed: 0, skipped: 1)
-/// assert(progress.said(tests: 12) == "2 passed, 0 failed, 1 skipped · 75% of lines ran")
+/// assert(progress.said(tests: 12) == "3 passed, 1 failed, 1 skipped · 75% of lines ran")
 /// ```
 @derive(Equatable, Debug)
 public struct TestProgress: Sendable {
@@ -42,14 +44,14 @@ public struct TestProgress: Sendable {
 
     public mutating fn running(_ tests: Int) {
         stage = "running"
-        count = tests
+        count += tests
     }
 
     public mutating fn ended(passed: Int, failed: Int, skipped: Int) {
         stage = "ended"
-        self.passed = passed
-        self.failed = failed
-        self.skipped = skipped
+        self.passed += passed
+        self.failed += failed
+        self.skipped += skipped
     }
 
     /// What it says, of a package with `tests` tests.

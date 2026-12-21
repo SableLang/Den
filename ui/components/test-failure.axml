@@ -1,0 +1,93 @@
+@component TestFailure
+@tag test-failure
+@param result: TestResult
+@event closed: TestResult
+@event seedRun: TestResult
+@event snapshotCompared: TestResult
+<!-- A failed test's result, in the editor under the line where it failed,
+     as Xcode shows a failure: why, a comparison's two values one above the
+     other with what differs marked, what it printed, and at the bottom
+     right its snapshot to compare or its seed to run again. Each part is one of the editor's rows
+     tall, as the zone it is in is counted in rows (DenApp.failureRows). -->
+<style>
+    :host { @apply flex flex-col h-full px-3 font-mono text-[11.5px] border-l-2 border-danger; line-height: var(--row-height); background-color: var(--den-diff-removed-line); }
+    failure-why { @apply flex items-center gap-2 text-danger font-semibold; height: var(--row-height); }
+    failure-why row-title { @apply grow min-w-0 truncate; }
+    compared-line { @apply flex items-baseline gap-2; height: var(--row-height); }
+    compared-side { @apply w-10 shrink-0 text-muted; }
+    compared-value { @apply flex min-w-0 whitespace-pre; }
+    compared-line.left compared-differs { background-color: var(--den-diff-removed-text); }
+    compared-line.right compared-differs { background-color: var(--den-diff-inserted-text); }
+    failure-tools { @apply flex items-center justify-end gap-4; height: var(--row-height); }
+    failure-action { @apply text-[10.5px] text-accent font-sans font-medium; }
+    failure-action:hover { @apply underline; }
+    failure-printed { @apply text-muted; height: var(--row-height); }
+    failure-output { @apply whitespace-pre text-fg; height: var(--row-height); }
+</style>
+<failure-why>
+    <Icon name="error"/>
+    <row-title>@why</row-title>
+    <tool-button class="small" on:click="@close" use:help="Hide until the next run"><Icon name="close"/></tool-button>
+</failure-why>
+@if (isCompared) {
+    <compared-line class="left">
+        <compared-side>left</compared-side>
+        <compared-value><span>@(left[0])</span><compared-differs>@(left[1])</compared-differs><span>@(left[2])</span></compared-value>
+    </compared-line>
+    <compared-line class="right">
+        <compared-side>right</compared-side>
+        <compared-value><span>@(right[0])</span><compared-differs>@(right[1])</compared-differs><span>@(right[2])</span></compared-value>
+    </compared-line>
+}
+@if (hasOutput) {
+    <failure-printed>Printed:</failure-printed>
+    @for (var line in output) {
+        <failure-output>@line</failure-output>
+    }
+}
+@if (hasTools) {
+    <failure-tools>
+        @if (hasSnapshot) {
+            <failure-action on:click="@compare">Compare with Snapshot</failure-action>
+        }
+        @if (hasSeed) {
+            <failure-action on:click="@runAgain">@seedTitle</failure-action>
+        }
+    </failure-tools>
+}
+
+@code {
+    // Why it failed; for a snapshot, which, as the rest is the comparison.
+    var why: String {
+        get {
+            if let snapshot = result.snapshot {
+                return "\(result.name): the value is not that of its snapshot, \(snapshot.path)"
+            }
+
+            return "\(result.name): \(result.failure)"
+        }
+    }
+
+    var comparison: TestComparison? => result.comparison
+    var isCompared: Bool => comparison != none
+    var left: String[] => comparison?.left ?? ["", "", ""]
+    var right: String[] => comparison?.right ?? ["", "", ""]
+    var hasSnapshot: Bool => result.snapshot != none
+    var hasSeed: Bool => result.seed != none
+    var hasTools: Bool => hasSnapshot || hasSeed
+    var seedTitle: String => "Run Again with \(result.seed?.joined(separator: " ") ?? "")"
+    var output: (any Any)[] => Rows.boxed(DenApp.printed(result))
+    var hasOutput: Bool => !DenApp.printed(result).isEmpty
+
+    fn close() {
+        closed(result)
+    }
+
+    fn compare() {
+        snapshotCompared(result)
+    }
+
+    fn runAgain() {
+        seedRun(result)
+    }
+}
