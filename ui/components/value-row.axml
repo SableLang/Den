@@ -26,14 +26,14 @@
         <TextBox class="value-box grow" bind:value="@typed" on:submit="@accept" on:keydown="@key"/>
     } else {
         <value-type class="shrink overflow-hidden whitespace-nowrap">@type</value-type>
-        <value-text class="grow shrink min-w-0 overflow-hidden whitespace-nowrap text-ellipsis" on:dblclick="@edit">@text</value-text>
+        <value-text class="grow shrink min-w-0 overflow-hidden whitespace-nowrap text-ellipsis" on:dblclick.stop="@edit">@text</value-text>
     }
     @if (canChange) {
-        <value-tool on:click="@edit" use:help="Change the value"><Icon name="chevron-right"/></value-tool>
-        <value-tool on:click="@watch" use:help="Stop when it is next written to"><Icon name="breakpoint"/></value-tool>
+        <value-tool on:click.stop="@edit" use:help="Change the value"><Icon name="chevron-right"/></value-tool>
+        <value-tool on:click.stop="@watch" use:help="Stop when it is next written to"><Icon name="breakpoint"/></value-tool>
     }
     @if (isWatch) {
-        <value-tool on:click="@remove" use:help="Remove the watch"><Icon name="close"/></value-tool>
+        <value-tool on:click.stop="@remove" use:help="Remove the watch"><Icon name="close"/></value-tool>
     }
 </value-body>
 
@@ -58,8 +58,7 @@
         }
     }
 
-    fn edit(_ event: RoutedEvent<ClickEvent>) {
-        event.handled = true
+    fn edit() {
         if canChange {
             typed = row.value.shown
             isEditing = true
@@ -80,13 +79,11 @@
         }
     }
 
-    fn watch(_ event: RoutedEvent<ClickEvent>) {
-        event.handled = true
+    fn watch() {
         watched(row)
     }
 
-    fn remove(_ event: RoutedEvent<ClickEvent>) {
-        event.handled = true
+    fn remove() {
         removed(row)
     }
 }

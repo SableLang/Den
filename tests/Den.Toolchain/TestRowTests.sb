@@ -1,0 +1,105 @@
+module TestRowTests
+
+// TestRow (Den.Toolchain): the rows of the tests navigator, from what is
+// listed and how each last went.
+
+import Den.Toolchain
+import Sable.Testing
+
+fn test(_ name: String, file: String = "tests/T.sb", tags: String[] = [], skip: String = "") -> Den.Toolchain.TestCase {
+    var made = Den.Toolchain.TestCase(name: name)
+    made.suite = name.split(".")[0]
+    made.file = file
+    made.tags = tags
+    made.skip = skip
+    return made
+}
+
+fn ended(_ outcomes: (String, String)[]) -> [String: TestResult] {
+    var made: [String: TestResult] = [:]
+    for (name, outcome) in outcomes {
+        made[name] = TestResult(name: name, outcome: outcome)
+    }
+
+    return made
+}
+
+fn rows(_ cases: Den.Toolchain.TestCase[], _ results: [String: TestResult] = [:], current: String = "", benches: Den.Toolchain.BenchCase[] = [], filter: String = "", onlyFailed: Bool = false, members: (String, String)[] = []) -> TestRow[] => TestRow.outline(cases, results: results, current: current, benches: benches, times: ["B.sums": "3 ms"], statuses: ["B.sums": "passed"], filter: filter, onlyFailed: onlyFailed, members: members)
+
+// Each row as its depth, its kind and its title.
+fn said(_ rows: TestRow[]) -> String[] => rows.map { "\($0.depth) \($0.kind) \($0.title)" }
+
+@test
+fn testsAreListedByModuleInTheOrderTheyAreIn() {
+    let made = rows([test("B.one"), test("A.one"), test("B.two")])
+    expect(said(made) == ["0 suite B", "1 test one", "1 test two", "0 suite A", "1 test one"])
+}
+
+@test
+fn aTestWithArgumentsHasItsCasesUnderIt() {
+    let made = rows([test("T.many(1)"), test("T.many(2)"), test("T.one")], ended([("T.many(1)", "passed"), ("T.many(2)", "failed")]))
+    expect(said(made) == ["0 suite T", "1 cases many", "2 case (1)", "2 case (2)", "1 test one"])
+    expect(made.map { $0.status } == ["failed", "failed", "passed", "failed", "none"])
+    expect(made[0].detail == "1/3" && made[1].detail == "2 cases")
+}
+
+@test
+fn aWorkspacesTestsAreListedByMember() {
+    let cases = [test("A.one", file: "libs/a/tests/A.sb"), test("C.one", file: "libs/ab/tests/C.sb")]
+    let made = rows(cases, members: [("a", "libs/a"), ("ab", "libs/ab"), ("none", "libs/none")])
+    expect(said(made) == ["0 member a", "1 suite A", "2 test one", "0 member ab", "1 suite C", "2 test one"])
+}
+
+@test
+fn aModulePassedOnlyWhereEveryTestDidOrWasSkipped() {
+    let cases = [test("T.one"), test("T.two")]
+    expect(rows(cases, ended([("T.one", "passed")]))[0].status == "none")
+    expect(rows(cases, ended([("T.one", "passed"), ("T.two", "skipped")]))[0].status == "passed")
+    expect(rows(cases, ended([("T.one", "skipped"), ("T.two", "skipped")]))[0].status == "none")
+}
+
+@test
+fn whatRunsNowIsSaidOverHowItLastWent() {
+    let made = rows([test("T.one"), test("T.two")], ended([("T.one", "failed"), ("T.two", "failed")]), current: "T.two")
+    expect(made.map { $0.status } == ["running", "failed", "running"])
+}
+
+@test
+fn theFilterIsInTheNameOrATagWhole() {
+    let cases = [test("T.adds"), test("T.takes", tags: ["Slow"])]
+    expect(said(rows(cases, filter: "ADD")) == ["0 suite T", "1 test adds"])
+    expect(said(rows(cases, filter: "slow")) == ["0 suite T", "1 test takes"])
+    expect(rows(cases, filter: "slo").isEmpty)
+}
+
+@test
+fn theFailedAloneLeaveOutTheBenchmarks() {
+    let results = ended([("T.one", "passed"), ("T.two", "failed")])
+    let made = rows([test("T.one"), test("T.two")], results, benches: [Den.Toolchain.BenchCase(name: "B.sums")], onlyFailed: true)
+    expect(said(made) == ["0 suite T", "1 test two"])
+}
+
+@test
+fn benchmarksComeLastWithTheirTimes() {
+    let made = rows([test("T.one")], benches: [Den.Toolchain.BenchCase(name: "B.sums"), Den.Toolchain.BenchCase(name: "B.many(1)")])
+    expect(said(made) == ["0 suite T", "1 test one", "0 benches Benchmarks", "1 bench B.sums", "1 benchcases B.many", "2 benchcase (1)"])
+    expect(made[3].detail == "3 ms" && made[3].status == "passed")
+}
+
+@test
+fn whatIsSaidBesideATestIsHowItWent() {
+    var took = TestResult(name: "T.a", outcome: "passed")
+    took.seconds = 0.25
+    var failed = TestResult(name: "T.b", outcome: "failed")
+    failed.errors = "fatal error: index out of range\n"
+    let made = rows([test("T.a"), test("T.b"), test("T.c", tags: ["fast", "io"]), test("T.d", skip: "not yet")], ["T.a": took, "T.b": failed])
+    expect(made.dropFirst(1).map { $0.detail } == ["250 ms", "index out of range", "fast io", "skipped: not yet"])
+    expect(made[4].status == "skipped")
+}
+
+@test
+fn aRowRunsWhatItStandsForAndNoMore() {
+    let made = rows([test("T.one", file: "a/T.sb"), test("T.many(1)", file: "a/T.sb")], benches: [Den.Toolchain.BenchCase(name: "B.sums"), Den.Toolchain.BenchCase(name: "B.many(1)")], members: [("a", "a")])
+    expect(made.map { $0.selection.joined(separator: " ") } == ["-p a", "--filter name:T.*", "--exact T.one", "--exact T.many", "--exact T.many(1)", "", "--exact B.sums", "B.many", "--exact B.many(1)"])
+    expect(made.map { $0.isBenchmark } == [false, false, false, false, false, true, true, true, true])
+}

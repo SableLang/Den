@@ -310,11 +310,8 @@ final class TestNavigator: ProjectPart {
             return
         }
 
-        if !test.caseName.isEmpty {
-            runs?(.test(["--filter", "name:\(test.function)(*"], coverage: measures.peek()))
-        } else {
-            run(test: test)
-        }
+        // A test with arguments by its function's name: all its cases.
+        runs?(.test(["--exact", test.function], coverage: measures.peek()))
     }
 
     // Only what a change since the last commit can reach.
@@ -370,29 +367,16 @@ final class TestNavigator: ProjectPart {
     }
 
     fn run(_ row: TestRow) {
-        if row.kind == "benches" {
-            runsBenches?([])
-            return
+        if row.isBenchmark {
+            runsBenches?(row.selection)
+        } else {
+            runs?(.test(row.selection, coverage: measures.peek()))
         }
-
-        if row.kind == "bench" || row.kind == "benchcases" {
-            runsBenches?(row.kind == "bench" ? ["--exact", row.name] : [row.name])
-            return
-        }
-
-        let selection = match row.kind {
-            case "member" => ["-p", row.name]
-            case "suite"  => ["--filter", "name:\(row.name).*"]
-            case "cases"  => ["--filter", "name:\(row.name)(*"]
-            case _        => ["--exact", row.name]
-        }
-
-        runs?(.test(selection, coverage: measures.peek()))
     }
 
     // Opens a row where it is: a failure where it failed.
     fn choose(_ row: TestRow) {
-        if row.kind.hasPrefix("bench") {
+        if row.isBenchmark {
             if !row.file.isEmpty {
                 opensBench?(row.file, row.line)
             }

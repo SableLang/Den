@@ -15,7 +15,7 @@
     <row-title>@title</row-title>
     <row-detail>@detail</row-detail>
     <test-space class="grow"/>
-    <test-run on:click="@runIt" use:help="@runHelp"><Icon name="play"/></test-run>
+    <test-run on:click.stop="@runIt" use:help="@runHelp"><Icon name="play"/></test-run>
     <Icon class="status" name="@statusIcon"/>
 </nav-row>
 
@@ -24,7 +24,7 @@
     var detail: String => row.detail
     var classes: String => "test \(row.kind) \(row.status)"
     var indent: String => "depth-\(row.depth)"
-    var runHelp: String => row.kind.hasPrefix("bench") ? "Benchmark" : "Run"
+    var runHelp: String => row.isBenchmark ? "Benchmark" : "Run"
     var kindIcon: String => match row.kind {
         case "member"    => "folder-fill"
         case "suite"     => "package"
@@ -58,8 +58,7 @@
         }
     }
 
-    fn runIt(_ event: RoutedEvent<ClickEvent>) {
-        event.handled = true
+    fn runIt() {
         ran(row)
     }
 }

@@ -1,32 +1,54 @@
-module Den
+module Den.Toolchain
 
-import Den.Toolchain
-
-// A row of the tests navigator: a module of tests, a test, or a case of a
-// test with arguments, with how it last went.
+/// A row of the tests navigator: a member of a workspace, a module of tests,
+/// a test, a case of a test with arguments, or a benchmark, with how it last
+/// went.
+///
+/// ```sable
+/// var test = TestCase(name: "T.adds")
+/// test.suite = "T"
+/// let rows = TestRow.outline([test], results: ["T.adds": TestResult(name: "T.adds", outcome: "passed")], current: "", benches: [], times: [:], statuses: [:], filter: "", onlyFailed: false)
+/// assert(rows.map { $0.title } == ["T", "adds"])
+/// assert(rows[0].detail == "1/1" && rows[0].status == "passed")
+/// ```
 @derive(Debug)
-struct TestRow {
-    // "member", "suite", "test", "cases" or "case".
-    let kind: String
+public struct TestRow: Sendable {
+    /// "member", "suite", "test", "cases" or "case"; "benches" over the
+    /// benchmarks, "bench", "benchcases" or "benchcase".
+    public let kind: String
 
-    // What it shows, and the name it is run by: a whole test's or case's,
-    // or a module's.
-    let title: String
-    let name: String
-    let depth: Int
+    /// What it shows, and the name it is run by: a whole test's or case's,
+    /// or a module's.
+    public let title: String
+    public let name: String
+    public let depth: Int
 
-    // "passed", "failed", "skipped", "running" or "none", and what is said
-    // beside it: a time, a reason, how many passed.
-    let status: String
-    let detail: String
+    /// "passed", "failed", "skipped", "running" or "none", and what is said
+    /// beside it: a time, a reason, how many passed.
+    public let status: String
+    public let detail: String
 
-    // Where it is, from the package's folder, to be opened.
-    let file: String
-    let line: Int
+    /// Where it is, from the package's folder, to be opened.
+    public let file: String
+    public let line: Int
 
-    // How a test went: running where it runs now, else as it last ended,
-    // else "none".
-    static fn status(_ name: String, results: [String: TestResult], current: String) -> String {
+    /// Whether it is a benchmark's, or the heading over them.
+    public var isBenchmark: Bool => kind.hasPrefix("bench")
+
+    /// What `sable test`, or `sable bench` for a benchmark's, is given to run
+    /// what the row stands for, and no more; empty for all the benchmarks.
+    /// A test with arguments is named without them, which is all its cases.
+    public var selection: String[] => match kind {
+        case "member"     => ["-p", name]
+        case "suite"      => ["--filter", "name:\(name).*"]
+        case "benches"    => []
+        case "benchcases" => [name]
+        case _            => ["--exact", name]
+    }
+
+    /// How a test went: running where it runs now, else as it last ended,
+    /// else "none".
+    public static fn status(_ name: String, results: [String: TestResult], current: String) -> String {
         if name == current {
             return "running"
         }
@@ -64,12 +86,12 @@ struct TestRow {
         return result.outcome == "skipped" ? result.reason : "\(Int(result.seconds * 1000)) ms"
     }
 
-    // The rows of the tests navigator: a workspace's tests by member (each
-    // named and its folder from the workspace's), then by module, a test
-    // with arguments by case, those a filter typed has (in the name, or a
-    // tag whole), the failed alone where asked; then the benchmarks, as the
-    // filter has them, with their last times, unless only the failed are.
-    static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool, members: (String, String)[] = []) -> TestRow[] {
+    /// The rows of the tests navigator: a workspace's tests by member (each
+    /// named and its folder from the workspace's), then by module, a test
+    /// with arguments by case, those a filter typed has (in the name, or a
+    /// tag whole), the failed alone where asked; then the benchmarks, as the
+    /// filter has them, with their last times, unless only the failed are.
+    public static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool, members: (String, String)[] = []) -> TestRow[] {
         let wanted = filter.lowercased()
         let shownCases = cases.filter { (!onlyFailed || TestRow.status($0.name, results: results, current: current) == "failed") && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
         var made: TestRow[] = []
