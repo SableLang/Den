@@ -1,0 +1,52 @@
+module Den.SourceControl
+
+/// What moved a branch, as its reflog names it.
+@derive(Equatable, Debug)
+public enum GitMoveKind: Sendable {
+    Commit,
+    Amend,
+    Merge,
+    Pull,
+    Rebase,
+    CherryPick,
+    Revert,
+    Reset,
+    Other
+
+    /// The kind a reflog's line says.
+    ///
+    /// ```sable
+    /// assert(GitMoveKind.of("commit: merge: a word of it") == .Commit && GitMoveKind.of("commit (amend): x") == .Amend)
+    /// assert(GitMoveKind.of("merge side: Fast-forward") == .Merge && GitMoveKind.of("commit (merge): x") == .Merge)
+    /// assert(GitMoveKind.of("pull --rebase (finish): refs/heads/main onto 1") == .Pull && GitMoveKind.of("rebase (finish): x") == .Rebase)
+    /// assert(GitMoveKind.of("reset: moving to HEAD~1") == .Reset && GitMoveKind.of("branch: Reset to main") == .Other)
+    /// ```
+    public static fn of(_ said: String) -> GitMoveKind {
+        let what = said.split(":").first.map { String($0) } ?? ""
+        return match what.split(" ").first.map({ String($0) }) ?? "" {
+            case "commit"      => what.contains("(amend)") ? .Amend : (what.contains("(merge)") ? .Merge : (what.contains("(cherry-pick)") ? .CherryPick : .Commit))
+            case "merge"       => .Merge
+            case "pull"        => .Pull
+            case "rebase"      => .Rebase
+            case "cherry-pick" => .CherryPick
+            case "revert"      => .Revert
+            case "reset"       => .Reset
+            case _             => .Other
+        }
+    }
+
+    /// It in the middle of a sentence: "Undo the merge?".
+    public var name: String {
+        get => match self {
+            case .Commit     => "commit"
+            case .Amend      => "amend"
+            case .Merge      => "merge"
+            case .Pull       => "pull"
+            case .Rebase     => "rebase"
+            case .CherryPick => "cherry-pick"
+            case .Revert     => "revert"
+            case .Reset      => "reset"
+            case .Other      => "last move"
+        }
+    }
+}

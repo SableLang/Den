@@ -1,0 +1,109 @@
+module Den.SourceControl
+
+/// What a branch was last moved by, and from where, as its reflog says it:
+/// what undoing it goes back to.
+///
+/// ```sable
+/// let made = GitMove.read("bbbbbbbbbb\u{1F}commit: two\naaaaaaaaaa\u{1F}commit (initial): one\n")!
+/// assert(made.kind == .Commit && made.said == "commit: two" && made.now == "bbbbbbbbbb" && made.before == "aaaaaaaaaa")
+/// assert(made.undoing == ["reset", "--soft", "aaaaaaaaaa"])
+/// assert(GitMove.read("aaaaaaaaaa\u{1F}commit (initial): one\n") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct GitMove: Sendable {
+    public let kind: GitMoveKind
+
+    /// The reflog's own words.
+    public let said: String
+
+    /// The commit the branch is on, and the one it was on before.
+    public let now: String
+    public let before: String
+
+    public init(kind: GitMoveKind, said: String, now: String, before: String) {
+        self.kind = kind
+        self.said = said
+        self.now = now
+        self.before = before
+    }
+
+    /// What git is given for `read`: a branch's reflog, the newest first, or
+    /// HEAD's where none is checked out. A branch's own has no switching
+    /// between branches in it, and a rebase in one line.
+    public static fn asking(_ branch: String) -> String[] {
+        return ["log", "--walk-reflogs", "--max-count=50", "--format=%H%x1f%gs", branch.isEmpty ? "HEAD" : "refs/heads/\(branch)", "--"]
+    }
+
+    /// The last move; none where nothing is known of before it. A line that
+    /// left the branch where it was is no move.
+    public static fn read(_ output: String) -> GitMove? {
+        var last: (String, String)? = none
+        for line in output.lines() {
+            let parts = line.split("\u{1F}")
+            if parts.count < 2 || parts[0].isEmpty {
+                continue
+            }
+
+            let id = String(parts[0])
+            if let (now, said) = last, now != id {
+                return GitMove(kind: .of(said), said: said, now: now, before: id)
+            }
+
+            last = (id, String(parts[1]))
+        }
+
+        return none
+    }
+
+    public var shortBefore: String => String(before.prefix(8))
+
+    /// Whether undoing it leaves the files as they are: what a commit or an
+    /// amend took in is staged again.
+    public var leavesFiles: Bool => kind == .Commit || kind == .Amend
+
+    /// What undoes it. The files go back with the branch but for a commit,
+    /// and git refuses it, and does nothing, where that would write over a
+    /// change that is not committed.
+    public var undoing: String[] => ["reset", leavesFiles ? "--soft" : "--keep", before]
+
+    /// What undoes a reset that left the files as they were, which the
+    /// reflog does not tell from one that did not.
+    public var undoingInPlace: String[] => ["reset", "--mixed", before]
+
+    /// What undoing it does, for the question before it: to the branch, to
+    /// the files, and to what others have. `left` is the commits the branch
+    /// has now and had not before, a line each, and `files` those that
+    /// differ; `ahead` is how many commits the upstream has not got, none
+    /// where there is no upstream.
+    public fn explained(branch: String, left: String[], files: String[], ahead: Int?, upstream: String = "") -> String {
+        var said = ["\(branch) goes back to \(shortBefore)."]
+        if leavesFiles {
+            said.append("No file is touched: what the \(kind.name) took in is staged again.")
+        } else if files.isEmpty {
+            said.append("No file is different there.")
+        } else {
+            said.append("\(files.count == 1 ? "A file goes" : "\(files.count) files go") back as well: \(GitMove.listed(files)). Your other changes stay in the files, not staged; where one would be written over, git refuses and nothing is done.")
+        }
+
+        if !left.isEmpty && kind != .Reset {
+            said.append("\(left.count == 1 ? "This commit is" : "\(left.count) commits are") no longer on the branch:\n\(left.prefix(5).joined(separator: "\n"))\(left.count > 5 ? "\n…" : "")")
+        }
+
+        if let ahead = ahead, kind != .Reset && ahead < left.count {
+            said.append("\(upstream) has \(ahead == 0 && left.count == 1 ? "it" : (ahead == 0 ? "them" : "some of them")) already: the branch will be behind it.")
+        }
+
+        said.append("Undoing again brings it back.")
+        return said.joined(separator: "\n\n")
+    }
+
+    /// The first files of many, by name.
+    ///
+    /// ```sable
+    /// assert(GitMove.listed(["a", "b"]) == "a, b" && GitMove.listed(["a", "b", "c", "d", "e"]) == "a, b, c, d and 1 more")
+    /// ```
+    public static fn listed(_ files: String[]) -> String {
+        let shown = files.prefix(4).joined(separator: ", ")
+        return files.count > 4 ? "\(shown) and \(files.count - 4) more" : shown
+    }
+}

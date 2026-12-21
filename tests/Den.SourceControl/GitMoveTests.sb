@@ -1,0 +1,46 @@
+module GitMoveTests
+
+// GitMove (Den.SourceControl): what a branch was last moved by, and what
+// undoing it is said to do.
+
+import Den.SourceControl
+import Sable.Testing
+
+fn moved(_ said: String) -> GitMove => GitMove.read("2222222222\u{1F}\(said)\n1111111111\u{1F}commit: one\n")!
+
+@test
+fn aCommitIsTakenBackToWhatIsStaged() {
+    let commit = moved("commit: two")
+    expect(commit.undoing == ["reset", "--soft", "1111111111"])
+    let said = commit.explained(branch: "main", left: ["22222222 two"], files: ["a.sb"], ahead: 1, upstream: "origin/main")
+    expect(said.contains("main goes back to 11111111.") && said.contains("No file is touched") && said.contains("22222222 two") && !said.contains("origin/main"), said)
+}
+
+@test(arguments: ["merge side: Fast-forward", "commit (merge): Merge side", "pull: Fast-forward", "rebase (finish): x", "cherry-pick: x", "revert: x", "branch: Reset to y"])
+fn whatChangedTheFilesPutsThemBack(_ said: String) {
+    let made = moved(said)
+    expect(made.undoing == ["reset", "--keep", "1111111111"], said)
+    let explained = made.explained(branch: "main", left: ["2 b", "3 c"], files: ["a", "b"], ahead: none)
+    expect(explained.contains("2 files go back as well: a, b.") && explained.contains("git refuses"), explained)
+}
+
+@test
+fn whatWasPushedIsSaid() {
+    let made = moved("merge side: x")
+    expect(made.explained(branch: "main", left: ["2 b"], files: [], ahead: 0, upstream: "origin/main").contains("origin/main has it already"))
+    expect(made.explained(branch: "main", left: ["2 b", "3 c"], files: [], ahead: 0, upstream: "origin/main").contains("origin/main has them already"))
+    expect(made.explained(branch: "main", left: ["2 b", "3 c"], files: [], ahead: 1, upstream: "origin/main").contains("origin/main has some of them already"))
+    expect(!made.explained(branch: "main", left: ["2 b"], files: [], ahead: none).contains("already"))
+}
+
+@test
+fn aLineThatMovedNothingIsPassedOver() {
+    let made = GitMove.read("22\u{1F}reset: moving to HEAD\n22\u{1F}merge side: x\n11\u{1F}commit: one\n")!
+    expect(made.kind == .Merge && made.before == "11")
+    expect(GitMove.read("") == none && GitMove.read("22\u{1F}reset: moving to HEAD\n22\u{1F}commit (initial): x\n") == none)
+}
+
+@test
+fn aBranchIsAskedByItsWholeName() {
+    expect(GitMove.asking("fix").contains("refs/heads/fix") && GitMove.asking("").contains("HEAD"))
+}

@@ -213,6 +213,11 @@ the console.
   branches, merge and rebase (said first what they do); stashes; tags;
   worktrees; remotes; submodules; cherry-pick, revert and reset. A merge or
   rebase under way has Continue, Skip and Abort.
+- **Undo Last Commit, Merge or Reset…** in the same menu moves the branch
+  back to where it was before its last commit, amend, merge, pull, rebase,
+  cherry-pick, revert or reset. Den says first which commits leave the
+  branch and which files change. An undone commit's changes are staged
+  again; undoing twice brings back what was undone.
 - **Several repositories** in one project (a submodule, a nested clone): the
   navigator shows one at a time, and you choose which.
 

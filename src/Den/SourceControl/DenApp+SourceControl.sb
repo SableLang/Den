@@ -68,6 +68,7 @@ extension DenApp {
             ("cherryPick", "Cherry-Pick Commit", "", { app.onChosen("cherry-pick") }),
             ("revertCommit", "Revert Commit", "", { app.onChosen("revert") }),
             ("resetToCommit", "Reset to Commit…", "", { app.resetToChosen() }),
+            ("undoMove", "Undo Last Commit, Merge or Reset…", "", { app.undoMove() }),
             ("newTag", "New Tag…", "", { app.newTag() }),
             ("setAuthor", "Set Author…", "", { app.setAuthor() }),
             ("stopGit", "Stop Git", "", { repository.stop() }),
@@ -631,6 +632,73 @@ extension DenApp {
                 }
             } },
         ], placeholder: "Reset \(git.title) to \(short)")
+    }
+
+    // The last commit, merge, rebase or reset taken back: where the branch
+    // was before, by its reflog, what going there does, and then the
+    // question. Whatever it does, the reflog has the way back.
+    fn undoMove() {
+        guard let git = repository.git, git.exists else {
+            return
+        }
+
+        if !git.operation.isEmpty {
+            console.write("A \(git.operation) is under way: Abort takes it back", kind: "warning")
+            return
+        }
+
+        let app = self
+        let branch = git.status.branch
+        git.run(GitMove.asking(branch), quietly: true) { result in
+            guard result.succeeded, let last = GitMove.read(result.output) else {
+                app.console.write("There is nothing to undo: git knows of no commit \(branch.isEmpty ? "HEAD" : branch) was on before this one", kind: "warning")
+                return
+            }
+
+            git.run(["log", "--format=%h %s", "\(last.before)..\(last.now)", "--"], quietly: true) { left in
+                git.run(["diff", "--name-only", "-z", "--no-renames", last.before, last.now, "--"], quietly: true) { changed in
+                    if !left.succeeded || !changed.succeeded {
+                        app.console.write("The commit before, \(last.shortBefore), is not there any more: \((left.succeeded ? changed : left).reason)", kind: "error")
+                        return
+                    }
+
+                    app.undo(last, in: git, left: left.output.lines().filter { !$0.isEmpty }, files: changed.output.split("\u{0}").map { String($0) }.filter { !$0.isEmpty })
+                }
+            }
+        }
+    }
+
+    fn undo(_ last: GitMove, in git: GitRepository, left: String[], files: String[]) {
+        let app = self
+        let repository = self.repository
+        let branch = git.status.branch.isEmpty ? "HEAD" : git.status.branch
+        let run = { (arguments: String[]) in
+            // Moved while the question was open, by a terminal or a hook.
+            if repository.git !== git || !last.now.hasPrefix(git.status.commit) || !git.operation.isEmpty {
+                app.console.write("\(branch) has moved since it was asked: nothing was undone", kind: "warning")
+                return
+            }
+
+            repository.run(arguments, doing: "Undoing the \(last.kind.name)…")
+        }
+
+        if last.kind == .Reset {
+            // The palette has a line for each: the files by name are in the
+            // console.
+            let count = files.count == 1 ? "1 file goes" : "\(files.count) files go"
+            if !files.isEmpty {
+                console.write("Different at \(last.shortBefore): \(files.joined(separator: ", "))", kind: "tool")
+            }
+
+            palette.toggle([
+                PaletteItem { title: "Files Too", detail: files.isEmpty ? "No file is different there" : "\(count) back; refused if a change would be lost", icon: "undo", run: { run(last.undoing) } },
+                PaletteItem { title: "Files Stay", detail: "No file is touched, and nothing stays staged", icon: "undo", run: { run(last.undoingInPlace) } },
+            ], placeholder: "Undo the reset: \(branch) back to \(last.shortBefore)")
+            return
+        }
+
+        let explained = last.explained(branch: branch, left: left, files: files, ahead: git.status.upstream.isEmpty ? none : git.status.ahead, upstream: git.status.upstream)
+        confirm("Undo the \(last.kind.name)?", explained, "Undo") { run(last.undoing) }
     }
 
     fn newTag() {
