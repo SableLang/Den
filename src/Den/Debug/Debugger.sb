@@ -113,6 +113,9 @@ final class Debugger {
     var chose: (() -> Void)? = none
     var marked: (() -> Void)? = none
 
+    // Told once, as the scheme's program has ended, and whether well.
+    var finished: ((Bool) -> Void)? = none
+
     // Asked for a breakpoint's menu, from the navigator.
     var breakpointMenu: ((BreakpointPlace) -> Void)? = none
 
@@ -169,49 +172,29 @@ final class Debugger {
 
     // ---- Starting ------------------------------------------------------------------
 
-    // Builds the program and debugs it.
-    fn start() {
-        guard let name = program else {
-            console.write("\(project.name) has no program to debug: its package.sb names no executable", kind: "error")
-            return
-        }
-
-        builder.start(.build(schemes.current.buildOptions), then: [weak self] { succeeded in
-            if succeeded {
-                self?.launch(name)
-            }
-        })
-    }
-
-    // The scheme's program, or the package's first.
-    var program: String? {
-        get {
-            let programs = project.programs
-            let wanted = schemes.current.program
-            return programs.contains(wanted) ? wanted : programs.first
-        }
+    // A scheme's program, or the package's first.
+    fn program(of scheme: Scheme) -> String? {
+        let programs = project.programs
+        return programs.contains(scheme.program) ? scheme.program : programs.first
     }
 
     // Where the toolchain puts a program it has built, which it does not say
     // (Rikarin/Sable#1176, SableLang/Den#35).
-    fn built(_ name: String) -> FilePath => project.root.appending("target").appending(schemes.current.outputFolder).appending(name)
+    fn built(_ name: String, by scheme: Scheme) -> FilePath => project.root.appending("target").appending(scheme.outputFolder).appending(name)
 
-    // The folder the scheme's program starts in.
-    var startsIn: String {
-        get {
-            let wanted = schemes.current.folder
-            return wanted.isEmpty ? "\(project.root)" : "\(project.root.appending(wanted))"
-        }
-    }
+    // The folder a scheme's program starts in.
+    fn folder(of scheme: Scheme) -> String => scheme.folder.isEmpty ? "\(project.root)" : "\(project.root.appending(scheme.folder))"
 
-    fn launch(_ name: String) {
-        let scheme = schemes.current
+    // Debugs a scheme's program once it is built; `then` is told as it has
+    // ended.
+    fn launch(_ scheme: Scheme, _ name: String, _ environment: String[], then: @escaping (Bool) -> Void) {
         let launch = DebugLaunch(
-            program: "\(built(name))",
+            program: "\(built(name, by: scheme))",
             arguments: ShellWords.split(scheme.arguments),
-            environment: ShellWords.split(scheme.environment),
-            workingDirectory: startsIn
+            environment: environment,
+            workingDirectory: folder(of: scheme)
         )
+        finished = then
         begin(launch, called: name)
     }
 
@@ -247,8 +230,9 @@ final class Debugger {
 
     // Looks at what a program that crashed left.
     fn open(core: String) {
-        if let name = program {
-            begin(DebugLaunch(core: core, of: "\(built(name))"), called: name)
+        let scheme = schemes.current
+        if let name = program(of: scheme) {
+            begin(DebugLaunch(core: core, of: "\(built(name, by: scheme))"), called: name)
         }
     }
 
@@ -612,6 +596,9 @@ final class Debugger {
         values.clear()
         breakpoints.items = breakpoints.items.filter { !$0.isPassing }
         breakpoints.unplace()
+        let next = finished
+        finished = none
+        next?(why.isEmpty && (code ?? 0) == 0)
     }
 
     // What was written, a line at a time: it comes in pieces.

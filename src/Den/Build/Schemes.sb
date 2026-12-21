@@ -19,6 +19,11 @@ final class Schemes {
     var settings: ProjectSettings = ProjectSettings()
     var folder: FilePath? = none
 
+    // The file of the project's shared schemes as it was last read or
+    // written, and whether it could not be made sense of.
+    var sharedText: String = ""
+    var isSharedBroken: Bool = false
+
     // The scheme chosen, by name, and the sheet one is edited in.
     let chosen: Signal<String> = Signal("")
     let editor: SchemeEditor = SchemeEditor()
@@ -55,9 +60,71 @@ final class Schemes {
             settings = .read(text)
         }
 
+        readShared()
         chosen.value = current.name
         read?()
         describe()
+    }
+
+    // The project's shared schemes, before the user's own: read as it opens,
+    // and again as their file changes, by a pull or another editor. One of
+    // the user's of the same name is hidden by it.
+    fn readShared() {
+        let file = project.root.appending(SchemeFile.path)
+        let text = (try? File.read(file)) ?? ""
+        if text == sharedText && !text.isEmpty {
+            return
+        }
+
+        sharedText = text
+        isSharedBroken = false
+        var shared: Scheme[] = []
+        if !text.isEmpty {
+            if let found = SchemeFile.read(text) {
+                shared = found
+            } else {
+                isSharedBroken = true
+                console.write("\(file) could not be read, so the project's shared schemes are not there; it is left as it is until it is put right", kind: "error")
+            }
+        }
+
+        for at in 0..<shared.count {
+            shared[at].isShared = true
+        }
+
+        let own = settings.schemes.filter { each in
+            !each.isShared && !shared.contains(where: { $0.name == each.name })
+        }
+
+        shared.append(contentsOf: own)
+        settings.schemes = shared
+        chosen.value = current.name
+    }
+
+    // Writes them, where they changed.
+    fn keepShared() {
+        let shared = settings.schemes.filter { $0.isShared }
+        if shared.isEmpty && sharedText.isEmpty {
+            return
+        }
+
+        let file = project.root.appending(SchemeFile.path)
+        let text = SchemeFile.written(shared)
+        if isSharedBroken || SchemeFile.read(sharedText).map({ SchemeFile.written($0) }) == text {
+            if isSharedBroken && !shared.isEmpty {
+                console.write("The shared schemes were not kept: \(file) could not be read, and is left as it is", kind: "error")
+            }
+
+            return
+        }
+
+        do {
+            try Directory.create(file.parent!, recursive: true)
+            try File.write(file, text)
+            sharedText = text
+        } catch {
+            console.write("Could not keep the shared schemes in \(file): \(error)", kind: "error")
+        }
     }
 
     // Ends the asking, telling nobody: as its project closes, or Den stops.
@@ -160,10 +227,10 @@ final class Schemes {
             }
 
             scheme.name = "\(scheme.name) \(number)"
-            editor.open(scheme, of: project)
+            editor.open(scheme, of: project, among: all)
             editor.opened = ""
         } else {
-            editor.open(scheme, of: project)
+            editor.open(scheme, of: project, among: all)
         }
     }
 
@@ -171,13 +238,16 @@ final class Schemes {
         var schemes = all.filter { $0.name != was && $0.name != scheme.name }
         let at = all.firstIndex(where: { $0.name == was }) ?? schemes.count
         schemes.insert(scheme, at: at < schemes.count ? at : schemes.count)
-        settings.schemes = schemes
+        // Those that name it go on naming it.
+        settings.schemes = was.isEmpty || was == scheme.name ? schemes : schemes.map { $0.renaming(was, to: scheme.name) }
+        keepShared()
         choose(scheme.name)
     }
 
     // Takes a scheme away; one made for a program comes back as it was.
     fn remove(_ name: String) {
         settings.schemes = settings.schemes.filter { $0.name != name }
+        keepShared()
         choose(all[0].name)
     }
 

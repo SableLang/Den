@@ -3,6 +3,7 @@ module Den
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Workspace
+import Sable.IO
 
 // The sheet a scheme is edited in: its name, the member and program it
 // builds, the profile and features it is built with, and what the program
@@ -18,12 +19,29 @@ final class SchemeEditor {
     let features: Signal<String> = Signal("")
     let arguments: Signal<String> = Signal("")
     let environment: Signal<String> = Signal("")
+    let environmentFile: Signal<String> = Signal("")
     let folder: Signal<String> = Signal("")
+    let isShared: Signal<Bool> = Signal(false)
+
+    // What the file of its environment says now, and whether there is none.
+    let fileValues: Signal<String[]> = Signal([])
+    let isFileMissing: Signal<Bool> = Signal(false)
+
+    // The steps before and after it, a row each, and the schemes started
+    // together.
+    let before: Signal<StepRow[]> = Signal([], in: .shared, equals: (a, b) => false)
+    let after: Signal<StepRow[]> = Signal([], in: .shared, equals: (a, b) => false)
+    let together: Signal<String[]> = Signal([])
+    var rows: Int = 0
 
     // What there is to choose from: the project's programs, and the
-    // members of a workspace.
+    // members of a workspace; the other schemes, for a step, and those of
+    // them that are of one program, to start together.
     let programs: Signal<String[]> = Signal([])
     let members: Signal<String[]> = Signal([])
+    let others: Signal<String[]> = Signal([])
+    let single: Signal<String[]> = Signal([])
+    var root: FilePath = FilePath("")
 
     // The name it had when it was opened, which it is kept under until it
     // is accepted.
@@ -32,7 +50,8 @@ final class SchemeEditor {
     // Told the scheme as it was accepted, and the name it had.
     var accepted: ((Scheme, String) -> Void)? = none
 
-    fn open(_ scheme: Scheme, of project: Project) {
+    fn open(_ scheme: Scheme, of project: Project, among schemes: Scheme[]) {
+        root = project.root
         opened = scheme.name
         name.value = scheme.name
         member.value = scheme.member
@@ -41,17 +60,64 @@ final class SchemeEditor {
         features.value = scheme.features
         arguments.value = scheme.arguments
         environment.value = scheme.environment
+        environmentFile.value = scheme.environmentFile
+        readFile(scheme.environmentFile)
         folder.value = scheme.folder
+        isShared.value = scheme.isShared
+        before.value = scheme.before.map { self.row($0) }
+        after.value = scheme.after.map { self.row($0) }
+        together.value = scheme.together
+        let rest = schemes.filter { $0.name != scheme.name }
+        others.value = rest.map { $0.name }
+        single.value = rest.filter { $0.together.isEmpty }.map { $0.name }
         programs.value = project.programs
         members.value = project.tree?.members.map { $0.name } ?? []
         isOpen.value = true
     }
 
+    fn row(_ step: SchemeStep) -> StepRow {
+        rows += 1
+        return StepRow(id: rows, step)
+    }
+
+    fn add(before isBefore: Bool) {
+        let list = isBefore ? before : after
+        var all = list.peek()
+        all.append(row(SchemeStep(kind: .Shell, "")))
+        list.value = all
+    }
+
+    fn remove(_ row: StepRow) {
+        before.value = before.peek().filter { $0.id != row.id }
+        after.value = after.peek().filter { $0.id != row.id }
+    }
+
+    // Ticks a scheme, or takes the tick away.
+    fn turn(_ name: String) {
+        var all = together.peek()
+        if all.contains(name) {
+            all = all.filter { $0 != name }
+        } else {
+            all.append(name)
+        }
+
+        together.value = all
+    }
+
+    fn readFile(_ typed: String) {
+        let wanted = typed.trimmed()
+        let said = wanted.isEmpty ? none : try? File.read(root.appending(wanted))
+        isFileMissing.value = !wanted.isEmpty && said == none
+        fileValues.value = EnvironmentFile.read(said ?? "")
+    }
+
+    static fn steps(_ rows: StepRow[]) -> SchemeStep[] => rows.map { $0.step }.filter { !$0.text.trimmed().isEmpty }
+
     var scheme: Scheme {
         get {
             var made = Scheme(program: program.peek().trimmed(), name: name.peek().trimmed())
             if made.name.isEmpty {
-                made.name = made.program.isEmpty ? "Tests" : made.program
+                made.name = !made.program.isEmpty ? made.program : (together.peek().isEmpty ? "Tests" : together.peek().joined(separator: " and "))
             }
 
             made.member = member.peek().trimmed()
@@ -59,7 +125,12 @@ final class SchemeEditor {
             made.features = features.peek().trimmed()
             made.arguments = arguments.peek()
             made.environment = environment.peek()
+            made.environmentFile = environmentFile.peek().trimmed()
             made.folder = folder.peek().trimmed()
+            made.isShared = isShared.peek()
+            made.before = SchemeEditor.steps(before.peek())
+            made.after = SchemeEditor.steps(after.peek())
+            made.together = together.peek()
             return made
         }
     }
@@ -68,10 +139,11 @@ final class SchemeEditor {
         let scope = MarkupScope()
         scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
-        for (named, signal) in [("name", name), ("member", member), ("program", program), ("profile", profile), ("features", features), ("arguments", arguments), ("environment", environment), ("folder", folder)] {
+        for (named, signal) in [("name", name), ("member", member), ("program", program), ("profile", profile), ("features", features), ("arguments", arguments), ("environment", environment), ("environmentFile", environmentFile), ("folder", folder)] {
             scope.set(named, signal: signal)
         }
 
+        scope.set("isShared", signal: isShared)
         let editor = self
         scope.on("cancel") { editor.isOpen.value = false }
         scope.on("accept") {

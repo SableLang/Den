@@ -40,6 +40,12 @@ final class Builder {
     let reports: Signal<BuildReport[]> = Signal([], in: .shared, equals: (a, b) => false)
 
     var running: ToolchainRun? = none
+
+    // The programs a scheme started together.
+    let programs: ProgramGroup
+
+    // What is run beside a program and a command: a scheme's step.
+    var step: String = ""
     var started: Instant = .now()
     var stopped: Bool = false
     var written: (String, String)[] = []
@@ -76,20 +82,36 @@ final class Builder {
         self.project = project
         self.console = console
         self.issues = issues
+        programs = ProgramGroup(console: console)
+        programs.oneEnded = [weak self] (program) => {
+            if let builder = self {
+                builder.write(program.outcome(builder.stopped), builder.stopped ? "warning" : (program.succeeded ? "tool" : "error"))
+            }
+        }
+
+        programs.allEnded = [weak self] (succeeded) => self?.finishTogether(succeeded)
     }
 
-    var isRunning: Bool => running != none
+    var isRunning: Bool => running != none || programs.isRunning
 
     // Whether what runs is a program Run started, which takes input.
-    var runsProgram: Bool => running?.isProgram ?? false
+    var runsProgram: Bool => programs.isRunning || (running?.isProgram ?? false)
 
     // The process of the program running, as it was started.
-    var programProcess: Int? => runsProgram ? running?.processId : none
+    var programProcess: Int? => programs.running?.run.processId ?? (runsProgram ? running?.processId : none)
+
+    // Whether nothing runs; says what does where something does.
+    fn isFree() -> Bool {
+        if isRunning {
+            console.write("\(running?.command.name ?? "Run") is still going: stop it first", kind: "warning")
+        }
+
+        return !isRunning
+    }
 
     // Whether a command can start; says why not where it cannot.
     fn canStart(_ command: ToolchainCommand) -> Bool {
-        if let run = running {
-            console.write("\(run.command.name) is still going: stop it first", kind: "warning")
+        if !isFree() {
             return false
         }
 
@@ -102,14 +124,15 @@ final class Builder {
     }
 
     // Runs a `sable` command: `then` is told whether it went well, where it
-    // is a step of something else.
-    fn start(_ command: ToolchainCommand, environment: String[] = [], then: ((Bool) -> Void)? = none) {
+    // is a step of something else. What the console and the issues have
+    // stays, where it goes on from what was run before it.
+    fn start(_ command: ToolchainCommand, environment: String[] = [], clear: Bool = true, keepsIssues: Bool = false, then: ((Bool) -> Void)? = none) {
         if !canStart(command) {
             return
         }
 
-        begin(command.progress, then)
-        if command.touchesPackage {
+        begin(command.progress, then, clear: clear)
+        if command.touchesPackage && !keepsIssues {
             issues.begin(in: project.root)
         }
 
@@ -119,22 +142,48 @@ final class Builder {
         began?(run)
     }
 
-    // Runs a program that was built, `name` being what it is called.
-    fn start(program: String, arguments: String[], called name: String, in folder: String, environment: String[] = []) {
-        if let run = running {
-            console.write("\(run.command.name) is still going: stop it first", kind: "warning")
+    // Runs a program that was built, `name` being what it is called; or, as
+    // `step`, a scheme's step, which is its line.
+    fn start(program: String, arguments: String[], called name: String, in folder: String, environment: String[] = [], step: String = "", clear: Bool = false, then: ((Bool) -> Void)? = none) {
+        if !isFree() {
             return
         }
 
-        begin("Running", none, clear: false)
+        begin(step.isEmpty ? "Running" : "Running a step of", then, clear: clear)
+        self.step = step
         // A program running is no build: no bar.
         hasProgress.value = false
         var shown = [name] as String[]
-        shown.append(contentsOf: arguments)
+        if step.isEmpty {
+            shown.append(contentsOf: arguments)
+        }
+
         write("$ \(shown.joined(separator: " "))", "tool")
         let run = ToolchainRun(program: program, arguments: arguments, called: name, in: folder, environment: environment)
         running = run
         began?(run)
+    }
+
+    // Takes programs just started together: a console for each, and one
+    // report when all have ended.
+    fn start(together all: RunningProgram[], then: ((Bool) -> Void)? = none) {
+        begin("Running", then, clear: false)
+        hasProgress.value = false
+        detail.value = all.map { $0.name }.joined(separator: ", ")
+        write("Running \(detail.peek()) together", "tool")
+        programs.begin(all)
+        if let first = all.first {
+            began?(first.run)
+        }
+    }
+
+    fn finishTogether(_ succeeded: Bool) {
+        for each in programs.items.peek() {
+            written.append(contentsOf: each.written.map { ("\(each.name) | \($0.0)", $0.1) })
+        }
+
+        close("Run", succeeded)
+        next(succeeded)
     }
 
     fn begin(_ progress: String, _ then: ((Bool) -> Void)?, clear: Bool = true) {
@@ -142,6 +191,9 @@ final class Builder {
             console.clear()
             written = []
         }
+
+        programs.clear()
+        step = ""
 
         activity.value = "\(progress) \(project.name)"
         detail.value = ""
@@ -159,14 +211,21 @@ final class Builder {
 
     // Gives the program running a line of its input.
     fn write(input line: String) {
+        if let program = programs.running {
+            program.run.write(line)
+            program.write(line, "input")
+            return
+        }
+
         running?.write(line)
         write(line, "input")
     }
 
     fn stop() {
-        if let run = running {
+        if isRunning {
             stopped = true
-            run.stop()
+            running?.stop()
+            programs.stop()
         }
     }
 
@@ -178,6 +237,7 @@ final class Builder {
 
     // Takes what has come from the run; once a frame.
     fn poll() {
+        programs.poll()
         guard let run = running else {
             return
         }
@@ -263,11 +323,24 @@ final class Builder {
 
     fn finish(_ run: ToolchainRun, _ succeeded: Bool) {
         running = none
+        close(run.isProgram ? (step.isEmpty ? "Run" : "Step") : run.command.name, succeeded, timed: !run.isProgram && run.command.arguments.contains("--timings"))
+        ended?(run, succeeded)
+        next(succeeded)
+    }
+
+    // Goes on with what this was a step of.
+    fn next(_ succeeded: Bool) {
+        let next = then
+        then = none
+        next?(succeeded && !stopped)
+    }
+
+    // Says how what was run ended, and keeps its report.
+    fn close(_ name: String, _ succeeded: Bool, timed: Bool = false) {
         hasProgress.value = false
         let outcome: BuildOutcome = stopped ? .Stopped : (succeeded ? .Succeeded : .Failed)
         let seconds = (Instant.now() - started).totalNanoseconds / 1_000_000_000
         let time = LocalDateTime.now().format(pattern: "HH:mm")
-        let name = run.isProgram ? "Run" : run.command.name
         activity.value = "\(name) \(outcome.name)"
         // A run of tests says how many passed and failed, as Xcode's does.
         let counted = passed + failed > 0 ? "\(passed) passed\(failed > 0 ? ", \(failed) failed" : "") · " : ""
@@ -276,17 +349,13 @@ final class Builder {
         write("\(name) \(outcome.name.lowercased()) after \(seconds) s", stopped ? "warning" : (succeeded ? "tool" : "error"))
         count += 1
         var all = reports.peek()
-        let timings = !run.isProgram && run.command.arguments.contains("--timings") ? BuildTiming.read(written.map { $0.0 }) : []
+        let timings = timed ? BuildTiming.read(written.map { $0.0 }) : []
         all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count, timings: timings, tests: ran }, at: 0)
         if all.count > Builder.kept {
             all.removeLast()
         }
 
         reports.value = all
-        ended?(run, succeeded)
-        let next = then
-        then = none
-        next?(succeeded && !stopped)
     }
 
     // Shows a report's lines in the console again.
@@ -295,6 +364,7 @@ final class Builder {
             return
         }
 
+        programs.clear()
         console.clear()
         for (text, kind) in report.lines {
             console.write(text, kind: kind)

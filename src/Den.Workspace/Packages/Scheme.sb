@@ -39,6 +39,21 @@ public struct Scheme: Sendable {
     public var environment: String = ""
     public var folder: String = ""
 
+    /// A `.env` file (`EnvironmentFile`), from the project's folder, read as
+    /// the program starts; `environment` wins over it.
+    public var environmentFile: String = ""
+
+    /// What is run before the program is built, and after it has ended.
+    public var before: SchemeStep[] = []
+    public var after: SchemeStep[] = []
+
+    /// The schemes it starts together, by name, in the place of a program of
+    /// its own.
+    public var together: String[] = []
+
+    /// Whether it is kept in the project, to be committed (`SchemeFile`).
+    public var isShared: Bool = false
+
     public init(program: String, name: String? = none) {
         self.program = program
         self.name = name ?? program
@@ -83,6 +98,34 @@ public struct Scheme: Sendable {
     /// assert(scheme.checkOptions == ["--features", "gpu"])
     /// ```
     public var checkOptions: String[] => options(building: false)
+
+    /// What its program's environment has beside Den's own, `NAME=value`
+    /// each, `file` being what its `.env` file says.
+    ///
+    /// ```sable
+    /// var scheme = Scheme(program: "den")
+    /// scheme.environment = "LEVEL=3"
+    /// assert(scheme.settings(file: "LEVEL=1\nPORT=80") == ["PORT=80", "LEVEL=3"])
+    /// ```
+    public fn settings(file: String = "") -> String[] => EnvironmentFile.joined(EnvironmentFile.read(file), ShellWords.split(environment))
+
+    /// It, naming another scheme by its new name.
+    ///
+    /// ```sable
+    /// var both = Scheme(program: "", name: "both")
+    /// both.together = ["server", "client"]
+    /// both.before = [SchemeStep(kind: .Scheme, "server"), SchemeStep(kind: .Shell, "server")]
+    /// let renamed = both.renaming("server", to: "api")
+    /// assert(renamed.together == ["api", "client"] && renamed.before.map { $0.text } == ["api", "server"])
+    /// ```
+    public fn renaming(_ old: String, to new: String) -> Scheme {
+        let renamed = { (step: SchemeStep) in step.kind == .Scheme && step.text == old ? SchemeStep(kind: .Scheme, new, stopsOnFailure: step.stopsOnFailure) : step }
+        var made = self
+        made.together = together.map { $0 == old ? new : $0 }
+        made.before = before.map { renamed($0) }
+        made.after = after.map { renamed($0) }
+        return made
+    }
 
     /// The folder `target` puts what it built in for this profile.
     public var outputFolder: String => profile.isEmpty ? "dev" : profile

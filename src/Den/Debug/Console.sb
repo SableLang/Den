@@ -20,6 +20,10 @@ final class Console {
     var view: ScrollView? = none
     var follows: Int = 0
 
+    // Whether its lines are those the view shows: a program's own console
+    // may be, in its place (`ProgramGroup`).
+    var isFollowed: Bool = true
+
     // A line of a kind, which is its class: "output" for the program's,
     // "tool", "info", "warning" or "error".
     fn write(_ text: String, kind: String = "info") {
@@ -52,7 +56,7 @@ final class Console {
             follow()
         } else if follows > 0 {
             follows -= 1
-            if let scroller = view {
+            if let scroller = view, isFollowed {
                 scroller.scrollTo(top: scroller.maximumTop, left: 0)
             }
         }

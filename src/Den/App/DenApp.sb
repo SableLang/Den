@@ -97,6 +97,9 @@ public final class DenApp {
     let builder: Builder
     let debugger: Debugger
     let schemes: Schemes
+
+    // The scheme being run or debugged, with its steps.
+    var schemeRun: SchemeRun? = none
     let tests: TestNavigator
     let sable: SableCommands
     let navigator: ProjectNavigator
@@ -658,6 +661,7 @@ public final class DenApp {
         scope.set("debug", debugger.scope())
         scope.set("options", schemes.editor.scope())
         scope.set("schemes", schemes.scope())
+        scope.set("programs", builder.programs.scope())
         scope.set("destinations", destinations.scope())
         scope.set("tests", tests.scope())
         scope.set("sable", sable.scope())
@@ -1283,6 +1287,7 @@ public final class DenApp {
         markDebugging()
         issues.publish()
         console.publish()
+        builder.programs.publish()
         EffectScheduler.shared.flush()
     }
 }

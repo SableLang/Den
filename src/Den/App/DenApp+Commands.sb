@@ -266,6 +266,7 @@ extension DenApp {
         registerRepl()
         registerNotebooks()
         command("stop", "Stop", "Product", "Ctrl+Period") {
+            app.schemeRun?.stop()
             app.debugger.stop()
             app.builder.stop()
         }
@@ -273,7 +274,7 @@ extension DenApp {
         commands.command("stop")!.enablement = { app.builder.isRunning || app.debugger.isLive }
         registerDebugging()
 
-        command("clearConsole", "Clear Console", "Debug", "Ctrl+K") { app.console.clear() }
+        command("clearConsole", "Clear Console", "Debug", "Ctrl+K") { (app.builder.programs.current?.console ?? app.console).clear() }
         command("minimise", "Minimise", "Window", "Ctrl+M") { app.application?.window.minimise() }
         command("zoom", "Zoom", "Window") {
             if let window = app.application?.window {

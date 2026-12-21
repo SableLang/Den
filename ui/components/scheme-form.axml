@@ -8,44 +8,116 @@
 @param features: String
 @param arguments: String
 @param environment: String
+@param environmentFile: String
 @param folder: String
-<!-- The scheme sheet's fields: its name, the program and member it builds,
-     the profile and features, and what the program is started with. Each
-     field is the parent's (`bind:`); the program's and member's say what
-     there is to choose from. -->
+@param isShared: Bool
+<!-- The scheme sheet's fields, on four pages: the program and member it
+     builds and what it is built and started with; its environment, with
+     what its .env file says; what is run before and after it; and the
+     schemes it starts together in place of a program. Each field is the
+     parent's (`bind:`); the steps and the schemes ticked are the editor's. -->
 <style>
-    :host { @apply flex flex-col gap-1.5 w-[520px]; }
+    :host { @apply flex flex-col gap-3 w-[520px]; }
+    form-page { @apply flex-col gap-1.5; min-height: 250px; }
+    form-page.on { @apply flex; }
+    form-page.off { @apply hidden; }
+    form-note { @apply text-[11px] text-muted; }
+    form-note.missing { @apply text-warning; }
+    form-values { @apply flex flex-col bg-field px-2 py-1.5; border-radius: 6px; }
+    form-value { @apply font-mono text-[11px] text-fg truncate shrink-0; }
+    scroll-view.values-list { max-height: 130px; }
+    form-heading { @apply flex items-center gap-2; }
+    form-gap { @apply grow; }
+    step-list { @apply flex flex-col gap-1.5 pb-2; }
 </style>
-<option-name>Name</option-name>
-<TextBox class="w-full" bind:value="@name"/>
-<option-group class="flex gap-3">
-    <option-field class="flex flex-col gap-1.5 grow">
-        <option-name>Program, the package's first where empty</option-name>
-        <TextBox class="w-full" bind:value="@program" placeholder="@programs"/>
-    </option-field>
-    <option-field class="flex flex-col gap-1.5 w-40">
-        <option-name>Member of the workspace</option-name>
-        <TextBox class="w-full" bind:value="@member" placeholder="@members"/>
-    </option-field>
+<option-group class="flex items-center gap-3">
+    <TextBox class="grow" bind:value="@name" placeholder="Name"/>
+    <CheckBox class="self-center" label="Shared" bind:isChecked="@isShared" use:help="Keep it in the project, in .den/schemes.json, to be committed"/>
 </option-group>
-<option-group class="flex gap-3">
-    <option-field class="flex flex-col gap-1.5 w-40">
-        <option-name>Profile</option-name>
-        <TextBox class="w-full" bind:value="@profile" placeholder="dev, release"/>
-    </option-field>
-    <option-field class="flex flex-col gap-1.5 grow">
-        <option-name>Features</option-name>
-        <TextBox class="w-full" bind:value="@features" placeholder="metal, gpu"/>
-    </option-field>
-</option-group>
-<option-name>Arguments, as a shell takes them</option-name>
-<TextBox class="w-full" bind:value="@arguments" placeholder="--name 'two words' -v"/>
-<option-name>Environment</option-name>
-<TextBox class="w-full" bind:value="@environment" placeholder="LEVEL=2 NAME='two words'"/>
-<option-name>Folder it starts in, from the project's</option-name>
-<TextBox class="w-full" bind:value="@folder"/>
+<SegmentedControl class="small" value="@page" on:chosen="@turnTo">
+    <Segment value="program" label="Program"/>
+    <Segment value="environment" label="Environment"/>
+    <Segment value="steps" label="Before and After"/>
+    <Segment value="together" label="Together"/>
+</SegmentedControl>
+<form-page class="@programClass">
+    @if (isSeveral) {
+        <form-note class="missing">The schemes ticked under Together are run in place of this program.</form-note>
+    }
+    <option-group class="flex gap-3">
+        <option-field class="flex flex-col gap-1.5 grow">
+            <option-name>Program, the package's first where empty</option-name>
+            <TextBox class="w-full" bind:value="@program" placeholder="@programs"/>
+        </option-field>
+        <option-field class="flex flex-col gap-1.5 w-40">
+            <option-name>Member of the workspace</option-name>
+            <TextBox class="w-full" bind:value="@member" placeholder="@members"/>
+        </option-field>
+    </option-group>
+    <option-group class="flex gap-3">
+        <option-field class="flex flex-col gap-1.5 w-40">
+            <option-name>Profile</option-name>
+            <TextBox class="w-full" bind:value="@profile" placeholder="dev, release"/>
+        </option-field>
+        <option-field class="flex flex-col gap-1.5 grow">
+            <option-name>Features</option-name>
+            <TextBox class="w-full" bind:value="@features" placeholder="metal, gpu"/>
+        </option-field>
+    </option-group>
+    <option-name>Arguments, as a shell takes them</option-name>
+    <TextBox class="w-full" bind:value="@arguments" placeholder="--name 'two words' -v"/>
+    <option-name>Folder it starts in, from the project's</option-name>
+    <TextBox class="w-full" bind:value="@folder"/>
+</form-page>
+<form-page class="@environmentClass">
+    <option-name>Variables</option-name>
+    <TextBox class="w-full" bind:value="@environment" placeholder="LEVEL=2 NAME='two words'"/>
+    @if (sharesVariables) {
+        <form-note class="missing">These are written into .den/schemes.json: keep secrets in a file that is not committed.</form-note>
+    }
+    <option-name>File, from the project's folder: read at each start; the variables above win over it</option-name>
+    <TextBox class="w-full" bind:value="@environmentFile" change:value="@readFile" placeholder=".env"/>
+    <form-note class="@fileClass">@fileSaid</form-note>
+    @if (hasValues) {
+        <ScrollView class="values-list">
+            <form-values>
+                @for (var line in values) {
+                    <form-value>@line</form-value>
+                }
+            </form-values>
+        </ScrollView>
+    }
+</form-page>
+<form-page class="@stepsClass">
+    <form-heading><option-name>Before it is built</option-name><form-gap/><Button label="Add Step" size="Small" on:click="@addBefore"/></form-heading>
+    <step-list>
+        @for (var row in before) {
+            <SchemeStepRow key="@(row.id)" row="@row" names="@others" on:removed="@remove"/>
+        }
+    </step-list>
+    <form-heading><option-name>After it has ended</option-name><form-gap/><Button label="Add Step" size="Small" on:click="@addAfter"/></form-heading>
+    <step-list>
+        @for (var row in after) {
+            <SchemeStepRow key="@(row.id)" row="@row" names="@others" on:removed="@remove"/>
+        }
+    </step-list>
+    <form-note>Commands run in the project's folder. The steps after run however the program ended, stopped as well.</form-note>
+</form-page>
+<form-page class="@togetherClass">
+    <form-note>@togetherSaid</form-note>
+    @for (var each in single) {
+        <SchemePick name="@each" picked="@picked" on:turned="@turn"/>
+    }
+</form-page>
 
 @code {
+    var page = "program"
+
+    var programClass: String => page == "program" ? "on" : "off"
+    var environmentClass: String => page == "environment" ? "on" : "off"
+    var stepsClass: String => page == "steps" ? "on" : "off"
+    var togetherClass: String => page == "together" ? "on" : "off"
+
     // The programs there are; the members, only in a workspace of several.
     var programs: String => editor.programs.value.joined(separator: ", ")
     var members: String {
@@ -53,5 +125,53 @@
             let names = editor.members.value
             return names.count > 1 ? names.joined(separator: ", ") : ""
         }
+    }
+
+    var values: String[] => editor.fileValues.value
+    var hasValues: Bool => !values.isEmpty
+    var isMissing: Bool => editor.isFileMissing.value
+    var fileClass: String => isMissing ? "missing" : ""
+    var fileSaid: String {
+        get {
+            if environmentFile.trimmed().isEmpty {
+                return "A NAME=value on each line. None of it is kept by Den."
+            }
+
+            return isMissing ? "There is no such file: the program is not started without it." : (hasValues ? "What it says now:" : "It sets nothing.")
+        }
+    }
+
+    var sharesVariables: Bool => isShared && !environment.trimmed().isEmpty
+
+    var before: StepRow[] => editor.before.value
+    var after: StepRow[] => editor.after.value
+    var others: String[] => editor.others.value
+    var single: String[] => editor.single.value
+    var picked: String[] => editor.together.value
+    var isSeveral: Bool => !picked.isEmpty
+    var togetherSaid: String => single.isEmpty ? "There is no other scheme to start together with: New Scheme… makes one." : "Tick the schemes to start together: each has its own tab beside the console, and Stop ends them all."
+
+    fn turnTo(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        page = event.args.value
+    }
+
+    fn readFile(_ typed: String) {
+        editor.readFile(typed)
+    }
+
+    fn addBefore() {
+        editor.add(before: true)
+    }
+
+    fn addAfter() {
+        editor.add(before: false)
+    }
+
+    fn remove(_ row: StepRow) {
+        editor.remove(row)
+    }
+
+    fn turn(_ name: String) {
+        editor.turn(name)
     }
 }

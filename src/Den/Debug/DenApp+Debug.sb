@@ -48,7 +48,7 @@ extension DenApp {
         let isStopped = { debugger.isStopped }
         let isIdle = { !debugger.isLive && !app.builder.isRunning }
 
-        command("debug", "Debug", "Product", "Ctrl+Shift+R") { app.debugProgram() }
+        command("debug", "Debug", "Product", "Ctrl+Shift+R") { app.runScheme(debugging: true) }
         commands.command("debug")!.enablement = isIdle
         debugging("debugTest", "Debug a Test…", when: isIdle) { app.chooseTest() }
 
@@ -73,7 +73,7 @@ extension DenApp {
                 if debugger.isStopped {
                     debugger.session?.resume()
                 } else {
-                    app.debugProgram()
+                    app.runScheme(debugging: true)
                 }
             }
         }
@@ -136,18 +136,6 @@ extension DenApp {
     fn beginDebugging() {
         showedStack = false
         layout.debugAreaShown.value = true
-    }
-
-    fn debugProgram() {
-        if !destinations.current.isThisComputer {
-            refuseToStart("debug")
-            return
-        }
-
-        if documents?.saveAll() ?? true {
-            beginDebugging()
-            debugger.start()
-        }
     }
 
     fn chooseTest() {

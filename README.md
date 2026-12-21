@@ -150,6 +150,22 @@ and working folder (Edit Scheme, ⇧⌘,). The **destination** is what Build
 builds for: This Computer, or another system, each saying what this computer
 lacks for it.
 
+A scheme can also have:
+
+- **An environment file**, such as `.env`: read each time the program
+  starts, and shown in the sheet. Den keeps none of its values. The scheme's
+  own variables win over it.
+- **Steps before and after:** a shell command or another scheme, run before
+  the program is built or after it has ended. A step that must succeed ends
+  the run if it fails. The steps after run even when you stop the program,
+  but not when you close the project or quit.
+- **Several schemes started together,** a server and its client for one:
+  tick them under Together. Each has its own tab beside the console, a line
+  typed there is that program's input, and Stop ends them all.
+- **Shared:** tick it to keep the scheme in the project's
+  `.den/schemes.json`, to be committed. Look at the steps of a project you
+  did not write before you run it.
+
 - **Build** (⌘B), **Run** (⌘R), **Test** (⌘U), **Stop** (⌘.), **Clean**
   (⇧⌘K). Errors and warnings go to the Issues navigator and the editor. A
   program's output is in the console, and a line typed under it is its
@@ -330,6 +346,9 @@ Each has an issue with what it will take.
   program has no terminal of its own, only the console.
 - **Projects:** more than one window, and the rest of the welcome window
   ([#78](https://github.com/SableLang/Den/issues/78)).
+- **Schemes** ([#101](https://github.com/SableLang/Den/issues/101)):
+  debugging several programs together, running in a terminal, arguments asked
+  for at each run, and restarting as files are saved.
 - **Building and testing:** running on a destination other than this
   computer; dependencies in the navigator and the profiler
   ([#80](https://github.com/SableLang/Den/issues/80)).

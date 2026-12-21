@@ -1,0 +1,136 @@
+module SchemeRunTests
+
+// SchemeRun (Den.Workspace): the order a scheme's steps, builds and programs
+// run in, and what is left out as one fails or is stopped.
+
+import Den.Workspace
+import Sable.Testing
+
+// Runs what a test gives it, noting each and failing those it names.
+final class Doer {
+    var did: String[] = []
+    var fails: String[] = []
+    var stopsAt: String = ""
+    let run: SchemeRun
+
+    init(_ schemes: Scheme[]) {
+        run = SchemeRun(among: schemes)
+        run.shell = { line, _, then in self.note(line, then) }
+        run.build = { scheme, then in self.note("build \(scheme.name)", then) }
+        run.start = { schemes, isStep, then in
+            self.note("\(isStep ? "step" : "start") \(schemes.map { $0.name }.joined(separator: "+"))", then)
+        }
+    }
+
+    fn note(_ what: String, _ then: @escaping (Bool) -> Void) {
+        did.append(what)
+        if stopsAt == what {
+            run.stop()
+        }
+
+        then(!fails.contains(what) && stopsAt != what)
+    }
+
+    fn all(_ scheme: Scheme) -> String {
+        run.run(scheme) { succeeded in self.did.append(succeeded ? "well" : "badly") }
+        return did.joined(separator: ", ")
+    }
+}
+
+fn scheme(_ name: String, before: SchemeStep[] = [], after: SchemeStep[] = [], together: String[] = []) -> Scheme {
+    var made = Scheme(program: name)
+    made.before = before
+    made.after = after
+    made.together = together
+    return made
+}
+
+fn shell(_ line: String, stops: Bool = true) -> SchemeStep => SchemeStep(kind: .Shell, line, stopsOnFailure: stops)
+
+@test
+fn stepsGoRoundTheProgram() {
+    let one = scheme("app", before: [shell("up"), SchemeStep(kind: .Scheme, "seed")], after: [shell("down")])
+    let said = Doer([one, scheme("seed", after: [shell("seeded")])]).all(one)
+    expect(said == "up, build seed, step seed, seeded, build app, start app, down, well", said)
+}
+
+@test
+fn aStepThatFailsEndsItUnlessItMay() {
+    let one = scheme("app", before: [shell("lint", stops: false), shell("up")], after: [shell("down")])
+    var doer = Doer([one])
+    doer.fails = ["lint"]
+    expect(doer.all(one) == "lint, up, build app, start app, down, well")
+    doer = Doer([one])
+    doer.fails = ["up"]
+    expect(doer.all(one) == "lint, up, badly")
+    doer = Doer([one])
+    doer.fails = ["build app"]
+    expect(doer.all(one) == "lint, up, build app, badly")
+}
+
+@test
+fn theStepsAfterRunHoweverTheProgramEnded() {
+    let one = scheme("app", after: [shell("down"), shell("tidy")])
+    var doer = Doer([one])
+    doer.fails = ["start app"]
+    expect(doer.all(one) == "build app, start app, down, tidy, badly")
+    doer = Doer([one])
+    doer.stopsAt = "start app"
+    expect(doer.all(one) == "build app, start app, down, tidy, badly")
+    doer = Doer([one])
+    doer.stopsAt = "down"
+    expect(doer.all(one) == "build app, start app, down, badly")
+}
+
+@test
+fn stoppedBeforeTheProgramNothingFollows() {
+    let one = scheme("app", before: [shell("up", stops: false), shell("wait")], after: [shell("down")])
+    let doer = Doer([one])
+    doer.stopsAt = "up"
+    expect(doer.all(one) == "up, badly")
+    let outer = scheme("outer", before: [SchemeStep(kind: .Scheme, "app", stopsOnFailure: false)])
+    let nested = Doer([one, outer])
+    nested.stopsAt = "step app"
+    expect(nested.all(outer) == "up, wait, build app, step app, down, badly")
+}
+
+@test
+fn severalAreBuiltThenStartedTogether() {
+    let server = scheme("server", before: [shell("db")], after: [shell("db down")])
+    let client = scheme("client", after: [shell("bye")])
+    let both = scheme("both", before: [shell("first")], after: [shell("last")], together: ["server", "client"])
+    let doer = Doer([server, client, both])
+    doer.fails = ["db down"]
+    let said = doer.all(both)
+    expect(said == "first, db, build server, build client, start server+client, db down, bye, last, badly", said)
+}
+
+@test
+fn aClosedProjectRunsNoMore() {
+    let one = scheme("app", after: [shell("down")])
+    let run = SchemeRun(among: [one])
+    var did: String[] = []
+    run.build = { _, then in then(true) }
+    run.start = { _, _, then in
+        run.drop()
+        then(false)
+    }
+
+    run.shell = { line, _, then in did.append(line) }
+    run.run(one)
+    expect(did.isEmpty)
+}
+
+@test
+fn whatCannotRunIsSaidFirst() {
+    let one = scheme("a", before: [SchemeStep(kind: .Scheme, "b")])
+    let two = scheme("b", after: [SchemeStep(kind: .Scheme, "a")])
+    let lost = scheme("c", together: ["a", "gone"])
+    let both = scheme("d", together: ["e"])
+    let more = scheme("e", together: ["f"])
+    let run = SchemeRun(among: [one, two, both, more, scheme("f")])
+    expect(run.problem(one) == "a would run itself, by way of b")
+    expect(run.problem(both)?.contains("itself several") ?? false)
+    expect(run.problem(more) == none)
+    expect(SchemeRun(among: [scheme("a")]).problem(lost) == "c runs gone, and there is no scheme of that name")
+}

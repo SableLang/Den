@@ -1,0 +1,85 @@
+module Den.Workspace
+
+/// A `.env` file: a `NAME=value` on each line, `export` before it or not,
+/// and lines that start with `#` passed over. A value in single quotes is as
+/// it is written; in double quotes `\n`, `\t`, `\"` and `\\` are what they
+/// stand for; in none, it ends before a ` #`. A value ends with its line, and
+/// `$NAME` in one is not replaced.
+///
+/// ```sable
+/// let file = "# the server's\nPORT=8080 # its port\nexport NAME = 'two words'\nBAD LINE\nGREETING=\"a\\nb # c\"\nEMPTY=\n"
+/// assert(EnvironmentFile.read(file) == ["PORT=8080", "NAME=two words", "GREETING=a\nb # c", "EMPTY="])
+/// ```
+public enum EnvironmentFile {
+    /// What it sets, `NAME=value` each, in its order.
+    public static fn read(_ text: String) -> String[] {
+        var made: String[] = []
+        for each in text.replacing("\u{FEFF}", with: "").lines() {
+            var line = each.trimmed()
+            if line.hasPrefix("export ") {
+                line = String(line.dropFirst(7)).trimmed()
+            }
+
+            let first = line.split("=").first.map { String($0) } ?? ""
+            let name = first.trimmed()
+            if line.hasPrefix("#") || name.isEmpty || first.count == line.count || name.contains(" ") {
+                continue
+            }
+
+            made.append("\(name)=\(value(String(line.dropFirst(first.count + 1)).trimmed()))")
+        }
+
+        return made
+    }
+
+    static fn value(_ written: String) -> String {
+        guard let quote = written.first, quote == '"' || quote == '\'' else {
+            if written.hasPrefix("#") {
+                return ""
+            }
+
+            return (written.split(" #").first.map { String($0) } ?? "").trimmed()
+        }
+
+        var made = ""
+        var isEscaped = false
+        for character in written.dropFirst(1) {
+            if isEscaped {
+                made += match character {
+                    case 'n'  => "\n"
+                    case 't'  => "\t"
+                    case 'r'  => "\r"
+                    case '"'  => "\""
+                    case '\\' => "\\"
+                    case _    => "\\\(character)"
+                }
+
+                isEscaped = false
+            } else if character == '\\' && quote == '"' {
+                isEscaped = true
+            } else if character == quote {
+                return made
+            } else {
+                made += "\(character)"
+            }
+        }
+
+        // The quote was never closed: as it is written.
+        return written
+    }
+
+    /// Two lots of `NAME=value` as one, the second's kept where both have a
+    /// name.
+    ///
+    /// ```sable
+    /// assert(EnvironmentFile.joined(["A=1", "B=2"], ["B=3", "C=4"]) == ["A=1", "B=3", "C=4"])
+    /// ```
+    public static fn joined(_ first: String[], _ second: String[]) -> String[] {
+        let names = second.map { name(of: $0) }
+        var made = first.filter { !names.contains(name(of: $0)) }
+        made.append(contentsOf: second)
+        return made
+    }
+
+    static fn name(of setting: String) -> String => setting.split("=").first.map { String($0) } ?? ""
+}

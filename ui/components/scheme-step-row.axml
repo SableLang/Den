@@ -1,0 +1,65 @@
+@component SchemeStepRow
+@tag scheme-step
+@param row: StepRow
+@param names: String[]
+@event removed: StepRow
+<!-- A step of a scheme's in its sheet (StepRow): a line of the shell's, or
+     another scheme, and whether what follows is left out where it fails. -->
+<style>
+    :host { @apply flex items-center gap-2; }
+</style>
+<Select class="w-28 shrink-0" value="@kind" on:chosen="@chooseKind">
+    <Option value="shell" label="Command"/>
+    <Option value="scheme" label="Scheme"/>
+</Select>
+@if (isScheme) {
+    <Select class="grow" value="@text" placeholder="Choose…" on:chosen="@chooseScheme">
+        @for (var name in names) {
+            <Option value="@name" label="@name"/>
+        }
+    </Select>
+} else {
+    <TextBox class="grow" value="@text" change:value="@type" placeholder="docker compose up -d"/>
+}
+<CheckBox class="shrink-0 self-center" label="Must succeed" bind:isChecked="@stops" on:toggled="@keepStops"/>
+<tool-button class="small" on:click="@remove" use:help="Remove this step"><Icon name="trash"/></tool-button>
+
+@code {
+    var kind = "shell"
+    var text = ""
+    var stops = true
+
+    var isScheme: Bool => kind == "scheme"
+
+    fn appeared(_ link: MarkupCodeLink) {
+        kind = row.step.kind.word
+        text = row.step.text
+        stops = row.step.stopsOnFailure
+        link.refresh()
+    }
+
+    fn chooseKind(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if event.args.value != kind {
+            kind = event.args.value
+            row.step.kind = kind == "scheme" ? .Scheme : .Shell
+            type("")
+        }
+    }
+
+    fn chooseScheme(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        type(event.args.value)
+    }
+
+    fn type(_ typed: String) {
+        text = typed
+        row.step.text = typed
+    }
+
+    fn keepStops() {
+        row.step.stopsOnFailure = stops
+    }
+
+    fn remove() {
+        removed(row)
+    }
+}

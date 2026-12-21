@@ -1,0 +1,132 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// Running and debugging the scheme chosen: what goes before and after it,
+// the building, and the program, or several together (`SchemeRun` has the
+// order of it).
+extension DenApp {
+    // Builds the scheme's program, then runs it, or debugs it, with its
+    // arguments, its environment and its folder; for Profile Memory with its
+    // objects kept, for the heap.
+    fn runScheme(debugging: Bool = false, keepingObjects: Bool = false) {
+        if !(documents?.saveAll() ?? true) {
+            return
+        }
+
+        let verb = debugging ? "debug" : "run"
+        if !destinations.current.isThisComputer {
+            refuseToStart(verb)
+            return
+        }
+
+        let app = self
+        if project.tree == none && schemes.isAsking {
+            schemes.waiting.append({ app.runScheme(debugging: debugging, keepingObjects: keepingObjects) })
+            return
+        }
+
+        let scheme = schemes.current
+        if debugging && !scheme.together.isEmpty {
+            layout.debugAreaShown.value = true
+            console.write("\(scheme.name) starts \(scheme.together.joined(separator: ", ")), and Den debugs one program at a time as yet (SableLang/Den#101): choose one of them to debug it, or Run this and attach to one", kind: "warning")
+            return
+        }
+
+        if scheme.together.isEmpty && debugger.program(of: scheme) == none {
+            console.write("\(project.name) has no program to \(verb): \(project.tree == none ? "the toolchain has not said what it builds yet" : "it builds none") (Product ▸ Test runs its tests)", kind: "error")
+            return
+        }
+
+        let run = SchemeRun(among: schemes.all)
+        if let why = run.problem(scheme) {
+            layout.debugAreaShown.value = true
+            console.write("\(why) (Edit Scheme…)", kind: "error")
+            return
+        }
+
+        // The first thing begun clears the console, and the first build the
+        // issues; what follows adds to them.
+        var isFirst = true
+        var isBuilt = false
+        run.shell = { line, owner, then in
+            let clear = isFirst
+            isFirst = false
+            #if os(windows)
+            let shell = ("cmd.exe", "/C")
+            #else
+            let shell = ("/bin/sh", "-c")
+            #endif
+            // Its scheme's settings; the file may be what it makes.
+            app.builder.start(program: shell.0, arguments: [shell.1, line], called: line, in: "\(app.project.root)", environment: app.settings(of: owner) ?? owner.settings(), step: line, clear: clear, then: then)
+        }
+
+        run.build = { one, then in
+            let clear = isFirst
+            let keepsIssues = isBuilt
+            isFirst = false
+            isBuilt = true
+            app.builder.start(.build(one.buildOptions), clear: clear, keepsIssues: keepsIssues, then: then)
+        }
+
+        run.start = { all, isStep, then in
+            var programs: (Scheme, String, String[])[] = []
+            for one in all {
+                guard let name = app.debugger.program(of: one), var environment = app.settings(of: one, saying: true) else {
+                    then(false)
+                    return
+                }
+
+                if !debugging || isStep {
+                    // For `sable diag` to reach it.
+                    environment.append("SABLE_DIAGNOSTICS=1")
+                    if keepingObjects {
+                        environment.append("SABLE_CHECK_LEAKS=1")
+                    }
+                }
+
+                programs.append((one, name, environment))
+            }
+
+            if programs.count > 1 {
+                app.builder.start(together: programs.map { one, name, environment in
+                    RunningProgram(name: one.name, run: ToolchainRun(program: "\(app.debugger.built(name, by: one))", arguments: ShellWords.split(one.arguments), called: name, in: app.debugger.folder(of: one), environment: environment))
+                }, then: then)
+            } else if let (one, name, environment) = programs.first {
+                if debugging && !isStep {
+                    app.debugger.launch(one, name, environment, then: then)
+                } else {
+                    app.builder.start(program: "\(app.debugger.built(name, by: one))", arguments: ShellWords.split(one.arguments), called: name, in: app.debugger.folder(of: one), environment: environment, then: then)
+                }
+            }
+        }
+
+        if debugging {
+            beginDebugging()
+        }
+
+        schemeRun = run
+        run.run(scheme) { _ in app.schemeRun = none }
+    }
+
+    // What a scheme's program is given beside Den's environment, its `.env`
+    // file read now; none where that cannot be read, said with `saying`.
+    fn settings(of scheme: Scheme, saying: Bool = false) -> String[]? {
+        if scheme.environmentFile.isEmpty {
+            return scheme.settings()
+        }
+
+        let file = project.root.appending(scheme.environmentFile)
+        guard let said = try? File.read(file) else {
+            if saying {
+                console.write("\(scheme.name) was not started: its environment's file, \(file), could not be read (Edit Scheme…)", kind: "error")
+            }
+
+            return none
+        }
+
+        return scheme.settings(file: said)
+    }
+}

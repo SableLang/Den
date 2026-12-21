@@ -1,0 +1,88 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// Schemes as JSON: a project's shared ones, `.den/schemes.json` in it, to be
+/// committed; and those in what Den keeps of a project (`ProjectSettings`).
+///
+/// ```sable
+/// var scheme = Scheme(program: "server")
+/// scheme.environmentFile = ".env"
+/// scheme.before = [SchemeStep(kind: .Shell, "make assets"), SchemeStep(kind: .Scheme, "migrate", stopsOnFailure: false)]
+/// scheme.together = ["server", "client"]
+/// assert(SchemeFile.read(SchemeFile.written([scheme])) == [scheme])
+/// assert(SchemeFile.read("<<<<<<< HEAD") == none && SchemeFile.read("[]") == none)
+/// ```
+public enum SchemeFile {
+    /// Where the shared ones are, in a project.
+    public static let path: String = ".den/schemes.json"
+
+    public static fn written(_ schemes: Scheme[]) -> String => "\(renderWith(object([member("schemes", array(schemes.map { json($0) }))]), pretty(2)))\n"
+
+    /// Those in a file; none where it is no such file, one with a merge's
+    /// conflicts in it for one.
+    public static fn read(_ written: String) -> Scheme[]? {
+        guard let said = try? parse(written), let list = field(said, "schemes") else {
+            return none
+        }
+
+        return itemsOf(list).map { read($0) }
+    }
+
+    // What is as a new scheme has it is not written, but for its program.
+    static fn json(_ scheme: Scheme) -> JsonValue {
+        var members = [member("name", text(scheme.name)), member("program", text(scheme.program))]
+        for (key, value) in [("member", scheme.member), ("profile", scheme.profile), ("features", scheme.features), ("arguments", scheme.arguments), ("environment", scheme.environment), ("environmentFile", scheme.environmentFile), ("folder", scheme.folder)] {
+            if !value.isEmpty {
+                members.append(member(key, text(value)))
+            }
+        }
+
+        for (key, steps) in [("before", scheme.before), ("after", scheme.after)] {
+            if !steps.isEmpty {
+                members.append(member(key, array(steps.map { object([member($0.kind.word, text($0.text)), member("stopsOnFailure", boolean($0.stopsOnFailure))]) })))
+            }
+        }
+
+        if !scheme.together.isEmpty {
+            members.append(member("together", array(scheme.together.map { text($0) })))
+        }
+
+        return object(members)
+    }
+
+    static fn read(_ each: JsonValue) -> Scheme {
+        var scheme = Scheme(program: word(each, "program"), name: word(each, "name"))
+        if scheme.name.isEmpty {
+            scheme.name = scheme.program.isEmpty ? "Unnamed" : scheme.program
+        }
+
+        scheme.member = word(each, "member")
+        scheme.profile = word(each, "profile").isEmpty ? "dev" : word(each, "profile")
+        scheme.features = word(each, "features")
+        scheme.arguments = word(each, "arguments")
+        scheme.environment = word(each, "environment")
+        scheme.environmentFile = word(each, "environmentFile")
+        scheme.folder = word(each, "folder")
+        scheme.before = steps(each, "before")
+        scheme.after = steps(each, "after")
+        scheme.together = itemsOf(field(each, "together") ?? .Null).map { asText($0) ?? "" }.filter { !$0.isEmpty }
+        return scheme
+    }
+
+    static fn steps(_ scheme: JsonValue, _ key: String) -> SchemeStep[] {
+        var made: SchemeStep[] = []
+        for each in itemsOf(field(scheme, key) ?? .Null) {
+            let kind: SchemeStepKind = field(each, "scheme") == none ? .Shell : .Scheme
+            let said = word(each, kind.word)
+            if !said.isEmpty {
+                made.append(SchemeStep(kind: kind, said, stopsOnFailure: field(each, "stopsOnFailure").flatMap { asBool($0) } ?? true))
+            }
+        }
+
+        return made
+    }
+
+    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+}

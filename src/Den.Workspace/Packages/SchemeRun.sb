@@ -1,0 +1,188 @@
+module Den.Workspace
+
+/// A scheme being run: its steps before, its build, its program and its
+/// steps after, in that order, each begun once the one before has ended. It
+/// starts nothing itself: whoever runs it gives it what does (`shell`,
+/// `build`, `start`), each told what to call with whether it went well.
+///
+/// A step that fails ends it, unless it is one that may; the steps after run
+/// once the program has started, however it ended, stopped as well.
+public final class SchemeRun {
+    let schemes: Scheme[]
+
+    /// Runs a shell's line, for the scheme whose step it is.
+    public var shell: ((String, Scheme, @escaping (Bool) -> Void) -> Void)? = none
+    public var build: ((Scheme, @escaping (Bool) -> Void) -> Void)? = none
+
+    /// Starts one program, or several together, and tells when all have
+    /// ended; `isStep` for a scheme that is a step of another.
+    public var start: ((Scheme[], Bool, @escaping (Bool) -> Void) -> Void)? = none
+
+    var stops: Int = 0
+    var isDropped: Bool = false
+
+    public init(among schemes: Scheme[]) {
+        self.schemes = schemes
+    }
+
+    /// Why a scheme cannot be run, which is said before any of it is: one it
+    /// names is not there, or it would come to run itself.
+    public fn problem(_ scheme: Scheme) -> String? => problem(scheme, under: [])
+
+    fn problem(_ scheme: Scheme, under above: String[]) -> String? {
+        if above.contains(scheme.name) {
+            return "\(scheme.name) would run itself, by way of \(above.last ?? "")"
+        }
+
+        var path = above
+        path.append(scheme.name)
+        for name in scheme.together {
+            guard let one = named(name) else {
+                return "\(scheme.name) runs \(name), and there is no scheme of that name"
+            }
+
+            if !one.together.isEmpty {
+                return "\(scheme.name) runs \(name), which is itself several together: name its schemes instead"
+            }
+
+            if let why = problem(one, under: path) {
+                return why
+            }
+        }
+
+        for step in [scheme.before, scheme.after].flatMap({ $0 }) where step.kind == .Scheme {
+            guard let one = named(step.text) else {
+                return "A step of \(scheme.name) runs \(step.text), and there is no scheme of that name"
+            }
+
+            if let why = problem(one, under: path) {
+                return why
+            }
+        }
+
+        return none
+    }
+
+    fn named(_ name: String) -> Scheme? => schemes.first(where: { $0.name == name })
+
+    /// Runs a scheme; `then` is told once all of it has ended.
+    public fn run(_ scheme: Scheme, then: @escaping (Bool) -> Void = { _ in }) {
+        run(scheme, isStep: false, since: stops, then)
+    }
+
+    /// What runs is being stopped: no more of it is begun, but the steps
+    /// after a program that had started; and stopped again, not those.
+    public fn stop() {
+        stops += 1
+    }
+
+    /// Nothing more of it is begun, whatever ends: its project was closed.
+    public fn drop() {
+        isDropped = true
+    }
+
+    fn run(_ scheme: Scheme, isStep: Bool, since: Int, _ then: @escaping (Bool) -> Void) {
+        let isSeveral = !scheme.together.isEmpty
+        let all = isSeveral ? scheme.together.compactMap { self.named($0) } : [scheme]
+        steps(scheme.before, of: scheme, at: 0, since) { ready in
+            if !ready {
+                then(false)
+                return
+            }
+
+            self.prepare(all, at: 0, withSteps: isSeveral, since) { built in
+                if !built {
+                    then(false)
+                    return
+                }
+
+                self.start?(all, isStep) { ended in
+                    if self.isDropped {
+                        return
+                    }
+
+                    let now = self.stops
+                    self.finish(isSeveral ? all : [], at: 0, now) { cleaned in
+                        self.steps(scheme.after, of: scheme, at: 0, now) { done in then(ended && cleaned && done) }
+                    }
+                }
+            }
+        }
+    }
+
+    // Builds each, the steps before it first where it is one of several.
+    fn prepare(_ all: Scheme[], at: Int, withSteps: Bool, _ since: Int, _ then: @escaping (Bool) -> Void) {
+        if at == all.count {
+            then(true)
+            return
+        }
+
+        let one = all[at]
+        steps(withSteps ? one.before : [], of: one, at: 0, since) { ready in
+            if !ready {
+                then(false)
+                return
+            }
+
+            self.build?(one) { built in
+                if self.isDropped {
+                    return
+                }
+
+                if !built || self.stops > since {
+                    then(false)
+                    return
+                }
+
+                self.prepare(all, at: at + 1, withSteps: withSteps, since, then)
+            }
+        }
+    }
+
+    // The steps after each of several: one's failure does not keep the
+    // others' from running.
+    fn finish(_ all: Scheme[], at: Int, _ since: Int, _ then: @escaping (Bool) -> Void) {
+        if at == all.count {
+            then(true)
+            return
+        }
+
+        steps(all[at].after, of: all[at], at: 0, since) { done in
+            self.finish(all, at: at + 1, since) { rest in then(done && rest) }
+        }
+    }
+
+    fn steps(_ list: SchemeStep[], of scheme: Scheme, at: Int, _ since: Int, _ then: @escaping (Bool) -> Void) {
+        if at == list.count {
+            then(true)
+            return
+        }
+
+        if stops > since {
+            then(false)
+            return
+        }
+
+        let step = list[at]
+        let done = { (succeeded: Bool) in
+            if self.isDropped {
+                return
+            }
+
+            if self.stops > since || (!succeeded && step.stopsOnFailure) {
+                then(false)
+                return
+            }
+
+            self.steps(list, of: scheme, at: at + 1, since, then)
+        }
+
+        if step.kind == .Shell {
+            shell?(step.text, scheme, done)
+        } else if let one = named(step.text) {
+            run(one, isStep: true, since: since, done)
+        } else {
+            done(false)
+        }
+    }
+}

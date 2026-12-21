@@ -1,0 +1,102 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+
+// The programs a scheme started together, a tab each in the debug area
+// (ConsoleArea), stopped together. They stay there once they have ended,
+// for what they wrote, until something else is run.
+final class ProgramGroup {
+    let items: Signal<RunningProgram[]> = Signal([], in: .shared, equals: (a, b) => false)
+
+    // The one whose console is shown, by name; empty for Den's own.
+    let shown: Signal<String> = Signal("")
+    let console: Console
+
+    // Told as one ends, and as the last does, with whether all went well.
+    var oneEnded: ((RunningProgram) -> Void)? = none
+    var allEnded: ((Bool) -> Void)? = none
+    var isStopped: Bool = false
+
+    init(console: Console) {
+        self.console = console
+    }
+
+    var isRunning: Bool => items.peek().contains(where: { !$0.isOver })
+
+    var current: RunningProgram? {
+        get {
+            let name = shown.value
+            return items.value.first(where: { $0.name == name })
+        }
+    }
+
+    // The one shown while it runs, or the first that does.
+    var running: RunningProgram? {
+        get {
+            let live = items.peek().filter { !$0.isOver }
+            let name = shown.peek()
+            return live.first(where: { $0.name == name }) ?? live.first
+        }
+    }
+
+    fn begin(_ programs: RunningProgram[]) {
+        isStopped = false
+        items.value = programs
+        show(programs.first?.name ?? "")
+    }
+
+    fn clear() {
+        if !isRunning && !items.peek().isEmpty {
+            items.value = []
+            show("")
+        }
+    }
+
+    fn show(_ name: String) {
+        shown.value = name
+        console.isFollowed = name.isEmpty
+        for each in items.peek() {
+            each.console.isFollowed = each.name == name
+        }
+
+        (items.peek().first(where: { $0.name == name })?.console ?? console).follow()
+    }
+
+    fn stop() {
+        isStopped = true
+        for each in items.peek() where !each.isOver {
+            each.run.stop()
+        }
+    }
+
+    fn poll() {
+        var ended = false
+        for each in items.peek() {
+            if each.poll(isStopped: isStopped) {
+                ended = true
+                oneEnded?(each)
+            }
+        }
+
+        if ended && !isRunning {
+            allEnded?(items.peek().allSatisfy { $0.succeeded })
+        }
+    }
+
+    // Once a frame, as Den's own console is.
+    fn publish() {
+        for each in items.peek() {
+            each.console.view = console.view
+            each.console.publish()
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        scope.set("model", self)
+        let group = self
+        scope.on("show", taking: String.self) { name in group.show(name) }
+        return scope
+    }
+}

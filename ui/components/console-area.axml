@@ -2,6 +2,7 @@
 @tag console-view
 @param debug: Debugger
 @param console: Console
+@param programs: ProgramGroup
 @param repl: Repl
 @param entry: String
 @param replEntry: String
@@ -10,6 +11,7 @@
 @event cleared
 @event refiltered
 @event consoleShown
+@event programShown: String
 @event replShown
 @event replEntered
 @event replRecalled: Int
@@ -19,7 +21,8 @@
 <!-- The console beside the variables, and the REPL in its place: what the
      toolchain, the program and Den said, the lines the filter finds, and
      under them what is typed for the program or the debugger; the REPL's
-     entries and answers, and the entry being typed. The console's view is
+     entries and answers, and the entry being typed. Programs a scheme
+     started together have a tab each beside it. The console's view is
      `consoleView`, which Den scrolls to the end as lines come. -->
 <style>
     :host { @apply flex flex-col grow min-h-0; }
@@ -27,6 +30,9 @@
 <console-tabs class="flex items-center shrink-0 px-2 py-1 border-b border-line">
     <SegmentedControl class="small" value="@shownTab" on:chosen="@chooseTab">
         <Segment value="console" label="Console"/>
+        @for (var each in programs.items.value) {
+            <Segment value="@(each.tab)" label="@(each.name)"/>
+        }
         <Segment value="repl" label="REPL"/>
     </SegmentedControl>
 </console-tabs>
@@ -76,7 +82,7 @@
     }
 
     var isRepl: Bool => repl.isShown.value
-    var shownTab: String => isRepl ? "repl" : "console"
+    var shownTab: String => isRepl ? "repl" : (programs.current.map { $0.tab } ?? "console")
     var consoleClass: String => isRepl ? "hidden" : "flex"
     var replClass: String => isRepl ? "flex" : "hidden"
 
@@ -93,7 +99,7 @@
 
     var lines: (any Any)[] {
         get {
-            let all = console.lines.value
+            let all = (programs.current?.console ?? console).lines.value
             let wanted = filter.lowercased()
             return Rows.boxed(wanted.isEmpty ? all : all.filter { $0.text.lowercased().contains(wanted) })
         }
@@ -131,6 +137,8 @@
         if event.args.value == "repl" {
             replShown()
         } else {
+            let name = event.args.value
+            programShown(name == "console" ? "" : String(name.dropFirst(8)))
             consoleShown()
         }
     }
@@ -140,7 +148,11 @@
     }
 
     fn clear() {
-        cleared()
+        if let program = programs.current {
+            program.console.clear()
+        } else {
+            cleared()
+        }
     }
 
     fn enterRepl() {

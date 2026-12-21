@@ -16,7 +16,7 @@ extension DenApp {
         let schemes = self.schemes
         let isIdle = { !app.builder.isRunning && !app.debugger.isLive }
 
-        command("run", "Run", "Product", "Ctrl+R") { app.runProgram() }
+        command("run", "Run", "Product", "Ctrl+R") { app.runScheme() }
         commands.command("run")!.enablement = isIdle
         product("test", "Test", "Ctrl+U") { .test(coverage: app.tests.measures.peek()) }
         product("testCoverage", "Test with Coverage", "") { .test(coverage: true) }
@@ -83,7 +83,7 @@ extension DenApp {
         command("newPackage", "New Package…", "File", "Ctrl+Shift+N") { app.newPackage() }
         command("newPackageHere", "New Package Here…", "File") { app.newPackageHere() }
         command("profileMemory", "Profile Memory", "Product", "Ctrl+I") {
-            app.runProgram(keepingObjects: true)
+            app.runScheme(keepingObjects: true)
             app.profiler.open()
         }
 
@@ -156,47 +156,6 @@ extension DenApp {
     }
 
     // ---- Run -------------------------------------------------------------------
-
-    // Builds the scheme's program, then runs it with its arguments, its
-    // environment and its folder, its output in the console as it comes, and
-    // the line typed under it its input.
-    // Runs the program, with SABLE_DIAGNOSTICS=1 for `sable diag` to reach
-    // it; and for Profile Memory with its objects kept, for the heap.
-    fn runProgram(keepingObjects: Bool = false) {
-        if !(documents?.saveAll() ?? true) {
-            return
-        }
-
-        if !destinations.current.isThisComputer {
-            refuseToStart("run")
-            return
-        }
-
-        if project.tree == none && schemes.isAsking {
-            let app = self
-            schemes.waiting.append({ app.runProgram(keepingObjects: keepingObjects) })
-            return
-        }
-
-        guard let name = debugger.program else {
-            console.write("\(project.name) has no program to run: \(project.tree == none ? "the toolchain has not said what it builds yet" : "it builds none") (Product ▸ Test runs its tests)", kind: "error")
-            return
-        }
-
-        let scheme = schemes.current
-        let app = self
-        builder.start(.build(scheme.buildOptions)) { succeeded in
-            if succeeded {
-                var environment = ShellWords.split(scheme.environment)
-                environment.append("SABLE_DIAGNOSTICS=1")
-                if keepingObjects {
-                    environment.append("SABLE_CHECK_LEAKS=1")
-                }
-
-                app.builder.start(program: "\(app.debugger.built(name))", arguments: ShellWords.split(scheme.arguments), called: name, in: app.debugger.startsIn, environment: environment)
-            }
-        }
-    }
 
     fn test(_ command: ToolchainCommand) {
         if !isIdle() {
@@ -304,7 +263,8 @@ extension DenApp {
         let chosen = schemes.current.name
         var items: PaletteItem[] = []
         for scheme in schemes.all {
-            let detail = [scheme.member, scheme.profile, scheme.features].filter { !$0.isEmpty }.joined(separator: " · ")
+            let what = scheme.together.isEmpty ? [scheme.member, scheme.profile, scheme.features] : [scheme.together.joined(separator: " + ")]
+            let detail = [what, [scheme.isShared ? "shared" : ""]].flatMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             items.append(PaletteItem { title: scheme.name, detail: scheme.name == chosen ? "chosen · \(detail)" : detail, icon: "terminal", run: { schemes.choose(scheme.name) } })
         }
 
