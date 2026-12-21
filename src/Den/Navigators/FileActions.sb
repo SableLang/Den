@@ -5,6 +5,7 @@ import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
 import Anbu.Reactive
+import Den.Toolchain
 import Den.Workspace
 import Platform
 import Sable.IO
@@ -52,6 +53,12 @@ final class FileActions {
     var told: ((String) -> Void)? = none
     var clipboard: (() -> Anbu.Clipboard?)? = none
     var findIn: ((String) -> Void)? = none
+
+    // Asked before a file is renamed, given its path, the new one, and what
+    // renames it alone: whether the rename is taken over, to rename the type
+    // the file is named after too. And told to take such a rename back.
+    var renamesType: ((String, String, @escaping () -> Void) -> Bool)? = none
+    var undoRename: ((RenameRecord) -> Bool)? = none
 
     init(navigator: ProjectNavigator, project: Project) {
         self.navigator = navigator
@@ -225,14 +232,33 @@ final class FileActions {
             return
         }
 
+        // The old name stays in the tree until the file has the new one.
+        node.text = previous
+        navigator.tree?.refresh()
+        let actions = self
         let new = "\(folder)/\(name)"
+        let alone = { actions.rename(old, to: new) }
+        if !(renamesType?(old, new, alone) ?? false) {
+            alone()
+        }
+    }
+
+    // Renames a file alone, and shows it in the tree.
+    fn rename(_ old: String, to new: String) {
+        let names = (FilePath(old).fileName ?? old, FilePath(new).fileName ?? new)
         if move(old, to: new) {
-            steps.append(FileStep(kind: "moved", pairs: [(old, new)], title: "Rename \(previous) to \(name)"))
-        } else {
-            node.text = previous
+            steps.append(FileStep(kind: "moved", pairs: [(old, new)], title: "Rename \(names.0) to \(names.1)"))
         }
 
-        navigator.sync([folder, FilePath(new).parent.map { "\($0)" } ?? folder])
+        show(moved: old, to: new)
+    }
+
+    // The tree as a file moved left it, with the file chosen.
+    fn show(moved old: String, to new: String) {
+        navigator.sync([old, new].map { path in
+            FilePath(path).parent.map { "\($0)" } ?? "\(project.root)"
+        })
+
         navigator.reveal(new)
     }
 
@@ -276,7 +302,7 @@ final class FileActions {
                 continue
             }
 
-            document.title.value = FilePath(document.path).fileName ?? document.path
+            document.title.value = FileType.shown(FilePath(document.path).fileName ?? document.path)
 
             told?(document.path)
         }
@@ -572,6 +598,14 @@ final class FileActions {
                         log?("\(item.original.fileName ?? "") could not be put back: \(error)", "warning")
                     }
                 }
+            }
+            case "renamed" => {
+                guard let record = step.rename, undoRename?(record) ?? false else {
+                    log?("\(step.title) is not taken back: a file it changed has changed since", "warning")
+                    return
+                }
+
+                folders = step.pairs.map { FilePath($0.0).parent.map { "\($0)" } ?? "" }
             }
             case _ => { }
         }

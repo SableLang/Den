@@ -48,8 +48,9 @@ public struct RenamePlan: Sendable {
     }
 
     /// Works a rename out from the server's edits, reading each file it
-    /// touches as it is now.
-    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
+    /// touches as it is now. `asked` is the file's own rename, where that is
+    /// what was asked for and the type's follows: it is moved so.
+    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], asked: RenameMove? = none, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
         var plan = RenamePlan(from: oldName, to: newName)
         var paths: String[] = []
         for edit in edits where !paths.contains(edit.path) {
@@ -84,6 +85,7 @@ public struct RenamePlan: Sendable {
             }
         }
 
+        plan.moving = asked ?? plan.moving
         return plan
     }
 

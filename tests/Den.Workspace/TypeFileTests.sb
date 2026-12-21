@@ -1,0 +1,39 @@
+module TypeFileTests
+
+// TypeFile (Den.Workspace): the type a file is named after, and what a
+// rename of the file means for it.
+
+import Den.Workspace
+import Sable.Testing
+
+fn place(_ name: String, _ text: String) -> String => TypeFile.declaration(of: name, in: text).map { "\($0.0):\($0.1)" } ?? "none"
+
+@test(arguments: ["class A { }", "struct A<T> { }", "enum A: Int {", "protocol A {", "typealias A = Int", "actor A {"])
+fn eachKindOfTypeIsOne(_ line: String) {
+    expect(place("A", "module M\n\(line)\n").hasPrefix("1:"))
+}
+
+@test
+fn attributesAndModifiersMayComeFirst() {
+    expect(place("A", "@derive(Equatable, Debug) public final class A { }") == "0:45")
+    expect(place("A", "@main @a.b(c(1), \"x\") private struct A { }") == "0:37")
+}
+
+@test(arguments: ["extension A { }", "fn A() { }", "struct Ab { }", "let A = 1", "// struct A { }", "    struct A { }", "struct B: A { }", "@attribute", ""])
+fn whatIsNoDeclarationOfItIsNone(_ line: String) {
+    expect(place("A", line) == "none")
+}
+
+@test
+fn commentsAndTextsAreNotRead() {
+    expect(place("A", "/*\nstruct A { }\n*/\nstruct A { }\n") == "3:7")
+    expect(place("A", "/* one line */\nstruct A { }\n") == "1:7")
+    expect(place("A", "let text = \"\"\"\nstruct A { }\n\"\"\"\nstruct A { }\n") == "3:7")
+    expect(place("A", "// no /* comment\nstruct A { }\n") == "1:7")
+}
+
+@test
+fn aChangeOfCaseAloneIsARename() {
+    expect(TypeFile.names(from: "shape.sb", to: "Shape.sb")! == ("shape", "Shape"))
+    expect(TypeFile.names(from: "Shape.sb", to: "Shape.sb") == none)
+}

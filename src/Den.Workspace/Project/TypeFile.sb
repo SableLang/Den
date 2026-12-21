@@ -1,0 +1,151 @@
+module Den.Workspace
+
+/// A Sable file named after the type it declares, `Shape.sb`: what a rename
+/// of the file means for the type. Read from the text alone; the uses are
+/// the language server's to find.
+public enum TypeFile {
+    /// The type's name before and after, where a file's new name is another
+    /// type's; none where either is no type's file (`main.v2.sb`,
+    /// `Shape+Draw.sb`, `notes.txt`), or the file goes to another folder.
+    ///
+    /// ```sable
+    /// assert(TypeFile.names(from: "Shape.sb", to: "Figure.sb")! == ("Shape", "Figure"))
+    /// assert(TypeFile.names(from: "Shape.sb", to: "Shape+Draw.sb") == none)
+    /// assert(TypeFile.names(from: "Shape.sb", to: "old/Shape.sb") == none)
+    /// assert(TypeFile.names(from: "Shape.sb", to: "Shape.txt") == none)
+    /// ```
+    public static fn names(from old: String, to new: String) -> (String, String)? {
+        guard old != new, old.hasSuffix(".sb"), new.hasSuffix(".sb") else {
+            return none
+        }
+
+        let before = String(old.dropLast(3))
+        let after = String(new.dropLast(3))
+        return isName(before) && isName(after) ? (before, after) : none
+    }
+
+    /// Where a file declares a type of its own by a name, not one inside
+    /// another: its line and the column its name starts at, from 0; none
+    /// where it does not.
+    ///
+    /// ```sable
+    /// let text = "module M\n\n/// A struct Shape.\n@derive(Debug)\npublic struct Shape<T> {\n    enum Kind { }\n}\n"
+    /// assert(TypeFile.declaration(of: "Shape", in: text)! == (4, 14))
+    /// assert(TypeFile.declaration(of: "Kind", in: text) == none)
+    /// assert(TypeFile.declaration(of: "Shape", in: "extension Shape { }\n") == none)
+    /// ```
+    public static fn declaration(of name: String, in text: String) -> (Int, Int)? {
+        var isComment = false
+        var isText = false
+        var number = -1
+        for line in text.lines() {
+            number += 1
+            let wasInside = isComment || isText
+            if !isText && !line.hasPrefix("//") {
+                if line.contains("/*") {
+                    isComment = true
+                }
+
+                if line.contains("*/") {
+                    isComment = false
+                }
+            }
+
+            if !isComment && line.split("\"\"\"").count % 2 == 0 {
+                isText = !isText
+            }
+
+            if !wasInside, let column = column(of: name, in: line) {
+                return (number, column)
+            }
+        }
+
+        return none
+    }
+
+    /// Whether a text can be a name: a letter or `_` first, then letters,
+    /// digits and `_`.
+    ///
+    /// ```sable
+    /// assert(TypeFile.isName("Shape2") && TypeFile.isName("_a") && !TypeFile.isName("2a") && !TypeFile.isName("a-b") && !TypeFile.isName(""))
+    /// ```
+    public static fn isName(_ text: String) -> Bool {
+        var first = true
+        for character in text {
+            let fits = (first ? character.isXidStart : character.isXidContinue) || character == '_'
+            if !fits {
+                return false
+            }
+
+            first = false
+        }
+
+        return !first
+    }
+
+    // The column of the name in a line that declares a type so called, at
+    // the line's start but for attributes and modifiers.
+    static fn column(of name: String, in line: String) -> Int? {
+        let characters = line.map { $0 }
+        var at = 0
+        var isNamed = false
+        while at < characters.count {
+            if characters[at] == '@' {
+                at = afterAttribute(characters, from: at)
+                continue
+            }
+
+            if characters[at] == ' ' && at > 0 {
+                at += 1
+                continue
+            }
+
+            var word = ""
+            let start = at
+            while at < characters.count && (characters[at].isXidContinue || characters[at] == '_') {
+                word += "\(characters[at])"
+                at += 1
+            }
+
+            if isNamed {
+                return word == name ? start : none
+            }
+
+            if ["class", "struct", "enum", "union", "protocol", "actor", "typealias"].contains(word) {
+                isNamed = true
+            } else if !["public", "internal", "private", "fileprivate", "open", "final", "indirect"].contains(word) {
+                return none
+            }
+        }
+
+        return none
+    }
+
+    // Past an attribute and its arguments: `@derive(Equatable, Debug)`.
+    static fn afterAttribute(_ characters: Char[], from start: Int) -> Int {
+        var at = start + 1
+        while at < characters.count && (characters[at].isXidContinue || characters[at] == '_' || characters[at] == '.') {
+            at += 1
+        }
+
+        if at >= characters.count || characters[at] != '(' {
+            return at
+        }
+
+        var depth = 0
+        while at < characters.count {
+            if characters[at] == '(' {
+                depth += 1
+            } else if characters[at] == ')' {
+                depth -= 1
+            }
+
+            at += 1
+            if depth == 0 {
+                break
+            }
+        }
+
+        return at
+    }
+}

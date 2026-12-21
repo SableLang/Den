@@ -5,6 +5,8 @@ import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Input
 import Den.Toolchain
+import Den.Workspace
+import Platform
 import Sable.IO
 import Sable.Serialize.Json
 
@@ -47,30 +49,73 @@ extension DenApp {
             return
         }
 
-        if !DenApp.isName(newName) {
+        if !TypeFile.isName(newName) {
             refuse("'\(newName)' is not a name", typed: newName)
             return
         }
 
+        let previewing = renaming.previewAsked
+        let app = self
+        renaming.previewAsked = false
+        support.tell(document)
+        ask(running, document.path, support.place(query.position, in: buffer), from: oldName, to: newName, previewing: previewing) { why in app.refuse(why, typed: newName) }
+    }
+
+    // Renaming a file named after its type offers to rename the type too,
+    // everywhere it is used; whether it asks, and so sees to the file. The
+    // server is asked while the file has its old name, and the two are one
+    // rename: one preview, and one Undo.
+    fn renamesType(of old: String, to new: String, alone: @escaping () -> Void) -> Bool {
+        let path = FilePath(old)
+        guard let running = language?.server, running.isRunning, path.parent == FilePath(new).parent, let (oldName, newName) = TypeFile.names(from: path.fileName ?? "", to: FilePath(new).fileName ?? ""),
+            let text = textNow(old), let (line, column) = TypeFile.declaration(of: oldName, in: text), let dialogs = self.dialogs else {
+            return false
+        }
+
+        let app = self
+        let place = ServerPlace(line: line, unit: Utf16Column.units(to: column, in: text.lines().map { String($0) }[line]))
+        var options = MessageBoxOptions()
+        options.title = "Rename \(oldName) to \(newName) as Well?"
+        options.message = "\(oldName).sb is named after the type it declares. The type can be renamed with it, wherever it is used."
+        options.buttons = .YesNoCancel
+        dialogs.message(options, yes: "Rename Both", no: "File Only") { answer in
+            if answer == .No {
+                alone()
+            } else if answer == .Yes {
+                if let open = app.opened(old) {
+                    app.language?.tell(open)
+                }
+
+                app.ask(running, old, place, from: oldName, to: newName, moving: RenameMove(from: old, to: new), previewing: false) { why in
+                    app.console.write("Not renamed: \(why)", kind: "warning")
+                    app.confirm("\(oldName) Cannot Be Renamed to \(newName)", why, "Rename the File Only", alone)
+                }
+            }
+        }
+
+        return true
+    }
+
+    // Asks the server for a rename of what is at a place of a file, and
+    // shows or makes what it answers; `moving` is the file's own rename,
+    // where the type's follows it.
+    fn ask(_ running: LanguageServer, _ path: String, _ place: ServerPlace, from oldName: String, to newName: String, moving: RenameMove? = none, previewing: Bool, refused: @escaping (String) -> Void) {
         // What is open as it was asked: a file typed in meanwhile stops it.
         var versions: [String: Int] = [:]
         for each in documents?.items ?? [] {
             versions[each.path] = each.buffer.version
         }
 
-        let previewing = renaming.previewAsked
-        renaming.previewAsked = false
-        support.tell(document)
         builder.say("Renaming \(oldName) to \(newName)…", "Esc stops it", "working")
         let app = self
         renaming.question = running.request("textDocument/rename", object([
-            member("textDocument", object([member("uri", .Text(value: FileUri.of(document.path)))])),
-            support.at(query.position, buffer),
+            member("textDocument", object([member("uri", .Text(value: FileUri.of(path)))])),
+            member("position", place.json),
             member("newName", .Text(value: newName)),
         ]), refused: { why in
             app.renaming.question = none
             app.builder.say("Ready", "", "idle")
-            app.refuse(why, typed: newName)
+            refused(why)
         }) { answer in
             guard app.renaming.question != none else {
                 return
@@ -78,18 +123,23 @@ extension DenApp {
 
             app.renaming.question = none
             app.builder.say("Ready", "", "idle")
-            app.answered(answer, from: oldName, to: newName, versions: versions, previewing: previewing)
+            app.answered(answer, from: oldName, to: newName, moving: moving, versions: versions, previewing: previewing, refused: refused)
         }
     }
 
-    fn answered(_ answer: JsonValue?, from oldName: String, to newName: String, versions: [String: Int], previewing: Bool) {
+    fn answered(_ answer: JsonValue?, from oldName: String, to newName: String, moving: RenameMove?, versions: [String: Int], previewing: Bool, refused: (String) -> Void) {
         let edits = ServerEdit.all(inWorkspaceEdit: answer ?? .Null)
         if edits.isEmpty {
-            console.write("Nothing was renamed: the server found no uses of \(oldName)", kind: "warning")
+            if moving != none {
+                refused("the server found no uses of \(oldName)")
+            } else {
+                console.write("Nothing was renamed: the server found no uses of \(oldName)", kind: "warning")
+            }
+
             return
         }
 
-        var plan = RenamePlan.make(from: oldName, to: newName, edits, read: { path in self.textNow(path) }, isReadOnly: { path in self.isReadOnly(path) })
+        var plan = RenamePlan.make(from: oldName, to: newName, edits, asked: moving, read: { path in self.textNow(path) }, isReadOnly: { path in self.isReadOnly(path) })
         for file in plan.files {
             if let open = opened(file.path), let was = versions[file.path], open.buffer.version != was {
                 plan.problems.append("\(open.name) was typed in since the rename was asked for")
@@ -97,7 +147,7 @@ extension DenApp {
         }
 
         if !plan.problems.isEmpty {
-            refuse(plan.problems.joined(separator: "; "), typed: newName)
+            refused(plan.problems.joined(separator: "; "))
             return
         }
 
@@ -124,7 +174,7 @@ extension DenApp {
             let before = textNow(path) ?? ""
             if let open = opened(path) {
                 let wasSaved = !open.dirty.peek()
-                open.take(after)
+                rewrite(open, after)
                 if wasSaved {
                     _ = documents?.write(open)
                 }
@@ -148,11 +198,30 @@ extension DenApp {
             }
 
             record.moved = moving
+            // The navigator's Undo takes all of it back too: none of its
+            // files need be open.
+            fileActions.steps.append(FileStep(kind: "renamed", pairs: [(moving.from, moving.to)], title: "Rename \(plan.oldName) to \(plan.newName)", rename: record))
+            fileActions.show(moved: moving.from, to: moving.to)
         }
 
         renaming.record = record
         renaming.versions = [:]
-        console.write("\(plan.said). Undo in any of them takes it all back")
+        // The editor's Undo knows of the file it showed.
+        let isShown = showing.map { record.paths.contains($0.path) } ?? false
+        console.write("\(plan.said). \(isShown ? "Undo takes it all back" : "Undo in the project navigator takes it all back")")
+    }
+
+    // Puts a text in an open file, not saved: by the editor where it shows
+    // it, whose Undo then takes it back.
+    fn rewrite(_ open: OpenDocument, _ text: String) {
+        let kept = open.onDisk
+        if open === showing, let view = editor, let (range, changed) = open.difference(to: text), view.applyEdits([CodeTextEdit(range: range, text: changed)]) {
+            return
+        }
+
+        open.take(text)
+        open.onDisk = kept
+        open.dirty.value = text != kept
     }
 
     // Once a frame: the rename last made, undone in one of its files by the
@@ -181,29 +250,51 @@ extension DenApp {
             case .Gone     => renaming.record = none
             case .Undoing => {
                 renaming.record = none
-                for (path, before) in record.left(now: now) {
-                    if let open = opened(path) {
-                        open.take(before)
-                    } else {
-                        _ = try? File.write(FilePath(path), before)
-                    }
-                }
-
-                // Saved again where the rename saved them.
-                for index in 0..<record.paths.count {
-                    let path = record.paths[index]
-                    if let open = opened(path), (try? File.read(FilePath(path))) == record.afters[index] {
-                        _ = documents?.write(open)
-                    }
-                }
-
-                if let moving = record.moved {
-                    fileActions.move(moving.to, to: moving.from)
-                }
-
-                console.write("The rename is undone in \(record.paths.count) \(record.paths.count == 1 ? "file" : "files")")
+                fileActions.steps = fileActions.steps.filter { $0.rename != record }
+                _ = takeBack(record)
             }
         }
+    }
+
+    // Takes a rename back in every file it is still in, and moves its file
+    // back; whether it did: not where a file has been edited since.
+    fn takeBack(_ record: RenameRecord) -> Bool {
+        let now = { (path: String) in self.textNow(path) }
+        if record.state(now: now) == .Gone {
+            return false
+        }
+
+        if let moving = record.moved, moving.from.lowercased() != moving.to.lowercased(), FileActions.exists(moving.from) {
+            console.write("The rename stays: there is another \(FilePath(moving.from).fileName ?? moving.from) now", kind: "warning")
+            return false
+        }
+
+        if renaming.record == record {
+            renaming.record = none
+        }
+
+        for (path, before) in record.left(now: now) {
+            if let open = opened(path) {
+                rewrite(open, before)
+            } else {
+                _ = try? File.write(FilePath(path), before)
+            }
+        }
+
+        // Saved again where the rename saved them.
+        for index in 0..<record.paths.count {
+            let path = record.paths[index]
+            if let open = opened(path), (try? File.read(FilePath(path))) == record.afters[index] {
+                _ = documents?.write(open)
+            }
+        }
+
+        if let moving = record.moved, fileActions.move(moving.to, to: moving.from) {
+            fileActions.show(moved: moving.to, to: moving.from)
+        }
+
+        console.write("The rename is undone in \(record.paths.count) \(record.paths.count == 1 ? "file" : "files")")
+        return true
     }
 
     // Escape while the server works a rename out: it is stopped.
@@ -271,21 +362,5 @@ extension DenApp {
         }
 
         return (try? File.metadata(FilePath(path)))?.permissions.isReadOnly ?? false
-    }
-
-    // Whether a text can be a name: a letter or _ first, then letters,
-    // digits and _.
-    static fn isName(_ text: String) -> Bool {
-        var first = true
-        for character in text {
-            let fits = (first ? character.isXidStart : character.isXidContinue) || character == '_'
-            if !fits {
-                return false
-            }
-
-            first = false
-        }
-
-        return !first
     }
 }

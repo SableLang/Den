@@ -72,6 +72,17 @@ final class OpenDocument {
     // Takes the file's text as it is now for its own. Only the lines that
     // differ are put in, so the carets and the folds stay by theirs.
     fn take(_ text: String) {
+        if let (range, changed) = difference(to: text) {
+            buffer.replace(from: range.start, to: range.end, with: changed)
+        }
+
+        onDisk = text
+        dirty.value = false
+    }
+
+    // The lines that differ from a text's, and what they are there; none
+    // where it is the same.
+    fn difference(to text: String) -> (TextRange, String)? {
         let wanted = CodeBuffer(text).lines
         let held = buffer.lines
         var top = 0
@@ -79,26 +90,22 @@ final class OpenDocument {
             top += 1
         }
 
-        if top < held.count || top < wanted.count {
-            // One line at least stays on each side, for the break before or
-            // after it to be part of what is replaced.
-            let shorter = held.count < wanted.count ? held.count : wanted.count
-            top = top < shorter ? top : shorter - 1
-            var below = 0
-            while below < held.count - top - 1 && below < wanted.count - top - 1 && held[held.count - 1 - below] == wanted[wanted.count - 1 - below] {
-                below += 1
-            }
-
-            let last = held.count - 1 - below
-            buffer.replace(
-                from: TextPosition(line: top, column: 0),
-                to: TextPosition(line: last, column: held[last].count),
-                with: wanted[top..<(wanted.count - below)].joined(separator: "\n")
-            )
+        if top == held.count && top == wanted.count {
+            return none
         }
 
-        onDisk = text
-        dirty.value = false
+        // One line at least stays on each side, for the break before or
+        // after it to be part of what is replaced.
+        let shorter = held.count < wanted.count ? held.count : wanted.count
+        top = top < shorter ? top : shorter - 1
+        var below = 0
+        while below < held.count - top - 1 && below < wanted.count - top - 1 && held[held.count - 1 - below] == wanted[wanted.count - 1 - below] {
+            below += 1
+        }
+
+        let last = held.count - 1 - below
+        let range = TextRange(start: TextPosition(line: top, column: 0), end: TextPosition(line: last, column: held[last].count))
+        return (range, wanted[top..<(wanted.count - below)].joined(separator: "\n"))
     }
 
     var isUntitled: Bool => path.isEmpty

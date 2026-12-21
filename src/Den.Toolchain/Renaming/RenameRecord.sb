@@ -13,6 +13,12 @@ module Den.Toolchain
 /// assert(record.state(now: { ["/p/a.sb": "a", "/p/c.sb": "b() // more"][$0] }) == .Gone)
 /// assert(record.state(now: { ["/p/a.sb": "a", "/p/c.sb": "a()"][$0] }) == .Gone)
 /// assert(record.left(now: { ["/p/a.sb": "a", "/p/c.sb": "b()"][$0] }) == [("/p/c.sb", "a()")])
+///
+/// // In one file alone, undoing it there leaves the file to move back.
+/// var one = RenameRecord()
+/// one.add("/p/New.sb", before: "a", after: "b")
+/// one.moved = RenameMove(from: "/p/Old.sb", to: "/p/New.sb")
+/// assert(one.state(now: { _ in "a" }) == .Undoing && one.left(now: { _ in "a" }).isEmpty)
 /// ```
 @derive(Equatable, Debug)
 public struct RenameRecord: Sendable {
@@ -43,7 +49,8 @@ public struct RenameRecord: Sendable {
             }
         }
 
-        return undone == 0 ? .Standing : (undone == paths.count ? .Gone : .Undoing)
+        // All undone, the file it moved is still to go back.
+        return undone == 0 ? .Standing : (undone == paths.count && moved == none ? .Gone : .Undoing)
     }
 
     /// The files still renamed, each with the text to put back.

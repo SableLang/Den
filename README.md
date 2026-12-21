@@ -131,6 +131,8 @@ with no more than that.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
   Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
   navigator undoes the last of these. Open tabs follow a rename or a move.
+  Renaming a file named after its type (`Shape.sb`) offers to rename the type
+  too, wherever it is used: both are previewed, made and undone as one.
 - **Find your way:** type a name to jump to it; Reveal in Project Navigator
   (⇧⌘J); the tree follows the file shown (Settings ▸ Navigators).
 - **At a glance:** git's letter by each changed file, what git ignores
@@ -342,7 +344,8 @@ Each has an issue with what it will take.
   ([#158](https://github.com/SableLang/Den/issues/158)), variables
   ([#159](https://github.com/SableLang/Den/issues/159)) and your own file
   templates ([#160](https://github.com/SableLang/Den/issues/160)).
-- **Files:** the code that names a file following a rename
+- **Files:** a file moved to another module, or named in
+  `package.sb`, is not followed there
   ([#74](https://github.com/SableLang/Den/issues/74)); dragging several files,
   drops from outside Den, and Finder's clipboard
   ([#75](https://github.com/SableLang/Den/issues/75)); Open in Terminal.
