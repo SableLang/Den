@@ -1,0 +1,29 @@
+module Den.Workspace
+
+/// A node of a module graph (`ModuleGraph`): one of the project's modules,
+/// with the member it is in and a file of it to open; or a package it
+/// depends on, or the standard library, its modules folded into one.
+@derive(Equatable, Debug)
+public struct ModuleNode: Sendable {
+    /// What it is called: a module's whole name, a package's first one.
+    public var name: String
+
+    /// "module", "package" or "standard".
+    public var kind: String
+
+    /// The member a module is in; empty for a package.
+    public var member: String = ""
+
+    /// The file a module is opened at: the one named after its last part
+    /// where there is one, else its first; empty for a package.
+    public var path: String = ""
+
+    public init(name: String, kind: String, member: String = "", path: String = "") {
+        self.name = name
+        self.kind = kind
+        self.member = member
+        self.path = path
+    }
+
+    public var isModule: Bool => kind == "module"
+}

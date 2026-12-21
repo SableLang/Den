@@ -101,6 +101,7 @@ public final class DenApp {
     let fileActions: FileActions
     let finder: FindNavigator
     let todos: TodoNavigator
+    let diagrams: Diagrams
     let packages: Packages
     let renaming: Renaming = Renaming()
     let toolchains: Toolchains
@@ -270,6 +271,7 @@ public final class DenApp {
         fileActions = FileActions(navigator: navigator, project: opened)
         finder = FindNavigator(project: opened)
         todos = TodoNavigator(project: opened)
+        diagrams = Diagrams(project: opened)
         packages = Packages(project: opened, sable: sable, console: console)
         toolchains = Toolchains(project: opened, sable: sable, console: console)
         destinations = Destinations(schemes: schemes, sable: sable)
@@ -389,7 +391,7 @@ public final class DenApp {
 
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("diagrams.axml", "diagramsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -511,6 +513,7 @@ public final class DenApp {
         wireFiles()
         wireSettings()
         wireSnippets()
+        wireDiagrams()
         wirePackages()
         wireBenchmarks()
         wireFuzzing()
@@ -657,6 +660,7 @@ public final class DenApp {
         scope.set("packages", packages.scope())
         scope.set("toolchains", toolchains.scope())
         scope.set("snippets", snippets.scope())
+        scope.set("diagrams", diagrams.scope())
         scope.set("github", github.scope())
         scope.set("renaming", renaming.scope())
         scope.set("repl", repl.scope())
@@ -768,6 +772,10 @@ public final class DenApp {
             snippets.attach(view)
         }
 
+        if let chart = scope.element(named: "diagramChart") as? Chart {
+            diagrams.attach(chart)
+        }
+
         if let view = scope.element(named: "keyBindings") as? KeyBindingsView {
             wireKeyBindings(view)
         }
@@ -830,6 +838,7 @@ public final class DenApp {
         builder.project = opened
         finder.show(opened)
         todos.show(opened)
+        diagrams.show(opened)
         issues.root = opened.root
         debugger.show(opened)
         schemes.show(opened)
@@ -1182,6 +1191,7 @@ public final class DenApp {
         toolchains.poll()
         github.poll()
         todos.poll()
+        diagrams.poll()
         repl.poll()
         scratches.poll()
         notebooks.poll()

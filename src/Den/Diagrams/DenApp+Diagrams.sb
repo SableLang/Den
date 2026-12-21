@@ -1,0 +1,63 @@
+module Den
+
+import Platform
+import Sable.IO
+
+// Navigate ▸ Module Dependencies and Type Diagram, and what the diagrams
+// are told: where to open a node, how to ask a type's neighbours, where to
+// save a picture.
+extension DenApp {
+    fn registerDiagrams() {
+        let app = self
+        command("moduleDiagram", "Module Dependencies", "Navigate") { app.diagrams.modules() }
+        atCaret("typeDiagram", "Type Diagram", "") { support, at, document in
+            support.typeItem(at: at, in: document) { item in
+                guard let found = item else {
+                    app.console.write("No type at the caret for a diagram", kind: "info")
+                    return
+                }
+
+                app.diagrams.type(found)
+            }
+        }
+    }
+
+    fn wireDiagrams() {
+        let app = self
+        diagrams.open = { path, line in
+            app.diagrams.isOpen.value = false
+            app.open(path, line: line, column: 1)
+        }
+
+        diagrams.neighbours = { item, then in
+            guard let support = app.language else {
+                then([], [])
+                return
+            }
+
+            support.typeNeighbours(of: item, then: then)
+        }
+
+        diagrams.saves = { name, bytes in
+            guard let dialogs = app.dialogs else {
+                return
+            }
+
+            var options = FileDialogOptions()
+            options.title = "Export Diagram"
+            options.suggestedFileName = name
+            dialogs.saveFile(options) { chosen in
+                guard let path = chosen else {
+                    return
+                }
+
+                do {
+                    try File.writeBytes(FilePath(path), bytes)
+                    app.console.write("The diagram was written to \(path)", kind: "info")
+                } catch {
+                    app.console.write("The diagram could not be written to \(path): \(error)", kind: "error")
+                }
+            }
+        }
+    }
+}

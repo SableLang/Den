@@ -92,6 +92,34 @@ extension LanguageSupport {
         }
     }
 
+    // The type at the caret, as the server names it for its hierarchy, for
+    // a type's diagram; none where it names none.
+    fn typeItem(at position: TextPosition, in document: OpenDocument, then: @escaping (JsonValue?) -> Void) {
+        guard asking("Type Diagram"), let running = server else {
+            then(none)
+            return
+        }
+
+        tell(document)
+        running.request("textDocument/prepareTypeHierarchy", whereIs(position, in: document)) { prepared in
+            then(itemsOf(prepared ?? .Null).first)
+        }
+    }
+
+    // A type's supertypes and its subtypes, one after the other.
+    fn typeNeighbours(of item: JsonValue, then: @escaping (JsonValue[], JsonValue[]) -> Void) {
+        guard let running = server else {
+            then([], [])
+            return
+        }
+
+        running.request("typeHierarchy/supertypes", object([member("item", item)])) { supers in
+            running.request("typeHierarchy/subtypes", object([member("item", item)])) { subs in
+                then(itemsOf(supers ?? .Null), itemsOf(subs ?? .Null))
+            }
+        }
+    }
+
     // The uses of the name at the caret, in its file, read and written.
     fn highlight(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeHighlight[]>) {
         let support = self

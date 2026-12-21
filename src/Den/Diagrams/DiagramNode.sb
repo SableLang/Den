@@ -1,0 +1,33 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+import Sable.Serialize.Json
+
+// A node of a diagram: a module, a package or the standard library, or a
+// type, with where it is opened and, for a type, how the language server
+// names it, to ask for its neighbours, and whether they were asked.
+struct DiagramNode {
+    var name: String
+
+    // "module", "package", "standard" or "type".
+    var kind: String
+
+    // What it is coloured by: a module's member, else its kind.
+    var group: String
+    var path: String = ""
+    var line: Int = 1
+    var item: JsonValue? = none
+    var isOpened: Bool = false
+
+    static fn of(_ given: ModuleNode) -> DiagramNode {
+        return DiagramNode(name: given.name, kind: given.kind, group: given.isModule ? given.member : (given.kind == "standard" ? "Standard library" : "Packages"), path: given.path)
+    }
+
+    // A type as the server names it in its hierarchy.
+    static fn of(type item: JsonValue) -> DiagramNode {
+        let name = BuildMessage.text(of: item, "name")
+        let place = ServerLocation.items(in: [item]).first
+        return DiagramNode(name: name, kind: "type", group: "Types", path: place?.path ?? "", line: (place?.range.start.line ?? 0) + 1, item: item)
+    }
+}

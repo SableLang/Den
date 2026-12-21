@@ -1,0 +1,272 @@
+module Den
+
+import Anbu.Charts
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Den.Workspace
+import Platform
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+import Sable.Time
+
+// Diagrams (Navigate ▸ Module Dependencies, Type Diagram): the project's
+// modules and what each imports, or a type with its supertypes and
+// subtypes, drawn by Anbu's graph chart in layers (`LayeredLayout`), what
+// imports above what it imports, a supertype above its subtypes. A press on
+// a type opens a level more of it; a second press within a moment, or a
+// press on a module, opens it in the editor. The module graph is read in a
+// task, polled once a frame; a type's neighbours are asked of the language
+// server.
+final class Diagrams {
+    var project: Project
+
+    let isOpen: Signal<Bool> = Signal(false)
+
+    // "modules" or "type", whether the standard library is drawn, and what
+    // is said under the diagram.
+    let kind: Signal<String> = Signal("modules")
+    let standard: Signal<Bool> = Signal(false)
+    let said: Signal<String> = Signal("")
+
+    var nodes: DiagramNode[] = []
+    var edges: (Int, Int)[] = []
+    var cycles: Int[] = []
+
+    // The chart the page names (`diagramChart`), given its graph.
+    var chart: Chart? = none
+
+    // What a task read, with the project it was for.
+    let read: ConcurrentQueue<(String, ModuleGraph)> = ConcurrentQueue()
+    var reading: Bool = false
+
+    // Asked for before the toolchain described the package: read once it has.
+    var waiting: Bool = false
+
+    // The last press, to tell a second one from a first.
+    var pressed: Int = -1
+    var pressedAt: Instant = .now()
+
+    // Told to open a place, to ask a type's neighbours, to save a file.
+    var open: ((String, Int) -> Void)? = none
+    var neighbours: ((JsonValue, @escaping (JsonValue[], JsonValue[]) -> Void) -> Void)? = none
+    var saves: ((String, U8[]) -> Void)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        nodes = []
+        edges = []
+        cycles = []
+        if isOpen.peek() && kind.peek() == "modules" {
+            modules()
+        }
+    }
+
+    // The chart the page names, pressed nodes heard.
+    fn attach(_ given: Chart) {
+        chart = given
+        let diagrams = self
+        given.events.onPointClick { event in diagrams.press(event.row) }
+        draw()
+    }
+
+    // ---- The modules ------------------------------------------------------
+
+    // Reads the project's modules again, off the frame loop, and shows them.
+    fn modules() {
+        kind.value = "modules"
+        isOpen.value = true
+        guard let tree = project.tree else {
+            nodes = []
+            edges = []
+            waiting = true
+            said.value = "Waiting for the toolchain to describe the package…"
+            draw()
+            return
+        }
+
+        if reading {
+            return
+        }
+
+        waiting = false
+        reading = true
+        said.value = "Reading the modules…"
+        let root = "\(project.root)"
+        let standard = self.standard.peek()
+        let read = self.read
+        _ = Task.spawn {
+            read.enqueue((root, .read(tree, standard: standard)))
+        }
+    }
+
+    fn poll() {
+        if waiting && project.tree != none && isOpen.peek() && kind.peek() == "modules" {
+            modules()
+        }
+
+        while let (root, graph) = read.dequeue() {
+            reading = false
+            if root != "\(project.root)" || kind.peek() != "modules" {
+                continue
+            }
+
+            nodes = graph.nodes.map { DiagramNode.of($0) }
+            edges = graph.edges
+            cycles = graph.cycles
+            let modules = graph.nodes.filter { $0.isModule }.count
+            let cycled = cycles.isEmpty ? "" : " · \(cycles.count) imports in a cycle, marked"
+            said.value = "\(modules) modules, \(edges.count) imports\(cycled) · press a module to open it"
+            draw()
+        }
+    }
+
+    fn toggleStandard() {
+        standard.value = !standard.peek()
+        modules()
+    }
+
+    // ---- A type ---------------------------------------------------------------
+
+    // A type, with its supertypes and subtypes, a level of each.
+    fn type(_ item: JsonValue) {
+        kind.value = "type"
+        isOpen.value = true
+        nodes = [.of(type: item)]
+        edges = []
+        cycles = []
+        said.value = "Asking for \(nodes[0].name)'s supertypes and subtypes…"
+        draw()
+        expand(0)
+    }
+
+    // A level more of a type: its supertypes above it, its subtypes below.
+    fn expand(_ at: Int) {
+        guard at < nodes.count, !nodes[at].isOpened, let item = nodes[at].item else {
+            return
+        }
+
+        nodes[at].isOpened = true
+        let diagrams = self
+        neighbours?(item) { supers, subs in
+            for each in supers {
+                let node = diagrams.add(.of(type: each))
+                diagrams.link(node, at)
+            }
+
+            for each in subs {
+                let node = diagrams.add(.of(type: each))
+                diagrams.link(at, node)
+            }
+
+            diagrams.said.value = "\(diagrams.nodes.count) types · press a type for its next level, twice to open it"
+            diagrams.draw()
+        }
+    }
+
+    // A node, once: the same type at the same place is the one there.
+    fn add(_ node: DiagramNode) -> Int {
+        if let found = nodes.firstIndex(where: { $0.name == node.name && $0.path == node.path && $0.line == node.line }) {
+            return found
+        }
+
+        nodes.append(node)
+        return nodes.count - 1
+    }
+
+    fn link(_ from: Int, _ to: Int) {
+        if from != to && !edges.contains(where: { $0.0 == from && $0.1 == to }) {
+            edges.append((from, to))
+        }
+    }
+
+    // ---- Pressed ----------------------------------------------------------------
+
+    // A type opens a level more, and opens where it is on a second press;
+    // a module opens where it is.
+    fn press(_ at: Int) {
+        guard at >= 0 && at < nodes.count else {
+            return
+        }
+
+        let now = Instant.now()
+        let again = at == pressed && (now - pressedAt).totalNanoseconds < 500_000_000
+        pressed = at
+        pressedAt = now
+        let node = nodes[at]
+        if node.kind == "type" && !again && !node.isOpened {
+            expand(at)
+            return
+        }
+
+        if !node.path.isEmpty && (node.kind != "type" || again || node.isOpened) {
+            open?(node.path, node.line)
+        }
+    }
+
+    // ---- Drawn ------------------------------------------------------------------
+
+    // The graph, in layers, given to the chart as fixed places.
+    fn draw() {
+        guard let shown = chart else {
+            return
+        }
+
+        let laid = LayeredLayout(nodes: nodes.count, edges: edges)
+        var groups: String[] = []
+        let graph = ChartGraph()
+        for (at, node) in nodes.enumerated() {
+            // A node in a cycle is a group of its own.
+            let inCycle = cycles.contains(where: { edges[$0].0 == at || edges[$0].1 == at })
+            let group = inCycle ? "In a cycle" : node.group
+            if !groups.contains(group) {
+                groups.append(group)
+            }
+
+            graph.addNode(GraphNode(node.name, value: 10, category: groups.firstIndex(of: group) ?? 0, x: laid.x[at], y: laid.y[at] * 1.5))
+        }
+
+        for (at, (from, to)) in edges.enumerated() {
+            graph.addLink(GraphLink(source: from, target: to, label: cycles.contains(at) ? "cycle" : none))
+        }
+
+        let series = GraphSeriesOptions(kind: "graph", id: "diagram", graph: graph, layout: .Fixed, edge: EdgeStyle(curveness: 0, endArrow: true, arrowSize: 6), symbolSize: 10, label: DataLabelOptions(show: true, position: .Bottom))
+        shown.apply(ChartOptions(series: [series]), merge: .Replace(of: [.Series]))
+    }
+
+    // ---- Exported ---------------------------------------------------------------
+
+    // The diagram as a picture, PNG or SVG, at twice the size of the screen,
+    // where the save picker says.
+    fn export(as format: String) {
+        guard let shown = chart else {
+            return
+        }
+
+        let size = shown.bounds
+        let width = size.width > 0 ? size.width : 1200
+        let height = size.height > 0 ? size.height : 800
+        let picture = ChartExport(width: width, height: height, scale: format == "png" ? 2 : 1)
+        let bytes = format == "png" ? picture.png(shown) : picture.svg(shown).utf8Bytes()
+        let name = kind.peek() == "modules" ? "\(project.name) modules" : "\(nodes.first?.name ?? "type") diagram"
+        saves?("\(name).\(format)", bytes)
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let diagrams = self
+        scope.set("isOpen", signal: isOpen)
+        scope.on("close") { diagrams.isOpen.value = false }
+        scope.on("showModules") { diagrams.modules() }
+        scope.on("toggleStandard") { diagrams.toggleStandard() }
+        scope.on("exportPng") { diagrams.export(as: "png") }
+        scope.on("exportSvg") { diagrams.export(as: "svg") }
+        return scope
+    }
+}

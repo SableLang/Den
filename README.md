@@ -74,6 +74,12 @@ seconds; the bar under the editor says so.
   Callers and Callees, Find Supertypes and Subtypes, Go to Symbol in File
   (⌥⇧⌘O), Next Issue (⌘'), Back and Forward (⌃⌘← and ⌃⌘→, or the mouse's side
   buttons).
+- **Diagrams:** Navigate ▸ Module Dependencies draws the project's modules,
+  each above the ones it imports, coloured by member, with the packages they
+  use; imports that go round in a cycle are marked, and a switch adds the
+  standard library. Navigate ▸ Type Diagram draws the type at the caret with
+  its supertypes and subtypes: press a type to add its next level, press it
+  again to open it. Export PNG or SVG saves the picture.
 - **Changing code:** Rename across the project (F2), worked out whole and
   shown first where it touches more than one file, undone everywhere by one
   Undo; code actions and fixes (⇧⌘.); Expand and Shrink Selection; Editor ▸
@@ -279,6 +285,10 @@ Each has an issue with what it will take.
   ([#87](https://github.com/SableLang/Den/issues/87)); inlay hints and code
   lenses ([#83](https://github.com/SableLang/Den/issues/83)); the call and
   type hierarchies as trees; in Vim's keys, macros, marks and visual block.
+- **Diagrams** ([#102](https://github.com/SableLang/Den/issues/102)): a
+  type's members, call graphs, dragging nodes, and a diagram of the code
+  you pick; a module's imports are read from its files, so one under a
+  feature that is off still shows.
 - **Snippets:** dragging one into the editor
   ([#156](https://github.com/SableLang/Den/issues/156)); Surround With
   ([#157](https://github.com/SableLang/Den/issues/157)), postfix templates
