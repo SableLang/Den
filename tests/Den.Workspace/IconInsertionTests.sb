@@ -1,0 +1,30 @@
+module IconInsertionTests
+
+// IconInsertion (Den.Workspace): what an icon's name is put in as.
+
+import Den.Workspace
+import Sable.Testing
+
+@test(arguments: ["", "<row>\n", "<row a=\"1\">", "<Icon name=\"a\"/> ", "text only"])
+fn betweenTagsAnElementIsPutIn(_ before: String) {
+    expect(IconInsertion.text("bug", inMarkup: true, before: before) == "<Icon name=\"bug\"/>")
+}
+
+@test(arguments: ["<Icon ", "<Icon\n    ", "<row class=\"a > b\" "])
+fn insideATagTheAttributeIs(_ before: String) {
+    expect(IconInsertion.text("bug", inMarkup: true, before: before) == "name=\"bug\"")
+}
+
+@test(arguments: ["<Icon name=\"", "<a b=\"c\"/><Icon class=\"x\" name=\""])
+fn betweenQuotesTheNameIs(_ before: String) {
+    expect(IconInsertion.text("bug", inMarkup: true, before: before) == "bug")
+}
+
+@test
+fn sableTakesAStringOrTheNameInsideOne() {
+    expect(IconInsertion.text("bug", inMarkup: false, before: "let a = ") == "\"bug\"")
+    expect(IconInsertion.text("bug", inMarkup: false, before: "let a = \"") == "bug")
+    expect(IconInsertion.text("bug", inMarkup: false, before: "let a = \"\\\"\" + ") == "\"bug\"")
+    expect(IconInsertion.text("bug", inMarkup: false, before: "let a = \"open\n") == "\"bug\"")
+    expect(IconInsertion.text("bug", inMarkup: true, before: "<row/>\n@code {\n    var a: String => ") == "\"bug\"")
+}

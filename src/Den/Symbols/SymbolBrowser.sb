@@ -1,0 +1,57 @@
+module Den
+
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Anbu.Symbols
+
+// The symbol browser (View ▸ Symbols): the icons of Anbu's library, one put
+// in the editor or its name copied. What is shown of them is SymbolsWindow's.
+final class SymbolBrowser {
+    let isOpen: Signal<Bool> = Signal(false)
+    let query: Signal<String> = Signal("")
+
+    // The name chosen, the library's own; empty for none.
+    let chosen: Signal<String> = Signal("")
+
+    // What a program includes the library under (`IconSet.include`), which
+    // each does as it likes: nothing, as Den does, to begin with.
+    let prefix: Signal<String> = Signal("")
+
+    var insert: ((String) -> Void)? = none
+    var copy: ((String) -> Void)? = none
+
+    // The one chosen, or else the first the search finds.
+    fn named(_ name: String) -> String? {
+        if !name.isEmpty {
+            return "\(prefix.peek())\(name)"
+        }
+
+        return SymbolLibrary.material.search(query.peek()).first.map { "\(self.prefix.peek())\($0.name)" }
+    }
+
+    fn put(_ name: String) {
+        if let whole = named(name) {
+            isOpen.value = false
+            insert?(whole)
+        }
+    }
+
+    fn scope() -> MarkupScope {
+        let scope = MarkupScope()
+        let browser = self
+        for (key, signal) in [("query", query), ("chosen", chosen), ("prefix", prefix)] {
+            scope.set(key, signal: signal)
+        }
+
+        scope.set("isOpen", signal: isOpen)
+        scope.on("close") { browser.isOpen.value = false }
+        scope.on("put", taking: String.self) { name in browser.put(name) }
+        scope.on("copy", taking: String.self) { name in
+            if let whole = browser.named(name) {
+                browser.copy?(whole)
+            }
+        }
+
+        return scope
+    }
+}

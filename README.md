@@ -106,6 +106,11 @@ seconds; the bar under the editor says so.
   one in, and makes, changes and deletes your own. Editor ▸ New Snippet from
   Selection starts one from code you selected. Yours are kept in
   `~/.den/snippets`, a project's in `.den/snippets` to share by committing.
+- **Symbols:** View ▸ Symbols shows about 7,200 icons an Anbu program can
+  draw by name. Search by name or tag, click one to look at it, and
+  double-click it or press Enter to put it in at the caret: as an `<Icon>` in
+  markup, or as its name in Sable code. Copy Name copies the name. If your
+  program includes the library under a prefix, type it in Prefix.
 - **Formatting:** Format File, Format Selection, and on save (on to begin
   with). Saving can also organise imports and apply the lints' fixes (both
   off to begin with). None of them touches a file that does not parse, and

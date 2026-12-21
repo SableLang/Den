@@ -1,0 +1,35 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Workspace
+
+// The symbol browser's command, and what it does to the editor. The icons
+// are SymbolBrowser's.
+extension DenApp {
+    fn registerSymbols() {
+        let app = self
+        command("symbols", "Symbols", "View") { app.symbols.isOpen.value = true }
+    }
+
+    fn wireSymbols() {
+        let app = self
+        symbols.insert = { name in app.insertIcon(name) }
+        symbols.copy = { name in app.application?.document.clipboard?.write(name) }
+    }
+
+    fn insertIcon(_ name: String) {
+        guard let view = editor else {
+            return
+        }
+
+        let start = view.selection.start
+        var before = ""
+        for index in 0..<start.line {
+            before += "\(view.buffer.lines[index])\n"
+        }
+
+        before += "\(view.buffer.lines[start.line])".prefix(start.column)
+        view.insert(IconInsertion.text(name, inMarkup: snippets.shownLanguage == "axml", before: before))
+        view.document?.focus(view)
+    }
+}

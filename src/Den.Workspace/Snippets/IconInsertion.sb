@@ -1,0 +1,50 @@
+module Den.Workspace
+
+/// What is put in the editor for an icon chosen by its name: as much of
+/// `<Icon name="…"/>` as the caret's place still needs, or a string where the
+/// text is Sable's.
+public enum IconInsertion {
+    /// The text to put in after the text before the caret. In markup: an
+    /// element, inside a tag the attribute, and between an attribute's quotes
+    /// the bare name; what follows `@code` is Sable. In Sable: a string, and
+    /// the bare name inside one.
+    ///
+    /// ```sable
+    /// assert(IconInsertion.text("bug", inMarkup: true, before: "<row>\n    ") == "<Icon name=\"bug\"/>")
+    /// assert(IconInsertion.text("bug", inMarkup: true, before: "<row class=\"a > b\" ") == "name=\"bug\"")
+    /// assert(IconInsertion.text("bug", inMarkup: true, before: "<Icon name=\"") == "bug")
+    /// assert(IconInsertion.text("bug", inMarkup: true, before: "<row/>\n@code {\n    let a = ") == "\"bug\"")
+    /// assert(IconInsertion.text("bug", inMarkup: false, before: "Icon(named: ") == "\"bug\"")
+    /// assert(IconInsertion.text("bug", inMarkup: false, before: "Icon(named: \"") == "bug")
+    /// ```
+    public static fn text(_ name: String, inMarkup: Bool, before: String) -> String {
+        if inMarkup && !before.lines().contains(where: { $0.hasPrefix("@code") }) {
+            guard let opened = before.lastIndex(of: '<') else {
+                return "<Icon name=\"\(name)\"/>"
+            }
+
+            var inQuotes = false
+            for each in before[opened..<before.endIndex] {
+                if each == '"' {
+                    inQuotes = !inQuotes
+                } else if each == '>' && !inQuotes {
+                    return "<Icon name=\"\(name)\"/>"
+                }
+            }
+
+            return inQuotes ? name : "name=\"\(name)\""
+        }
+
+        var inString = false
+        var escaped = false
+        for each in before.lines().last ?? "" {
+            if each == '"' && !escaped {
+                inString = !inString
+            }
+
+            escaped = each == '\\' && !escaped
+        }
+
+        return inString && !before.hasSuffix("\n") ? name : "\"\(name)\""
+    }
+}

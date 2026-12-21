@@ -1,0 +1,97 @@
+@component SymbolsWindow
+@tag symbols-view
+@param symbols: SymbolBrowser
+@param query: String
+@param chosen: String
+@param prefix: String
+@event put: String
+@event copied: String
+<!-- The icons of Anbu's library, those the search finds: Enter puts the one
+     chosen in the editor, or else the first. Only the tiles in view are
+     built, so an icon is read as it is first looked at. The prefix is what
+     the program includes the library under. -->
+<style>
+    :host { @apply flex flex-col w-[820px] h-[560px] gap-3; }
+    symbols-bar { @apply flex items-center gap-3 shrink-0; }
+    symbols-count { @apply text-[12px] text-muted shrink-0; }
+    symbols-grid { @apply flex flex-col grow min-h-0 border border-line rounded-md overflow-hidden; }
+    virtualizing-grid { --tile-width: 100px; --tile-height: 84px; }
+    symbols-empty { @apply flex justify-center p-6 text-muted; }
+    symbols-chosen { @apply flex items-center gap-3 shrink-0 h-10; }
+    symbols-chosen button { @apply self-center; }
+    symbol-shown { @apply w-10 h-10 shrink-0 flex items-center justify-center; }
+    symbol-shown icon { @apply w-8 h-8 text-fg; }
+    symbol-about { @apply flex flex-col grow min-w-0; }
+    symbol-name { @apply text-[13px] text-fg; }
+    symbol-words { @apply text-[11px] text-muted overflow-hidden whitespace-nowrap text-ellipsis; }
+    prefix-label { @apply text-[12px] text-muted; }
+</style>
+<symbols-bar>
+    <SearchBox class="grow" placeholder="Search by name or tag, then Enter to put in" bind:value="@query" on:submit="@putChosen"/>
+    <symbols-count>@count</symbols-count>
+</symbols-bar>
+<symbols-grid>
+    @if (found.isEmpty) {
+        <symbols-empty>No Symbols Found</symbols-empty>
+    }
+    <VirtualizingGrid rowCount="@(found.count)">
+        <template slot="item" let:index>
+            <SymbolTile name="@(name(at: index))" isChosen="@(isChosen(at: index))" on:chosen="@choose" on:put="@putOne"/>
+        </template>
+    </VirtualizingGrid>
+</symbols-grid>
+<symbols-chosen>
+    @if (shown != none) {
+        <symbol-shown><Icon name="@shownIcon"/></symbol-shown>
+        <symbol-about>
+            <symbol-name>@shownName</symbol-name>
+            <symbol-words>@words</symbol-words>
+        </symbol-about>
+    } else {
+        <symbol-about><symbol-words>Click a symbol to look at it, double-click to put it in.</symbol-words></symbol-about>
+    }
+    <prefix-label>Prefix</prefix-label>
+    <TextBox class="w-24 self-center" placeholder="None" bind:value="@prefix" use:help="What your program includes the library under, where it gives it a prefix"/>
+    <Button label="Copy Name" isDisabled="@(shown == none)" on:click="@copyChosen"/>
+    <Button label="Insert" variant="Primary" isDisabled="@(shown == none)" on:click="@putChosen"/>
+</symbols-chosen>
+
+@code {
+    // Nothing is looked for while the window is closed.
+    var found: Symbol[] => symbols.isOpen.value ? SymbolLibrary.material.search(symbols.query.value) : []
+
+    // The one chosen, while the search still finds it.
+    var shown: Symbol? => found.first(where: { $0.name == symbols.chosen.value })
+    var shownIcon: String => shown?.name ?? ""
+    var shownName: String => "\(symbols.prefix.value)\(shown?.name ?? "")"
+    var words: String => shown?.keywords.joined(separator: ", ") ?? ""
+    var count: String => found.count == 1 ? "1 symbol" : "\(found.count) symbols"
+
+    // A tile past the end, of a search that finds fewer, shows nothing until
+    // the grid parks it.
+    fn name(at index: any Any) -> String {
+        let place = index as! Int
+        return place < found.count ? found[place].name : ""
+    }
+
+    fn isChosen(at index: any Any) -> Bool {
+        let name = name(at: index)
+        return !name.isEmpty && name == symbols.chosen.value
+    }
+
+    fn choose(_ name: String) {
+        chosen = name
+    }
+
+    fn putOne(_ name: String) {
+        put(name)
+    }
+
+    fn putChosen() {
+        put(shown?.name ?? "")
+    }
+
+    fn copyChosen() {
+        copied(shown?.name ?? "")
+    }
+}

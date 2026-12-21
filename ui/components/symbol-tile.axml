@@ -1,0 +1,33 @@
+@component SymbolTile
+@tag symbol-tile
+@param name: String
+@param isChosen: Bool
+@event chosen: String
+@event put: String
+<!-- An icon of the library in the symbol browser's grid, over its name. A
+     press chooses it, a second puts it in. -->
+<style>
+    :host { @apply flex w-[100px] h-[84px] p-1; }
+    tile-body { @apply flex flex-col grow min-w-0 items-center justify-center gap-2 px-1 rounded-md; }
+    tile-body icon { @apply w-6 h-6 shrink-0 text-fg; }
+    tile-name { @apply max-w-full text-[11px] text-muted overflow-hidden whitespace-nowrap text-ellipsis; }
+    tile-body:hover { @apply bg-hover; }
+    tile-body.chosen { @apply bg-accent; }
+    tile-body.chosen icon, tile-body.chosen tile-name { @apply text-on-accent; }
+</style>
+<tile-body class="@classes" use:help="@name" on:click="@choose" on:dblclick="@putIt">
+    <Icon name="@name"/>
+    <tile-name>@name</tile-name>
+</tile-body>
+
+@code {
+    var classes: String => isChosen ? "chosen" : ""
+
+    fn choose() {
+        chosen(name)
+    }
+
+    fn putIt() {
+        put(name)
+    }
+}
