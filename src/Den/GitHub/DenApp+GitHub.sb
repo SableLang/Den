@@ -10,27 +10,22 @@ extension DenApp {
         let app = self
         let github = self.github
         let menu = "Source Control"
+        // Each with whether it is there only once signed in.
         let made = [
-            ("signInGitHub", "Sign In to GitHub…", { app.signInGitHub() }),
-            ("signOutGitHub", "Sign Out of GitHub", { github.signOut() }),
-            ("showChecks", "Checks…", { github.open() }),
-            ("createPullRequest", "Create Pull Request…", { github.startPullRequest() }),
-            ("openOnGitHub", "Open on GitHub", { app.openOnGitHub(copying: false) }),
-            ("copyGitHubLink", "Copy Link to Line", { app.openOnGitHub(copying: true) }),
-            ("rerunChecks", "Run Checks Again", { github.rerun(failedOnly: false) }),
-            ("rerunFailedChecks", "Run Failed Checks Again", { github.rerun(failedOnly: true) }),
-            ("cancelChecks", "Cancel Checks", { github.cancel() }),
-            ("refreshGitHub", "Refresh from GitHub", { github.refresh() }),
+            ("signInGitHub", "Sign In to GitHub…", false, { app.signInGitHub() }),
+            ("signOutGitHub", "Sign Out of GitHub", true, { github.signOut() }),
+            ("showChecks", "Checks…", false, { github.open() }),
+            ("createPullRequest", "Create Pull Request…", true, { github.startPullRequest() }),
+            ("openOnGitHub", "Open on GitHub", false, { app.openOnGitHub(copying: false) }),
+            ("copyGitHubLink", "Copy Link to Line", false, { app.openOnGitHub(copying: true) }),
+            ("rerunChecks", "Run Checks Again", true, { github.rerun(failedOnly: false) }),
+            ("rerunFailedChecks", "Run Failed Checks Again", true, { github.rerun(failedOnly: true) }),
+            ("cancelChecks", "Cancel Checks", true, { github.cancel() }),
+            ("refreshGitHub", "Refresh from GitHub", false, { github.refresh() }),
         ]
 
-        for (id, title, run) in made {
-            command(id, title, menu, "", run)
-            commands.command(id)!.enablement = { github.base != none }
-        }
-
-        commands.command("signOutGitHub")!.enablement = { github.base != none && github.client.isSignedIn }
-        for id in ["createPullRequest", "rerunChecks", "rerunFailedChecks", "cancelChecks"] {
-            commands.command(id)!.enablement = { github.base != none && github.client.isSignedIn }
+        for (id, title, signedIn, run) in made {
+            command(id, title, menu, when: { github.base != none && (!signedIn || github.client.isSignedIn) }, run)
         }
     }
 

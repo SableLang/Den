@@ -22,7 +22,7 @@ extension DenApp {
         let app = self
         let tests = self.tests
         let menu = ContextMenu(classes: ["test-glyph-menu"])
-        let idle = !builder.isRunning && !debugger.isLive
+        let idle = isIdle()
         let name = test.name.split(".").last ?? test.name
 
         DenApp.item(in: menu, "Run \(name)", enabled: idle) { tests.run(test: test) }
@@ -89,9 +89,9 @@ extension DenApp {
         let tests = self.tests
         let row = place.row
         let menu = ContextMenu(classes: ["test-glyph-menu"])
-        let idle = !builder.isRunning && !debugger.isLive
+        let idle = isIdle()
         let isTest = row.kind == "test" || row.kind == "case"
-        DenApp.item(in: menu, row.kind.hasPrefix("bench") ? "Benchmark \(row.title)" : "Run \(row.title)", enabled: idle) { tests.run(row) }
+        DenApp.item(in: menu, row.isBenchmark ? "Benchmark \(row.title)" : "Run \(row.title)", enabled: idle) { tests.run(row) }
         if isTest {
             DenApp.item(in: menu, "Debug \(row.title)", enabled: idle) { app.debugWith { app.debugger.start(test: row.name) } }
             DenApp.item(in: menu, "Run \(row.title) with Coverage", enabled: idle) { tests.runs?(.test(["--exact", row.name], coverage: true)) }

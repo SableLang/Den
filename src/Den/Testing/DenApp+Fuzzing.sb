@@ -14,8 +14,9 @@ extension DenApp {
     fn registerFuzzing() {
         let app = self
         let fuzzing = self.fuzzing
-        command("fuzz", "Fuzz", "Product") { fuzzing.fuzz() }
-        command("fuzzCaret", "Fuzz Under the Caret", "Product") {
+        let canFuzz = { app.hasProject && app.project.isPackage && app.isIdle() }
+        command("fuzz", "Fuzz", "Product", when: canFuzz) { fuzzing.fuzz() }
+        command("fuzzCaret", "Fuzz Under the Caret", "Product", when: { canFuzz() && app.caretLine != none }) {
             if let (path, line) = app.caretLine, let target = fuzzing.target(at: line, in: path) {
                 fuzzing.fuzz(target.name)
             } else {
@@ -23,17 +24,10 @@ extension DenApp {
             }
         }
 
-        command("fuzzReplay", "Replay Fuzz Inputs", "Product") { fuzzing.replay() }
-        command("fuzzCleanFixed", "Clean Fixed Fuzz Inputs…", "Product") { fuzzing.clean(crashes: false) }
-        command("fuzzCleanAll", "Delete Every Fuzz Input…", "Product") { fuzzing.clean(crashes: true) }
-        command("fuzzResults", "Fuzzing Results…", "Product") { fuzzing.openWindow() }
-        let idle = { app.hasProject && app.project.isPackage && !app.builder.isRunning && !app.debugger.isLive }
-        for id in ["fuzz", "fuzzReplay", "fuzzCleanFixed", "fuzzCleanAll"] {
-            commands.command(id)!.enablement = idle
-        }
-
-        commands.command("fuzzCaret")!.enablement = { idle() && app.caretLine != none }
-        commands.command("fuzzResults")!.enablement = { app.hasProject && app.project.isPackage }
+        command("fuzzReplay", "Replay Fuzz Inputs", "Product", when: canFuzz) { fuzzing.replay() }
+        command("fuzzCleanFixed", "Clean Fixed Fuzz Inputs…", "Product", when: canFuzz) { fuzzing.clean(crashes: false) }
+        command("fuzzCleanAll", "Delete Every Fuzz Input…", "Product", when: canFuzz) { fuzzing.clean(crashes: true) }
+        command("fuzzResults", "Fuzzing Results…", "Product", when: { app.hasProject && app.project.isPackage }) { fuzzing.openWindow() }
     }
 
     fn wireFuzzing() {

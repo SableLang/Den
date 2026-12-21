@@ -14,6 +14,7 @@ extension DenApp {
     fn registerFiles() {
         let app = self
         let actions = self.fileActions
+        let canDelete = { actions.canDelete.peek() }
         for kind in NewFileKind.all {
             command(kind.id, "New \(kind.title)\(kind == .Empty ? "…" : "")", "File") {
                 app.layout.show(navigator: "project");
@@ -32,12 +33,12 @@ extension DenApp {
             }
         }
 
-        command("renameFile", "Rename", "File") { actions.rename() }
-        command("deleteFile", "Delete", "File") { actions.delete() }
-        command("cutFile", "Cut", "File") { actions.copy(cut: true) }
-        command("copyFile", "Copy", "File") { actions.copy(cut: false) }
+        command("renameFile", "Rename", "File", when: { actions.canRename.peek() }) { actions.rename() }
+        command("deleteFile", "Delete", "File", when: canDelete) { actions.delete() }
+        command("cutFile", "Cut", "File", when: canDelete) { actions.copy(cut: true) }
+        command("copyFile", "Copy", "File", when: canDelete) { actions.copy(cut: false) }
         command("pasteFile", "Paste", "File") { actions.paste() }
-        command("duplicateFile", "Duplicate", "File") { actions.duplicate() }
+        command("duplicateFile", "Duplicate", "File", when: canDelete) { actions.duplicate() }
         command("undoFile", "Undo File Change", "File") { actions.undo() }
         command("copyPath", "Copy Path", "File", "Ctrl+Alt+C") { actions.copyPath(relative: false) }
         command("copyRelativePath", "Copy Relative Path", "File", "Ctrl+Alt+Shift+C") { actions.copyPath(relative: true) }
@@ -53,13 +54,6 @@ extension DenApp {
         shownChords["compareChosenFile"] = KeyChord.parse("Ctrl+D")!
         command("findInFolder", "Find in Folder…", "Find") { actions.findInFolder() }
         command("collapseAll", "Collapse All", "Navigate") { actions.collapseAll() }
-        for id in ["renameFile"] {
-            commands.command(id)!.enablement = { actions.canRename.peek() }
-        }
-
-        for id in ["deleteFile", "cutFile", "copyFile", "duplicateFile"] {
-            commands.command(id)!.enablement = { actions.canDelete.peek() }
-        }
     }
 
     // What the actions ask of the window.

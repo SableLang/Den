@@ -19,7 +19,7 @@ extension DenApp {
         // Once git has said what is there.
         let inRepository = { (repository.git?.exists ?? false) && (repository.git?.isKnown ?? false) }
         let menu = "Source Control"
-        var made = [
+        let made = [
             ("commit", "Commit…", "Ctrl+Alt+C", {
                 app.layout.show(navigator: "source");
                 repository.mode.value = "changes"
@@ -71,19 +71,14 @@ extension DenApp {
             ("undoMove", "Undo Last Commit, Merge or Reset…", "", { app.undoMove() }),
             ("newTag", "New Tag…", "", { app.newTag() }),
             ("setAuthor", "Set Author…", "", { app.setAuthor() }),
-            ("stopGit", "Stop Git", "", { repository.stop() }),
         ]
 
-        made.append(("createRepository", "Create Repository", "", { app.createRepository() }))
         for (id, title, chord, run) in made {
-            command(id, title, menu, chord, run)
-            if id != "createRepository" {
-                commands.command(id)!.enablement = inRepository
-            }
+            command(id, title, menu, chord, when: inRepository, run)
         }
 
-        commands.command("createRepository")!.enablement = { (repository.git?.isKnown ?? false) && !(repository.git?.exists ?? true) }
-        commands.command("stopGit")!.enablement = { repository.git?.isBusy ?? false }
+        command("stopGit", "Stop Git", menu, when: { repository.git?.isBusy ?? false }) { repository.stop() }
+        command("createRepository", "Create Repository", menu, when: { (repository.git?.isKnown ?? false) && !(repository.git?.exists ?? true) }) { app.createRepository() }
         command("cloneRepository", "Clone Repository…", "File") { app.cloneRepository() }
         command("stopComparing", "Close Comparison", "View") { app.closeComparison() }
     }

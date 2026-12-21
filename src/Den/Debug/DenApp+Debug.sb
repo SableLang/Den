@@ -38,18 +38,16 @@ extension DenApp {
 
     // A command of the debugger's, there only while `when` says.
     fn debugging(_ id: String, _ title: String, _ chord: String = "", when: @escaping () -> Bool, _ run: @escaping () -> Void) {
-        command(id, title, "Debug", chord, run)
-        commands.command(id)!.enablement = when
+        command(id, title, "Debug", chord, when: when, run)
     }
 
     fn registerDebugging() {
         let app = self
         let debugger = self.debugger
         let isStopped = { debugger.isStopped }
-        let isIdle = { !debugger.isLive && !app.builder.isRunning }
+        let isIdle = { app.isIdle() }
 
-        command("debug", "Debug", "Product", "Ctrl+Shift+R") { app.runScheme(debugging: true) }
-        commands.command("debug")!.enablement = isIdle
+        command("debug", "Debug", "Product", "Ctrl+Shift+R", when: isIdle) { app.runScheme(debugging: true) }
         debugging("debugTest", "Debug a Test…", when: isIdle) { app.chooseTest() }
 
         // Xcode's own keys, where Control and Command are both held.

@@ -15,23 +15,17 @@ import Sable.IO
 extension DenApp {
     fn registerWorkspace() {
         let app = self
-        command("newMember", "New Package in Workspace…", "File") { app.newMember() }
-        command("addMember", "Add Package to Workspace…", "File") { app.addMember() }
-        command("removeMember", "Remove from Workspace…", "File") { app.removeMember() }
+        let inWorkspace = { app.hasProject && app.project.isWorkspace && !app.builder.isRunning }
+        command("newMember", "New Package in Workspace…", "File", when: inWorkspace) { app.newMember() }
+        command("addMember", "Add Package to Workspace…", "File", when: inWorkspace) { app.addMember() }
+        command("removeMember", "Remove from Workspace…", "File", when: { app.hasProject && !app.navigator.noMember.peek() }) { app.removeMember() }
         command("newWorkspace", "New Workspace…", "File") { app.newWorkspace() }
-        command("makeWorkspace", "Make a Workspace of This Package", "File") { app.makeWorkspace() }
-        command("buildAll", "Build All Members", "Product") {
+        command("makeWorkspace", "Make a Workspace of This Package", "File", when: { app.hasProject && File.exists(app.project.root.appending("package.sb")) && !app.project.isWorkspace }) { app.makeWorkspace() }
+        command("buildAll", "Build All Members", "Product", when: inWorkspace) {
             if app.documents?.saveAll() ?? true {
                 app.builder.start(.build([]))
             }
         }
-
-        for id in ["newMember", "addMember", "buildAll"] {
-            commands.command(id)!.enablement = { app.hasProject && app.project.isWorkspace && !app.builder.isRunning }
-        }
-
-        commands.command("removeMember")!.enablement = { app.hasProject && !app.navigator.noMember.peek() }
-        commands.command("makeWorkspace")!.enablement = { app.hasProject && File.exists(app.project.root.appending("package.sb")) && !app.project.isWorkspace }
     }
 
     // ---- Members ------------------------------------------------------------------

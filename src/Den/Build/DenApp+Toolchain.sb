@@ -14,27 +14,27 @@ extension DenApp {
     fn registerToolchain() {
         let app = self
         let schemes = self.schemes
-        let isIdle = { !app.builder.isRunning && !app.debugger.isLive }
+        let isIdle = { app.isIdle() }
+        let canTest = { app.hasProject && isIdle() }
 
-        command("run", "Run", "Product", "Ctrl+R") { app.runScheme() }
-        commands.command("run")!.enablement = isIdle
+        command("run", "Run", "Product", "Ctrl+R", when: isIdle) { app.runScheme() }
         product("test", "Test", "Ctrl+U") { .test(coverage: app.tests.measures.peek()) }
         product("testCoverage", "Test with Coverage", "") { .test(coverage: true) }
-        command("testFailed", "Test Failed", "Product") { app.tests.runFailed() }
-        command("testFile", "Test This File", "Product") {
+        command("testFailed", "Test Failed", "Product", when: canTest) { app.tests.runFailed() }
+        command("testFile", "Test This File", "Product", when: canTest) {
             if let shown = app.showing {
                 app.tests.run(file: shown.path)
             }
         }
 
-        command("testCaret", "Test Under the Caret", "Product", "Ctrl+Alt+U") {
+        command("testCaret", "Test Under the Caret", "Product", "Ctrl+Alt+U", when: canTest) {
             if let view = app.editor, let shown = app.showing {
                 app.tests.run(at: shown.path, line: view.caret.line + 1)
             }
         }
 
-        command("testChanged", "Test What Changed", "Product") { app.tests.runChanged() }
-        command("updateSnapshots", "Update Snapshots…", "Product") {
+        command("testChanged", "Test What Changed", "Product", when: canTest) { app.tests.runChanged() }
+        command("updateSnapshots", "Update Snapshots…", "Product", when: canTest) {
             var options = MessageBoxOptions()
             options.title = "Update Snapshots"
             options.message = "Every snapshot test's expected output is written again from what it gives now. Look at the changes in Source Control after."
@@ -47,56 +47,41 @@ extension DenApp {
             }
         }
 
-        command("coverageReport", "Code Coverage…", "Product") { app.tests.openReport() }
-        commands.command("coverageReport")!.enablement = { !app.tests.coverage.peek().isEmpty }
+        command("coverageReport", "Code Coverage…", "Product", when: { !app.tests.coverage.peek().isEmpty }) { app.tests.openReport() }
         command("showCoverage", "Show Code Coverage", "Editor") {
             app.tests.showsCoverage.value = !app.tests.showsCoverage.peek()
             app.marksStale = true
             app.console.write(app.tests.showsCoverage.peek() ? "Coverage is shown in the editor" : "Coverage is hidden in the editor", kind: "info")
         }
 
-        for id in ["testFailed", "testFile", "testCaret", "testChanged", "updateSnapshots"] {
-            commands.command(id)!.enablement = { app.hasProject && isIdle() }
-        }
-
         product("analyze", "Analyze", "Ctrl+Shift+B") { .analyze(schemes.current.checkOptions) }
-        command("build", "Build", "Product", "Ctrl+B") { app.build() }
-        commands.command("build")!.enablement = isIdle
-        command("buildWithTimings", "Build With Timing Summary", "Product") { app.build(timed: true) }
-        commands.command("buildWithTimings")!.enablement = isIdle
+        command("build", "Build", "Product", "Ctrl+B", when: isIdle) { app.build() }
+        command("buildWithTimings", "Build With Timing Summary", "Product", when: isIdle) { app.build(timed: true) }
         product("clean", "Clean Build Folder", "Ctrl+Shift+K") { .clean() }
         product("formatProject", "Format Project", "") { .format() }
-        command("checkFormatting", "Check Formatting", "Product") { app.checkFormatting() }
-        commands.command("checkFormatting")!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) }
-        command("fixAll", "Fix All Issues…", "Product") { app.fixAll() }
-        commands.command("fixAll")!.enablement = isIdle
+        command("checkFormatting", "Check Formatting", "Product", when: { app.hasPackages }) { app.checkFormatting() }
+        command("fixAll", "Fix All Issues…", "Product", when: isIdle) { app.fixAll() }
 
-        command("buildDocumentation", "Build Documentation", "Product", "Ctrl+Meta+Shift+D") { app.buildDocumentation() }
-        commands.command("buildDocumentation")!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) && isIdle() }
+        command("buildDocumentation", "Build Documentation", "Product", "Ctrl+Meta+Shift+D", when: { app.hasPackages && isIdle() }) { app.buildDocumentation() }
         command("chooseScheme", "Choose Scheme…", "Product", "Meta+Number0") { app.chooseScheme() }
         command("chooseDestination", "Choose Destination…", "Product", "Meta+Shift+Number0") { app.chooseDestination() }
         command("editScheme", "Edit Scheme…", "Product", "Ctrl+Shift+Comma") { schemes.edit() }
         command("newScheme", "New Scheme…", "Product") { schemes.edit(copy: true) }
-        command("explainIssue", "Explain Issue", "Editor") { app.explainIssue() }
         // While a build runs, its issues are being found again.
-        commands.command("explainIssue")!.enablement = { !app.builder.isRunning }
+        command("explainIssue", "Explain Issue", "Editor", when: { !app.builder.isRunning }) { app.explainIssue() }
         command("newPackage", "New Package…", "File", "Ctrl+Shift+N") { app.newPackage() }
         command("newPackageHere", "New Package Here…", "File") { app.newPackageHere() }
-        command("profileMemory", "Profile Memory", "Product", "Ctrl+I") {
+        command("profileMemory", "Profile Memory", "Product", "Ctrl+I", when: isIdle) {
             app.runScheme(keepingObjects: true)
             app.profiler.open()
         }
 
-        commands.command("profileMemory")!.enablement = isIdle
         command("memoryWindow", "Memory…", "Product") { app.profiler.open() }
-        command("packages", "Packages…", "Product") { app.packages.open() }
-        command("addPackage", "Add Package Dependency…", "File") { app.packages.open(tab: "add") }
-        command("updatePackages", "Update Packages", "Product") { app.packages.update(none) }
+        command("packages", "Packages…", "Product", when: { app.hasPackages }) { app.packages.open() }
+        command("addPackage", "Add Package Dependency…", "File", when: { app.hasPackages }) { app.packages.open(tab: "add") }
+        command("updatePackages", "Update Packages", "Product", when: { app.hasPackages }) { app.packages.update(none) }
         command("installedPrograms", "Installed Programs…", "Product") { app.packages.open(tab: "installed") }
         command("toolchains", "Toolchains…", "Window") { app.toolchains.open() }
-        for id in ["packages", "addPackage", "updatePackages"] {
-            commands.command(id)!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) }
-        }
     }
 
     // What the Packages window does around a change: files saved first and
@@ -146,13 +131,11 @@ extension DenApp {
     // A command that runs the toolchain, every file saved first.
     fn product(_ id: String, _ title: String, _ chord: String, _ make: @escaping () -> ToolchainCommand) {
         let app = self
-        command(id, title, "Product", chord) {
+        command(id, title, "Product", chord, when: { app.isIdle() }) {
             if app.documents?.saveAll() ?? true {
                 app.builder.start(make())
             }
         }
-
-        commands.command(id)!.enablement = { !app.builder.isRunning && !app.debugger.isLive }
     }
 
     // ---- Run -------------------------------------------------------------------
@@ -167,7 +150,11 @@ extension DenApp {
         }
     }
 
+    // Whether nothing is built, run or debugged, so that something can be.
     fn isIdle() -> Bool => !builder.isRunning && !debugger.isLive
+
+    // Whether what is open is a package or a workspace of them.
+    var hasPackages: Bool => hasProject && (project.isPackage || project.isWorkspace)
 
     // ---- Documentation ------------------------------------------------------------
 

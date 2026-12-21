@@ -10,20 +10,17 @@ extension DenApp {
     fn registerCompiled() {
         let app = self
         let compiled = self.compiled
-        command("functionSil", "Show SIL of the Function", "Product") {
+        command("functionSil", "Show SIL of the Function", "Product", when: { app.hasProject && !app.project.isPackage && app.caretFunction != none }) {
             if let function = app.caretFunction {
                 compiled.sil(of: function)
             }
         }
 
-        command("functionIr", "Show LLVM IR of the Function", "Product") {
+        command("functionIr", "Show LLVM IR of the Function", "Product", when: { app.hasProject && app.caretFunction != none }) {
             if let function = app.caretFunction {
                 compiled.ir(of: function)
             }
         }
-
-        commands.command("functionSil")!.enablement = { app.hasProject && !app.project.isPackage && app.caretFunction != none }
-        commands.command("functionIr")!.enablement = { app.hasProject && app.caretFunction != none }
     }
 
     fn wireCompiled() {

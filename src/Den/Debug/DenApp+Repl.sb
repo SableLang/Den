@@ -19,7 +19,7 @@ extension DenApp {
             app.repl.restart()
         }
 
-        command("sendToRepl", "Send Selection to REPL", "Editor") {
+        command("sendToRepl", "Send Selection to REPL", "Editor", when: { app.editor != none }) {
             guard let view = app.editor else {
                 return
             }
@@ -35,19 +35,15 @@ extension DenApp {
             app.repl.send(text)
         }
 
-        commands.command("sendToRepl")!.enablement = { app.editor != none }
-
         command("newScratch", "New Scratch File", "File") { app.scratches.make() }
-        command("runScratch", "Run Scratch File", "Editor", "Ctrl+Shift+Enter") {
+        command("runScratch", "Run Scratch File", "Editor", "Ctrl+Shift+Enter", when: { app.showing.map { Scratches.isScratch($0.path) } ?? false }) {
             if let shown = app.showing, Scratches.isScratch(shown.path), let view = app.editor {
                 _ = app.documents?.saveAll()
                 app.scratches.run(shown.path, view.buffer.lines)
             }
         }
 
-        commands.command("runScratch")!.enablement = { app.showing.map { Scratches.isScratch($0.path) } ?? false }
-        command("stopScratch", "Stop Scratch File", "Editor") { app.scratches.stop() }
-        commands.command("stopScratch")!.enablement = { app.scratches.isRunning }
+        command("stopScratch", "Stop Scratch File", "Editor", when: { app.scratches.isRunning }) { app.scratches.stop() }
 
         scratches.open = { path in app.documents?.open(path) }
         scratches.changed = { app.marksStale = true }

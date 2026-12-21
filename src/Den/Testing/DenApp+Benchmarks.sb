@@ -13,27 +13,28 @@ extension DenApp {
     fn registerBenchmarks() {
         let app = self
         let benchmarks = self.benchmarks
-        command("benchmark", "Benchmark", "Product", "Ctrl+Alt+B") { benchmarks.run([]) }
-        command("benchmarkFile", "Benchmark This File", "Product") {
+        let canBenchmark = { app.hasPackages && app.isIdle() }
+        command("benchmark", "Benchmark", "Product", "Ctrl+Alt+B", when: canBenchmark) { benchmarks.run([]) }
+        command("benchmarkFile", "Benchmark This File", "Product", when: { canBenchmark() && (app.showing?.path.hasSuffix(".sb") ?? false) }) {
             if let shown = app.showing {
                 benchmarks.run(file: shown.path)
             }
         }
 
-        command("benchmarkCaret", "Benchmark Under the Caret", "Product") {
+        command("benchmarkCaret", "Benchmark Under the Caret", "Product", when: { canBenchmark() && app.caretLine != none }) {
             if let (_, line) = app.caretLine, let view = app.editor {
                 benchmarks.run(at: line, in: view.buffer.lines)
             }
         }
 
-        command("benchmarkQuick", "Quick Check of the Benchmarks", "Product") { benchmarks.quick() }
-        command("benchmarkCompare", "Compare Benchmarks with a Branch or Commit…", "Product") {
+        command("benchmarkQuick", "Quick Check of the Benchmarks", "Product", when: canBenchmark) { benchmarks.quick() }
+        command("benchmarkCompare", "Compare Benchmarks with a Branch or Commit…", "Product", when: canBenchmark) {
             app.ask("A branch, tag or commit to compare the benchmarks with", { reference in
                 ("Compare with \(reference)", "sable bench --compare \(reference): built as they are there, and run in turn")
             }) { reference in benchmarks.compare(with: reference) }
         }
 
-        command("keepBaseline", "Keep Benchmarks as Baseline…", "Product") {
+        command("keepBaseline", "Keep Benchmarks as Baseline…", "Product", when: canBenchmark) {
             app.ask("Name the baseline (default is compared with every run)", { name in
                 name.contains("/") || name.contains(" ") ? none : ("Keep as \(name)", "sable bench --save-baseline \(name), in target/bench")
             }) { name in benchmarks.keep(as: name) }
@@ -42,21 +43,12 @@ extension DenApp {
         command("benchmarkResults", "Benchmark Results…", "Product") { benchmarks.openWindow() }
         for (kind, title) in [("sil", "Show SIL of the Benchmark"), ("asm", "Show Assembly of the Benchmark")] {
             let id = kind == "sil" ? "benchmarkSil" : "benchmarkAssembly"
-            command(id, title, "Product") {
+            command(id, title, "Product", when: { app.hasProject && app.caretLine != none }) {
                 if let (_, line) = app.caretLine, let view = app.editor {
                     benchmarks.emit(kind, at: line, in: view.buffer.lines)
                 }
             }
-
-            commands.command(id)!.enablement = { app.hasProject && app.caretLine != none }
         }
-
-        for id in ["benchmark", "benchmarkFile", "benchmarkCaret", "benchmarkQuick", "benchmarkCompare", "keepBaseline"] {
-            commands.command(id)!.enablement = { app.hasProject && (app.project.isPackage || app.project.isWorkspace) && !app.builder.isRunning && !app.debugger.isLive }
-        }
-
-        commands.command("benchmarkFile")!.enablement = { app.hasProject && !app.builder.isRunning && (app.showing?.path.hasSuffix(".sb") ?? false) }
-        commands.command("benchmarkCaret")!.enablement = { app.hasProject && !app.builder.isRunning && app.caretLine != none }
     }
 
     fn wireBenchmarks() {

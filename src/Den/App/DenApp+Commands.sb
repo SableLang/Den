@@ -14,9 +14,19 @@ import Sable.IO
 // each once, under an id. The keys are Xcode's where it has one; `Ctrl` is
 // Command on a Mac (`KeyChord.forPlatform`).
 extension DenApp {
+    // Written apart from the one with `when`, not a default of it, which a
+    // trailing closure would go to: a workaround (Rikarin/Sable#1428,
+    // SableLang/Den#172).
     fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", _ run: @escaping () -> Void) {
+        command(id, title, category, chord, when: { true }, run)
+    }
+
+    // One that can be run only while `when` says so: its menus' items and
+    // its key are off otherwise.
+    fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", when: @escaping () -> Bool, _ run: @escaping () -> Void) {
         let made = EditorCommand(id, title: title, run: run)
         made.category = category
+        made.enablement = when
         commands.add(made)
         if let parsed = KeyChord.parse(chord) {
             keys.setDefault(id, parsed)
@@ -30,14 +40,13 @@ extension DenApp {
     // (`CodeEditorCommands.keys`); here it is only shown.
     fn editing(_ id: String, _ title: String, _ category: String, _ named: String) {
         let app = self
-        command(id, title, category) {
+        command(id, title, category, when: { app.editor?.canExecute(named) ?? false }) {
             if let view = app.editor {
                 view.document?.focus(view)
                 view.execute(named)
             }
         }
 
-        commands.command(id)!.enablement = { app.editor?.canExecute(named) ?? false }
         shownChords[id] = CodeEditorCommands.keys.chord(for: named)
         shownEditing.append(named)
     }
@@ -46,13 +55,11 @@ extension DenApp {
     // of the file shown, and lists or goes to what it says.
     fn atCaret(_ id: String, _ title: String, _ chord: String, _ run: @escaping (LanguageSupport, TextPosition, OpenDocument) -> Void) {
         let app = self
-        command(id, title, "Navigate", chord) {
+        command(id, title, "Navigate", chord, when: { app.editor != none && app.showing != none }) {
             if let view = app.editor, let shown = app.showing, let support = app.language {
                 run(support, view.caret, shown)
             }
         }
-
-        commands.command(id)!.enablement = { app.editor != none && app.showing != none }
     }
 
     // The chord a command is run by, as its own or the editor's key map says.
@@ -185,14 +192,13 @@ extension DenApp {
         command("previousEditor", "Previous Tab", "Navigate", "Ctrl+Shift+LeftBracket") { documents.selectNext(-1) }
 
         // The editor answers ⌘/ itself where the language has a line comment.
-        command("lineComment", "Comment Selection", "Editor", "Ctrl+Slash") {
+        command("lineComment", "Comment Selection", "Editor", "Ctrl+Slash", when: { app.editor?.canToggleComments ?? false }) {
             if let view = app.editor {
                 view.document?.focus(view)
                 view.toggleComments()
             }
         }
 
-        commands.command("lineComment")!.enablement = { app.editor?.canToggleComments ?? false }
         shownEditing.append(CodeEditorCommands.toggleLineComment)
         editing("moveLineUp", "Move Line Up", "Editor", CodeEditorCommands.moveLinesUp)
         editing("moveLineDown", "Move Line Down", "Editor", CodeEditorCommands.moveLinesDown)
@@ -265,13 +271,12 @@ extension DenApp {
         registerCompiled()
         registerRepl()
         registerNotebooks()
-        command("stop", "Stop", "Product", "Ctrl+Period") {
+        command("stop", "Stop", "Product", "Ctrl+Period", when: { app.builder.isRunning || app.debugger.isLive }) {
             app.schemeRun?.stop()
             app.debugger.stop()
             app.builder.stop()
         }
 
-        commands.command("stop")!.enablement = { app.builder.isRunning || app.debugger.isLive }
         registerDebugging()
 
         command("clearConsole", "Clear Console", "Debug", "Ctrl+K") { (app.builder.programs.current?.console ?? app.console).clear() }

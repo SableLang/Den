@@ -10,11 +10,11 @@ import Sable.IO
 extension DenApp {
     fn registerNotebooks() {
         let app = self
+        let canRun = { app.showsNotebook && !app.notebooks.isBusy }
         command("newNotebook", "New Notebook", "File") { app.newNotebook(NotebookFile.empty) }
         command("newNotebookFromTemplate", "New Notebook from Template", "File") { app.newNotebook(NotebookFile.template) }
-        command("runNotebook", "Run Notebook", "Editor") { app.runNotebook(through: none) }
-        commands.command("runNotebook")!.enablement = { app.showsNotebook && !app.notebooks.isBusy }
-        command("runNotebookCell", "Run Notebook Through This Cell", "Editor") {
+        command("runNotebook", "Run Notebook", "Editor", when: canRun) { app.runNotebook(through: none) }
+        command("runNotebookCell", "Run Notebook Through This Cell", "Editor", when: canRun) {
             let notebooks = app.notebooks
             let at = notebooks.focused
             if at < notebooks.editing.count && notebooks.editing[at].isMarkdown {
@@ -26,11 +26,8 @@ extension DenApp {
             }
         }
 
-        commands.command("runNotebookCell")!.enablement = { app.showsNotebook && !app.notebooks.isBusy }
-        command("stopNotebook", "Stop Notebook", "Editor") { app.notebooks.stop() }
-        command("clearNotebookOutputs", "Clear Notebook Outputs", "Editor") { app.notebooks.clearOutputs() }
-        commands.command("clearNotebookOutputs")!.enablement = { app.showsNotebook }
-        commands.command("stopNotebook")!.enablement = { app.notebooks.isBusy }
+        command("stopNotebook", "Stop Notebook", "Editor", when: { app.notebooks.isBusy }) { app.notebooks.stop() }
+        command("clearNotebookOutputs", "Clear Notebook Outputs", "Editor", when: { app.showsNotebook }) { app.notebooks.clearOutputs() }
 
         notebooks.addPicture = { svg, name in
             if let document = app.application?.document {
