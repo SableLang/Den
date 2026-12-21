@@ -21,8 +21,10 @@ public struct JobLog: Sendable {
     public private(set) var groups: String[] = []
 
     public init(_ text: String) {
+        // The newline at the end ends the last line; it begins no other.
+        let ended = text.hasSuffix("\n") ? String(text.dropLast(1)) : text
         var inside = -1
-        for raw in text.split("\n") {
+        for raw in ended.split("\n") {
             var line = JobLog.plain(JobLog.untimed(String(raw)))
             if line.hasSuffix("\r") {
                 line = String(line.dropLast(1))
