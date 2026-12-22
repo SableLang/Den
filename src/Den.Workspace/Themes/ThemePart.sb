@@ -1,0 +1,54 @@
+module Den.Workspace
+
+/// What a theme gives a colour to: its name in a theme's file, its title in
+/// Settings, the editor's tokens it sets, and Den's own colours for it,
+/// which are those of `ui/theme.acss` (a test compares them).
+///
+/// ```sable
+/// assert(ThemePart.named("keyword")!.title == "Keywords" && ThemePart.named("cursor") == none)
+/// ```
+public struct ThemePart: Sendable {
+    public let name: String
+    public let title: String
+
+    /// The custom properties it sets on the editor; for the background and
+    /// the text, the token of the window they are otherwise.
+    public let tokens: String[]
+    public let light: ThemeColor
+    public let dark: ThemeColor
+
+    init(_ name: String, _ title: String, _ tokens: String[], light: String, dark: String) {
+        self.name = name
+        self.title = title
+        self.tokens = tokens
+        self.light = ThemeColor.read(light)!
+        self.dark = ThemeColor.read(dark)!
+    }
+
+    /// Den's own colour for it.
+    public fn byDefault(dark isDark: Bool) -> ThemeColor => isDark ? dark : light
+
+    public static fn named(_ name: String) -> ThemePart? => all.first(where: { $0.name == name })
+
+    /// Each, in the order Settings and a theme's file have them.
+    public static let all: ThemePart[] = [
+        ThemePart("background", "Background", ["--den-editor"], light: "#ffffff", dark: "#1f1f24"),
+        ThemePart("text", "Text", ["--text"], light: "#262628", dark: "#e3e3e6"),
+        ThemePart("selection", "Selection", ["--selection-color"], light: "#b4d8fd", dark: "#47577a"),
+        ThemePart("caret-line", "Caret's line", ["--den-caret-line"], light: "#007aff17", dark: "#ffffff14"),
+        ThemePart("line-number", "Line numbers", ["--text-muted"], light: "#77777c", dark: "#98989f"),
+        ThemePart("indent-guide", "Indent guides", ["--code-indent-guide"], light: "#ececef", dark: "#2e2e35"),
+        ThemePart("keyword", "Keywords", ["--code-keyword"], light: "#9b2393", dark: "#ff7ab2"),
+        ThemePart("type", "Types", ["--code-type"], light: "#3900a0", dark: "#dabaff"),
+        ThemePart("function", "Functions", ["--code-function"], light: "#326d74", dark: "#78c2b3"),
+        ThemePart("property", "Properties", ["--code-property"], light: "#326d74", dark: "#78c2b3"),
+        ThemePart("string", "Strings", ["--code-string"], light: "#c41a16", dark: "#ff8170"),
+        ThemePart("number", "Numbers", ["--code-number"], light: "#1c00cf", dark: "#d9c97c"),
+        ThemePart("comment", "Comments", ["--code-comment"], light: "#5d6c79", dark: "#7f8c98"),
+        ThemePart("directive", "Directives", ["--code-directive"], light: "#643820", dark: "#ffa14f"),
+        ThemePart("tag", "Tags in markup", ["--code-tag"], light: "#9b2393", dark: "#ff7ab2"),
+        ThemePart("attribute", "Attributes in markup", ["--code-attribute"], light: "#815f03", dark: "#cc9768"),
+        ThemePart("bracket-flash", "Matching bracket", ["--den-bracket-flash"], light: "#ffee3d", dark: "#fffa4d"),
+        ThemePart("search", "Vim's matches", ["--den-vim-match"], light: "#ffd60a59", dark: "#ffd60a40"),
+    ]
+}

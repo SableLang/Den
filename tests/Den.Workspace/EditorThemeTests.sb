@@ -1,0 +1,95 @@
+module EditorThemeTests
+
+// The code editor's themes (Den.Workspace): their colours, their files and
+// the folder they are kept in.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn part(_ name: String) -> ThemePart => ThemePart.named(name)!
+
+@test
+fn aThemeIsReadBackAsItWasWritten() {
+    var theme = EditorTheme("Late Night", isDark: true)
+    for (at, each) in ThemePart.all.enumerated() {
+        theme.set(each, ThemeColor(red: at, green: 255 - at, blue: 128, alpha: at % 2 == 0 ? 255 : 40))
+    }
+
+    let (read, why) = EditorThemeFile.read(EditorThemeFile.write(theme))
+    expect(read == theme && why.isEmpty)
+}
+
+@test
+fn aThemeHasOnlyWhatItChanges() {
+    let (read, _) = EditorThemeFile.read("// Mine.\n\nname: Paper\nappearance: light\nBackground: #FDF6E3\n")
+    let theme = read!
+    expect(!theme.isDark && theme.colors.count == 1)
+    expect(theme.color(part("background")).written == "#fdf6e3")
+    expect(theme.color(part("keyword")) == part("keyword").light)
+    expect(theme.sheet.contains("background-color: #fdf6e3") && !theme.sheet.contains("--code-keyword"))
+    expect(theme.sheet.contains("code-editor.code code-minimap,"))
+}
+
+@test
+fn aFileThatIsNoThemeSaysWhy() {
+    fn why(_ text: String) -> String {
+        let (read, said) = EditorThemeFile.read(text)
+        expect(read == none)
+        return said
+    }
+
+    expect(why("").contains("no name"))
+    expect(why("name: A\n").contains("light or dark"))
+    expect(why("name: A\nappearance: dim\n") == "line 2: the appearance is light or dark, not dim")
+    expect(why("name: A\nappearance: dark\ncursor: #ffffff\n") == "line 3: a theme has no colour named cursor")
+    expect(why("name: A\nappearance: dark\n\ntext: white\n").hasPrefix("line 4: white is no colour"))
+    expect(why("{ \"colors\": 1 }\nhello").hasPrefix("line 1"))
+}
+
+@test
+fn aColourGoesToItsHueAndBack() {
+    for text in ["#000000", "#ffffff", "#808080", "#ff7ab2", "#0a84ff", "#1c00cf", "#815f03", "#78c2b3"] {
+        let color = ThemeColor.read(text)!
+        let (hue, saturation, lightness) = color.parts
+        expect(ThemeColor.of(hue: hue, saturation: saturation, lightness: lightness).written == text)
+    }
+}
+
+@test
+fn aFolderKeepsThemesApart() {
+    let made = try! Temp.directory(startingWith: "den-themes-")
+    let folder = ThemeFolder(made.path.appending("themes"))
+    expect(folder.read().0.isEmpty)
+    let first = folder.write(EditorTheme("A/B", isDark: true))
+    let second = folder.write(EditorTheme("A B", isDark: false))
+    expect(first.saved && second.saved && first.said != second.said)
+    var (found, problems) = folder.read()
+    expect(found.map { $0.name } == ["A B", "A/B"] && problems.isEmpty)
+
+    // Written again under another name, it stays in its file.
+    found[0].name = "C"
+    expect(folder.write(found[0]).said == second.said)
+    try! File.write(folder.path.appending("x.dentheme"), "name: c\nappearance: dark\n")
+    try! File.write(folder.path.appending("y.dentheme"), "nothing")
+    let (again, said) = folder.read()
+    expect(again.count == 2 && said.count == 2)
+    expect(folder.remove(again[0]) == none)
+    expect(folder.read().0.map { $0.name } == ["C"])
+}
+
+// Den's own colours are in ui/theme.acss, which the window is drawn with;
+// ThemePart has them to show and to start from.
+@test
+fn densOwnColoursAreTheStylesheets() {
+    let sheet = try! File.read(FilePath("ui/theme.acss"))
+    for (rule, isDark) in [(":root.theme-light {", false), (":root.theme-dark {", true)] {
+        let (_, after) = sheet.splitOnce(rule)!
+        let (block, _) = String(after).splitOnce("\n}")!
+        for each in ThemePart.all {
+            for token in each.tokens {
+                expect(String(block).contains("\n    \(token): \(each.byDefault(dark: isDark).written);"), "\(token), dark: \(isDark)")
+            }
+        }
+    }
+}

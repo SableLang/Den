@@ -1,0 +1,89 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The folder the user's themes are kept in, `~/.den/themes`: a file each.
+public struct ThemeFolder: Sendable {
+    public let path: FilePath
+
+    public init(_ path: FilePath) {
+        self.path = path
+    }
+
+    /// Its themes, by their names, and a line for each file that could not
+    /// be read or has the name of one before it.
+    public fn read() -> (EditorTheme[], String[]) {
+        guard let names = try? Directory.list(path) else {
+            return ([], [])
+        }
+
+        var found: EditorTheme[] = []
+        var problems: String[] = []
+        for name in names.sorted() where name.hasSuffix(EditorThemeFile.suffix) {
+            let file = path.appending(name)
+            guard let text = try? File.read(file) else {
+                problems.append("\(file) could not be read")
+                continue
+            }
+
+            let (read, why) = EditorThemeFile.read(text)
+            guard var theme = read else {
+                problems.append("\(file) is no theme: \(why)")
+                continue
+            }
+
+            if EditorTheme.free(theme.name, among: found.map { $0.name }) != theme.name {
+                problems.append("\(file) is left out: there is a theme named \(theme.name) already")
+                continue
+            }
+
+            theme.path = "\(file)"
+            found.append(theme)
+        }
+
+        found.sort(by: { $0.name.lowercased() < $1.name.lowercased() })
+        return (found, problems)
+    }
+
+    /// Writes a theme in its file; one that has none gets one named after
+    /// it, never another's. The path it is at, or why it could not be
+    /// written (`saved` false).
+    public fn write(_ theme: EditorTheme) -> (saved: Bool, said: String) {
+        var file = FilePath(theme.path)
+        if theme.path.isEmpty {
+            let named = EditorThemeFile.name(of: theme)
+            let stem = String(named.dropLast(EditorThemeFile.suffix.count))
+            file = path.appending(named)
+            var number = 2
+            while File.exists(file) {
+                file = path.appending("\(stem)-\(number)\(EditorThemeFile.suffix)")
+                number += 1
+            }
+        }
+
+        do {
+            if !Directory.exists(path) {
+                try Directory.create(path, recursive: true)
+            }
+
+            try File.write(file, EditorThemeFile.write(theme))
+            return (true, "\(file)")
+        } catch {
+            return (false, "\(file) could not be written: \(error)")
+        }
+    }
+
+    /// Takes a theme's file away; none, or why it could not be.
+    public fn remove(_ theme: EditorTheme) -> String? {
+        if theme.path.isEmpty || !File.exists(FilePath(theme.path)) {
+            return none
+        }
+
+        do {
+            try File.remove(FilePath(theme.path))
+            return none
+        } catch {
+            return "\(theme.path) could not be removed: \(error)"
+        }
+    }
+}

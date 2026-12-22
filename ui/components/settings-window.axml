@@ -51,8 +51,8 @@
                 @for (var row in rows) {
                     <SettingItem row="@row" on:changed="@change" on:reset="@resetRow"/>
                 }
-                @if (isEmpty) {
-                    <settings-none class="px-4 py-6 text-[12px] text-muted">@nothing</settings-none>
+                @if (showsTheme) {
+                    <ThemeEditor themes="@themes"/>
                 }
             </settings-rows>
         </ScrollView>
@@ -61,6 +61,8 @@
 </settings-page>
 
 @code {
+    var themes: Themes => settings.themes!
+
     // What was searched for, with Enter; nothing once the search is empty.
     var searched = ""
     var wanted: String => settings.query.value.trimmed().isEmpty ? "" : searched
@@ -118,7 +120,15 @@
             note = "In force for \(shownName): \(inForce.value(key)), from \(source.said)"
         }
 
-        return SettingRow(setting, value: value, differs: isProject ? own != none : file.differs(key), note: note)
+        var made = SettingRow(setting, value: value, differs: isProject ? own != none : file.differs(key), note: note)
+        // The user's own themes are its words.
+        if key == Themes.light || key == Themes.dark {
+            made.kind = "choice"
+            made.choices = themes.names(dark: key == Themes.dark)
+            made.areNames = true
+        }
+
+        return made
     }
 
     // What the page says, or those the search finds: Accounts' says who is
@@ -147,7 +157,7 @@
         }
     }
 
-    var notes: (any Any)[] => Rows.boxed(said)
+    var notes: (any Any)[] => Rows.boxed(isEmpty ? [SettingNote(page: chosen, text: nothing, actions: [])] : said)
 
     // A page that only says where its part is has no settings to miss.
     var isEmpty: Bool => shown.isEmpty && (said.isEmpty || SettingCatalog.all.contains(where: { $0.page == self.chosen }) && wanted.isEmpty)
@@ -155,6 +165,7 @@
 
     var rows: (any Any)[] => Rows.boxed(shown)
     var pages: (any Any)[] => Rows.boxed(SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) })
+    var showsTheme: Bool => wanted.isEmpty && chosen == "Appearance" && !isProject
     var isKeys: Bool => wanted.isEmpty && chosen == "Key Bindings"
     var isList: Bool => !isKeys
     var keysClass: String => isKeys ? "flex flex-col grow min-h-0" : "hidden"

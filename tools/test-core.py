@@ -53,6 +53,9 @@ def main():
         shutil.copytree(ROOT / "src" / module, PLACE / "src" / module)
 
     shutil.copytree(ROOT / "tests", PLACE / "tests")
+    # What a test compares Den's own colours with.
+    (PLACE / "ui").mkdir(exist_ok=True)
+    shutil.copy(ROOT / "ui" / "theme.acss", PLACE / "ui")
     shutil.copy(ROOT / "sable-toolchain", PLACE)
     (PLACE / "src" / "lib.sb").write_text("module DenCore\n", encoding="utf-8")
     text = MANIFEST.format(edition=edition[1], modules=", ".join(f'.core("{each}")' for each in modules))

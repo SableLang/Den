@@ -1,0 +1,230 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The code editor's themes: the user's, each a file in ~/.den/themes, which
+// of them is in force in light and in dark (the settings say), and what the
+// Settings window does with them (ThemeEditor). A colour changed is in force
+// at once, and written once it has stayed so for a moment.
+final class Themes {
+    static let light: String = "appearance.editorLight"
+    static let dark: String = "appearance.editorDark"
+
+    let all: Signal<EditorTheme[]> = Signal([])
+    let folder: ThemeFolder?
+    unowned let settings: UserSettings
+    let layout: WindowLayout
+
+    // What went wrong, or was done, last: the page says it.
+    let said: Signal<String> = Signal("")
+
+    // Those changed and not written yet, by their file, and the frames since
+    // the last change.
+    var unwritten: String[] = []
+    var frames: Int = 0
+
+    var log: ((String, String) -> Void)? = none
+
+    // The file panels: a theme's file asked for, and where to export one.
+    var imports: (() -> Void)? = none
+    var exports: ((EditorTheme) -> Void)? = none
+
+    init(settings: UserSettings, layout: WindowLayout) {
+        self.settings = settings
+        self.layout = layout
+        folder = HomeFolder.path.map { ThemeFolder(FilePath($0).appending(".den/themes")) }
+    }
+
+    // ---- What is in force -------------------------------------------------------
+
+    // Whether the window is dark: the theme shown is that of its appearance,
+    // so that the lists and menus over the code fit it.
+    var isDark: Bool => layout.scheme.value != "light"
+    static fn key(dark: Bool) -> String => dark ? Themes.dark : Themes.light
+
+    // The one shown; none for Den's own colours.
+    var shown: EditorTheme? {
+        get {
+            let isDark = self.isDark
+            let name = settings.saved.value.value(Themes.key(dark: isDark))
+            return all.value.first(where: { $0.name == name && $0.isDark == isDark })
+        }
+    }
+
+    fn names(dark: Bool) -> String[] {
+        var made = [EditorTheme.den]
+        for theme in all.value where theme.isDark == dark {
+            made.append(theme.name)
+        }
+
+        return made
+    }
+
+    // The stylesheet for the one shown: the editors' colours, and those of
+    // the swatches and the sample Settings shows them by.
+    var sheet: String {
+        get {
+            let theme = shown ?? EditorTheme(EditorTheme.den, isDark: isDark)
+            var made = theme.sheet
+            for part in ThemePart.all {
+                made += "theme-color.of-\(part.name) theme-swatch { background-color: \(theme.color(part).written); }\n"
+                made += part.name == "background" ? "theme-sample { background-color: \(theme.color(part).written); }\n" : "theme-word.as-\(part.name) { color: \(theme.color(part).written); }\n"
+            }
+
+            return made
+        }
+    }
+
+    // ---- Changing them ----------------------------------------------------------
+
+    // Read from the folder: at the start, and as Settings opens.
+    fn read() {
+        write()
+        guard let (found, problems) = folder?.read() else {
+            return
+        }
+
+        all.value = found
+        for problem in problems {
+            log?(problem, "warning")
+        }
+
+        for isDark in [false, true] {
+            let name = settings.file.value(Themes.key(dark: isDark))
+            if name != EditorTheme.den && !found.contains(where: { $0.name == name && $0.isDark == isDark }) {
+                log?("There is no \(isDark ? "dark" : "light") editor theme named \(name) in ~/.den/themes: Den's own colours are used", "warning")
+            }
+        }
+    }
+
+    // Takes one in, under a name of its own, and shows it.
+    fn add(_ made: EditorTheme) -> Bool {
+        guard let kept = folder else {
+            said.value = "Den has no home folder to keep a theme in"
+            return false
+        }
+
+        var theme = made
+        theme.path = ""
+        theme.name = EditorTheme.free(theme.name, among: all.peek().map { $0.name })
+        let (saved, file) = kept.write(theme)
+        if !saved {
+            said.value = file
+            return false
+        }
+
+        theme.path = file
+        var next = all.peek()
+        next.append(theme)
+        next.sort(by: { $0.name.lowercased() < $1.name.lowercased() })
+        all.value = next
+        settings.setOwn(Themes.key(dark: theme.isDark), theme.name)
+        said.value = ""
+        return true
+    }
+
+    // A copy of the one shown, to change.
+    fn copy() {
+        let isDark = layout.scheme.peek() != "light"
+        var theme = shown ?? EditorTheme(isDark ? "Den Dark" : "Den Light", isDark: isDark)
+        theme.name = "\(theme.name) Copy"
+        _ = add(theme)
+    }
+
+    // The one shown, changed: in force at once, written in a moment.
+    fn change(_ theme: EditorTheme) {
+        var next = all.peek()
+        guard let at = next.firstIndex(where: { $0.path == theme.path }) else {
+            return
+        }
+
+        next[at] = theme
+        all.value = next
+        frames = 0
+        if !unwritten.contains(theme.path) {
+            unwritten.append(theme.path)
+        }
+    }
+
+    // Its new name: the setting names it too.
+    fn rename(_ theme: EditorTheme, _ wanted: String) {
+        let name = wanted.trimmed()
+        if name.isEmpty || name == theme.name {
+            return
+        }
+
+        var next = theme
+        next.name = EditorTheme.free(name, among: all.peek().filter { $0.path != theme.path }.map { $0.name })
+        change(next)
+        settings.setOwn(Themes.key(dark: theme.isDark), next.name)
+        write()
+    }
+
+    fn remove(_ theme: EditorTheme) {
+        if let why = folder?.remove(theme) {
+            said.value = why
+            return
+        }
+
+        unwritten = unwritten.filter { $0 != theme.path }
+        all.value = all.peek().filter { $0.path != theme.path }
+        settings.setOwn(Themes.key(dark: theme.isDark), EditorTheme.den)
+        said.value = ""
+    }
+
+    fn take(from path: String) {
+        guard let text = try? File.read(FilePath(path)) else {
+            said.value = "\(path) could not be read"
+            return
+        }
+
+        let (read, why) = EditorThemeFile.read(text)
+        guard let theme = read else {
+            said.value = "\(path) is no theme: \(why)"
+            return
+        }
+
+        if add(theme), let taken = all.peek().first(where: { $0.name == settings.file.value(Themes.key(dark: theme.isDark)) }) {
+            // It is not seen where the window has the other appearance.
+            let isSeen = theme.isDark == (layout.scheme.peek() != "light")
+            said.value = isSeen ? "" : "\(taken.name) is a \(theme.isDark ? "dark" : "light") theme: it is shown when Den is \(theme.isDark ? "dark" : "light")"
+        }
+    }
+
+    fn give(_ theme: EditorTheme, to path: String) {
+        do {
+            try File.write(FilePath(path), EditorThemeFile.write(theme))
+            said.value = "\(theme.name) was exported to \(path)"
+        } catch {
+            said.value = "\(path) could not be written: \(error)"
+        }
+    }
+
+    // ---- Their files ------------------------------------------------------------
+
+    // Once a frame: half a second after the last change, they are written.
+    fn poll() {
+        if unwritten.isEmpty {
+            return
+        }
+
+        frames += 1
+        if frames >= 30 {
+            write()
+        }
+    }
+
+    fn write() {
+        for path in unwritten {
+            if let theme = all.peek().first(where: { $0.path == path }), let (saved, why) = folder?.write(theme), !saved {
+                said.value = why
+                log?(why, "error")
+            }
+        }
+
+        unwritten = []
+    }
+}

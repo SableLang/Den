@@ -1,0 +1,31 @@
+@component ThemeColorItem
+@tag theme-color-item
+@param row: ThemeColorRow
+@event chosen: String
+<!-- A colour of the editor's theme in Settings: a swatch, which the theme's
+     own stylesheet colours (Themes.sheet), and what it is of; one that is
+     not Den's own is marked. -->
+<style>
+    :host { @apply flex w-[188px] shrink-0; }
+    theme-color { @apply flex grow items-center gap-2 px-2 py-1 rounded-md text-[12px] text-fg; }
+    theme-color:hover { @apply bg-hover; }
+    theme-color.chosen { @apply bg-accent text-on-accent; }
+    theme-swatch { @apply w-4 h-4 shrink-0 rounded border border-line; }
+    theme-changed { @apply hidden w-1.5 h-1.5 shrink-0 rounded-full bg-accent; }
+    theme-color.changed theme-changed { @apply flex; }
+    theme-color.chosen theme-changed { background-color: var(--accent-text); }
+</style>
+<theme-color class="@classes" on:click="@choose">
+    <theme-swatch/>
+    @title
+    <theme-changed use:help="Not Den's own"/>
+</theme-color>
+
+@code {
+    var title: String => row.title
+    var classes: String => "of-\(row.name) \(row.isChosen ? "chosen" : "") \(row.isChanged ? "changed" : "")"
+
+    fn choose() {
+        chosen(row.name)
+    }
+}

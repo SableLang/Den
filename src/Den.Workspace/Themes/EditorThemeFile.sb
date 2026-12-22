@@ -1,0 +1,94 @@
+module Den.Workspace
+
+/// A theme as a file, fit to read, to share and to keep in a dotfiles
+/// repository: its name, whether it is dark, and a line for each colour it
+/// changes. Lines that begin with `//` say what they like.
+///
+/// ```sable
+/// let text = "name: Night\nappearance: dark\nkeyword: #00ff00\n"
+/// let (read, _) = EditorThemeFile.read(text)
+/// assert(read!.name == "Night" && read!.isDark && EditorThemeFile.write(read!) == text)
+/// assert(EditorThemeFile.read("name: Night\nappearance: dark\nkeyword: green\n").1 == "line 3: green is no colour; one is written #rrggbb")
+/// ```
+public enum EditorThemeFile {
+    /// The extension a theme's file has.
+    public static let suffix = ".dentheme"
+
+    /// A theme from its file's text, or why it is none.
+    public static fn read(_ text: String) -> (EditorTheme?, String) {
+        var name = ""
+        var isDark: Bool? = none
+        var colors: [String: ThemeColor] = [:]
+        for (at, each) in text.split("\n", omittingEmpty: false).enumerated() {
+            let line = String(each).trimmed()
+            if line.isEmpty || line.hasPrefix("//") {
+                continue
+            }
+
+            guard let (left, right) = line.splitOnce(":") else {
+                return (none, "line \(at + 1): a line of a theme is a name, a colon and a value")
+            }
+
+            let key = String(left).trimmed().lowercased()
+            let value = String(right).trimmed()
+            match key {
+                case "name" => name = value
+                case "appearance" => {
+                    if value != "light" && value != "dark" {
+                        return (none, "line \(at + 1): the appearance is light or dark, not \(value)")
+                    }
+
+                    isDark = value == "dark"
+                }
+                case _ => {
+                    guard let part = ThemePart.named(key) else {
+                        return (none, "line \(at + 1): a theme has no colour named \(key)")
+                    }
+
+                    guard let color = ThemeColor.read(value) else {
+                        return (none, "line \(at + 1): \(value) is no colour; one is written #rrggbb")
+                    }
+
+                    colors[part.name] = color
+                }
+            }
+        }
+
+        if name.isEmpty {
+            return (none, "it has no name: line")
+        }
+
+        guard let dark = isDark else {
+            return (none, "it does not say whether it is light or dark: an appearance: line does")
+        }
+
+        return (EditorTheme(name, isDark: dark, colors: colors), "")
+    }
+
+    /// A theme's file's text.
+    public static fn write(_ theme: EditorTheme) -> String {
+        var made = "name: \(theme.name)\nappearance: \(theme.isDark ? "dark" : "light")\n"
+        for part in ThemePart.all {
+            if let color = theme.colors[part.name] {
+                made += "\(part.name): \(color.written)\n"
+            }
+        }
+
+        return made
+    }
+
+    /// The name its file has, after its own.
+    ///
+    /// ```sable
+    /// assert(EditorThemeFile.name(of: EditorTheme("Late / Night", isDark: true)) == "Late---Night.dentheme")
+    /// ```
+    public static fn name(of theme: EditorTheme) -> String {
+        var made = ""
+        for each in theme.name.toArray().map({ String([$0]) }) {
+            let fits = (each >= "a" && each <= "z") || (each >= "A" && each <= "Z") || (each >= "0" && each <= "9") || each == "-" || each == "_"
+            made += fits ? each : "-"
+        }
+
+        return "\(made)\(suffix)"
+    }
+}

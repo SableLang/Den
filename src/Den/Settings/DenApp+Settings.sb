@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
+import Anbu.Reactive
 import Den.SourceControl
 import Den.Toolchain
 import Den.Workspace
@@ -61,9 +62,46 @@ extension DenApp {
             console.write("Settings: \(problem); its default is used", kind: "warning")
         }
 
+        wireThemes()
         documents?.tidy = { text, path in app.tidy(text, path) }
         readKeys()
         apply("")
+    }
+
+    // The editor's themes: read now and as Settings opens, and their files
+    // chosen in the system's panels.
+    fn wireThemes() {
+        let app = self
+        let themes = self.themes
+        themes.log = { text, kind in app.console.write(text, kind: kind) }
+        let isOpen = settings.isOpen
+        _ = Effect {
+            if isOpen.value {
+                themes.read()
+            }
+        }
+
+        themes.read()
+        themes.imports = {
+            var options = FileDialogOptions()
+            options.title = "Import Editor Theme"
+            app.dialogs?.openFile(options) { chosen in
+                if let path = chosen {
+                    themes.take(from: path)
+                }
+            }
+        }
+
+        themes.exports = { theme in
+            var options = FileDialogOptions()
+            options.title = "Export Editor Theme"
+            options.suggestedFileName = EditorThemeFile.name(of: theme)
+            app.dialogs?.saveFile(options) { chosen in
+                if let path = chosen {
+                    themes.give(theme, to: path)
+                }
+            }
+        }
     }
 
     // A switch turned over, by a command.

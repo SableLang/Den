@@ -74,6 +74,7 @@ public final class DenApp {
     let console: Console = Console()
     let memory: ProjectMemory = ProjectMemory()
     let settings: UserSettings = UserSettings()
+    let themes: Themes
     let welcome: Welcome = Welcome()
 
     // Den's own version, as package.sb has it.
@@ -260,6 +261,8 @@ public final class DenApp {
     /// Den as a command line asks for it: a project's folder (the working
     /// directory unless one is named), and README.md's options.
     public init(arguments: String[:]) {
+        themes = Themes(settings: settings, layout: layout)
+        settings.themes = themes
         uiRoot = DenApp.uiFolder()
         options.title = "Den"
         options.titleBar = .DrawnCompact
@@ -873,6 +876,11 @@ public final class DenApp {
             _ = layout.scheme.value
             app.applyTheme(document)
         }
+
+        // Over Den's own sheets, which came before it.
+        let colors = document.load("")
+        let themes = self.themes
+        _ = Effect { document.replace(colors, themes.sheet) }
     }
 
     // The control theme for the scheme in force, and the root's class for
@@ -1126,6 +1134,7 @@ public final class DenApp {
         builder.stop()
         language?.stop()
         github.close()
+        themes.write()
         closing = true
         application?.stop()
     }
@@ -1273,6 +1282,7 @@ public final class DenApp {
         dialogs?.poll()
         files?.poll()
         settings.poll()
+        themes.poll()
         saveAfterPause()
         watchRename()
         followMerge()

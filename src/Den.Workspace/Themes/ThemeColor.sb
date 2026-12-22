@@ -1,0 +1,151 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// A colour of a theme, as its file has it: `#rrggbb`, or `#rrggbbaa` where
+/// it lets what is under it through.
+///
+/// ```sable
+/// let pink = ThemeColor.read("#ff7ab2")!
+/// assert(pink.red == 255 && pink.alpha == 255 && pink.written == "#ff7ab2")
+/// assert(ThemeColor.read("F0A")!.written == "#ff00aa" && ThemeColor.read("#ffffff14")!.written == "#ffffff14")
+/// assert(ThemeColor.read("pink") == none && ThemeColor.read("#12345") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct ThemeColor: Sendable {
+    public let red: Int
+    public let green: Int
+    public let blue: Int
+    public let alpha: Int
+
+    public init(red: Int, green: Int, blue: Int, alpha: Int = 255) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+
+    /// From what is typed or in a file: three, four, six or eight digits,
+    /// with `#` before them or not; none where it is no colour.
+    public static fn read(_ text: String) -> ThemeColor? {
+        var digits: Int[] = []
+        let bytes = text.trimmed().utf8Bytes()
+        for (at, byte) in bytes.enumerated() {
+            if at == 0 && byte == 35 {
+                continue
+            }
+
+            let code = Int(byte)
+            if code >= 48 && code <= 57 {
+                digits.append(code - 48)
+            } else if code >= 65 && code <= 70 {
+                digits.append(code - 55)
+            } else if code >= 97 && code <= 102 {
+                digits.append(code - 87)
+            } else {
+                return none
+            }
+        }
+
+        if digits.count == 3 || digits.count == 4 {
+            var twice: Int[] = []
+            for digit in digits {
+                twice.append(digit)
+                twice.append(digit)
+            }
+
+            digits = twice
+        }
+
+        if digits.count != 6 && digits.count != 8 {
+            return none
+        }
+
+        let alpha = digits.count == 8 ? digits[6] * 16 + digits[7] : 255
+        return ThemeColor(red: digits[0] * 16 + digits[1], green: digits[2] * 16 + digits[3], blue: digits[4] * 16 + digits[5], alpha: alpha)
+    }
+
+    /// As a file and a stylesheet have it.
+    public var written: String {
+        get {
+            var made = "#\(ThemeColor.pair(red))\(ThemeColor.pair(green))\(ThemeColor.pair(blue))"
+            if alpha < 255 {
+                made += ThemeColor.pair(alpha)
+            }
+
+            return made
+        }
+    }
+
+    static fn pair(_ value: Int) -> String {
+        let digits = "0123456789abcdef".toArray()
+        return String([digits[value / 16], digits[value % 16]])
+    }
+
+    /// Its hue, in degrees from 0 to 360, and its saturation and lightness,
+    /// from 0 to 100. A grey has no hue, and says 0.
+    ///
+    /// ```sable
+    /// let (hue, saturation, lightness) = ThemeColor.read("#00ff00")!.parts
+    /// assert(hue == 120 && saturation == 100 && lightness == 50)
+    /// ```
+    public var parts: (hue: F64, saturation: F64, lightness: F64) {
+        get {
+            let r = F64(red) / 255
+            let g = F64(green) / 255
+            let b = F64(blue) / 255
+            let most = r > g ? (r > b ? r : b) : (g > b ? g : b)
+            let least = r < g ? (r < b ? r : b) : (g < b ? g : b)
+            let span = most - least
+            let lightness = (most + least) / 2
+            if span == 0 {
+                return (hue: 0, saturation: 0, lightness: lightness * 100)
+            }
+
+            let saturation = span / (lightness > 0.5 ? 2 - most - least : most + least)
+            var hue: F64 = 0
+            if most == r {
+                hue = (g - b) / span + (g < b ? 6 : 0)
+            } else if most == g {
+                hue = (b - r) / span + 2
+            } else {
+                hue = (r - g) / span + 4
+            }
+
+            return (hue: hue * 60, saturation: saturation * 100, lightness: lightness * 100)
+        }
+    }
+
+    /// Of a hue, a saturation and a lightness, as `parts` gives them; what
+    /// is past an end is the end.
+    ///
+    /// ```sable
+    /// assert(ThemeColor.of(hue: 120, saturation: 100, lightness: 50).written == "#00ff00")
+    /// assert(ThemeColor.of(hue: 120, saturation: 101, lightness: 50).written == "#00ff00")
+    /// ```
+    public static fn of(hue: F64, saturation: F64, lightness: F64, alpha: Int = 255) -> ThemeColor {
+        let s = share(saturation, of: 100)
+        let l = share(lightness, of: 100)
+        let high = l < 0.5 ? l * (1 + s) : l + s - l * s
+        let low = 2 * l - high
+        let turn = share(hue, of: 360)
+        return ThemeColor(red: channel(low, high, turn + 1.0 / 3), green: channel(low, high, turn), blue: channel(low, high, turn - 1.0 / 3), alpha: alpha)
+    }
+
+    static fn share(_ value: F64, of whole: F64) -> F64 => value < 0 ? 0 : (value > whole ? 1 : value / whole)
+
+    static fn channel(_ low: F64, _ high: F64, _ turn: F64) -> Int {
+        let at = turn < 0 ? turn + 1 : (turn > 1 ? turn - 1 : turn)
+        var made = low
+        if at < 1.0 / 6 {
+            made = low + (high - low) * 6 * at
+        } else if at < 0.5 {
+            made = high
+        } else if at < 2.0 / 3 {
+            made = low + (high - low) * (2.0 / 3 - at) * 6
+        }
+
+        let whole = Int(made * 255 + 0.5)
+        return whole < 0 ? 0 : (whole > 255 ? 255 : whole)
+    }
+}

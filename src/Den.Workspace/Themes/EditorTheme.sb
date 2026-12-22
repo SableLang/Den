@@ -1,0 +1,127 @@
+module Den.Workspace
+
+/// The code editor's colours under a name: made over Den's light ones or its
+/// dark ones, of which it changes those it has.
+///
+/// ```sable
+/// var theme = EditorTheme("Night", isDark: true)
+/// let keyword = ThemePart.named("keyword")!
+/// assert(theme.color(keyword) == keyword.dark && !theme.changes(keyword))
+/// theme.set(keyword, ThemeColor.read("#00ff00")!)
+/// assert(theme.color(keyword).written == "#00ff00" && theme.changes(keyword))
+/// theme.set(keyword, none)
+/// assert(theme == EditorTheme("Night", isDark: true))
+/// ```
+@derive(Equatable, Debug)
+public struct EditorTheme: Sendable {
+    /// What a setting has for Den's own colours, and no other theme is named.
+    public static let den: String = "Den"
+
+    public var name: String
+    public let isDark: Bool
+
+    /// The colours it changes, by their part's name.
+    public var colors: [String: ThemeColor]
+
+    /// The file it is kept in; empty for one that is in none.
+    public var path: String = ""
+
+    public init(_ name: String, isDark: Bool, colors: [String: ThemeColor] = [:], path: String = "") {
+        self.name = name
+        self.isDark = isDark
+        self.colors = colors
+        self.path = path
+    }
+
+    public fn changes(_ part: ThemePart) -> Bool => colors[part.name] != none
+    public fn color(_ part: ThemePart) -> ThemeColor => colors[part.name] ?? part.byDefault(dark: isDark)
+
+    /// Gives a part a colour; none for Den's own again.
+    public mutating fn set(_ part: ThemePart, _ color: ThemeColor?) {
+        if let wanted = color {
+            colors[part.name] = wanted
+        } else {
+            colors.remove(part.name)
+        }
+    }
+
+    /// The stylesheet that puts its colours on the code editors, and on them
+    /// alone: the lists and menus over them keep the window's. Empty where
+    /// it changes none.
+    ///
+    /// ```sable
+    /// var theme = EditorTheme("Night", isDark: true)
+    /// assert(theme.sheet.isEmpty)
+    /// theme.set(ThemePart.named("keyword")!, ThemeColor.read("#00ff00")!)
+    /// assert(theme.sheet == "code-editor.code, code-diff-editor code-editor, code-merge-editor.merging code-editor { --code-keyword: #00ff00; }\n")
+    /// ```
+    public var sheet: String {
+        get {
+            var editor = ""
+            var gutter = ""
+            var beside = ""
+            for part in ThemePart.all {
+                guard let color = colors[part.name] else {
+                    continue
+                }
+
+                let value = color.written
+                match part.name {
+                    case "background" => {
+                        editor += " background-color: \(value);"
+                        beside = " background-color: \(value);"
+                    }
+                    case "text"        => editor += " color: \(value);"
+                    case "line-number" => gutter += " color: \(value);"
+                    case _ => {
+                        for token in part.tokens {
+                            editor += " \(token): \(value);"
+                        }
+                    }
+                }
+            }
+
+            var made = ""
+            if !editor.isEmpty {
+                made += "code-editor.code, code-diff-editor code-editor, code-merge-editor.merging code-editor {\(editor) }\n"
+            }
+
+            if !gutter.isEmpty {
+                made += "code-editor.code code-gutter, code-diff-editor code-editor code-gutter, code-merge-editor.merging code-editor code-gutter {\(gutter) }\n"
+            }
+
+            // What has the window's background of its own: the gutter, the
+            // minimap and the lines pinned at the top.
+            if !beside.isEmpty {
+                var parts: String[] = []
+                for editor in ["code-editor.code", "code-diff-editor code-editor", "code-merge-editor.merging code-editor"] {
+                    for part in ["code-gutter", "code-minimap", "code-sticky"] {
+                        parts.append("\(editor) \(part)")
+                    }
+                }
+
+                made += "\(parts.joined(separator: ", ")) {\(beside) }\n"
+            }
+
+            return made
+        }
+    }
+
+    /// A name no theme has: the one wanted, or with a number after it.
+    ///
+    /// ```sable
+    /// assert(EditorTheme.free("Night", among: ["night", "Night 2"]) == "Night 3" && EditorTheme.free("den", among: []) == "den 2")
+    /// ```
+    public static fn free(_ wanted: String, among names: String[]) -> String {
+        var taken = names.map { $0.lowercased() }
+        taken.append(den.lowercased())
+        var made = wanted
+        var number = 2
+        while taken.contains(made.lowercased()) {
+            made = "\(wanted) \(number)"
+            number += 1
+        }
+
+        return made
+    }
+}

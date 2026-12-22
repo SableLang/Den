@@ -371,6 +371,12 @@ What a file has that Den does not do, such as a script, is said at its line.
 Settings (⌘,) has a page for each part of Den, with a search across them.
 ⌘+ and ⌘− change the editor's font size. Beside the looks and the editor:
 
+- **Appearance** has the code's colours too. **Copy** makes a theme of your
+  own from the one shown: press a colour, then move its hue, saturation and
+  lightness, or type it (`#rrggbb`, or `#rrggbbaa` to let what is under it
+  through), and the editor follows at once; Reset gives it Den's own colour
+  again. Import… and Export… take a theme from a file and write it to one. A
+  theme is for light or for dark, and you choose one for each.
 - **Completion and Help:** whether the list opens as you type or only with
   ⌃Space, whether it has snippets, and which help comes by itself.
 - **Build and Run:** saving first, what opens as something starts or fails,
@@ -417,6 +423,7 @@ and Den leaves the file alone until you put it right.
 | `~/.den/recents.json` | the projects you opened, with their open files and folders |
 | `~/.den/requests.json` | the last answers of your HTTP requests, without your secrets, and the environment chosen in each project |
 | `~/.den/snippets/`, `~/.den/templates/` | your snippets and file templates, one file each |
+| `~/.den/themes/` | your editor themes, one file each |
 | `~/.den/scratches/` | scratch files |
 | `.den/settings`, `.den/snippets/`, `.den/templates/` in a project | the project's settings, snippets and file templates, to commit |
 | `target/den/`, `target/notebook/` in a project | the REPL's history and the notebooks' packages |
@@ -487,8 +494,7 @@ Each has an issue with what it will take.
   not read `.sbnb` files; a run reuses nothing from the one before; pictures
   other than SVG, and export.
 - **Settings:** more accounts than GitHub's
-  ([#25](https://github.com/SableLang/Den/issues/25)); themes
-  ([#146](https://github.com/SableLang/Den/issues/146)), import from VS Code
+  ([#25](https://github.com/SableLang/Den/issues/25)); import from VS Code
   ([#147](https://github.com/SableLang/Den/issues/147)),
   line endings and encoding
   ([#150](https://github.com/SableLang/Den/issues/150)), and a language's
