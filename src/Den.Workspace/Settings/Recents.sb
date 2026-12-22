@@ -4,24 +4,33 @@ import Sable.Serialize.Json
 
 /// The projects opened, the last first, the files each had open and the
 /// folders open in its tree: what
-/// Den keeps between runs, in `~/.den/recents.json`.
+/// Den keeps between runs, in `~/.den/recents.json` (`RecentsFile`).
 ///
 /// ```sable
 /// var recents = Recents()
-/// recents.opened("/a")
-/// recents.opened("/b")
+/// recents.opened("/a", at: 100)
+/// recents.opened("/b", at: 200)
 /// recents.keep(files: ["/a/x.sb", "/a/y.sb"], shown: "/a/y.sb", in: "/a")
 /// recents.keep(folders: ["/a/src"], in: "/a")
+/// recents.keep(window: RecentWindow(x: 1, y: 2, width: 800, height: 600, parts: ["navigator"], navigator: "find", inspector: "file"), in: "/a")
 /// assert(recents.projects.map { $0.path } == ["/b", "/a"])
 /// let again = Recents(json: recents.json)
 /// assert(again == recents && again.project(at: "/a")!.shown == "/a/y.sb" && again.project(at: "/a")!.folders == ["/a/src"])
+/// assert(again.project(at: "/b")!.openedAt == 200)
 /// assert(Recents(json: "not json").projects.isEmpty)
-/// recents.remove("/a")
-/// assert(recents.projects.map { $0.path } == ["/b"])
+///
+/// recents.pin("/a", true)
+/// assert(recents.listed.map { $0.path } == ["/a", "/b"])
+/// recents.moved("/a", to: "/c")
+/// assert(recents.project(at: "/c")!.shown == "/c/y.sb" && recents.project(at: "/c")!.isPinned)
+/// recents.clear()
+/// assert(recents.projects.map { $0.path } == ["/c"])
+/// recents.remove("/c")
+/// assert(recents.projects.isEmpty)
 /// ```
 @derive(Equatable, Debug)
 public struct Recents: Sendable {
-    /// How many projects are remembered.
+    /// How many projects are remembered, beside those pinned.
     public static let kept: Int = 30
 
     public var projects: RecentProject[] = []
@@ -40,37 +49,83 @@ public struct Recents: Sendable {
                 continue
             }
 
-            let files = itemsOf(field(each, "files") ?? .Null).compactMap { asText($0) }
-            let folders = itemsOf(field(each, "folders") ?? .Null).compactMap { asText($0) }
-            projects.append(RecentProject(path: path, files: files, shown: field(each, "shown").flatMap { asText($0) } ?? "", folders: folders))
+            var project = RecentProject(path: path)
+            project.files = Recents.texts(each, "files")
+            project.shown = field(each, "shown").flatMap { asText($0) } ?? ""
+            project.folders = Recents.texts(each, "folders")
+            project.openedAt = Recents.whole(each, "openedAt")
+            project.isPinned = field(each, "pinned").flatMap { asBool($0) } ?? false
+            if let left = field(each, "window") {
+                project.window = RecentWindow(
+                    x: Recents.whole(left, "x"),
+                    y: Recents.whole(left, "y"),
+                    width: Recents.whole(left, "width"),
+                    height: Recents.whole(left, "height"),
+                    parts: Recents.texts(left, "parts"),
+                    navigator: field(left, "navigator").flatMap { asText($0) } ?? "",
+                    inspector: field(left, "inspector").flatMap { asText($0) } ?? "",
+                )
+            }
+
+            projects.append(project)
         }
     }
+
+    static fn texts(_ value: JsonValue, _ name: String) -> String[] => itemsOf(field(value, name) ?? .Null).compactMap { asText($0) }
+
+    static fn whole(_ value: JsonValue, _ name: String) -> Int => field(value, name).flatMap { asInteger($0, as: Int.self) } ?? 0
 
     public var json: String {
         get {
             var all: JsonValue[] = []
             for each in projects {
-                all.append(object([
+                var members = [
                     member("path", text(each.path)),
                     member("files", array(each.files.map { text($0) })),
                     member("shown", text(each.shown)),
                     member("folders", array(each.folders.map { text($0) })),
-                ]))
+                    member("openedAt", integer(each.openedAt)),
+                    member("pinned", boolean(each.isPinned)),
+                ]
+                if let left = each.window {
+                    members.append(member("window", object([
+                        member("x", integer(left.x)),
+                        member("y", integer(left.y)),
+                        member("width", integer(left.width)),
+                        member("height", integer(left.height)),
+                        member("parts", array(left.parts.map { text($0) })),
+                        member("navigator", text(left.navigator)),
+                        member("inspector", text(left.inspector)),
+                    ])))
+                }
+
+                all.append(object(members))
             }
 
             return render(object([member("projects", array(all))]))
         }
     }
 
+    /// As a list shows them: those pinned first, each half the last opened
+    /// first.
+    public var listed: RecentProject[] {
+        get {
+            var all = projects.filter { $0.isPinned }
+            all.append(contentsOf: projects.filter { !$0.isPinned })
+            return all
+        }
+    }
+
     public fn project(at path: String) -> RecentProject? => projects.first(where: { $0.path == path })
 
     /// A project opened: first in the list, with what it had open before.
-    public mutating fn opened(_ path: String) {
-        let before = project(at: path) ?? RecentProject(path: path)
+    public mutating fn opened(_ path: String, at time: Int = 0) {
+        var before = project(at: path) ?? RecentProject(path: path)
+        before.openedAt = time
         projects = projects.filter { $0.path != path }
         projects.insert(before, at: 0)
-        while projects.count > Recents.kept {
-            projects.removeLast()
+        while projects.filter({ !$0.isPinned }).count > Recents.kept, let last = projects.lastIndex(where: { !$0.isPinned }) {
+            projects.remove(at: last)
         }
     }
 
@@ -79,28 +134,64 @@ public struct Recents: Sendable {
         projects = projects.filter { $0.path != path }
     }
 
+    /// All taken off the list but those pinned.
+    public mutating fn clear() {
+        projects = projects.filter { $0.isPinned }
+    }
+
+    /// Kept at the top of the list, or no longer.
+    public mutating fn pin(_ path: String, _ isPinned: Bool) {
+        change(path) { $0.isPinned = isPinned }
+    }
+
+    /// A project found again in another folder: what it had open is there
+    /// too. One listed at that folder already gives way to it.
+    public mutating fn moved(_ path: String, to: String) {
+        if path == to || project(at: path) == none {
+            return
+        }
+
+        remove(to)
+        change(path) { project in
+            let there = (each: String) => WholePath.moved(each, from: path, to: to) ?? each
+            project.path = to
+            project.files = project.files.map { there($0) }
+            project.shown = there(project.shown)
+            project.folders = project.folders.map { there($0) }
+        }
+    }
+
     /// The folders open in a project's tree now.
     public mutating fn keep(folders: String[], in path: String) {
-        if let at = projects.firstIndex(where: { $0.path == path }) {
-            projects[at].folders = folders
-        } else {
-            projects.append(RecentProject(path: path, folders: folders))
-        }
+        list(path)
+        change(path) { $0.folders = folders }
     }
 
     /// What a project has open now.
     public mutating fn keep(files: String[], shown: String, in path: String) {
-        var at = 0
-        while at < projects.count {
-            if projects[at].path == path {
-                projects[at].files = files
-                projects[at].shown = shown
-                return
-            }
-
-            at += 1
+        list(path)
+        change(path) { project in
+            project.files = files
+            project.shown = shown
         }
+    }
 
-        projects.append(RecentProject(path: path, files: files, shown: shown))
+    /// How a project's window is now.
+    public mutating fn keep(window: RecentWindow, in path: String) {
+        list(path)
+        change(path) { $0.window = window }
+    }
+
+    // At the end of the list, where it is not in it.
+    mutating fn list(_ path: String) {
+        if project(at: path) == none {
+            projects.append(RecentProject(path: path))
+        }
+    }
+
+    mutating fn change(_ path: String, _ edit: (inout RecentProject) -> Void) {
+        if let at = projects.firstIndex(where: { $0.path == path }) {
+            edit(&projects[at])
+        }
     }
 }

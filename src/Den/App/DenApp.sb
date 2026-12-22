@@ -92,6 +92,19 @@ public final class DenApp {
     var projectFrame: (Int2, Int2)? = none
     var toolBar: Element? = none
 
+    // The welcome window's element, what holds it in the main window, and
+    // the window of its own it is in while it is shown over a project.
+    var welcomeHost: Element? = none
+    var welcomePlace: Element? = none
+    var welcomeWindow: (any Anbu.Window)? = none
+
+    // That window, left and not yet closed (`closeLeftWindow`).
+    var leftWindow: (any Anbu.Window)? = none
+
+    // File ▸ Open Recent, and whether --navigator chose the navigator.
+    var recentMenu: Menu? = none
+    var navigatorGiven: Bool = false
+
     // Whether --theme chose the theme for this run, over the settings.
     var themeGiven: Bool = false
     let issues: IssueList = IssueList()
@@ -262,7 +275,6 @@ public final class DenApp {
     /// directory unless one is named), and README.md's options.
     public init(arguments: String[:]) {
         themes = Themes(settings: settings, layout: layout)
-        settings.themes = themes
         uiRoot = DenApp.uiFolder()
         options.title = "Den"
         options.titleBar = .DrawnCompact
@@ -286,8 +298,11 @@ public final class DenApp {
                     layout.theme.value = next
                     themeGiven = true
                 }
-                case "--navigator" => layout.navigator.value = next
-                case "--do"        => todo = next.split(",")
+                case "--navigator" => {
+                    layout.navigator.value = next
+                    navigatorGiven = true
+                }
+                case "--do" => todo = next.split(",")
                 case _ => {
                     if !argument.hasPrefix("--") {
                         folder = argument
@@ -392,6 +407,7 @@ public final class DenApp {
         // However it ended: a program waits for the tasks that read what
         // it started.
         closeParts()
+        welcome.maker.close()
         language?.stop()
         watcher?.stop()
         for each in gitWatchers {
@@ -444,6 +460,8 @@ public final class DenApp {
             }
         }
 
+        welcomeHost = scope.element(named: "welcomeHost")
+        welcomePlace = welcomeHost?.parent
         wire(scope, document)
         host.reportUtilities()
         // Workaround (SableLang/Den#145, for SableLang/Anbu#628): the
@@ -464,11 +482,12 @@ public final class DenApp {
             if app.closesProject(event.args.reason) {
                 event.args.cancel()
                 app.closeProject()
+            } else if app.returnsToProject(event.args.reason) {
+                event.args.cancel()
+                app.leaveWelcome()
             } else if app.hidesOnClose(event.args.reason) {
                 event.args.cancel()
-                if var window = app.application?.window {
-                    window.hide()
-                }
+                app.hideWindow()
             } else if documents.anyDirty {
                 event.args.cancel()
                 app.requestClose()
@@ -660,6 +679,8 @@ public final class DenApp {
             return
         }
 
+        recentMenu = scope.element(named: "recentMenu") as? Menu
+        fillRecentMenu()
         if let bar = scope.element(named: "menuBar") as? MenuBar {
             gatherCommandItems(in: bar)
             writeShortcuts()
@@ -667,7 +688,7 @@ public final class DenApp {
         }
 
         toolBar = scope.element(named: "toolBar")
-        application.showTitleBar(welcome.isShown.peek() ? none : toolBar)
+        application.showTitleBar(welcomeFills ? none : toolBar)
     }
 
     // The controls, with Den's icons, the advanced controls, the documents'
@@ -918,6 +939,7 @@ public final class DenApp {
         title.value = opened.name
         navigator.open(folders: memory.folders(of: opened))
         application?.window.title = opened.name
+        restoreWindow(opened)
         leaveWelcome()
         offerWorkspace(opened)
     }
@@ -1072,6 +1094,8 @@ public final class DenApp {
         } else if event.kind == .WindowFocusGained {
             // A file of no project, or of one that is not watched.
             documents?.check()
+            // And the projects other Dens opened.
+            memory.refresh()
         } else if event.kind == .ReopenRequested {
             reopen()
         }
@@ -1134,6 +1158,7 @@ public final class DenApp {
         builder.stop()
         language?.stop()
         github.close()
+        memory.keepWindow()
         themes.write()
         closing = true
         application?.stop()
@@ -1143,7 +1168,8 @@ public final class DenApp {
     // id; `>text`, which chooses in the palette by what is typed; or `=text`
     // and `<text`, a line typed under the console where the program is
     // stopped and while it runs; `@120x80`, the pointer put at a point of
-    // the window, `!120x80`, a press there, `!Shift+120x80`, one with a key held, `!120x80>200x80`, a drag, `~text`, text typed, and
+    // the window, `!120x80`, a press there, `!Shift+120x80`, one with a key held,
+    // `!Right+120x80`, one with the right button, `!120x80>200x80`, a drag, `~text`, text typed, and
     // `^Ctrl+S`, keys pressed, as key bindings write them: with a canvas
     // open, once it shows something.
     fn doNext() {
@@ -1202,9 +1228,16 @@ public final class DenApp {
             return
         }
 
-        // `Shift+120x80`: what is held, then where.
+        // `Right+120x80`: the other button; `Shift+120x80`: what is held;
+        // then where.
+        var button = Anbu.Input.PointerButton.Primary
         var held = Anbu.Input.KeyModifiers.None
         var places = text
+        if places.hasPrefix("Right+") {
+            button = .Secondary
+            places = String(places.dropFirst(6))
+        }
+
         for (name, key) in [("Shift+", Anbu.Input.KeyModifiers.Shift), ("Meta+", Anbu.Input.KeyModifiers.Meta)] {
             if places.hasPrefix(name) {
                 held = key
@@ -1219,14 +1252,14 @@ public final class DenApp {
 
         document.dispatch(PointerEvent(phase: .Move, x: F32(x), y: F32(y)))
         if wanted.hasPrefix("!") {
-            document.dispatch(PointerEvent(phase: .Down, x: F32(x), y: F32(y), button: .Primary, modifiers: held))
+            document.dispatch(PointerEvent(phase: .Down, x: F32(x), y: F32(y), button: button, modifiers: held))
             var last = (x, y)
             if ends.count > 1, let end = DenApp.point(ends[1]) {
                 last = end
                 document.dispatch(PointerEvent(phase: .Move, x: F32(last.0), y: F32(last.1)))
             }
 
-            document.dispatch(PointerEvent(phase: .Up, x: F32(last.0), y: F32(last.1), button: .Primary, modifiers: held))
+            document.dispatch(PointerEvent(phase: .Up, x: F32(last.0), y: F32(last.1), button: button, modifiers: held))
         }
     }
 
@@ -1310,7 +1343,13 @@ public final class DenApp {
             if let folders = navigator.foldersToKeep() {
                 memory.keep(folders: folders, of: project)
             }
+
+            keepWindow()
         }
+
+        welcome.poll()
+        closeLeftWindow()
+        followRecent()
 
         github.poll()
         canvas.fit(in: canvasHost)

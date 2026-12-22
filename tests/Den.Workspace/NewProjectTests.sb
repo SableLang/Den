@@ -1,0 +1,40 @@
+module NewProjectTests
+
+// NewProject and AnbuTemplate (Den.Workspace): what New Project writes, in
+// a temporary folder.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+@test
+fn aWorkspaceIsMadeAndTakenAway() {
+    let folder = try! Temp.directory(startingWith: "den-new-")
+    let project = NewProject(.Workspace, name: "all", folder: "\(folder.path)")
+    try! project.finish()
+    expect(WorkspaceManifest(try! File.read(FilePath(project.path).appending("workspace.sb"))).members.isEmpty)
+    expect(project.problem(exists: { Directory.exists(FilePath($0)) }) != none)
+    project.undo()
+    expect(!Directory.exists(FilePath(project.path)))
+}
+
+@test
+fn anApplicationIsWrittenOverTheProgramSableMade() {
+    let folder = try! Temp.directory(startingWith: "den-new-")
+    let project = NewProject(.Application, name: "app", folder: "\(folder.path)")
+    let root = FilePath(project.path)
+    try! Directory.create(root.appending("src"), recursive: true)
+    try! File.write(root.appending("package.sb"), "import Sable.Build\n\nlet manifest = Package {\n    name: \"app\",\n    dependencies: [],\n}\n")
+    try! File.write(root.appending("src/main.sb"), "module App\n\nfn main() {\n}\n")
+    try! project.finish()
+    expect((try! File.read(root.appending("package.sb"))).contains(AnbuTemplate.anbu))
+    expect((try! File.read(root.appending("src/main.sb"))).hasPrefix("module App\n"))
+}
+
+@test
+fn aFolderInARepositoryIsOfIt() {
+    let folder = try! Temp.directory(startingWith: "den-new-")
+    try! Directory.create(folder.path.appending(".git"))
+    try! Directory.create(folder.path.appending("a/b"), recursive: true)
+    expect(NewProject.repository(holding: "\(folder.path)/a/b") == "\(folder.path)")
+}

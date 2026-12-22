@@ -1,0 +1,77 @@
+module Den.Workspace
+
+/// A program with a window, on Anbu and Platform, made of the program `sable
+/// new --bin` makes: Sable has no template of its own for one.
+public enum AnbuTemplate {
+    /// Den's own: what it is built with is what it has a new application
+    /// built with. package.sb and sable-toolchain have the same, which a
+    /// test holds them to.
+    public static let platform: String = "a69443cf4c2bbd7ca77d52e436f91e5340c109aa"
+    public static let anbu: String = "4a1523897c79f88b87b3d2ff7ddef988385c6d2c"
+    public static let toolchain: String = "0.24.0"
+
+    /// The manifest, with Anbu and Platform among its dependencies.
+    ///
+    /// ```sable
+    /// let made = AnbuTemplate.manifest(from: "import Sable.Build\n\nlet manifest = Package {\n    name: \"app\",\n    dependencies: [],\n}\n")
+    /// assert(made.contains("name: \"app\"") && made.contains(".git(\"anbu\"") && !made.contains("dependencies: []"))
+    /// ```
+    public static fn manifest(from made: String) -> String {
+        let url = "https://github.com/SableLang/Platform"
+        let packages = ["platform", "platform-ui", "platform-ui-desktop"].map { "        .git(\"\($0)\", \"\(url)\", rev: \"\(platform)\"),\n" }.joined()
+        let listed = "dependencies: [\n        // The same Anbu as Platform's platform-ui names: they move together.\n\(packages)        .git(\"anbu\", \"https://github.com/SableLang/Anbu\", rev: \"\(anbu)\"),\n    ],"
+        return made.replacing("dependencies: [],", with: listed)
+    }
+
+    /// The program: the module `sable new` named, and a window with a button
+    /// that counts.
+    ///
+    /// ```sable
+    /// let made = AnbuTemplate.program(from: "module App\n\nfn main() {\n}\n", name: "app")
+    /// assert(made.hasPrefix("module App\n") && made.contains("options.title = \"app\""))
+    /// ```
+    public static fn program(from made: String, name: String) -> String {
+        let named = made.split("\n").map { String($0) }.first(where: { $0.hasPrefix("module ") }) ?? "module Main"
+        return """
+        \(named)
+
+        import Anbu
+        import Anbu.Controls
+        import Platform.Ui
+        import Platform.Ui.Desktop
+        import Sable.IO
+        import Sable.Math.Geometry
+
+        let sheet: String = \"\"\"
+        root { padding: 32px; row-gap: 16px; background-color: #ffffff; color: #262628; }
+        @media (prefers-color-scheme: dark) { root { background-color: #1f1f24; color: #e8e8ea; } }
+        heading { font-size: 28px; }
+        \"\"\"
+
+        fn main() -> Int {
+            var options = UiApplicationOptions()
+            options.title = "\(name)"
+            options.size = Int2(640, 400)
+            options.styles = [sheet]
+            options.content = { document in
+                let heading = Element("heading")
+                heading.text = "Hello, world!"
+                document.root.append(heading)
+
+                let button = Button(label: "Click me")
+                var clicks = 0
+                EventRouter.addHandler(ClickEvent.self, on: button) { _, _ in
+                    clicks += 1
+                    heading.text = "Clicked \\(clicks) time\\(clicks == 1 ? "" : "s")"
+                }
+
+                document.root.append(button)
+            }
+
+            options.read(Environment.arguments())
+            return DesktopUiApplication.run(options)
+        }
+
+        """
+    }
+}

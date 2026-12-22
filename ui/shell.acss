@@ -124,10 +124,22 @@ popover.break-popover {
     box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 16px 40px var(--bezel-sheet-shadow), 0px 2px 6px #00000033;
 }
 welcome-host { @apply absolute inset-0; pointer-events: none; }
-welcome-view { pointer-events: auto; z-index: 10; }
-welcome-action { @apply flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] text-fg; }
-welcome-action:hover { @apply bg-hover; }
-welcome-action icon { @apply w-[18px] h-[18px] text-accent; }
+/* It comes with a short fade and rise; not where motion is reduced. */
+@keyframes welcome-comes { 0% { opacity: 0; transform: translateY(8px); } 100% { opacity: 1; transform: translateY(0px); } }
+welcome-frame { @apply absolute inset-0 bg-surface; pointer-events: auto; z-index: 10; }
+welcome-view { animation: welcome-comes 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) { welcome-view { animation: none; } }
+/* The icon's colour, glowing softly behind it. */
+welcome-start { background-image: radial-gradient(circle 230px at 50% 92px, var(--den-glow), transparent 100%); }
+/* A row is read by its label and shows its parts (recent-item). */
+button.recent-row > label { display: none; }
+button.welcome-action {
+    @apply self-stretch justify-start gap-3 px-3 py-2 rounded-lg text-[13px] text-fg;
+    border-color: transparent; background-color: transparent; background-image: none; box-shadow: none;
+}
+button.welcome-action:hover:not(:disabled) { @apply bg-hover; background-image: none; }
+button.welcome-action:active:not(:disabled) { @apply bg-row; background-image: none; }
+button.welcome-action icon { @apply w-[18px] h-[18px] text-accent; }
 memory-host { @apply absolute inset-0; pointer-events: none; }
 memory-host dialog { pointer-events: auto; }
 toolchains-host { @apply absolute inset-0; pointer-events: none; }
@@ -201,6 +213,9 @@ choice-body.selected icon, choice-body.selected palette-detail, choice-body.sele
 /* What opens over the window is drawn over the editor, whose sticky
    scroll is raised (z-index 1) and would cover what comes before it. */
 welcome-host, palette-host, options-host, breakpoint-host, settings-host, packages-host, memory-host, benchmarks-host, fuzzing-host, toolchains-host, symbols-host, github-host, rename-host, coverage-host, gallery-host { z-index: 10; }
+/* Under a welcome window that fills it, the shell is not there for Tab. */
+.welcoming shell { visibility: hidden; }
+.welcoming welcome-host, .welcoming palette-host, .welcoming options-host, .welcoming breakpoint-host, .welcoming settings-host, .welcoming packages-host, .welcoming memory-host, .welcoming benchmarks-host, .welcoming fuzzing-host, .welcoming toolchains-host, .welcoming snippets-host, .welcoming symbols-host, .welcoming diagrams-host, .welcoming github-host, .welcoming rename-host, .welcoming coverage-host, .welcoming gallery-host { visibility: visible; }
 rename-host { @apply absolute inset-0; pointer-events: none; }
 rename-host dialog { pointer-events: auto; }
 dialog.rename-dialog dialog-surface, .rename-dialog dialog-surface { max-width: 820px; }

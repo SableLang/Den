@@ -1,0 +1,38 @@
+module Den.Workspace
+
+/// What New Project makes.
+@derive(Equatable, Debug)
+public enum NewProjectKind: Sendable {
+    /// `sable new --bin`.
+    Program
+
+    /// `sable new --lib`.
+    Library
+
+    /// A folder with a workspace.sb, for several packages.
+    Workspace
+
+    /// A program with a window, on Anbu and Platform (`AnbuTemplate`).
+    Application
+
+    /// By the word the form has for it; a program for any other.
+    ///
+    /// ```sable
+    /// assert(NewProjectKind(word: "library") == .Library && NewProjectKind(word: "?") == .Program)
+    /// ```
+    public init(word: String) {
+        self = match word {
+            case "library"     => .Library
+            case "workspace"   => .Workspace
+            case "application" => .Application
+            case _             => .Program
+        }
+    }
+
+    /// The file it opens at, in its folder.
+    public var firstFile: String => match self {
+        case .Library   => "src/lib.sb"
+        case .Workspace => "workspace.sb"
+        case _          => "src/main.sb"
+    }
+}

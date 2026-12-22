@@ -110,6 +110,12 @@ extension DenApp {
 
         command("saveAll", "Save All", "File", "Ctrl+Alt+S") { _ = documents.saveAll() }
         command("closeEditor", "Close Editor", "File", "Ctrl+W") {
+            // Pressed in the welcome window over a project: it goes.
+            if let apart = app.welcomeWindow, apart.surface.isKey {
+                app.leaveWelcome()
+                return
+            }
+
             // With no tab left to close, a Mac's window goes out of the way
             // and the application stays, for its Dock icon to bring back.
             if documents.active == none {
@@ -338,7 +344,7 @@ extension DenApp {
         let app = self
         let home = HomeFolder.path ?? ""
         var items: PaletteItem[] = []
-        for recent in memory.others(than: project) {
+        for recent in memory.others(than: hasProject ? project : none) {
             let shown = WholePath.moved(recent.path, from: home, to: "~") ?? recent.path
             items.append(PaletteItem { title: recent.name, detail: shown, icon: "package-variant-closed", run: { app.switchTo(Project(recent.path)) } })
         }
@@ -348,15 +354,19 @@ extension DenApp {
 
     // Leaves the project shown, or the welcome window, for another: its
     // files are closed, once what is unsaved is seen to, and those the
-    // other had open are opened again.
-    fn switchTo(_ opened: Project) {
+    // other had open are opened again. `then` runs once it is open.
+    fn switchTo(_ opened: Project, then: @escaping () -> Void = { }) {
         if hasProject && "\(opened.root)" == "\(project.root)" {
             leaveWelcome()
+            then()
             return
         }
 
         let app = self
-        saveFirst("opening \(opened.name)") { app.enter(opened) }
+        saveFirst("opening \(opened.name)") {
+            app.enter(opened)
+            then()
+        }
     }
 
     fn enter(_ opened: Project) {
@@ -364,6 +374,8 @@ extension DenApp {
             return
         }
 
+        // How the window was is the one before's.
+        memory.keepWindow()
         while !documents.items.isEmpty {
             documents.remove(documents.items[documents.items.count - 1])
         }

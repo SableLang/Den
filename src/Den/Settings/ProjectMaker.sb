@@ -1,0 +1,100 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// Makes a new project: `sable new`, what Den adds to it (`NewProject`), and
+// `git init`, one after the other. When one fails, what it said is shown in
+// the form and the folder made is taken away again.
+final class ProjectMaker {
+    // Why the last could not be made, and which it was; and whether one is
+    // being made.
+    let problem: Signal<String> = Signal("")
+    var failed: NewProject? = none
+    let isMaking: Signal<Bool> = Signal(false)
+
+    let commands: Commands = Commands()
+    var making: NewProject? = none
+
+    fn make(_ wish: ProjectWish, then: @escaping (NewProject) -> Void) {
+        if isMaking.peek() {
+            return
+        }
+
+        let project = wish.project
+        // Asked again now: `fail` takes the folder away, which must be one
+        // made here.
+        if let why = project.problem(exists: { File.exists(FilePath($0)) || Directory.exists(FilePath($0)) }) {
+            failed = project
+            problem.value = why
+            return
+        }
+
+        problem.value = ""
+        isMaking.value = true
+        making = project
+        guard let arguments = project.arguments else {
+            finish(wish, then)
+            return
+        }
+
+        var command = ["sable"] as String[]
+        command.append(contentsOf: arguments)
+        commands.run(command, in: project.folder, then: [weak self] { succeeded, lines in
+            if succeeded {
+                self?.finish(wish, then)
+            } else {
+                self?.fail(lines.last(where: { !$0.trimmed().isEmpty }) ?? "sable new failed, and did not say why")
+            }
+        })
+    }
+
+    fn finish(_ wish: ProjectWish, _ then: @escaping (NewProject) -> Void) {
+        do {
+            try wish.project.finish()
+        } catch {
+            fail("\(wish.project.name) could not be written: \(error)")
+            return
+        }
+
+        if !wish.usesGit {
+            end(wish.project, then)
+            return
+        }
+
+        commands.run(["git", "init"], in: wish.project.path, then: [weak self] { succeeded, lines in
+            if succeeded {
+                self?.end(wish.project, then)
+            } else {
+                self?.fail("git init failed: \(lines.last(where: { !$0.trimmed().isEmpty }) ?? "is git installed?")")
+            }
+        })
+    }
+
+    fn end(_ project: NewProject, _ then: (NewProject) -> Void) {
+        making = none
+        isMaking.value = false
+        then(project)
+    }
+
+    fn fail(_ why: String) {
+        making?.undo()
+        failed = making
+        making = none
+        isMaking.value = false
+        problem.value = why
+    }
+
+    fn poll() {
+        commands.poll()
+    }
+
+    // As Den ends: nothing half made is left.
+    fn close() {
+        commands.stop()
+        making?.undo()
+        making = none
+    }
+}

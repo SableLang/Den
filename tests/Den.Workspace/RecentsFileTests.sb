@@ -1,0 +1,73 @@
+module RecentsFileTests
+
+// RecentsFile (Den.Workspace): the recent projects on the disk, in a
+// temporary folder.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn place() -> (TempDirectory, FilePath) {
+    let folder = try! Temp.directory(startingWith: "den-recents-")
+    return (folder, folder.path.appending(".den/recents.json"))
+}
+
+@test
+fn twoDensKeepEachOthersProjects() {
+    let (folder, path) = place()
+    let one = RecentsFile(path)
+    let two = RecentsFile(path)
+    one.change { $0.opened("/a", at: 1) }
+    two.change { $0.opened("/b", at: 2) }
+    one.change { $0.keep(files: ["/a/x.sb"], shown: "/a/x.sb", in: "/a") }
+    two.change { $0.pin("/b", true) }
+    let read = RecentsFile(path).recents
+    expect(read.listed.map { $0.path } == ["/b", "/a"])
+    expect(read.project(at: "/a")!.files == ["/a/x.sb"] && read.project(at: "/b")!.isPinned)
+    expect(!File.exists(FilePath("\(path).renaming")))
+    _ = folder
+}
+
+@test
+fn aProjectTakenOffInOneDenIsNotBroughtBackByAnother() {
+    let (folder, path) = place()
+    let one = RecentsFile(path)
+    one.change { $0.opened("/a", at: 1) }
+    let two = RecentsFile(path)
+    one.change { $0.remove("/a") }
+    two.change { $0.opened("/b", at: 2) }
+    expect(RecentsFile(path).recents.projects.map { $0.path } == ["/b"])
+    _ = folder
+}
+
+@test
+fn aDamagedFileIsBegunAgainAndOneThatCannotBeReadIsLeft() {
+    let (folder, path) = place()
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.write(path, "{ not json")
+    let damaged = RecentsFile(path)
+    expect(damaged.recents.projects.isEmpty)
+    damaged.change { $0.opened("/a", at: 1) }
+    expect(RecentsFile(path).recents.projects.count == 1)
+
+    // A folder in its place cannot be read as a file.
+    try! File.remove(path)
+    try! Directory.create(path)
+    let unread = RecentsFile(path)
+    unread.change { $0.opened("/b", at: 1) }
+    expect(unread.recents.projects.count == 1 && Directory.exists(path))
+    _ = folder
+}
+
+@test
+fn pinnedProjectsAreNotDroppedForNewOnes() {
+    var recents = Recents()
+    recents.opened("/kept", at: 1)
+    recents.pin("/kept", true)
+    for number in 0..<40 {
+        recents.opened("/p\(number)", at: number)
+    }
+
+    expect(recents.projects.count == Recents.kept + 1)
+    expect(recents.listed.first!.path == "/kept" && recents.project(at: "/p39") != none && recents.project(at: "/p0") == none)
+}

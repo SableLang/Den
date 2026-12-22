@@ -30,13 +30,12 @@
         <packages-problem class="px-4 py-2 mb-2 rounded-md text-[11px]">@problem</packages-problem>
     }
     <packages-page class="flex-col grow min-h-0 @dependenciesClass">
-        @if (noRows) {
-            <Empty title="No dependencies">Add one from the registry or a folder.</Empty>
-        }
         <ScrollView class="grow min-h-0">
             <packages-rows class="flex flex-col w-[700px]">
                 @for (var row in rows) {
                     <DependencyItem row="@row" on:updated="@update" on:removed="@remove"/>
+                } @empty {
+                    <Empty title="No dependencies">Add one from the registry or a folder.</Empty>
                 }
             </packages-rows>
         </ScrollView>
@@ -129,7 +128,6 @@
     }
 
     var rows: (any Any)[] => Rows.boxed(dependencies)
-    var noRows: Bool => dependencies.isEmpty
     var memberNames: (any Any)[] => Rows.boxed(members.map { $0.name })
     var chosenMember: String => members.contains(where: { $0.name == member }) ? member : (members.first?.name ?? "")
     var results: (any Any)[] => Rows.boxed(packages.results.value)

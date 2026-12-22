@@ -1,0 +1,60 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The recent projects on the disk, which several Dens may have open: each
+/// change is made to the file as it is now, not to what this Den read at
+/// its start, so that none loses another's.
+///
+/// - Writing is whole or not at all (`WholeFile`), so another Den never
+///   reads half a file.
+/// - A file that cannot be read as recents is begun again; one that is
+///   there and cannot be read at all is left as it is, and what is
+///   remembered is this run's.
+/// - Two changes written within the same moment can still cross, as no
+///   lock is held between reading and writing.
+public final class RecentsFile {
+    /// None where there is no home folder: nothing is kept.
+    public let path: FilePath?
+    public private(set) var recents: Recents = Recents()
+
+    public init(_ path: FilePath?) {
+        self.path = path
+        reload()
+    }
+
+    /// Reads what other Dens wrote; whether the file could be read, or is
+    /// not there.
+    @discardable
+    public fn reload() -> Bool {
+        guard let file = path else {
+            return false
+        }
+
+        if let text = try? File.read(file) {
+            recents = Recents(json: text)
+            return true
+        }
+
+        return !File.exists(file)
+    }
+
+    /// Makes a change to the file as it is now, and to `recents`; written
+    /// only where it changes something.
+    public fn change(_ edit: (inout Recents) -> Void) {
+        let readable = reload()
+        let before = recents
+        var next = recents
+        edit(&next)
+        recents = next
+        guard readable, next != before, let file = path else {
+            return
+        }
+
+        if let folder = file.parent, !Directory.exists(folder) {
+            _ = try? Directory.create(folder, recursive: true)
+        }
+
+        _ = try? WholeFile.write(next.json, in: "\(file)")
+    }
+}

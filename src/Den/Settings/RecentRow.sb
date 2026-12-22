@@ -1,27 +1,33 @@
 module Den
 
+import Den.SourceControl
 import Den.Workspace
 import Sable.IO
 
 // A project in the welcome window's list: its name, its folder as a person
-// writes it (`~/…`), the branch it is on, and whether it is still there.
-// `tint` is one of a few colours, the same for a name every time.
+// writes it (`~/…`), the branch it is on, when it was last opened, and
+// whether it is still there. `tint` is one of a few colours, the same for a
+// name every time.
 @derive(Equatable, Debug)
-struct RecentRow {
+struct RecentRow: Sendable {
     var path: String
     var name: String
     var folder: String
-    var branch: String
-    var isMissing: Bool
+    var opened: String
+    var isPinned: Bool
     var tint: Int
 
-    init(_ recent: RecentProject, home: String, branch: String, isMissing: Bool) {
+    // Looked for on the disk after the row is shown (`Welcome.look`).
+    var branch: String = ""
+    var isMissing: Bool = false
+
+    init(_ recent: RecentProject, home: String, now: Int) {
         path = recent.path
         name = recent.name
         let parent = FilePath(recent.path).parent.map { "\($0)" } ?? recent.path
         folder = WholePath.moved(parent, from: home, to: "~") ?? parent
-        self.branch = branch
-        self.isMissing = isMissing
+        opened = recent.openedAt == 0 ? "" : GitCommit.age(recent.openedAt, now: now)
+        isPinned = recent.isPinned
         var sum = 0
         for unit in recent.name.utf8 {
             sum = (sum * 31 + Int(unit)) % 9973
@@ -36,4 +42,26 @@ struct RecentRow {
 
     // What the tile shows: the name's first letter.
     var letter: String => name.isEmpty ? "?" : String(name.prefix(1)).uppercased()
+
+    // The row in one sentence, for a screen reader.
+    var spoken: String {
+        get {
+            var parts = [name, folder] as String[]
+            if isMissing {
+                parts.append("missing")
+            } else if !branch.isEmpty {
+                parts.append("on \(branch)")
+            }
+
+            if !opened.isEmpty {
+                parts.append("opened \(opened)")
+            }
+
+            if isPinned {
+                parts.append("pinned")
+            }
+
+            return parts.joined(separator: ", ")
+        }
+    }
 }

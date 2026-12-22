@@ -57,6 +57,8 @@ def main():
     (PLACE / "ui").mkdir(exist_ok=True)
     shutil.copy(ROOT / "ui" / "theme.acss", PLACE / "ui")
     shutil.copy(ROOT / "sable-toolchain", PLACE)
+    # What a test compares a new application's pins with.
+    shutil.copy(ROOT / "package.sb", PLACE / "den-package.sb")
     (PLACE / "src" / "lib.sb").write_text("module DenCore\n", encoding="utf-8")
     text = MANIFEST.format(edition=edition[1], modules=", ".join(f'.core("{each}")' for each in modules))
     (PLACE / "package.sb").write_text(text, encoding="utf-8")

@@ -1,0 +1,47 @@
+module Den.Workspace
+
+/// How a project's window was left: its place and size on the screen, the
+/// parts of it that were shown (`navigator`, `inspectors`, `debug-area`),
+/// and which navigator and inspector.
+@derive(Equatable, Debug)
+public struct RecentWindow: Sendable {
+    public var x: Int = 0
+    public var y: Int = 0
+    public var width: Int = 0
+    public var height: Int = 0
+    public var parts: String[] = []
+    public var navigator: String = ""
+    public var inspector: String = ""
+
+    public init() { }
+
+    public init(x: Int, y: Int, width: Int, height: Int, parts: String[], navigator: String, inspector: String) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.parts = parts
+        self.navigator = navigator
+        self.inspector = inspector
+    }
+
+    /// Whether enough of its top is on a screen to take hold of it, given
+    /// that screen's place and size: one unplugged since would leave the
+    /// window where nobody can reach it.
+    ///
+    /// ```sable
+    /// let left = RecentWindow(x: 100, y: 50, width: 800, height: 600, parts: [], navigator: "", inspector: "")
+    /// assert(left.isReachable(x: 0, y: 0, width: 1440, height: 900))
+    /// assert(!left.isReachable(x: 1440, y: 0, width: 1440, height: 900))
+    /// assert(!RecentWindow().isReachable(x: 0, y: 0, width: 1440, height: 900))
+    /// ```
+    public fn isReachable(x left: Int, y top: Int, width across: Int, height down: Int) -> Bool {
+        if width < 200 || height < 150 {
+            return false
+        }
+
+        let from = x > left ? x : left
+        let to = x + width < left + across ? x + width : left + across
+        return to - from >= 100 && y >= top - 40 && y <= top + down - 40
+    }
+}

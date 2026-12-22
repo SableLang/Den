@@ -29,14 +29,10 @@
     <row-title>@why</row-title>
     <tool-button class="small" on:click="@close" use:help="Hide until the next run"><Icon name="close"/></tool-button>
 </failure-why>
-@if (isCompared) {
-    <compared-line class="of-left">
-        <compared-side>left</compared-side>
-        <compared-value><span>@(left[0])</span><compared-differs>@(left[1])</compared-differs><span>@(left[2])</span></compared-value>
-    </compared-line>
-    <compared-line class="of-right">
-        <compared-side>right</compared-side>
-        <compared-value><span>@(right[0])</span><compared-differs>@(right[1])</compared-differs><span>@(right[2])</span></compared-value>
+@for (var side in sides) {
+    <compared-line class="of-@(side[0])">
+        <compared-side>@(side[0])</compared-side>
+        <compared-value><span>@(side[1])</span><compared-differs>@(side[2])</compared-differs><span>@(side[3])</span></compared-value>
     </compared-line>
 }
 @if (hasOutput) {
@@ -68,10 +64,21 @@
         }
     }
 
-    var comparison: TestComparison? => result.comparison
-    var isCompared: Bool => comparison != none
-    var left: String[] => comparison?.left ?? ["", "", ""]
-    var right: String[] => comparison?.right ?? ["", "", ""]
+    // What was compared, where it was: which side, then its value in three,
+    // what differs in the middle.
+    var sides: String[][] {
+        get {
+            guard let comparison = result.comparison else {
+                return []
+            }
+
+            var both = [["left"], ["right"]] as String[][]
+            both[0].append(contentsOf: comparison.left)
+            both[1].append(contentsOf: comparison.right)
+            return both
+        }
+    }
+
     var hasSnapshot: Bool => result.snapshot != none
     var hasSeed: Bool => result.seed != none
     var hasTools: Bool => hasSnapshot || hasSeed

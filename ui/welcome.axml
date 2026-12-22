@@ -1,8 +1,15 @@
 @param den: DenApp
 <!-- The welcome window (WelcomeWindow), with no project open: Den and ways
-     to begin on the left, the projects opened before on the right. It
+     to begin on the left, the projects opened before on the right; New
+     Project's form (NewProjectForm) in its place while one is made. It
      covers the shell while it is shown, and the window is made smaller for
      it. -->
 @if (den.welcome.isShown.value) {
-    <WelcomeWindow welcome="@(den.welcome)" bind:query="@welcome.query" on:opened="@welcome.open" on:forgotten="@welcome.forget" on:begun="@welcome.begin" on:startToggled="@welcome.toggleStart"/>
+    <welcome-frame class="welcome-frame">
+        @if (den.welcome.isNew.value) {
+            <NewProjectForm welcome="@(den.welcome)" bind:folder="@welcome.folder" on:folderWanted="@welcome.chooseFolder" on:made="@welcome.make" on:left="@welcome.back"/>
+        } else {
+            <WelcomeWindow welcome="@(den.welcome)" bind:query="@welcome.query" on:opened="@welcome.open" on:forgotten="@welcome.forget" on:menu="@welcome.menu" on:picked="@welcome.choose" on:begun="@welcome.begin" on:startToggled="@welcome.toggleStart" on:sableWanted="@welcome.getSable"/>
+        }
+    </welcome-frame>
 }

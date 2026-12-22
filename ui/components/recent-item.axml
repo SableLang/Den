@@ -1,56 +1,97 @@
 @component RecentItem
 @tag recent-item
 @param row: RecentRow
+@param chosen: String
 @event opened: RecentRow
 @event forgotten: RecentRow
+@event picked: RecentRow
+@event menu: RecentPlace
 <!-- A project in the welcome window's list: a tile in its own colour, its
-     name, where it is and its branch. One that is gone is greyed, and can
-     only be taken off the list. -->
+     name, where it is, its branch and when it was last opened. A press
+     chooses it, a double click opens it. One that is gone is greyed, and
+     can be looked for or taken off the list. It is a button whose label is
+     not drawn: a screen reader reads the row as that one sentence.
+     Locate… and Remove have no tooltip: it would show in the main window (a
+     workaround, SableLang/Den#236, for SableLang/Anbu#1160). -->
 <style>
-    :host { @apply flex items-center gap-3 px-3 py-2 rounded-lg; }
-    :host:hover { @apply bg-hover; }
-    :host.missing { opacity: 0.5; }
+    :host { @apply flex flex-col shrink-0; }
+    button.recent-row {
+        @apply flex items-center justify-start self-stretch gap-3 px-3 py-2 rounded-lg;
+        border-color: transparent; background-color: transparent; background-image: none; box-shadow: none;
+    }
+    button.recent-row:hover:not(:disabled) { @apply bg-hover; background-image: none; }
+    button.recent-row.chosen, button.recent-row.chosen:hover:not(:disabled) { background-color: var(--den-tab-active); }
+    button.recent-row.missing recent-tile, button.recent-row.missing recent-text { opacity: 0.5; }
     recent-tile { @apply flex items-center justify-center shrink-0 w-8 h-8 rounded-lg text-[15px] font-semibold; color: var(--den-badge-text); }
-    recent-tile.tint-0 { background-color: var(--den-badge-type); }
-    recent-tile.tint-1 { background-color: var(--den-badge-call); }
-    recent-tile.tint-2 { background-color: var(--den-badge-value); }
-    recent-tile.tint-3 { background-color: var(--den-added); }
-    recent-tile.tint-4 { background-color: var(--warning); }
-    recent-tile.tint-5 { background-color: var(--den-removed); }
+    .tint-0 > recent-tile { background-color: var(--den-badge-type); }
+    .tint-1 > recent-tile { background-color: var(--den-badge-call); }
+    .tint-2 > recent-tile { background-color: var(--den-badge-value); }
+    .tint-3 > recent-tile { background-color: var(--den-added); }
+    .tint-4 > recent-tile { background-color: var(--warning); }
+    .tint-5 > recent-tile { background-color: var(--den-removed); }
     recent-text { @apply flex flex-col grow min-w-0; }
-    recent-name { @apply text-[13px] font-semibold text-fg truncate; }
-    recent-where { @apply flex gap-2 text-[11px] text-muted; }
+    recent-line { @apply flex items-center gap-2 text-[11px] text-muted; }
+    recent-name { @apply grow min-w-0 text-[13px] font-semibold text-fg truncate; }
     recent-folder { @apply grow min-w-0 truncate; }
-    recent-branch { @apply shrink-0; }
-    recent-forget { @apply shrink-0 text-[11px] text-accent; }
+    recent-opened { @apply shrink-0; }
+    recent-line icon { @apply hidden shrink-0 w-3 h-3 text-muted; }
+    .pinned recent-line icon { @apply flex; }
+    recent-act { @apply hidden shrink-0 text-[11px] text-accent; }
+    .missing recent-act { @apply flex; }
 </style>
-<recent-tile class="@tileClass">@letter</recent-tile>
-<recent-text on:click="@openIt">
-    <recent-name>@name</recent-name>
-    <recent-where>
-        <recent-folder>@folder</recent-folder>
-        <recent-branch>@branch</recent-branch>
-    </recent-where>
-</recent-text>
-@if (isMissing) {
-    <recent-forget on:click="@forgetIt" use:help="Take it off the list; nothing is deleted">Remove</recent-forget>
-}
+<Button class="recent-row @classes" label="@spoken" tabIndex="-1" on:click="@press" on:pointerdown="@point">
+    <recent-tile>@letter</recent-tile>
+    <recent-text>
+        <recent-line>
+            <recent-name>@name</recent-name>
+            <Icon name="pin"/>
+            <recent-opened>@openedText</recent-opened>
+        </recent-line>
+        <recent-line>
+            <recent-folder>@place</recent-folder>
+            <recent-act on:click.stop="@locate">Locate…</recent-act>
+            <recent-act on:click.stop="@forget">Remove</recent-act>
+        </recent-line>
+    </recent-text>
+</Button>
 
 @code {
     var name: String => row.name
     var letter: String => row.letter
-    var folder: String => row.folder
-    var branch: String => row.isMissing ? "missing" : row.branch
-    var isMissing: Bool => row.isMissing
-    var tileClass: String => "tint-\(row.tint)"
+    // The branch first, as a long folder is cut at its end.
+    var place: String {
+        get {
+            let branch = row.isMissing ? "missing" : row.branch
+            return branch.isEmpty ? row.folder : "\(branch) · \(row.folder)"
+        }
+    }
 
-    fn openIt() {
-        if !row.isMissing {
+    var openedText: String => row.opened
+    var spoken: String => row.spoken
+    var classes: String => "tint-\(row.tint)\(row.path == chosen ? " chosen" : "")\(row.isMissing ? " missing" : "")\(row.isPinned ? " pinned" : "")"
+
+    // The first press of a pointer chooses; the second, or a key, opens.
+    fn press(_ event: RoutedEvent<ClickEvent>) {
+        if event.args.device == .Pointer && event.args.count < 2 {
+            picked(row)
+        } else {
             opened(row)
         }
     }
 
-    fn forgetIt() {
+    fn point(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button == .Secondary {
+            event.handled = true
+            menu(RecentPlace { row: row, x: event.args.x, y: event.args.y })
+        }
+    }
+
+    // Opening one that is gone asks where it is.
+    fn locate() {
+        opened(row)
+    }
+
+    fn forget() {
         forgotten(row)
     }
 }

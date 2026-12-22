@@ -1,0 +1,121 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A project about to be made: what of, its name and the folder it goes in.
+/// It says what is wrong with them before anything is made, and writes what
+/// `sable new` does not.
+@derive(Equatable, Debug)
+public struct NewProject: Sendable {
+    public var kind: NewProjectKind
+    public var name: String
+    public var folder: String
+
+    public init(_ kind: NewProjectKind, name: String, folder: String) {
+        self.kind = kind
+        self.name = name
+        self.folder = folder
+    }
+
+    /// The folder that will be made.
+    public var path: String => WholePath.joined(folder, name)
+
+    /// Why it cannot be made, or none where it can. The name is what `sable
+    /// new` takes, but for the `org/` it allows, which would be a folder.
+    ///
+    /// ```sable
+    /// let there = (path: String) => path == "/p" || path == "/p/taken"
+    /// let problem = (name: String, folder: String) => NewProject(.Program, name: name, folder: folder).problem(exists: there)
+    /// assert(problem("my-app2", "/p") == none)
+    /// assert(problem("", "/p") == "A name is needed")
+    /// assert(problem("MyApp", "/p")!.hasPrefix("A name is lower-case"))
+    /// assert(problem("2d", "/p") == "A name starts with a letter")
+    /// assert(problem("taken", "/p") == "p has a folder or file named taken already")
+    /// assert(problem("app", "") == "A folder is needed" && problem("app", "p") == "The folder has to be a whole path")
+    /// assert(problem("app", "/q") == "There is no folder /q")
+    /// ```
+    public fn problem(exists: (String) -> Bool) -> String? {
+        if name.isEmpty {
+            return "A name is needed"
+        }
+
+        let small = "abcdefghijklmnopqrstuvwxyz"
+        for each in name.toArray() {
+            if !small.contains(each) && !"0123456789-_".contains(each) {
+                return "A name is lower-case letters, digits, - and _"
+            }
+        }
+
+        if !small.contains(name.toArray()[0]) {
+            return "A name starts with a letter"
+        }
+
+        if folder.isEmpty {
+            return "A folder is needed"
+        }
+
+        if !WholePath.isAbsolute(folder) {
+            return "The folder has to be a whole path"
+        }
+
+        if !exists(folder) {
+            return "There is no folder \(folder)"
+        }
+
+        return exists(path) ? "\(WholePath.name(folder)) has a folder or file named \(name) already" : none
+    }
+
+    /// What `sable new` is run with, in `folder`; none for a workspace,
+    /// which it cannot make.
+    public var arguments: String[]? => match kind {
+        case .Workspace => none
+        case .Library   => ["new", name, "--lib"]
+        case _          => ["new", name, "--bin"]
+    }
+
+    /// Writes what `sable new` does not: a workspace, which it does not make
+    /// (Rikarin/Sable#1206), and an Anbu application's window, over the
+    /// program it made.
+    public fn finish() throws {
+        match kind {
+            case .Workspace => {
+                try Directory.create(FilePath(path))
+                try File.write(FilePath(WholePath.joined(path, "workspace.sb")), WorkspaceManifest.made(members: []))
+                try File.write(FilePath(WholePath.joined(path, ".gitignore")), "/target\n")
+            }
+            case .Application => {
+                let manifest = FilePath(WholePath.joined(path, "package.sb"))
+                let program = FilePath(WholePath.joined(path, "src/main.sb"))
+                let made = AnbuTemplate.manifest(from: try File.read(manifest))
+                let main = AnbuTemplate.program(from: try File.read(program), name: name)
+                try File.write(manifest, made)
+                try File.write(program, main)
+                try File.write(FilePath(WholePath.joined(path, "sable-toolchain")), "\(AnbuTemplate.toolchain)\n")
+            }
+            case _ => { }
+        }
+    }
+
+    /// Takes away what was made of it, after a failure: only for one whose
+    /// folder was not there before.
+    public fn undo() {
+        if Directory.exists(FilePath(path)) {
+            _ = try? Directory.remove(FilePath(path), recursive: true)
+        }
+    }
+
+    /// The repository a folder is in, or none.
+    public static fn repository(holding folder: String) -> String? {
+        var at = WholePath.isAbsolute(folder) ? FilePath(folder) : none
+        while let here = at {
+            let git = here.appending(".git")
+            if File.exists(git) || Directory.exists(git) {
+                return "\(here)"
+            }
+
+            at = here.parent
+        }
+
+        return none
+    }
+}

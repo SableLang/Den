@@ -38,8 +38,26 @@ Den opens the folder it is started in. To open another, name it:
 sable run --release -- ~/Projects/my-package
 ```
 
-With no folder, the welcome window (⇧⌘1) offers New Project, Open, Clone and
-the projects you opened before.
+With no folder, Den shows the welcome window (⇧⌘1); closing a project with
+the red button or ⇧⌘W comes back to it:
+
+- **Projects you opened before** are listed with their folder, branch and when
+  you last opened them. Type to filter, move with the arrows, and press Enter
+  or double-click to open; Enter alone goes on with the first. Right-click for
+  Show in Finder, Copy Path, Pin to Top and Remove from List, which never
+  touches the files. One that has moved is greyed: Locate… finds it again.
+- **New Project…** makes a program, a library, a workspace or an Anbu
+  application, in a folder you choose, as a git repository if you like. What
+  is wrong with a name is said as you type it.
+- **Open…**, **Clone Repository…** and **New Scratch File**; or drop a folder
+  on the window.
+- ⇧⌘1 shows it over an open project too, in a window of its own.
+- Escape leaves it. With no project open, on a Mac Den stays in the Dock, whose
+  icon brings the window back; elsewhere Den quits.
+
+File ▸ Open Recent has the same list, and Clear Menu, which keeps the pinned
+ones. A project comes back with its open files, its panels, and its window
+where it was.
 
 On Linux and Windows, read ⌘ as Ctrl throughout.
 
@@ -420,7 +438,7 @@ and Den leaves the file alone until you put it right.
 | Where | What |
 |---|---|
 | `~/.den/settings`, `~/.den/keys.yaml` | your settings and key bindings |
-| `~/.den/recents.json` | the projects you opened, with their open files and folders |
+| `~/.den/recents.json` | the projects you opened, with their open files, folders, panels and window |
 | `~/.den/requests.json` | the last answers of your HTTP requests, without your secrets, and the environment chosen in each project |
 | `~/.den/snippets/`, `~/.den/templates/` | your snippets and file templates, one file each |
 | `~/.den/themes/` | your editor themes, one file each |
@@ -440,7 +458,7 @@ sable run --release -- <folder> [options]
   `issues`, …).
 - `--do <commands>`: commands to run once the window is open, by their ids,
   with commas between (`build`, `test`, …); `@120x80` points there, `!120x80`
-  presses there, `!120x80>200x80` drags, `~text` types and `^Ctrl+S` presses keys.
+  presses there (`!Right+120x80` with the right button), `!120x80>200x80` drags, `~text` types and `^Ctrl+S` presses keys.
 - `--hot-reload`: read Den's own markup and stylesheets again as they are
   saved, for working on Den.
 - `--ui-capture <folder> --ui-frames N --ui-size WxH`: draw with no window and
@@ -473,8 +491,8 @@ Each has an issue with what it will take.
 - **A terminal** ([#13](https://github.com/SableLang/Den/issues/13)): a run's
   program has no terminal of its own, only the console, and Settings ▸
   Terminal has nothing to set.
-- **Projects:** more than one window, and the rest of the welcome window
-  ([#78](https://github.com/SableLang/Den/issues/78)).
+- **Projects:** more than one project open at a time, each in its window
+  ([#87](https://github.com/SableLang/Den/issues/87)).
 - **Schemes** ([#101](https://github.com/SableLang/Den/issues/101)):
   running in a terminal, arguments asked for at each run, and restarting as
   files are saved.

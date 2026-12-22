@@ -3,37 +3,64 @@ module Den
 import Den.Toolchain
 import Den.Workspace
 import Sable.IO
+import Sable.Time
 
 // What Den remembers between runs (`Recents`): the projects opened, the last
-// first, the files each had open and the folders open in its tree. Kept in ~/.den/recents.json, written
-// as soon as what is open changes.
+// first, the files each had open, the folders open in its tree and how its
+// window was. Kept in ~/.den/recents.json, written as soon as what is open
+// changes, and shared with the other Dens running (`RecentsFile`).
 final class ProjectMemory {
-    var recents: Recents
-    let file: FilePath?
+    let file: RecentsFile
     var written: String = ""
 
+    // The window as last seen, since when, and of which project: it is
+    // written once it has stayed the same a while, not all through a drag.
+    var window: RecentWindow? = none
+    var windowOf: String = ""
+    var windowSince: Instant = .now()
+
+    // Told when the list is no longer what it was: a project opened, pinned,
+    // taken off or found again.
+    var listChanged: () -> Void = { }
+
     init() {
-        let home = HomeFolder.path
-        file = home.map { FilePath($0).appending(".den/recents.json") }
-        recents = file.flatMap { try? File.read($0) }.map { Recents(json: $0) } ?? Recents()
+        file = RecentsFile(HomeFolder.path.map { FilePath($0).appending(".den/recents.json") })
+    }
+
+    var recents: Recents => file.recents
+
+    // A change to the list itself.
+    fn relist(_ edit: (inout Recents) -> Void) {
+        file.change(edit)
+        listChanged()
+    }
+
+    // What other Dens wrote meanwhile.
+    fn refresh() {
+        let before = recents.listed.map { ($0.path, $0.isPinned) }
+        file.reload()
+        let after = recents.listed
+        if before.count != after.count || (0..<after.count).contains(where: { before[$0].0 != after[$0].path || before[$0].1 != after[$0].isPinned }) {
+            listChanged()
+        }
     }
 
     // A project opened, first in the list.
     fn opened(_ project: Project) {
-        recents.opened("\(project.root)")
-        save()
+        let now = Int(UtcDateTime.now().unixMilliseconds / 1000)
+        relist { $0.opened("\(project.root)", at: now) }
     }
 
     // A project off the list.
     fn forget(_ path: String) {
-        recents.remove(path)
-        save()
+        relist { $0.remove(path) }
     }
 
     // The projects opened before, as they are still there.
-    fn others(than project: Project) -> RecentProject[] {
-        let current = "\(project.root)"
-        return recents.projects.filter { $0.path != current && Directory.exists(FilePath($0.path)) }
+    fn others(than project: Project?) -> RecentProject[] {
+        file.reload()
+        let current = project.map { "\($0.root)" } ?? ""
+        return recents.listed.filter { $0.path != current && Directory.exists(FilePath($0.path)) }
     }
 
     // Opens what a project had open, the shown one last.
@@ -57,11 +84,37 @@ final class ProjectMemory {
     // The folders a project had open in its tree.
     fn folders(of project: Project) -> String[] => recents.project(at: "\(project.root)")?.folders ?? []
 
+    // How a project's window was left.
+    fn window(of project: Project) -> RecentWindow? => recents.project(at: "\(project.root)")?.window
+
     // The folders open in the tree now, kept if they changed.
     fn keep(folders: String[], of project: Project) {
         if folders != self.folders(of: project) {
-            recents.keep(folders: folders, in: "\(project.root)")
-            save()
+            file.change { $0.keep(folders: folders, in: "\(project.root)") }
+        }
+    }
+
+    // How the window is now, kept once it has been so for a second.
+    fn keep(window now: RecentWindow, of project: Project) {
+        let path = "\(project.root)"
+        if window != now || windowOf != path {
+            window = now
+            windowOf = path
+            windowSince = .now()
+        } else if Instant.now() - windowSince > Duration.seconds(1) {
+            keepWindow()
+        }
+    }
+
+    // The window as last seen, kept now: as its project closes, or Den ends.
+    fn keepWindow() {
+        guard let now = window, !windowOf.isEmpty else {
+            return
+        }
+
+        if recents.project(at: windowOf)?.window != now {
+            let path = windowOf
+            file.change { $0.keep(window: now, in: path) }
         }
     }
 
@@ -78,22 +131,7 @@ final class ProjectMemory {
         let key = "\(project.root)\n\(shown)\n\(files.joined(separator: "\n"))"
         if key != written {
             written = key
-            recents.keep(files: files, shown: shown, in: "\(project.root)")
-            save()
+            file.change { $0.keep(files: files, shown: shown, in: "\(project.root)") }
         }
-    }
-
-    fn save() {
-        guard let path = file else {
-            return
-        }
-
-        if let folder = path.parent {
-            if !Directory.exists(folder) {
-                _ = try? Directory.create(folder)
-            }
-        }
-
-        _ = try? File.write(path, recents.json)
     }
 }

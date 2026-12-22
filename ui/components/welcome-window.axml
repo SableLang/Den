@@ -4,48 +4,47 @@
 @param query: String
 @event opened: RecentRow
 @event forgotten: RecentRow
+@event menu: RecentPlace
+@event picked: String
 @event begun: String
 @event startToggled: Bool
+@event sableWanted
 <!-- The welcome window, with no project open: Den and ways to begin on the
-     left, the projects opened before on the right, filtered as typed; Enter
-     opens the first the filter leaves. The filter is the parent's
+     left, the projects opened before on the right, filtered as typed. The
+     filter has the focus, and its arrows move in the list; Enter opens the
+     one chosen, the first until another is. The filter is the parent's
      (`bind:query`), which is cleared as the window is shown. -->
 <style>
     :host { @apply absolute inset-0 flex; }
+    welcome-none { @apply px-6 pt-10 text-center text-[12px] text-muted; }
 </style>
-<welcome-start class="flex flex-col items-center grow min-w-0 px-10 pt-14 pb-6 bg-surface">
+<welcome-start class="flex flex-col items-center grow min-w-0 px-10 pt-11 pb-6 bg-surface">
     <Image class="w-24 h-24" source="den-icon" description="Den"/>
     <welcome-name class="mt-3 text-[30px] font-semibold text-fg">Den</welcome-name>
     <welcome-version class="mt-1 text-[12px] text-muted">@version</welcome-version>
-    <welcome-actions class="flex flex-col w-full mt-8 gap-1">
-        <welcome-action class="no-drag" on:click="@newProject">
-            <Icon name="plus"/>
-            <welcome-label>New Project…</welcome-label>
-        </welcome-action>
-        <welcome-action class="no-drag" on:click="@openProject">
-            <Icon name="folder-outline"/>
-            <welcome-label>Open…</welcome-label>
-        </welcome-action>
-        <welcome-action class="no-drag" on:click="@clone">
-            <Icon name="source-branch"/>
-            <welcome-label>Clone Repository…</welcome-label>
-        </welcome-action>
+    @if (noSable) {
+        <welcome-missing class="no-drag flex items-center gap-2 mt-2 text-[12px] text-warning">
+            <welcome-note>Den builds and runs with sable, which was not found.</welcome-note>
+            <Button size="Small" label="Get Sable…" on:click="@getSable"/>
+        </welcome-missing>
+    }
+    <welcome-actions class="flex flex-col w-full mt-6 gap-0.5">
+        <Button class="welcome-action no-drag" label="New Project…" icon="plus" on:click="@newProject"/>
+        <Button class="welcome-action no-drag" label="Open…" icon="folder-outline" on:click="@openProject"/>
+        <Button class="welcome-action no-drag" label="Clone Repository…" icon="source-branch" on:click="@clone"/>
+        <Button class="welcome-action no-drag" label="New Scratch File" icon="file-document-outline" on:click="@scratch"/>
     </welcome-actions>
     <tool-space class="grow"/>
     <CheckBox class="no-drag text-[12px]" label="Show this window when Den starts" isChecked="@startsHere" on:toggled="@toggleStart"/>
 </welcome-start>
-<welcome-recents class="flex flex-col shrink-0 w-[300px] pt-12 px-2 pb-2 bg-side border-l border-line">
-    <SearchBox class="no-drag w-[276px] mx-1 mb-2" placeholder="Filter" bind:value="@query" on:submit="@openFirst"/>
-    @if (isEmpty) {
-        <Empty title="No projects yet">A project opened or made here is listed, to go back to.</Empty>
-    }
-    @if (noMatch) {
-        <Empty title="No match">No project's name or folder has that in it.</Empty>
-    }
-    <ScrollView class="grow min-h-0">
-        <welcome-list class="flex flex-col w-[270px] gap-0.5">
+<welcome-recents class="flex flex-col shrink-0 w-[320px] pt-12 px-2 pb-2 bg-side border-l border-line">
+    <SearchBox class="no-drag shrink-0 w-[296px] mx-1 mb-2" placeholder="Filter" bind:value="@query" use:autofocus on:submit="@openChosen" on:keydown="@key"/>
+    <ScrollView class="recent-scroll grow min-h-0">
+        <welcome-list class="flex flex-col w-[292px] gap-0.5">
             @for (var row in rows) {
-                <RecentItem class="no-drag" row="@row" on:opened="@open" on:forgotten="@forget"/>
+                <RecentItem class="no-drag" row="@row" chosen="@chosen" on:opened="@open" on:forgotten="@forget" on:picked="@pick" on:menu="@showMenu"/>
+            } @empty {
+                <welcome-none>@nothing</welcome-none>
             }
         </welcome-list>
     </ScrollView>
@@ -56,14 +55,11 @@
     var version: String {
         get {
             let said = welcome.sable.value
-            if !said.isEmpty {
-                return "Version \(DenApp.version) · \(said)"
-            }
-
-            return welcome.hasSable.value ? "Version \(DenApp.version)" : "Version \(DenApp.version) · no sable found"
+            return said.isEmpty ? "Version \(DenApp.version)" : "Version \(DenApp.version) · \(said)"
         }
     }
 
+    var noSable: Bool => !welcome.hasSable.value
     var startsHere: Bool => welcome.startsHere.value
 
     // The projects the filter leaves.
@@ -71,12 +67,30 @@
     var wanted: String => welcome.query.value.trimmed().lowercased()
     var shown: RecentRow[] => all.filter { $0.matches(wanted) }
     var rows: (any Any)[] => Rows.boxed(shown)
-    var isEmpty: Bool => all.isEmpty
-    var noMatch: Bool => shown.isEmpty && !all.isEmpty
+    var nothing: String => all.isEmpty ? "No projects yet: one opened or made here is listed, to go back to. A folder dropped on this window opens too." : "No project's name or folder has that in it."
 
-    fn openFirst() {
-        if let first = shown.first(where: { !$0.isMissing }) {
-            opened(first)
+    // The row chosen, the first where the one chosen is not shown.
+    var chosen: String {
+        get {
+            let picked = welcome.chosen.value
+            return shown.contains(where: { $0.path == picked }) ? picked : (shown.first?.path ?? "")
+        }
+    }
+
+    fn key(_ event: RoutedEvent<Anbu.Input.KeyEvent>) {
+        let step = event.args.key == .Down ? 1 : (event.args.key == .Up ? -1 : 0)
+        if step == 0 || shown.isEmpty {
+            return
+        }
+
+        let at = (shown.firstIndex(where: { $0.path == chosen }) ?? 0) + step
+        picked(shown[at < 0 ? 0 : (at >= shown.count ? shown.count - 1 : at)].path)
+        event.handled = true
+    }
+
+    fn openChosen() {
+        if let row = shown.first(where: { $0.path == chosen }) {
+            opened(row)
         }
     }
 
@@ -88,8 +102,17 @@
         forgotten(row)
     }
 
+    fn pick(_ row: RecentRow) {
+        picked(row.path)
+    }
+
+    fn showMenu(_ place: RecentPlace) {
+        picked(place.row.path)
+        menu(place)
+    }
+
     fn newProject() {
-        begun("newPackage")
+        begun("newProject")
     }
 
     fn openProject() {
@@ -98,6 +121,14 @@
 
     fn clone() {
         begun("cloneRepository")
+    }
+
+    fn scratch() {
+        begun("newScratch")
+    }
+
+    fn getSable() {
+        sableWanted()
     }
 
     fn toggleStart(_ event: RoutedEvent<ValueChangedEvent<Bool>>) {

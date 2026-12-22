@@ -1,0 +1,18 @@
+module AnbuTemplateTests
+
+// AnbuTemplate (Den.Workspace): a new application is built with what Den is.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+@test
+fn aNewApplicationHasTheAnbuAndPlatformDenHas() {
+    // tools/test-core.py tests in a package of its own, and puts Den's
+    // manifest beside that one's.
+    let beside = FilePath("den-package.sb")
+    let manifest = try! File.read(File.exists(beside) ? beside : FilePath("package.sb"))
+    expect(manifest.contains(AnbuTemplate.platform))
+    expect(manifest.contains(AnbuTemplate.anbu))
+    expect((try! File.read(FilePath("sable-toolchain"))).trimmed() == AnbuTemplate.toolchain)
+}

@@ -1,0 +1,125 @@
+@component NewProjectForm
+@tag new-project
+@param welcome: Welcome
+@param folder: String
+@event folderWanted
+@event made: ProjectWish
+@event left
+<!-- New Project, in the welcome window: what kind, its name and the folder
+     it goes in, checked as they are typed, and whether it is a git
+     repository. The path that will be made is shown. The folder is the
+     parent's (`bind:folder`), which a folder chosen in the system's dialog
+     is put in. -->
+<style>
+    :host { @apply absolute inset-0 flex flex-col px-16 pt-14 pb-6 gap-4 bg-surface; }
+    form-title { @apply text-[22px] font-semibold text-fg; }
+    form-row { @apply flex flex-col gap-1.5; }
+    form-label { @apply text-[12px] text-muted; }
+    form-line { @apply flex items-center gap-2; }
+    form-note { @apply text-[12px] text-muted; }
+    form-note.problem { @apply text-danger; }
+</style>
+<form-title>New Project</form-title>
+<form-row class="no-drag">
+    <SegmentedControl value="program" on:chosen="@chooseKind">
+        <Segment value="program" label="Program"/>
+        <Segment value="library" label="Library"/>
+        <Segment value="workspace" label="Workspace"/>
+        <Segment value="application" label="Anbu Application"/>
+    </SegmentedControl>
+</form-row>
+<form-row class="no-drag">
+    <form-label>Name</form-label>
+    <TextBox class="w-full" placeholder="my-project" bind:value="@name" use:autofocus on:submit="@make"/>
+</form-row>
+<form-row class="no-drag">
+    <form-label>In the folder</form-label>
+    <form-line>
+        <TextBox class="grow" placeholder="A folder" bind:value="@folder" on:submit="@make"/>
+        <Button label="Choose…" on:click="@chooseFolder"/>
+    </form-line>
+</form-row>
+@if (canUseGit) {
+    <CheckBox class="no-drag" label="Make it a git repository" bind:isChecked="@usesGit"/>
+}
+<form-note class="@noteClass">@note</form-note>
+<tool-space class="grow"/>
+<form-line class="no-drag justify-end">
+    <Button label="Cancel" on:click="@leave"/>
+    <Button label="Create" variant="Primary" isDisabled="@cannot" on:click="@make"/>
+</form-line>
+
+@code {
+    var kind = "program"
+    var name = ""
+    var usesGit = true
+
+    var project: NewProject => NewProject(NewProjectKind(word: kind), name: name, folder: welcome.folder.value.trimmed())
+    var problem: String => project.problem(exists: { File.exists(FilePath($0)) || Directory.exists(FilePath($0)) }) ?? ""
+
+    // What went wrong making this one; once it is typed over, no more.
+    var failure: String {
+        get {
+            let said = welcome.maker.problem.value
+            return welcome.maker.failed == project ? said : ""
+        }
+    }
+
+    var isMaking: Bool => welcome.maker.isMaking.value
+    var cannot: Bool => isMaking || !problem.isEmpty
+
+    var about: String => match kind {
+        case "library"     => "Code for other packages to use, with src/lib.sb."
+        case "workspace"   => "A folder for several packages, built together. File ▸ New Package in Workspace adds one."
+        case "application" => "A program with a window, on Anbu and Platform. Its first build takes many minutes."
+        case _             => "A program run from the command line, with src/main.sb."
+    }
+
+    // What the kind is until a name is typed, which is no mistake; then what
+    // is wrong with it, or what will be made.
+    var note: String {
+        get {
+            if !failure.isEmpty {
+                return failure
+            }
+
+            if name.isEmpty {
+                return about
+            }
+
+            if !problem.isEmpty && !isMaking {
+                return problem
+            }
+
+            let into = canUseGit ? "" : ", in the git repository \(repository)"
+            return "\(isMaking ? "Making" : "Makes") \(project.path)\(into)"
+        }
+    }
+
+    var noteClass: String => !failure.isEmpty || !(name.isEmpty || problem.isEmpty || isMaking) ? "problem" : ""
+
+    // Inside a repository, it is of that one.
+    var repository: String => NewProject.repository(holding: welcome.folder.value.trimmed()) ?? ""
+    var canUseGit: Bool => repository.isEmpty
+
+    fn chooseKind(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        kind = event.args.value
+    }
+
+    fn chooseFolder() {
+        folderWanted()
+    }
+
+    fn make() {
+        if !cannot {
+            made(ProjectWish { project: project, usesGit: usesGit && canUseGit })
+        }
+    }
+
+    // Not while it is being made.
+    fn leave() {
+        if !isMaking {
+            left()
+        }
+    }
+}

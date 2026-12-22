@@ -10,9 +10,9 @@ import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
 
-// The welcome window: what Den shows with no project open, in its one
-// window made smaller (SableLang/Platform#112 has a second window). Closing
-// the project's window closes the project and shows it; closing it quits.
+// The welcome window: with no project open, Den's main window made smaller;
+// over a project, a window of its own. Closing the project's window closes
+// the project and shows it.
 extension DenApp {
     // The welcome window's size, as Xcode's.
     static var welcomeSize: Int2 => Int2(800, 480)
@@ -26,13 +26,21 @@ extension DenApp {
     fn wireWelcome(_ document: Document) {
         let app = self
         let welcome = self.welcome
-        welcome.open = { path in app.switchTo(Project(path)) }
-        welcome.forget = { path in
-            app.memory.forget(path)
-            welcome.show(app.memory.recents.projects)
+        memory.listChanged = { app.listRecents() }
+        welcome.open = { path in app.openFromWelcome(path) }
+        welcome.forget = { path in app.memory.forget(path) }
+        welcome.locate = { path in app.locate(path) }
+        welcome.menu = { place in app.showRecentMenu(place) }
+        welcome.begin = { id in app.beginFromWelcome(id) }
+        welcome.chooseFolder = { app.chooseNewFolder() }
+        welcome.make = { wish in app.makeProject(wish) }
+        welcome.getSable = {
+            let page = "https://github.com/Rikarin/Sable"
+            if !(app.application?.platform.openUrl(page) ?? false) {
+                app.console.write("The browser could not be opened: \(page)", kind: "warning")
+            }
         }
 
-        welcome.begin = { id in app.commands.execute(id) }
         welcome.startHere = { on in app.settings.set("general.startWith", on ? "welcome" : "last project") }
         welcome.startsHere.value = settings.value("general.startWith") == "welcome"
         let home = HomeFolder.path ?? "/"
@@ -44,10 +52,252 @@ extension DenApp {
             }
         }
 
+        // Escape, wherever the focus is; what is over the window has it first.
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root) { _, event in
+            if event.args.key == .Escape && event.args.phase == .Down && !event.handled && app.isInWelcome(event.source) && app.escapeWelcome() {
+                event.handled = true
+            }
+        }
+
+        // A folder dropped anywhere on it opens; of a file, the folder it is in.
+        EventRouter.addHandler(Anbu.Input.DropEvent.self, on: document.root) { _, event in
+            guard welcome.isShown.peek() && app.isInWelcome(event.source), let dropped = event.args.files.first else {
+                return
+            }
+
+            event.handled = true
+            let folder = Directory.exists(FilePath(dropped)) ? dropped : (FilePath(dropped).parent.map { "\($0)" } ?? dropped)
+            app.openFromWelcome(folder)
+        }
+
         // Den's icon, for the window's picture.
         let file = besideUi("icon").appending("den.png")
         if let bytes = try? File.readBytes(file) {
             _ = try? document.images.add(encoded: bytes, named: "den-icon")
+        }
+
+        listRecents()
+    }
+
+    // ---- The projects opened before -----------------------------------------
+
+    // The welcome window's list and File ▸ Open Recent, from what is
+    // remembered.
+    fn listRecents() {
+        welcome.list(memory.recents.listed)
+        fillRecentMenu()
+    }
+
+    // File ▸ Open Recent's items, made in code: an item in markup cannot
+    // say which project it is for.
+    fn fillRecentMenu() {
+        guard let menu = recentMenu else {
+            return
+        }
+
+        for child in menu.children.toArray() {
+            menu.remove(child)
+        }
+
+        let app = self
+        for row in welcome.recents.peek() {
+            DenApp.item(in: menu, "\(row.name) — \(row.folder)") { app.welcome.go(app.welcome.recents.peek().first(where: { $0.path == row.path }) ?? row) }
+        }
+
+        if !menu.children.isEmpty {
+            menu.append(Separator())
+        }
+
+        // Those pinned stay.
+        DenApp.item(in: menu, "Clear Menu", enabled: welcome.recents.peek().contains(where: { !$0.isPinned })) { app.memory.relist { $0.clear() } }
+    }
+
+    fn showRecentMenu(_ place: RecentPlace) {
+        guard let document = application?.document else {
+            return
+        }
+
+        // Put in its window and placed by hand, where a ContextMenu would open
+        // in the main one: a workaround, SableLang/Den#236, for
+        // SableLang/Anbu#1160.
+        let ground = welcomeWindow?.surface.root ?? document.root
+        for each in ground.children.toArray() where each.hasClass("recent-menu") {
+            ground.remove(each)
+        }
+
+        let app = self
+        let row = place.row
+        let menu = Menu("context-menu", classes: ["recent-menu"])
+        if row.isMissing {
+            DenApp.item(in: menu, "Locate…") { app.locate(row.path) }
+        } else {
+            DenApp.item(in: menu, "Open") { app.welcome.open(row.path) }
+            DenApp.item(in: menu, "Show in Finder") {
+                if !(app.application?.platform.showInFileManager([FilePath(row.path)]) ?? false) {
+                    app.console.write("The system's file manager could not show \(row.path)", kind: "warning")
+                }
+            }
+        }
+
+        DenApp.item(in: menu, "Copy Path") { app.application?.clipboard?.write(row.path) }
+        menu.addSeparator()
+        DenApp.item(in: menu, row.isPinned ? "Unpin" : "Pin to Top") { app.memory.relist { $0.pin(row.path, !row.isPinned) } }
+        DenApp.item(in: menu, "Remove from List") { app.memory.forget(row.path) }
+        ground.append(menu)
+        menu.show()
+        let size = menu.bounds
+        let x = (welcomeWindow?.surface.width ?? document.width) - size.width
+        let y = (welcomeWindow?.surface.height ?? document.height) - size.height
+        menu.moveTo(PointF(x: place.x < x ? place.x : x, y: place.y < y ? place.y : y))
+    }
+
+    // One that is gone, looked for where the person says it is, and opened.
+    fn locate(_ path: String) {
+        let app = self
+        var options = FileDialogOptions()
+        options.title = "Where \(WholePath.name(path)) is now"
+        dialogs?.openFolder(options) { chosen in
+            if let folder = chosen {
+                app.memory.relist { $0.moved(path, to: folder) }
+                app.openFromWelcome(folder)
+            }
+        }
+    }
+
+    // The row the arrows chose brought into view, once it is drawn as
+    // chosen.
+    fn followRecent() {
+        if !welcome.follows {
+            return
+        }
+
+        welcome.follows = false
+        guard let root = application?.document.root, let list = DenApp.first(in: root, { $0.hasClass("recent-scroll") }) as? ScrollView, let row = DenApp.first(in: list, { $0.hasClass("recent-row") && $0.hasClass("chosen") }) else {
+            return
+        }
+
+        list.scrollIntoView(row)
+    }
+
+    static fn first(in element: Element, _ wanted: (Element) -> Bool) -> Element? {
+        if wanted(element) {
+            return element
+        }
+
+        for child in element.children {
+            if let found = DenApp.first(in: child, wanted) {
+                return found
+            }
+        }
+
+        return none
+    }
+
+    // ---- Beginning ----------------------------------------------------------
+
+    fn beginFromWelcome(_ id: String) {
+        match id {
+            case "newProject" => {
+                if welcome.folder.peek().isEmpty {
+                    welcome.folder.value = newProjectFolder()
+                }
+
+                welcome.isNew.value = true
+            }
+            case "newScratch" => {
+                // With no project, the folder the scratch files are kept in
+                // is the one.
+                if hasProject {
+                    leaveWelcome()
+                    scratches.make()
+                } else {
+                    _ = try? Directory.create(Scratches.folder, recursive: true)
+                    let app = self
+                    switchTo(Project(Scratches.folder)) { app.scratches.make() }
+                }
+            }
+            case _ => {
+                // What it asks is asked in the project's window.
+                if welcomeWindow != none && id != "openProject" {
+                    leaveWelcome()
+                }
+
+                commands.execute(id)
+            }
+        }
+    }
+
+    // Beside the project opened last, else the home folder.
+    fn newProjectFolder() -> String {
+        let last = memory.recents.projects.first(where: { $0.path != Scratches.folder && Directory.exists(FilePath($0.path)) })
+        return last.flatMap { FilePath($0.path).parent.map { "\($0)" } } ?? HomeFolder.path ?? ""
+    }
+
+    fn chooseNewFolder() {
+        let welcome = self.welcome
+        var options = FileDialogOptions()
+        options.title = "The folder the new project goes in"
+        dialogs?.openFolder(options) { path in
+            if let chosen = path {
+                welcome.folder.value = chosen
+            }
+        }
+    }
+
+    // One chosen: a welcome window over a project goes first, so that what
+    // is unsaved is asked about in the window it is in.
+    fn openFromWelcome(_ path: String) {
+        if welcomeWindow != none {
+            leaveWelcome()
+        }
+
+        switchTo(Project(path))
+    }
+
+    fn makeProject(_ wish: ProjectWish) {
+        let app = self
+        welcome.maker.make(wish) { made in
+            if app.welcomeWindow != none {
+                app.leaveWelcome()
+            }
+
+            app.switchTo(Project(made.path)) {
+                app.documents?.open(WholePath.joined(made.path, made.kind.firstFile))
+            }
+        }
+    }
+
+    // ---- Coming and going ---------------------------------------------------
+
+    // Escape on the welcome window: out of New Project, then the filter
+    // emptied, then as its red button. Whether it was for this.
+    fn escapeWelcome() -> Bool {
+        if !welcome.isShown.peek() || palette.isOpen.peek() || (dialogs?.isAsking ?? false) {
+            return false
+        }
+
+        if welcome.maker.isMaking.peek() {
+            return true
+        }
+
+        if welcome.isNew.peek() {
+            welcome.isNew.value = false
+        } else if !welcome.query.peek().isEmpty {
+            welcome.query.value = ""
+        } else if hasProject {
+            leaveWelcome()
+        } else if hidesOnClose(.WindowClosed) {
+            hideWindow()
+        } else {
+            requestClose()
+        }
+
+        return true
+    }
+
+    fn hideWindow() {
+        if var window = application?.window {
+            window.hide()
         }
     }
 
@@ -65,6 +315,10 @@ extension DenApp {
     // Stops what the project runs and closes its files: none of it is left
     // for the next.
     fn leaveProject() {
+        if welcomeWindow != none {
+            leaveWelcome()
+        }
+
         schemeRun?.drop()
         schemeRun = none
         closeParts()
@@ -77,6 +331,7 @@ extension DenApp {
             }
         }
 
+        memory.keepWindow()
         hasProject = false
         title.value = "Den"
         showWelcome()
@@ -89,13 +344,23 @@ extension DenApp {
         }
     }
 
+    // Shows it: over a project, in a window of its own; else, or where there
+    // can be only one, in the project's place.
     fn showWelcome() {
         if welcome.isShown.peek() {
+            welcomeWindow?.focus()
             return
         }
 
-        welcome.query.value = ""
-        welcome.show(memory.recents.projects)
+        // What other Dens opened meanwhile, too.
+        memory.file.reload()
+        listRecents()
+        welcome.show()
+        if hasProject && openWelcomeWindow() {
+            return
+        }
+
+        application?.document.root.addClass("welcoming")
         application?.showTitleBar(none)
         guard let window = application?.window else {
             return
@@ -113,12 +378,76 @@ extension DenApp {
         resized.title = "Welcome to Den"
     }
 
+    // The welcome window over the project's, in its middle: the welcome
+    // window's element moves to it, and back as it goes. Whether there can
+    // be one.
+    fn openWelcomeWindow() -> Bool {
+        guard let application = self.application, let host = welcomeHost, application.document.canOpenWindows else {
+            return false
+        }
+
+        let main = application.host.mainWindow.bounds
+        let width = F32(DenApp.welcomeSize.x)
+        let height = F32(DenApp.welcomeSize.y)
+        var request = WindowRequest(title: "Welcome to Den", bounds: RectF(x: main.x + (main.width - width) / 2, y: main.y + (main.height - height) / 2, width: width, height: height))
+        request.isResizable = false
+        guard let opened = application.document.openWindow(request) else {
+            return false
+        }
+
+        let app = self
+        opened.surface.windowCloseRequested = { app.leaveWelcome() }
+        opened.surface.root.append(host)
+        welcomeWindow = opened
+        return true
+    }
+
+    // Whether the welcome window is in the project's place, not beside it.
+    var welcomeFills: Bool => welcome.isShown.peek() && welcomeWindow == none
+
+    // Whether something is in the window the welcome window is.
+    fn isInWelcome(_ element: Element) -> Bool {
+        guard let apart = welcomeWindow else {
+            return true
+        }
+
+        var at: Element? = element
+        while let here = at {
+            if here === apart.surface.root {
+                return true
+            }
+
+            at = here.parent
+        }
+
+        return false
+    }
+
+    // Once a frame: the window the welcome window was in, closed once what
+    // left it is over. A drop's handler that closes the window dropped on
+    // ends the program: a workaround, SableLang/Den#237, for
+    // SableLang/Anbu#1009.
+    fn closeLeftWindow() {
+        if let left = leftWindow {
+            leftWindow = none
+            left.close()
+        }
+    }
+
     fn leaveWelcome() {
         if !welcome.isShown.peek() {
             return
         }
 
         welcome.isShown.value = false
+        if let apart = welcomeWindow, let host = welcomeHost {
+            welcomeWindow = none
+            welcomePlace?.append(host)
+            leftWindow = apart
+            return
+        }
+
+        application?.document.root.removeClass("welcoming")
         application?.showTitleBar(toolBar)
         guard var window = application?.window, let (place, size) = projectFrame else {
             return
@@ -130,10 +459,69 @@ extension DenApp {
         window.title = project.name
     }
 
+    // The window as the project had it when it was last open: its place and
+    // size, where a screen still has them, and its panels.
+    fn restoreWindow(_ opened: Project) {
+        guard sizesToScreen, let left = memory.window(of: opened) else {
+            return
+        }
+
+        if left.parts != [] || !left.navigator.isEmpty {
+            layout.navigatorShown.value = left.parts.contains("navigator")
+            layout.inspectorsShown.value = left.parts.contains("inspectors")
+            layout.debugAreaShown.value = left.parts.contains("debug-area")
+            if !left.navigator.isEmpty && !navigatorGiven {
+                layout.navigator.value = left.navigator
+            }
+
+            if !left.inspector.isEmpty {
+                layout.inspector.value = left.inspector
+            }
+        }
+
+        guard let application = self.application else {
+            return
+        }
+
+        let reachable = application.platform.displays.displays.contains(where: { screen in
+            let area = screen.workArea
+            return left.isReachable(x: Int(area.x), y: Int(area.y), width: Int(area.width), height: Int(area.height))
+        })
+
+        if reachable {
+            projectFrame = (Int2(I32(left.x), I32(left.y)), Int2(I32(left.width), I32(left.height)))
+            var window = application.window
+            if !welcomeFills {
+                window.clientSize = projectFrame!.1
+                window.position = projectFrame!.0
+            }
+        }
+    }
+
+    // Once a frame: how the project's window is, remembered. A minimised or
+    // full-screen one has no size of its own to go back to.
+    fn keepWindow() {
+        guard sizesToScreen, hasProject, !welcomeFills, let window = application?.window, window.isVisible && !window.isMinimised && window.mode == .Windowed else {
+            return
+        }
+
+        var parts: String[] = []
+        for (shown, name) in [(layout.navigatorShown, "navigator"), (layout.inspectorsShown, "inspectors"), (layout.debugAreaShown, "debug-area")] where shown.peek() {
+            parts.append(name)
+        }
+
+        let place = window.position
+        let size = window.clientSize
+        memory.keep(window: RecentWindow(x: Int(place.x), y: Int(place.y), width: Int(size.x), height: Int(size.y), parts: parts, navigator: layout.navigator.peek(), inspector: layout.inspector.peek()), of: project)
+    }
+
     // The red button: on a project's window, the project closes; on the
     // welcome window, Den does, but on a Mac, where it hides, and the
     // Dock's icon shows it again (`reopen`), as a Mac's application does.
-    fn closesProject(_ reason: CloseRequestReason) -> Bool => reason == .WindowClosed && hasProject && !welcome.isShown.peek()
+    fn closesProject(_ reason: CloseRequestReason) -> Bool => reason == .WindowClosed && hasProject && !welcomeFills
+
+    // Over a project, the welcome window's close goes back to it.
+    fn returnsToProject(_ reason: CloseRequestReason) -> Bool => reason == .WindowClosed && hasProject && welcomeFills
 
     fn hidesOnClose(_ reason: CloseRequestReason) -> Bool {
         #if os(macos)

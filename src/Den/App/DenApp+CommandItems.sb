@@ -8,9 +8,7 @@ import Anbu.Controls
 // command says which (`data-command` in ui/app.axml), and its command's
 // enablement is asked a few times a second, an item changed only where it
 // differs, so that the system's menu is told only then. Its shortcut is put
-// in its <shortcut> by the command too, not by a binding for each: with
-// those, Den's markup was more than the compiler takes in one statement (a
-// workaround, SableLang/Den#175, for SableLang/Anbu#893).
+// in its <shortcut> by the command too, not by a binding for each.
 extension DenApp {
     // The items of the bar's menus: a menu is not among the bar's children.
     fn gatherCommandItems(in bar: MenuBar) {
@@ -39,6 +37,18 @@ extension DenApp {
         for (item, id) in commandItems {
             for child in item.children where child.tag == "shortcut" {
                 child.text = shortcut(of: id)
+            }
+        }
+    }
+
+    // The same of a context menu, whose items name theirs in
+    // `data-shortcut`: its own commands say what is greyed.
+    fn writeShortcuts(in menu: Menu) {
+        for item in menu.children {
+            if let id = item.attribute("data-shortcut") {
+                for child in item.children where child.tag == "shortcut" {
+                    child.text = shortcut(of: id)
+                }
             }
         }
     }
