@@ -25,4 +25,41 @@ public struct RequestEntry: Sendable {
 
     /// What the jump bar and the history call it.
     public var title: String => name.isEmpty ? "\(method) \(url)" : name
+
+    /// It as a file has it, from its `###` on.
+    public var written: String {
+        get {
+            var lines = ["###\(name.isEmpty ? "" : " \(RequestEntry.line(name))")", "\(method) \(url)"]
+            for each in fields {
+                lines.append("\(each.name): \(each.value)")
+            }
+
+            if !body.isEmpty {
+                lines.append("")
+                lines.append(body)
+            }
+
+            return lines.joined(separator: "\n") + "\n"
+        }
+    }
+
+    /// Why a file cannot have it as it is: a line in it that would be read
+    /// as something else. None where one can.
+    public var unwritable: String? {
+        get {
+            if url.contains("\n") || url.contains("\r") || fields.contains(where: { "\($0.name)\($0.value)".contains("\n") || "\($0.name)\($0.value)".contains("\r") }) {
+                return "The address or a header field has a line break in it"
+            }
+
+            let read = RequestFile(written).requests
+            guard read.count == 1, let back = read.first, back.problems.isEmpty && back.method == method && back.url == url && back.fields.count == fields.count else {
+                return "The request has a line that a .http file would read as something else"
+            }
+
+            return back.body == body.trimmedEnd() || back.body == body ? none : "The body has a line that a .http file would read as something else"
+        }
+    }
+
+    // A text as one line.
+    static fn line(_ text: String) -> String => text.split(where: { $0 == ' ' || $0 == '\n' || $0 == '\r' || $0 == '\t' }).map { String($0) }.filter { !$0.isEmpty }.joined(separator: " ")
 }

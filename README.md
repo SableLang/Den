@@ -336,6 +336,15 @@ Authorization: Bearer {{token}}
   indented, pictures drawn), its header fields, and the last five answers under
   History. Save As… saves the body, up to 32 MB of it.
 - **Go between requests** by the last step of the jump bar.
+- **Your service's own endpoints:** Editor ▸ Add Request for an Endpoint… lists
+  them from its OpenAPI 3 description, and writes the request for the one you
+  choose, with a body to fill in. The description is a file of the project's
+  with `openapi` in its name (JSON or YAML), or the running service's own, which
+  a `Sable.Web` service has with `mapOpenApi`.
+- **`curl` commands:** Editor ▸ Paste curl Command as Request takes one from a
+  browser or a manual. Editor ▸ Copy Request as curl makes one for a macOS or
+  Linux shell, with your private values left as `{{name}}`; the command below it
+  puts them in.
 - **Environments** give `{{name}}` its value: press the globe over the answer
   to choose one, such as `dev` or `staging`, or to edit its variables. What
   everyone may see goes in `http-client.env.json`; passwords and tokens go in
@@ -468,9 +477,8 @@ Each has an issue with what it will take.
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).
 - **HTTP requests** ([#232](https://github.com/SableLang/Den/issues/232)): a
-  list of your service's own endpoints, `curl` commands copied and pasted, a
-  form in place of the text, bodies read from files, and `{{$uuid}}` and its
-  like. Scripts, WebSocket and gRPC are not planned.
+  form in place of the text, bodies read from files, `{{$uuid}}` and its like,
+  and descriptions in Swagger 2. Scripts, WebSocket and gRPC are not planned.
 - **Notebooks:** completion and errors in a cell, as the language server does
   not read `.sbnb` files; a run reuses nothing from the one before; pictures
   other than SVG, and export.

@@ -1,0 +1,28 @@
+module Den.Http
+
+/// An endpoint an OpenAPI description has, with a request written for it.
+@derive(Equatable, Debug)
+public struct ApiEndpoint: Sendable {
+    public let method: String
+
+    /// Its path as the description writes it: `/orders/{id}`.
+    public let path: String
+
+    /// What it is said to do; empty where nothing is.
+    public let summary: String
+
+    /// The request, its address without the service's: `/orders/{{id}}`.
+    public let request: RequestEntry
+
+    /// The request to a service, as a file has it.
+    ///
+    /// ```sable
+    /// let one = ApiDescription("{\"openapi\": \"3.1.0\", \"paths\": {\"/orders/{id}\": {\"get\": {\"summary\": \"An order\"}}}}").endpoints[0]
+    /// assert(one.written(to: "{{host}}/") == "### An order\nGET {{host}}/orders/{{id}}\n")
+    /// ```
+    public fn written(to service: String) -> String {
+        var made = request
+        made.url = (service.hasSuffix("/") ? String(service.dropLast(1)) : service) + request.url
+        return made.written
+    }
+}

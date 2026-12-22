@@ -1,0 +1,312 @@
+module Den.Http
+
+import Sable.Net
+
+/// Requests as `curl` commands: one written for a shell, and one read into
+/// a request.
+public enum CurlCommand {
+    /// The command for a request, or why there is none. The private file's
+    /// values are left as `{{name}}` unless they are asked for, as a command
+    /// is made to be given to somebody.
+    ///
+    /// ```sable
+    /// let file = RequestFile("@host = http://h\nPOST {{host}}/a\nX-Key: {{key}}\n\nit's\n")
+    /// let known = RequestEnvironments(personal: "{\"dev\": {\"key\": \"k3y\"}}")
+    /// assert(CurlCommand.text(file.requests[0], in: file, known, "dev").0 == "curl 'http://h/a' \\\n  -H 'X-Key: {{key}}' \\\n  -H 'Content-Type: text/plain; charset=utf-8' \\\n  --data-raw 'it'\\''s'")
+    /// assert(CurlCommand.text(file.requests[0], in: file, known, "dev", withPrivate: true).0.contains("X-Key: k3y"))
+    /// assert(CurlCommand.text(file.requests[0], in: file, known, "").1 == "Not copied: {{key}} has no value")
+    /// ```
+    public static fn text(_ entry: RequestEntry, in file: RequestFile, _ environments: RequestEnvironments, _ environment: String, withPrivate: Bool = false) -> (String, String) {
+        if let problem = entry.problems.first(where: { $0.stops }) {
+            return ("", "Not copied, for line \(problem.line + 1): \(problem.text)")
+        }
+
+        let hidden = withPrivate ? [] : environments.privateNames(of: environment)
+        var values = RequestValues(file: file.variables, environment: environments.values(of: environment).filter { !hidden.contains($0.name) })
+        let url = values.fill(entry.url)
+        var parts: String[] = []
+        var hasType = false
+        for each in entry.fields {
+            let name = values.fill(each.name)
+            let value = values.fill(each.value)
+            let lower = name.lowercased()
+            hasType = hasType || lower == "content-type"
+            if lower == "authorization", let user = basicUser(value) {
+                parts.append("-u \(quoted(user))")
+            } else {
+                // curl leaves a field with nothing after its colon out.
+                parts.append("-H \(quoted(value.isEmpty ? "\(name);" : "\(name): \(value)"))")
+            }
+        }
+
+        let body = values.fill(entry.body)
+        let missing = values.missing.filter { !hidden.contains($0) }
+        if !missing.isEmpty {
+            let names = missing.map { "{{\($0)}}" }.joined(separator: ", ")
+            return ("", "Not copied: \(names) \(missing.count == 1 ? "has" : "have") no value\(environment.isEmpty ? "" : " in \(environment)")")
+        }
+
+        if !body.isEmpty {
+            if !hasType {
+                parts.append("-H 'Content-Type: text/plain; charset=utf-8'")
+            }
+
+            parts.append("--data-raw \(quoted(body))")
+        }
+
+        var first = "curl"
+        if entry.method == "HEAD" {
+            first += " --head"
+        } else if entry.method != (body.isEmpty ? "GET" : "POST") {
+            first += " -X \(quoted(entry.method))"
+        }
+
+        if environments.takesAnyCertificate(environment) {
+            first += " --insecure"
+        }
+
+        // curl has a meaning of its own for these in an address.
+        if url.contains("{") || url.contains("[") {
+            first += " --globoff"
+        }
+
+        first += url.hasPrefix("-") ? " --url \(quoted(url))" : " \(quoted(url))"
+        parts.insert(first, at: 0)
+        return (parts.joined(separator: " \\\n  "), "")
+    }
+
+    /// A command read into a request, with what is to be known of it; or
+    /// none, and why.
+    ///
+    /// ```sable
+    /// let (entry, _) = CurlCommand.read("curl -X PUT http://h/a -H 'Accept: */*' --json '{\"n\": 1}' -s")
+    /// assert(entry!.written == "### PUT /a\nPUT http://h/a\nAccept: */*\nContent-Type: application/json\n\n{\"n\": 1}\n")
+    /// assert(CurlCommand.read("curl -F a=@b http://h").1 == ["Den does not know curl's -F yet"])
+    /// ```
+    public static fn read(_ text: String) -> (RequestEntry?, String[]) {
+        let words = CurlWords(text.trimmed())
+        if !words.problem.isEmpty {
+            return (none, ["The curl command could not be read: \(words.problem)"])
+        }
+
+        guard let program = words.all.first, program == "curl" || program == "curl.exe" else {
+            return (none, ["This is no curl command"])
+        }
+
+        if text.contains("^\"") || text.contains("^\n") || text.contains("^\r") {
+            return (none, ["This is a command for Windows's cmd: copy the one for bash"])
+        }
+
+        var entry = RequestEntry()
+        entry.method = ""
+        var notes: String[] = []
+        var data: String[] = []
+        var isQuery = false
+        var isJson = false
+        var isHead = false
+        var at = 1
+        while at < words.all.count {
+            let word = words.all[at]
+            at += 1
+            if !word.hasPrefix("-") || word == "-" {
+                if !entry.url.isEmpty {
+                    return (none, ["The curl command has more than one address"])
+                }
+
+                entry.url = word
+                continue
+            }
+
+            // `-XPUT`, `-sSL` and `--request=PUT`, taken apart.
+            var name = word
+            var given: String? = none
+            if word.hasPrefix("--") {
+                if let (before, after) = word.splitOnce("=") {
+                    name = String(before)
+                    given = String(after)
+                }
+            } else if word.count > 2 {
+                name = String(word.prefix(2))
+                let rest = String(word.dropFirst(2))
+                if taking.contains(name) {
+                    given = rest
+                } else {
+                    var all = words.all
+                    all[at - 1] = name
+                    all.insert("-\(rest)", at: at)
+                    return read(words: all)
+                }
+            }
+
+            if ignored.contains(name) {
+                continue
+            }
+
+            match name {
+                case "-I", "--head" => {
+                    isHead = true
+                    continue
+                }
+                case "-G", "--get" => {
+                    isQuery = true
+                    continue
+                }
+                case "-k", "--insecure" => {
+                    notes.append("Certificates stay checked: \(RequestEnvironments.privateName) can turn that off for an environment")
+                    continue
+                }
+                case _ => { }
+            }
+
+            if !taking.contains(name) && !takingLong.contains(name) {
+                return (none, ["Den does not know curl's \(name) yet"])
+            }
+
+            var value = given ?? ""
+            if given == none {
+                if at >= words.all.count {
+                    return (none, ["curl's \(name) has nothing after it"])
+                }
+
+                value = words.all[at]
+                at += 1
+            }
+
+            match name {
+                case "-X", "--request"    => entry.method = value
+                case "--url"              => entry.url = value
+                case "-A", "--user-agent" => put("User-Agent", value, in: &entry)
+                case "-e", "--referer"    => put("Referer", value, in: &entry)
+                case "-u", "--user"       => put("Authorization", "Basic \(value)", in: &entry)
+                case "--oauth2-bearer"    => put("Authorization", "Bearer \(value)", in: &entry)
+                case "-b", "--cookie" => {
+                    if !value.contains("=") {
+                        return (none, ["Den does not read cookies from a file"])
+                    }
+
+                    put("Cookie", value, in: &entry)
+                }
+                case "-H", "--header" => {
+                    if value.hasPrefix("@") {
+                        return (none, ["Den does not read header fields from a file"])
+                    }
+
+                    if let (field, rest) = RequestFile.halves(value, at: ':') {
+                        // `X:` takes out a field curl would send itself.
+                        if !rest.isEmpty {
+                            put(field, rest, in: &entry)
+                        }
+                    } else if value.hasSuffix(";") {
+                        put(String(value.dropLast(1)), "", in: &entry)
+                    }
+                }
+                case "--data-urlencode" => {
+                    if value.contains("@") && !value.contains("=") {
+                        return (none, ["Den does not read a body from a file yet"])
+                    }
+
+                    if let (field, rest) = value.splitOnce("=") {
+                        data.append((String(field).isEmpty ? "" : "\(field)=") + encoded(String(rest)))
+                    } else {
+                        data.append(encoded(value))
+                    }
+                }
+                case _ => {
+                    // The kinds of --data, of which one takes an @ as it is.
+                    if value.hasPrefix("@") && name != "--data-raw" {
+                        return (none, ["Den does not read a body from a file yet"])
+                    }
+
+                    isJson = isJson || name == "--json"
+                    data.append(value)
+                }
+            }
+        }
+
+        if entry.url.isEmpty {
+            return (none, ["The curl command has no address"])
+        }
+
+        if !entry.url.contains("://") && !entry.url.hasPrefix("{{") {
+            entry.url = "http://\(entry.url)"
+        }
+
+        entry.url = entry.url.replacing(" ", with: "%20")
+        let body = data.joined(separator: isJson ? "" : "&")
+        if isQuery && !body.isEmpty {
+            entry.url += (entry.url.contains("?") ? "&" : "?") + body
+        } else if !data.isEmpty {
+            entry.body = body
+            if isJson && !has("Accept", entry) {
+                put("Accept", "application/json", in: &entry)
+            }
+
+            if !has("Content-Type", entry) {
+                put("Content-Type", isJson ? "application/json" : "application/x-www-form-urlencoded", in: &entry)
+            }
+        }
+
+        if entry.method.isEmpty {
+            entry.method = isHead ? "HEAD" : (data.isEmpty || isQuery ? "GET" : "POST")
+        }
+
+        if !entry.method.allSatisfy({ $0 >= 'A' && $0 <= 'Z' }) {
+            return (none, ["Den does not send the method \(entry.method)"])
+        }
+
+        if let why = entry.unwritable {
+            return (none, [why])
+        }
+
+        entry.name = "\(entry.method) \(path(entry.url))"
+        if entry.fields.contains(where: { ["authorization", "cookie", "x-api-key"].contains($0.name.lowercased()) && !$0.value.contains("{{") }) {
+            notes.append("The request has a password, token or cookie in it. Before you commit the file, put it in \(RequestEnvironments.privateName) and write {{name}} here")
+        }
+
+        return (entry, notes)
+    }
+
+    // Read again with letters written together taken apart: each word quoted,
+    // so that it comes back as it is.
+    static fn read(words: String[]) -> (RequestEntry?, String[]) => read(words.map { quoted($0) }.joined(separator: " "))
+
+    static let taking: String[] = ["-X", "-H", "-d", "-u", "-A", "-e", "-b"]
+    static let takingLong: String[] = ["--request", "--header", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "--user", "--oauth2-bearer", "--user-agent", "--referer", "--cookie", "--url"]
+
+    // What says how curl shows an answer or connects, and changes nothing of
+    // the request.
+    static let ignored: String[] = ["-s", "--silent", "-S", "--show-error", "-v", "--verbose", "-i", "--include", "-L", "--location", "-f", "--fail", "--fail-with-body", "-g", "--globoff", "-N", "--no-buffer", "-#", "--progress-bar", "--compressed", "--http1.1", "--http2", "-4", "-6"]
+
+    static fn put(_ name: String, _ value: String, in entry: inout RequestEntry) {
+        entry.fields.append(RequestVariable(name, value))
+    }
+
+    static fn has(_ name: String, _ entry: RequestEntry) -> Bool => entry.fields.contains(where: { $0.name.lowercased() == name.lowercased() })
+
+    // A name in braces stays one.
+    static fn encoded(_ value: String) -> String => value.hasPrefix("{{") && value.hasSuffix("}}") ? value : PercentEncoding.encode(value, .Component)
+
+    // The path of an address, without what is asked of it.
+    static fn path(_ url: String) -> String {
+        let bare = String(url.split("?").first ?? "")
+        let after = bare.splitOnce("://").map { String($0.1) } ?? bare
+        return after.splitOnce("/").map { "/\($0.1)" } ?? "/"
+    }
+
+    // `name:password` of a Basic field not encoded yet; none for another.
+    static fn basicUser(_ value: String) -> String? {
+        guard let (scheme, rest) = value.splitOnce(" "), String(scheme).lowercased() == "basic" else {
+            return none
+        }
+
+        let said = String(rest).trimmed()
+        if said.contains(":") {
+            return said
+        }
+
+        return said.splitOnce(" ").map { "\($0.0):\(String($0.1).trimmed())" }
+    }
+
+    // A word for a POSIX shell, which takes nothing in it for its own.
+    static fn quoted(_ word: String) -> String => "'" + word.replacing("'", with: "'\\''") + "'"
+}

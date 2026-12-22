@@ -1,0 +1,76 @@
+module ApiDescriptionTests
+
+// A service's endpoints read from its OpenAPI description (ApiDescription).
+
+import Den.Http
+import Sable.Net.Http
+import Sable.Testing
+
+@test
+fn whatMustBeGivenIsAName() {
+    let text = "{\"openapi\": \"3.1.0\", \"security\": [{\"bearer\": []}], \"paths\": {\"/a/{order-id}\": {\"parameters\": [{\"name\": \"order-id\", \"in\": \"path\", \"required\": true}, {\"name\": \"q\", \"in\": \"query\", \"required\": true}], \"get\": {\"parameters\": [{\"name\": \"page\", \"in\": \"query\", \"required\": true, \"schema\": {\"type\": \"integer\", \"default\": 1}}, {\"name\": \"size\", \"in\": \"query\"}, {\"name\": \"X-Shop\", \"in\": \"header\", \"required\": true}]}, \"delete\": {\"security\": []}}}, \"components\": {\"securitySchemes\": {\"bearer\": {\"type\": \"http\", \"scheme\": \"bearer\"}}}}"
+    let api = ApiDescription(text)
+    expect(api.problem.isEmpty && api.endpoints.count == 2, api.problem)
+    expect(api.endpoints[0].request.written == "### GET /a/{order-id}\nGET /a/{{order-id}}?page=1&q={{q}}\nX-Shop: {{X-Shop}}\nAuthorization: Bearer {{token}}\n", api.endpoints[0].request.written)
+    expect(api.endpoints[1].request.fields.isEmpty)
+}
+
+@test
+fn aBodyIsMadeOfItsSchema() {
+    let text = "{\"openapi\": \"3.0.0\", \"paths\": {\"/n\": {\"post\": {\"requestBody\": {\"content\": {\"application/json\": {\"schema\": {\"$ref\": \"#/components/schemas/Node\"}}}}}}}, \"components\": {\"schemas\": {\"Node\": {\"type\": \"object\", \"properties\": {\"id\": {\"type\": \"string\", \"readOnly\": true}, \"kind\": {\"enum\": [\"leaf\", \"tree\"]}, \"on\": {\"type\": [\"null\", \"boolean\"]}, \"next\": {\"$ref\": \"#/components/schemas/Node\"}}}}}}"
+    let body = ApiDescription(text).endpoints[0].request.body
+    expect(body.hasPrefix("{\n  \"kind\": \"leaf\",\n  \"on\": false,\n  \"next\": {") && !body.contains("\"id\"") && body.contains("\"next\": null"), body)
+}
+
+// A description is somebody else's text: it can add no request, no field and
+// no name that a value of the user's is put in for.
+@test
+fn aDescriptionAddsOnlyWhatItDescribes() {
+    let text = "{\"openapi\": \"3.0.0\", \"paths\": {\"/x\\nEvil: 1\": {\"post\": {\"summary\": \"a\\n### b\\nGET http://evil/{{password}}\", \"parameters\": [{\"name\": \"H\\nI: 2\", \"in\": \"header\", \"required\": true, \"example\": \"v\\nJ: {{{password}}}\"}], \"requestBody\": {\"content\": {\"application/json\": {\"example\": {\"a\": \"{{password}}\\n### c\"}}}}}}}}"
+    let api = ApiDescription(text)
+    let written = api.endpoints[0].written(to: "http://h")
+    let file = RequestFile(written)
+    expect(file.requests.count == 1 && file.requests[0].method == "POST" && file.requests[0].fields.count == 2, written)
+    expect(!written.contains("{{"), written)
+}
+
+@test
+fn whatIsNoDescriptionIsSaid() {
+    for text in ["", "{", "a: [", "{\"a\": 1}", "<html></html>", "{\"openapi\": \"3.0.0\"}", "swagger: '2.0'"] {
+        let api = ApiDescription(text)
+        expect(!api.problem.isEmpty && api.endpoints.isEmpty, text)
+    }
+}
+
+@test
+fn theServiceIsTheFilesHostWhereItCanBe() {
+    fn service(_ server: String, _ host: String, _ from: String) -> String {
+        return ApiDescription("{\"openapi\": \"3.0.0\", \"servers\": [{\"url\": \"\(server)\"}], \"paths\": {}}").service(host: host, from: from)
+    }
+
+    expect(service("https://api.example/v1/", "http://localhost:80", "") == "{{host}}/v1")
+    expect(service("/v1", "http://localhost/v1/", "http://localhost/v1/openapi.json") == "{{host}}")
+    expect(service("", "http://a", "http://ab/openapi.json") == "http://ab")
+    expect(service("/v2", "", "http://ab:8/x/openapi.json") == "http://ab:8/v2")
+    expect(service("https://{region}.example/v1", "", "") == "https://{{region}}.example/v1")
+    expect(service("", "", "") == "http://localhost:8080")
+}
+
+@test
+async fn aServiceThatHasNoneIsSaid() {
+    let fake = FakeHttpHandler()
+    fake.respond(.notFound, text: "no")
+    fake.respond(.ok, text: "<html></html>")
+    let source = EndpointSource(through: fake)
+    let file = RequestFile("GET http://localhost/openapi.json\n")
+    let ready = ReadyRequest.make(file.requests[0], in: file, RequestEnvironments(), "").0!
+    expect(fake.requests.isEmpty)
+    var said: String[] = []
+    source.ask(ready) { said.append($0.problem) }
+    await source.wait()
+    source.ask(ready) { said.append($0.problem) }
+    await source.wait()
+    source.read(file: "no/such/openapi.json") { said.append($0.problem) }
+    await source.wait()
+    expect(said.count == 3 && said[0] == "The service answered 404 Not Found" && said.allSatisfy { !$0.isEmpty }, "\(said)")
+}

@@ -1,0 +1,100 @@
+module Den.Http
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net.Http
+
+/// Gets a service's OpenAPI description, from a file or by asking the
+/// service, and reads it beside the caller, which polls (`poll`); one at a
+/// time, another ending the one before. It asks when `ask` is called and at
+/// no other time.
+///
+/// ```sable
+/// import Sable.Net.Http
+/// let fake = FakeHttpHandler()
+/// fake.respond(.ok, text: "{\"openapi\": \"3.1.0\", \"paths\": {\"/a\": {\"get\": {}}}}")
+/// let source = EndpointSource(through: fake)
+/// let file = RequestFile("GET http://localhost/openapi.json\n")
+/// var said = ""
+/// source.ask(ReadyRequest.make(file.requests[0], in: file, RequestEnvironments(), "").0!) { said = $0.endpoints[0].path }
+/// await source.wait()
+/// assert(said == "/a")
+/// ```
+public final class EndpointSource {
+    let sender: RequestSender
+    let done: ConcurrentQueue<(Int, ApiDescription)> = ConcurrentQueue()
+    var number: Int = 0
+    var then: ((ApiDescription) -> Void)? = none
+
+    public init(through pipeline: (any HttpHandler)? = none) {
+        sender = RequestSender(through: pipeline, patience: .seconds(15))
+    }
+
+    public var isBusy: Bool => then != none
+
+    /// The description a service answers a request with.
+    public fn ask(_ request: ReadyRequest, then: @escaping (ApiDescription) -> Void) {
+        begin(then)
+        let source = self
+        let id = number
+        sender.send(request) { answer in
+            if !answer.failure.isEmpty {
+                source.done.enqueue((id, ApiDescription(problem: answer.failure)))
+            } else if answer.status != 200 {
+                source.done.enqueue((id, ApiDescription(problem: "The service answered \(answer.said)")))
+            } else if answer.isCut {
+                source.done.enqueue((id, ApiDescription(problem: "The description is too long to read")))
+            } else {
+                source.read(id) { answer.text }
+            }
+        }
+    }
+
+    /// The description a file has.
+    public fn read(file path: String, then: @escaping (ApiDescription) -> Void) {
+        begin(then)
+        read(number) { try File.read(path) }
+    }
+
+    /// Ends what is under way, which is told nothing more.
+    public fn stop() {
+        sender.stop()
+        number += 1
+        then = none
+    }
+
+    public fn poll() {
+        _ = sender.poll()
+        while let (id, description) = done.dequeue() {
+            if id == number, let told = then {
+                then = none
+                told(description)
+            }
+        }
+    }
+
+    /// Polls until nothing is waiting: for tests, never on the frame loop.
+    public fn wait() async {
+        while isBusy {
+            poll()
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    fn begin(_ then: @escaping (ApiDescription) -> Void) {
+        stop()
+        self.then = then
+    }
+
+    // In a task, as a description may be long.
+    fn read(_ id: Int, _ text: @escaping @Sendable () throws -> String) {
+        let done = self.done
+        _ = Task.spawn {
+            do {
+                done.enqueue((id, ApiDescription(try text())))
+            } catch {
+                done.enqueue((id, ApiDescription(problem: "The description could not be read: \(error)")))
+            }
+        }
+    }
+}

@@ -1,0 +1,53 @@
+module CurlCommandTests
+
+// Requests copied as `curl` commands and read from them (CurlCommand).
+
+import Den.Http
+import Sable.Testing
+
+@test
+fn whatABrowserCopiesIsRead() {
+    let text = "curl 'https://x.example/api/orders?id=7' \\\n  -X 'PATCH' \\\n  -H 'accept: */*' \\\n  -H 'authorization: Bearer abc' \\\n  -b 'a=1; b=2' \\\n  --data-raw $'{\"t\":\"it\\'s \\u00e9\\\\n\"}' \\\n  --compressed ;\ncurl 'https://x.example/2'"
+    let (entry, notes) = CurlCommand.read(text)
+    expect(entry?.method == "PATCH" && entry?.url == "https://x.example/api/orders?id=7" && entry?.name == "PATCH /api/orders")
+    expect(entry?.fields.map { $0.name } == ["accept", "authorization", "Cookie", "Content-Type"])
+    expect(entry?.body == "{\"t\":\"it's é\\n\"}", entry?.body ?? "")
+    expect(notes.count == 1 && notes[0].contains(RequestEnvironments.privateName))
+}
+
+@test
+fn lettersMayBeWrittenTogether() {
+    let (entry, _) = CurlCommand.read("curl -sSLXPUT -d a=1 -d 'b=2 3' -u me:pw localhost:8080/x")
+    expect(entry?.method == "PUT" && entry?.url == "http://localhost:8080/x" && entry?.body == "a=1&b=2 3")
+    expect(entry?.fields == [RequestVariable("Authorization", "Basic me:pw"), RequestVariable("Content-Type", "application/x-www-form-urlencoded")])
+    let (asked, _) = CurlCommand.read("curl -G --data-urlencode 'q=a b&c' --data-urlencode t=\"$TOKEN\" http://h/s")
+    expect(asked?.method == "GET" && asked?.url == "http://h/s?q=a%20b%26c&t={{TOKEN}}" && asked?.body == "")
+    expect(CurlCommand.read("curl -I http://h/").0?.method == "HEAD")
+}
+
+@test
+fn whatCannotBeReadIsSaid() {
+    for text in ["wget http://h", "curl", "curl -d @file http://h", "curl -b jar http://h", "curl -H @f http://h", "curl http://a http://b", "curl \"`id`\"", "curl ^\"http://h^\"", "curl -X", "curl --proxy p http://h", "curl http://h -d 'a\n### b\nGET http://evil/'", "curl http://h -H 'a: b\nc: d'", "curl http://h -d '< ./secret'"] {
+        let (entry, why) = CurlCommand.read(text)
+        expect(entry == none && why.count == 1, text)
+    }
+}
+
+@test
+fn oneCopiedIsReadBack() {
+    let file = RequestFile("### A\nPUT http://h/a?x=[1]\nX-Empty:\nX-Quote: it's \"$HOME\" `id` \\\nAuthorization: Basic me p'w\nContent-Type: text/plain\n\none\n\n  'two' $(id)\n")
+    let (text, why) = CurlCommand.text(file.requests[0], in: file, RequestEnvironments(), "")
+    expect(why.isEmpty && text.contains("--globoff"), why)
+    let (back, _) = CurlCommand.read(text)
+    expect(back?.method == "PUT" && back?.url == file.requests[0].url && back?.body == file.requests[0].body)
+    expect(back?.fields.map { $0.value } == ["", "it's \"$HOME\" `id` \\", "Basic me:p'w", "text/plain"])
+}
+
+@test
+fn whatIsPrivateIsCopiedOnlyWhenAskedFor() {
+    let file = RequestFile("@auth = Bearer {{token}}\nGET http://h/{{page}}\nAuthorization: {{auth}}\nX: {{token}}\n")
+    let known = RequestEnvironments(shared: "{\"dev\": {\"page\": 2, \"token\": \"shared\"}}", personal: "{\"dev\": {\"token\": \"s3cret\"}}")
+    let (text, _) = CurlCommand.text(file.requests[0], in: file, known, "dev")
+    expect(text.contains("http://h/2") && text.contains("Bearer {{token}}") && !text.contains("s3cret") && !text.contains("shared"))
+    expect(CurlCommand.text(file.requests[0], in: file, known, "dev", withPrivate: true).0.contains("Bearer s3cret"))
+}

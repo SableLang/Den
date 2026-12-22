@@ -1,0 +1,119 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Http
+import Den.Workspace
+
+// Requests that come from elsewhere than the keyboard: a service's own
+// endpoints, by its OpenAPI description, and `curl` commands; and one given
+// away as a command.
+extension DenApp {
+    fn registerEndpoints() {
+        let app = self
+        let shows = { app.showsRequests }
+        command("addEndpoint", "Add Request for an Endpoint…", "Editor", when: shows) { app.chooseDescription() }
+        command("pasteCurl", "Paste curl Command as Request", "Editor", when: shows) { app.pasteCurl() }
+        command("copyCurl", "Copy Request as curl", "Editor", when: shows) { app.copyCurl(withPrivate: false) }
+        command("copyCurlPrivate", "Copy Request as curl with Private Values", "Editor", when: shows) { app.copyCurl(withPrivate: true) }
+    }
+
+    // Where the endpoints are to come from: a description in the project, or
+    // the service, which is asked only once it is chosen.
+    fn chooseDescription() {
+        let app = self
+        requests.readEnvironments()
+        var items: PaletteItem[] = []
+        if !requests.host.isEmpty {
+            items.append(PaletteItem { title: "Ask {{host}}/openapi.json", detail: "the running service", icon: "web", run: { app.askForEndpoints(at: "{{host}}/openapi.json") } })
+        }
+
+        for file in project.files() where ApiDescription.isOne(file.path) {
+            items.append(PaletteItem { title: file.name, detail: String(file.path.dropFirst("\(project.root)".count + 1)), icon: "file-outline", run: {
+                app.requests.endpoints.read(file: file.path, then: app.whenDescribed(from: ""))
+            } })
+        }
+
+        items.append(PaletteItem { title: "Ask Another Address…", detail: "of an OpenAPI description", icon: "web", run: {
+            app.ask("The address of the OpenAPI description: http://localhost:8080/openapi.json", { ("Ask \($0)", "for the service's endpoints") }) { app.askForEndpoints(at: $0) }
+        } })
+        palette.toggle(items, placeholder: "Where the service's endpoints are described")
+    }
+
+    fn askForEndpoints(at address: String) {
+        var entry = RequestEntry()
+        entry.url = address
+        entry.fields = [RequestVariable("Accept", "application/json, application/yaml")]
+        let (made, why) = ReadyRequest.make(entry, in: requests.file.peek(), requests.environments, requests.environment.peek())
+        guard let ready = made else {
+            console.write(why, kind: "error")
+            return
+        }
+
+        console.write("Asking \(address) for the service's endpoints")
+        requests.endpoints.ask(ready, then: whenDescribed(from: ready.url))
+    }
+
+    // Lists the endpoints for the file that was shown when they were asked
+    // for, while it still is.
+    fn whenDescribed(from address: String) -> (ApiDescription) -> Void {
+        let app = self
+        let path = requests.path
+        return { api in
+            if !app.showsRequests || app.requests.path != path {
+                return
+            }
+
+            if !api.problem.isEmpty {
+                app.console.write("No endpoints to add: \(api.problem)", kind: "error")
+                return
+            }
+
+            let service = api.service(host: app.requests.host, from: address)
+            app.palette.toggle(api.endpoints.map { each in
+                PaletteItem { title: "\(each.method) \(each.path)", detail: each.summary, icon: "web", run: { app.addRequest(each.written(to: service)) } }
+            }, placeholder: "The endpoint to add a request for")
+        }
+    }
+
+    // A request at the end of the file, as an edit that can be undone, with
+    // the caret in it.
+    fn addRequest(_ written: String) {
+        guard let view = editor, showsRequests else {
+            return
+        }
+
+        let (between, line) = RequestFile.joint(after: view.buffer.text)
+        let last = view.buffer.lineCount - 1
+        let end = TextPosition(line: last, column: view.buffer.lines[last].count)
+        if view.applyEdits([CodeTextEdit(range: TextRange(at: end), text: between + written)]) {
+            open(requests.path, line: line + 2, column: 1)
+        }
+    }
+
+    fn pasteCurl() {
+        let (entry, notes) = CurlCommand.read(application?.document.clipboard?.read() ?? "")
+        for each in notes {
+            console.write(entry == none ? "Not pasted: \(each)" : each, kind: entry == none ? "error" : "warning")
+        }
+
+        if let made = entry {
+            addRequest(made.written)
+        }
+    }
+
+    fn copyCurl(withPrivate: Bool) {
+        guard let view = editor, let entry = requests.file.peek().request(at: view.caret.line) else {
+            return
+        }
+
+        requests.readEnvironments()
+        let (text, why) = CurlCommand.text(entry, in: requests.file.peek(), requests.environments, requests.environment.peek(), withPrivate: withPrivate)
+        if text.isEmpty {
+            console.write(why, kind: "error")
+            return
+        }
+
+        application?.document.clipboard?.write(text)
+        console.write("Copied \(entry.title) as a curl command\(withPrivate ? ", with private values in it" : "")")
+    }
+}

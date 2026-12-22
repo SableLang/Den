@@ -126,6 +126,17 @@ public struct RequestFile: Sendable {
     /// The request a line, from 0, is part of; none before the first.
     public fn request(at line: Int) -> RequestEntry? => requests.last(where: { $0.start <= line })
 
+    /// What goes between a file's text and a request added to its end, an
+    /// empty line, and the line, from 0, that the request then begins on.
+    ///
+    /// ```sable
+    /// assert(RequestFile.joint(after: "") == ("", 0) && RequestFile.joint(after: "a\n") == ("\n", 2) && RequestFile.joint(after: "a\n\n") == ("", 2))
+    /// ```
+    public static fn joint(after text: String) -> (String, Int) {
+        let between = text.isEmpty || text.hasSuffix("\n\n") ? "" : (text.hasSuffix("\n") ? "\n" : "\n\n")
+        return (between, (text + between).split("\n").count - 1)
+    }
+
     /// Everything in it Den does not do, by line.
     public var problems: RequestProblem[] => requests.flatMap { $0.problems }
 

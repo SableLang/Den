@@ -1,0 +1,390 @@
+module Den.Http
+
+import Sable.Net
+import Sable.Serialize.Json
+import Sable.Serialize.Yaml
+
+/// A service's endpoints, read from its OpenAPI 3 description, in JSON or
+/// YAML: `Sable.Web` serves one with `mapOpenApi`.
+///
+/// ```sable
+/// let yaml = "openapi: 3.0.3\nservers:\n  - url: https://api.example.org/v1\npaths:\n  /orders:\n    post:\n      operationId: addOrder\n      requestBody:\n        content:\n          application/json:\n            schema:\n              $ref: '#/components/schemas/Order'\ncomponents:\n  schemas:\n    Order:\n      type: object\n      properties:\n        name: {type: string}\n        count: {type: integer, default: 2}\n"
+/// let api = ApiDescription(yaml)
+/// assert(api.problem.isEmpty && api.server == "https://api.example.org/v1")
+/// assert(api.endpoints[0].request.written == "### addOrder\nPOST /orders\nContent-Type: application/json\n\n{\n  \"name\": \"\",\n  \"count\": 2\n}\n")
+/// assert(ApiDescription("{\"swagger\": \"2.0\"}").problem == "This describes a service in Swagger 2: Den reads OpenAPI 3")
+/// ```
+public struct ApiDescription: Sendable {
+    public private(set) var endpoints: ApiEndpoint[] = []
+
+    /// The address its service has by its own account; empty for none, and
+    /// only a path where it is where the description is.
+    public private(set) var server: String = ""
+
+    /// Why it cannot be read; empty where it can.
+    public private(set) var problem: String = ""
+
+    static let methods: String[] = ["get", "post", "put", "patch", "delete", "head", "options", "trace"]
+
+    /// Whether a file is likely one, by its name.
+    ///
+    /// ```sable
+    /// assert(ApiDescription.isOne("docs/OpenAPI.yaml") && ApiDescription.isOne("orders.openapi.json") && !ApiDescription.isOne("openapi.sb") && !ApiDescription.isOne("openapi/readme.json"))
+    /// ```
+    public static fn isOne(_ path: String) -> Bool {
+        let name = String(path.replacing("\\", with: "/").split("/").last ?? "").lowercased()
+        return (name.contains("openapi") || name.contains("swagger")) && (name.hasSuffix(".json") || name.hasSuffix(".yaml") || name.hasSuffix(".yml"))
+    }
+
+    /// One that could not be had, and why.
+    public init(problem: String) {
+        self.problem = problem
+    }
+
+    public init(_ text: String) {
+        let bare = text.replacing("\u{FEFF}", with: "").trimmed()
+        var document = null()
+        if bare.hasPrefix("{") {
+            do {
+                document = try parse(bare)
+            } catch {
+                problem = "This is no JSON that can be read: \(error.description())"
+                return
+            }
+        } else {
+            do {
+                document = ApiDescription.json(try Yaml.parse(bare))
+            } catch {
+                problem = "This is no YAML that can be read: \(error.description())"
+                return
+            }
+        }
+
+        if field(document, "swagger") != none {
+            problem = "This describes a service in Swagger 2: Den reads OpenAPI 3"
+            return
+        }
+
+        if field(document, "openapi") == none {
+            problem = "This is no OpenAPI description"
+            return
+        }
+
+        server = field(document, "servers").flatMap { itemsOf($0).first }.flatMap { field($0, "url") }.flatMap { asText($0) } ?? ""
+        for path in membersOf(field(document, "paths") ?? null()) {
+            let item = ApiDescription.followed(path.value, in: document)
+            for method in ApiDescription.methods {
+                if let operation = field(item, method) {
+                    endpoints.append(ApiDescription.endpoint(method.uppercased(), path.key, operation, of: item, in: document))
+                }
+            }
+        }
+
+        if endpoints.isEmpty {
+            problem = "The OpenAPI description has no endpoints"
+        }
+    }
+
+    /// What to write before an endpoint's path: `{{host}}` where the file has
+    /// a value for it and the description was not had from another service,
+    /// else the address itself. `from` is where the service was asked for it,
+    /// empty for a file.
+    ///
+    /// ```sable
+    /// let api = ApiDescription("{\"openapi\": \"3.0.0\", \"servers\": [{\"url\": \"/v1\"}]}")
+    /// assert(api.service(host: "http://localhost", from: "") == "{{host}}/v1" && api.service(host: "", from: "http://h/openapi.json") == "http://h/v1")
+    /// ```
+    public fn service(host: String, from: String) -> String {
+        let said = ApiDescription.address(server.hasSuffix("/") ? String(server.dropLast(1)) : server)
+        let isWhole = said.contains("://")
+        let path = isWhole ? (said.splitOnce("://").flatMap { String($0.1).splitOnce("/") }.map { "/\($0.1)" } ?? "") : (said.hasPrefix("/") ? said : "")
+        let known = host.hasSuffix("/") ? String(host.dropLast(1)) : host
+        if !known.isEmpty && (from.isEmpty || from.hasPrefix("\(known)/")) {
+            return path.isEmpty || known.hasSuffix(path) ? "{{host}}" : "{{host}}\(path)"
+        }
+
+        if isWhole {
+            return said
+        }
+
+        guard let (scheme, rest) = from.splitOnce("://") else {
+            return "http://localhost:8080\(path)"
+        }
+
+        return "\(scheme)://\(String(rest).split("/").first ?? "")\(path)"
+    }
+
+    static fn endpoint(_ method: String, _ path: String, _ operation: JsonValue, of item: JsonValue, in document: JsonValue) -> ApiEndpoint {
+        let summary = one(said(operation, "summary") ?? said(operation, "operationId") ?? "")
+        var entry = RequestEntry()
+        entry.method = method
+        entry.name = summary.isEmpty ? "\(method) \(one(path))" : summary
+        entry.url = address(path)
+        var query: String[] = []
+
+        // The path's own parameters, but for those the operation has again.
+        var parameters: JsonValue[] = []
+        for from in [operation, item] {
+            for each in itemsOf(field(from, "parameters") ?? null()) {
+                let parameter = followed(each, in: document)
+                if !parameters.contains(where: { said($0, "name") == said(parameter, "name") && said($0, "in") == said(parameter, "in") }) {
+                    parameters.append(parameter)
+                }
+            }
+        }
+
+        for parameter in parameters {
+            // What need not be there is left out: a request shows what must.
+            guard let name = said(parameter, "name"), field(parameter, "required").flatMap({ asBool($0) }) ?? false else {
+                continue
+            }
+
+            let example = ApiDescription.example(of: parameter, in: document).flatMap { scalar($0) } ?? "{{\(variable(name))}}"
+            match said(parameter, "in") ?? "" {
+                case "query"  => query.append("\(PercentEncoding.encode(name, .Component))=\(example.hasPrefix("{{") ? example : PercentEncoding.encode(example, .Component))")
+                case "header" => entry.fields.append(RequestVariable(one(name), RequestEntry.line(example)))
+                case _        => { }
+            }
+        }
+
+        authorize(field(operation, "security") ?? field(document, "security"), &entry, &query, in: document)
+        if !query.isEmpty {
+            entry.url += "?" + query.joined(separator: "&")
+        }
+
+        if let body = field(operation, "requestBody") {
+            let kinds = membersOf(field(followed(body, in: document), "content") ?? null())
+            if let kind = kinds.first(where: { $0.key.lowercased().contains("json") }) ?? kinds.first {
+                entry.fields.append(RequestVariable("Content-Type", one(kind.key)))
+                let sample = example(of: kind.value, in: document)
+                if kind.key.lowercased().contains("json") {
+                    entry.body = plain(renderWith(sample ?? object([]), pretty(2)))
+                } else if kind.key.lowercased().hasPrefix("application/x-www-form-urlencoded"), let made = sample {
+                    entry.body = membersOf(made).map { "\(PercentEncoding.encode($0.key, .Component))=\(PercentEncoding.encode(scalar($0.value) ?? "", .Component))" }.joined(separator: "&")
+                }
+            }
+        }
+
+        return ApiEndpoint(method: method, path: one(path), summary: summary, request: entry)
+    }
+
+    // What the first of the ways to be let in needs, as names to give
+    // values: never a value of the description's.
+    static fn authorize(_ needs: JsonValue?, _ entry: inout RequestEntry, _ query: inout String[], in document: JsonValue) {
+        guard let first = needs.flatMap({ itemsOf($0).first }) else {
+            return
+        }
+
+        let schemes = field(document, "components").flatMap { field($0, "securitySchemes") } ?? null()
+        for need in membersOf(first) {
+            guard let named = field(schemes, need.key) else {
+                continue
+            }
+
+            let scheme = followed(named, in: document)
+            match said(scheme, "type") ?? "" {
+                case "http" => {
+                    let isBasic = (said(scheme, "scheme") ?? "").lowercased() == "basic"
+                    entry.fields.append(RequestVariable("Authorization", isBasic ? "Basic {{user}}:{{password}}" : "Bearer {{token}}"))
+                }
+                case "oauth2", "openIdConnect" => entry.fields.append(RequestVariable("Authorization", "Bearer {{token}}"))
+                case "apiKey" => {
+                    let name = one(said(scheme, "name") ?? "")
+                    match said(scheme, "in") ?? "" {
+                        case "header" => entry.fields.append(RequestVariable(name, "{{\(variable(name))}}"))
+                        case "cookie" => entry.fields.append(RequestVariable("Cookie", "\(name)={{\(variable(name))}}"))
+                        case _        => query.append("\(PercentEncoding.encode(name, .Component))={{\(variable(name))}}")
+                    }
+                }
+                case _ => { }
+            }
+        }
+    }
+
+    // A path's address, its `{id}` a variable's `{{id}}`.
+    static fn address(_ path: String) -> String {
+        var made = ""
+        var rest = one(path).replacing(" ", with: "%20")
+        while let (before, after) = rest.splitOnce("{") {
+            made += String(before)
+            guard let (name, end) = String(after).splitOnce("}") else {
+                return made + String(after)
+            }
+
+            made += "{{\(variable(String(name)))}}"
+            rest = String(end)
+        }
+
+        return made + rest
+    }
+
+    // An example the description has, or one made of the schema.
+    static fn example(of thing: JsonValue, in document: JsonValue) -> JsonValue? {
+        if let given = field(thing, "example") {
+            return given
+        }
+
+        if let first = field(thing, "examples").flatMap({ membersOf($0).first }), let value = field(followed(first.value, in: document), "value") {
+            return value
+        }
+
+        guard let schema = field(thing, "schema") else {
+            return none
+        }
+
+        // Of a parameter only what the schema itself says: a value made up
+        // would be sent for one that is to be given.
+        if field(thing, "in") != none {
+            let read = followed(schema, in: document)
+            return field(read, "example") ?? field(read, "default")
+        }
+
+        var left = 500
+        return sample(schema, in: document, depth: 0, &left)
+    }
+
+    // A value a schema takes: its example, default or first choice, else an
+    // empty one of its type. A schema within itself ends after a few.
+    static fn sample(_ given: JsonValue, in document: JsonValue, depth: Int, _ left: inout Int) -> JsonValue {
+        left -= 1
+        let schema = followed(given, in: document)
+        if let value = field(schema, "example") ?? field(schema, "default") ?? field(schema, "const") {
+            return value
+        }
+
+        for key in ["examples", "enum"] {
+            if let value = field(schema, key).flatMap({ itemsOf($0).first }) {
+                return value
+            }
+        }
+
+        if depth > 5 || left < 0 {
+            return null()
+        }
+
+        for key in ["oneOf", "anyOf"] {
+            let choices = itemsOf(field(schema, key) ?? null())
+            if let choice = choices.first(where: { said($0, "type") != "null" }) {
+                return sample(choice, in: document, depth: depth + 1, &left)
+            }
+        }
+
+        var members: Member[] = []
+        for part in itemsOf(field(schema, "allOf") ?? null()) {
+            for each in membersOf(sample(part, in: document, depth: depth + 1, &left)) {
+                members.append(each)
+            }
+        }
+
+        for property in membersOf(field(schema, "properties") ?? null()) {
+            let isReadOnly = field(property.value, "readOnly").flatMap { asBool($0) } ?? false
+            if !isReadOnly && left > 0 {
+                members.append(member(property.key, sample(property.value, in: document, depth: depth + 1, &left)))
+            }
+        }
+
+        // 3.1 has a list where more than one type is taken.
+        let kind = said(schema, "type") ?? itemsOf(field(schema, "type") ?? null()).compactMap { asText($0) }.first(where: { $0 != "null" }) ?? ""
+        match kind {
+            case "string"            => return text(said(schema, "format") == "date" ? "2026-01-31" : (said(schema, "format") == "date-time" ? "2026-01-31T12:00:00Z" : (said(schema, "format") == "uuid" ? "00000000-0000-0000-0000-000000000000" : "")))
+            case "integer", "number" => return integer(0)
+            case "boolean"           => return boolean(false)
+            case "array" => {
+                guard let items = field(schema, "items") else {
+                    return array([])
+                }
+
+                return array([sample(items, in: document, depth: depth + 1, &left)])
+            }
+            case "object" => return object(members)
+            case _        => return members.isEmpty ? null() : object(members)
+        }
+    }
+
+    // What a `$ref` within the description names; itself for no reference,
+    // or one elsewhere, which is not fetched.
+    static fn followed(_ value: JsonValue, in document: JsonValue) -> JsonValue {
+        var at = value
+        for _ in 0..<8 {
+            guard let place = said(at, "$ref"), place.hasPrefix("#/") else {
+                return at
+            }
+
+            var found = document
+            for step in String(place.dropFirst(2)).split("/") {
+                let key = String(step).replacing("~1", with: "/").replacing("~0", with: "~")
+                guard let next = field(found, key) else {
+                    return null()
+                }
+
+                found = next
+            }
+
+            at = found
+        }
+
+        return null()
+    }
+
+    static fn json(_ given: YamlNode) -> JsonValue {
+        let node = given.resolved
+        match node.kind {
+            case .Sequence => return array(node.items.map { ApiDescription.json($0) })
+            case .Mapping  => return object(node.entries.map { member($0.key.resolved.text ?? "", ApiDescription.json($0.value)) })
+            case _ => {
+                if node.isNull {
+                    return null()
+                }
+
+                if let value = node.bool {
+                    return boolean(value)
+                }
+
+                if let value = node.int {
+                    return integer(value)
+                }
+
+                if let value = node.float {
+                    return number(value)
+                }
+
+                return text(node.text ?? "")
+            }
+        }
+    }
+
+    static fn said(_ value: JsonValue, _ key: String) -> String? => field(value, key).flatMap { asText($0) }
+
+    static fn scalar(_ value: JsonValue) -> String? {
+        return match value {
+            case .Text(let said)      => plain(said)
+            case .Number(_)           => render(value)
+            case .BigNumber(let said) => said
+            case .Bool(let said)      => said ? "true" : "false"
+            case _                    => none
+        }
+    }
+
+    // What somebody else's description says, as one line and with no name
+    // in it that a value of the user's would be put in for.
+    static fn one(_ text: String) -> String => plain(RequestEntry.line(text))
+
+    static fn plain(_ text: String) -> String {
+        var made = text
+        while made.contains("{{") {
+            made = made.replacing("{{", with: "{ {")
+        }
+
+        return made
+    }
+
+    // A name as a variable's.
+    static fn variable(_ name: String) -> String {
+        var made = ""
+        for each in name {
+            made += each.isLetter || (each >= '0' && each <= '9') || each == '_' || each == '-' || each == '.' ? "\(each)" : "_"
+        }
+
+        return made
+    }
+}

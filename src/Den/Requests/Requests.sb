@@ -14,6 +14,7 @@ import Sable.Time
 final class Requests: ProjectPart {
     let console: Console
     let sender: RequestSender = RequestSender()
+    let endpoints: EndpointSource = EndpointSource()
     var root: String = ""
 
     // The file shown, and the version of its text that was read.
@@ -72,10 +73,12 @@ final class Requests: ProjectPart {
 
     fn close() {
         stop()
+        endpoints.stop()
     }
 
     fn poll() {
         _ = sender.poll()
+        endpoints.poll()
     }
 
     // Once a frame, with the file shown, or none.
@@ -138,6 +141,15 @@ final class Requests: ProjectPart {
         let personal = (try? File.read(folder.appending(RequestEnvironments.privateName))) ?? ""
         environments = RequestEnvironments(shared: shared, personal: personal)
         hasPrivate = !personal.isEmpty
+    }
+
+    // The value of `{{host}}` in the file shown; empty where it has none.
+    var host: String {
+        get {
+            var values = RequestValues(file: file.peek().variables, environment: environments.values(of: environment.peek()))
+            let host = values.fill("{{host}}")
+            return values.missing.isEmpty ? host : ""
+        }
     }
 
     fn choose(environment name: String) {

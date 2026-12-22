@@ -1,0 +1,240 @@
+module Den.Http
+
+/// The words of a `curl` command as a shell takes them apart, from what
+/// browsers and documents have to copy: quotes of both kinds and `$'…'`,
+/// backslashes, a line carried on by one, and a shell's `$NAME`, which
+/// becomes `{{NAME}}`. What comes after a `|`, a `;` or a `>` is not curl's.
+/// Nothing is run: a command within the command is a problem.
+///
+/// ```sable
+/// let words = CurlWords("curl -H 'a: \"b\"' \\\n  \"x$TOKEN\" $'it\\'s\\n\\u0041' http://h/?a=1&b=2 | jq .")
+/// assert(words.all == ["curl", "-H", "a: \"b\"", "x{{TOKEN}}", "it's\nA", "http://h/?a=1&b=2"] && words.problem.isEmpty)
+/// assert(!CurlWords("curl \"$(cat key)\"").problem.isEmpty && !CurlWords("curl 'a").problem.isEmpty)
+/// ```
+public struct CurlWords: Sendable {
+    public private(set) var all: String[] = []
+
+    /// Why it cannot be read; empty where it can.
+    public private(set) var problem: String = ""
+
+    public init(_ text: String) {
+        var characters: Char[] = []
+        for each in text.replacing("\r\n", with: "\n") {
+            characters.append(each)
+        }
+
+        var word = ""
+        var isWord = false
+        var at = 0
+        while at < characters.count {
+            let each = characters[at]
+            let next = at + 1 < characters.count ? characters[at + 1] : none
+            at += 1
+            match each {
+                case '\\' => {
+                    if let escaped = next {
+                        at += 1
+                        if escaped != '\n' {
+                            word += "\(escaped)"
+                            isWord = true
+                        }
+                    }
+                }
+                case '\'' => {
+                    isWord = true
+                    while at < characters.count && characters[at] != '\'' {
+                        word += "\(characters[at])"
+                        at += 1
+                    }
+
+                    if at >= characters.count {
+                        problem = "a ' is not closed"
+                        return
+                    }
+
+                    at += 1
+                }
+                case '"' => {
+                    isWord = true
+                    while at < characters.count && characters[at] != '"' {
+                        let inside = characters[at]
+                        let after = at + 1 < characters.count ? characters[at + 1] : none
+                        if inside == '\\', let escaped = after {
+                            at += 2
+                            if escaped == '\n' {
+                                continue
+                            }
+
+                            word += escaped == '"' || escaped == '\\' || escaped == '$' || escaped == '`' ? "\(escaped)" : "\\\(escaped)"
+                        } else if inside == '$' || inside == '`' {
+                            guard let (said, end) = CurlWords.expansion(characters, at) else {
+                                problem = "it runs another command, which Den does not"
+                                return
+                            }
+
+                            word += said
+                            at = end
+                        } else {
+                            word += "\(inside)"
+                            at += 1
+                        }
+                    }
+
+                    if at >= characters.count {
+                        problem = "a \" is not closed"
+                        return
+                    }
+
+                    at += 1
+                }
+                case '$', '`' => {
+                    isWord = true
+                    if each == '$' && next == '\'' {
+                        guard let (said, end) = CurlWords.escaped(characters, at + 1) else {
+                            problem = "a $' is not closed"
+                            return
+                        }
+
+                        word += said
+                        at = end
+                    } else if let (said, end) = CurlWords.expansion(characters, at - 1) {
+                        word += said
+                        at = end
+                    } else {
+                        problem = "it runs another command, which Den does not"
+                        return
+                    }
+                }
+                case ' ', '\t', '\n' => {
+                    if isWord {
+                        all.append(word)
+                    }
+
+                    word = ""
+                    isWord = false
+                    // A line that is not carried on ends the command.
+                    if each == '\n' && !all.isEmpty {
+                        return
+                    }
+                }
+                case '|', ';', '>', '<' => {
+                    if isWord {
+                        all.append(word)
+                    }
+
+                    return
+                }
+                case '&' => {
+                    // Within a word it is an address nobody quoted.
+                    let ends = next.map { $0 == ' ' || $0 == '\n' || $0 == '&' } ?? true
+                    if !isWord || ends {
+                        if isWord {
+                            all.append(word)
+                        }
+
+                        return
+                    }
+
+                    word += "&"
+                }
+                case _ => {
+                    word += "\(each)"
+                    isWord = true
+                }
+            }
+        }
+
+        if isWord {
+            all.append(word)
+        }
+    }
+
+    // What a `$` stands for, and where it ends: `$NAME` and `${NAME}` are a
+    // variable, another `$` is itself; none for a command to run.
+    static fn expansion(_ characters: Char[], _ start: Int) -> (String, Int)? {
+        if characters[start] == '`' {
+            return none
+        }
+
+        var at = start + 1
+        if at >= characters.count {
+            return ("$", at)
+        }
+
+        if characters[at] == '(' {
+            return none
+        }
+
+        let isBraced = characters[at] == '{'
+        if isBraced {
+            at += 1
+        }
+
+        var name = ""
+        while at < characters.count && (characters[at].isLetter || characters[at] == '_' || (!name.isEmpty && characters[at] >= '0' && characters[at] <= '9')) {
+            name += "\(characters[at])"
+            at += 1
+        }
+
+        if name.isEmpty || (isBraced && (at >= characters.count || characters[at] != '}')) {
+            return ("$", start + 1)
+        }
+
+        return ("{{\(name)}}", isBraced ? at + 1 : at)
+    }
+
+    // The text of a `$'…'` from after its quote, and where it ends.
+    static fn escaped(_ characters: Char[], _ start: Int) -> (String, Int)? {
+        var made = ""
+        var at = start
+        while at < characters.count {
+            let each = characters[at]
+            at += 1
+            if each == '\'' {
+                return (made, at)
+            }
+
+            if each != '\\' || at >= characters.count {
+                made += "\(each)"
+                continue
+            }
+
+            let kind = characters[at]
+            at += 1
+            match kind {
+                case 'n' => made += "\n"
+                case 'r' => made += "\r"
+                case 't' => made += "\t"
+                case 'x', 'u', 'U' => {
+                    let most = kind == 'x' ? 2 : (kind == 'u' ? 4 : 8)
+                    var (value, end) = CurlWords.hex(characters, at, most)
+                    // The two halves JavaScript writes a rarer character as.
+                    if value >= 0xD800 && value < 0xDC00 && end + 1 < characters.count && characters[end] == '\\' && characters[end + 1] == 'u' {
+                        let (low, after) = CurlWords.hex(characters, end + 2, 4)
+                        if low >= 0xDC00 && low < 0xE000 {
+                            value = 0x10000 + (value - 0xD800) * 0x400 + (low - 0xDC00)
+                            end = after
+                        }
+                    }
+
+                    made += "\(Char.fromCodePoint(value: value) ?? '\u{FFFD}')"
+                    at = end
+                }
+                case _ => made += "\(kind)"
+            }
+        }
+
+        return none
+    }
+
+    static fn hex(_ characters: Char[], _ start: Int, _ most: Int) -> (Int, Int) {
+        var value = 0
+        var at = start
+        while at < characters.count && at < start + most, let digit = try? Int.parse("\(characters[at])", radix: 16) {
+            value = value * 16 + digit
+            at += 1
+        }
+
+        return (value, at)
+    }
+}
