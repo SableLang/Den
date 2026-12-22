@@ -140,6 +140,7 @@ public final class DenApp {
     var changeMarks: ChangeMarks
     var diffEditor: CodeDiffEditor? = none
     let comparing: Signal<Bool> = Signal(false)
+    let comparesInline: Signal<Bool> = Signal(false)
 
     // A merge's tab in the editor's place, none or one, and what holds its
     // merge editor; and the change shown under its lines.
@@ -808,6 +809,7 @@ public final class DenApp {
         if let diff = scope.element(named: "diffEditor") as? CodeDiffEditor {
             diffEditor = diff
             diff.hideUnchangedRegions = true
+            diff.sideBySide = !comparesInline.peek()
         }
 
         mergeHost = scope.element(named: "mergeHost")
@@ -1116,7 +1118,7 @@ public final class DenApp {
     // id; `>text`, which chooses in the palette by what is typed; or `=text`
     // and `<text`, a line typed under the console where the program is
     // stopped and while it runs; `@120x80`, the pointer put at a point of
-    // the window, `!120x80`, a press there, `!120x80>200x80`, a drag, `~text`, text typed, and
+    // the window, `!120x80`, a press there, `!Shift+120x80`, one with a key held, `!120x80>200x80`, a drag, `~text`, text typed, and
     // `^Ctrl+S`, keys pressed, as key bindings write them: with a canvas
     // open, once it shows something.
     fn doNext() {
@@ -1175,21 +1177,31 @@ public final class DenApp {
             return
         }
 
-        let ends = text.split(">").map { String($0) }
+        // `Shift+120x80`: what is held, then where.
+        var held = Anbu.Input.KeyModifiers.None
+        var places = text
+        for (name, key) in [("Shift+", Anbu.Input.KeyModifiers.Shift), ("Meta+", Anbu.Input.KeyModifiers.Meta)] {
+            if places.hasPrefix(name) {
+                held = key
+                places = String(places.dropFirst(name.count))
+            }
+        }
+
+        let ends = places.split(">").map { String($0) }
         guard let (x, y) = DenApp.point(ends.first ?? "") else {
             return
         }
 
         document.dispatch(PointerEvent(phase: .Move, x: F32(x), y: F32(y)))
         if wanted.hasPrefix("!") {
-            document.dispatch(PointerEvent(phase: .Down, x: F32(x), y: F32(y), button: .Primary))
+            document.dispatch(PointerEvent(phase: .Down, x: F32(x), y: F32(y), button: .Primary, modifiers: held))
             var last = (x, y)
             if ends.count > 1, let end = DenApp.point(ends[1]) {
                 last = end
                 document.dispatch(PointerEvent(phase: .Move, x: F32(last.0), y: F32(last.1)))
             }
 
-            document.dispatch(PointerEvent(phase: .Up, x: F32(last.0), y: F32(last.1), button: .Primary))
+            document.dispatch(PointerEvent(phase: .Up, x: F32(last.0), y: F32(last.1), button: .Primary, modifiers: held))
         }
     }
 

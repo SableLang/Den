@@ -33,8 +33,11 @@ extension DenApp {
             ("discardAll", "Discard All Changes…", "", { repository.discardAll() }),
             ("showChange", "Show Change at Caret", "", { app.showChange() }),
             ("stageChange", "Stage Change at Caret", "", { app.stageChange() }),
+            ("stageLines", "Stage Selected Lines", "", { app.stageLines() }),
             ("discardChange", "Discard Change at Caret", "", { app.discardChange() }),
             ("compareFile", "Compare File with Last Commit", "", { app.compareShown() }),
+            ("compareFileWith", "Compare File with Branch or Commit…", "", { app.compareFileWith() }),
+            ("compareAllWith", "Compare All with Branch or Commit…", "", { app.compareAllWith() }),
             ("chooseBranch", "Branches…", "", { app.chooseBranch() }),
             ("newBranch", "New Branch…", "", { app.newBranch() }),
             ("merge", "Merge into Current Branch…", "", { app.mergeOrRebase(rebase: false) }),
@@ -62,6 +65,7 @@ extension DenApp {
             ("revertCommit", "Revert Commit", "", { app.onChosen("revert") }),
             ("resetToCommit", "Reset to Commit…", "", { app.resetToChosen() }),
             ("undoMove", "Undo Last Commit, Merge or Reset…", "", { app.undoMove() }),
+            ("tags", "Tags…", "", { app.tags() }),
             ("newTag", "New Tag…", "", { app.newTag() }),
             ("setAuthor", "Set Author…", "", { app.setAuthor() }),
         ]
@@ -73,6 +77,10 @@ extension DenApp {
         command("stopGit", "Stop Git", menu, when: { repository.git?.isBusy ?? false }) { repository.stop() }
         command("createRepository", "Create Repository", menu, when: { (repository.git?.isKnown ?? false) && !(repository.git?.exists ?? true) }) { app.createRepository() }
         command("cloneRepository", "Clone Repository…", "File") { app.cloneRepository() }
+        command("toggleInline", "Compare Inline or Side by Side", "View") {
+            app.settings.set("sourceControl.inline", app.settings.isOn("sourceControl.inline") ? "false" : "true")
+        }
+
         command("stopComparing", "Close Comparison", "View") { app.closeComparison() }
     }
 
@@ -275,7 +283,9 @@ extension DenApp {
         let app = self
         let made = { (original: String, compared: CodeBuffer, isReadOnly: Bool) in app.showCompared(wanted, original, compared, isReadOnly: isReadOnly) }
         read(wanted.original, wanted.originalPath.isEmpty ? wanted.relative : wanted.originalPath) { original in
-            if wanted.modified.isEmpty {
+            if wanted.isGone {
+                made(original, CodeBuffer(""), true)
+            } else if wanted.modified.isEmpty {
                 if let document = documents.quietly(open: whole) {
                     made(original, document.buffer, document.isReadOnly)
                 }
@@ -321,6 +331,13 @@ extension DenApp {
         }
 
         let language = Language.of(wanted.relative)
+        // Another original alone leaves the modified side's zones behind, to be
+        // shown twice (SableLang/Anbu#920): it lets go of its text first
+        // (SableLang/Den#233).
+        if diff.modified.buffer === compared && diff.original.buffer !== original {
+            diff.modified.buffer = CodeBuffer("")
+        }
+
         diff.original.buffer = original
         diff.modified.buffer = compared
         diff.original.tokenizer = language.tokenizer
@@ -542,7 +559,10 @@ extension DenApp {
             for each in GitStash.read(result.output) {
                 items.append(PaletteItem { title: each.message, detail: each.name, icon: "download", run: {
                     app.palette.toggle([
-                        PaletteItem { title: "Look at \(each.name)", detail: "What it changes, in the console", icon: "eye-outline", run: { repository.run(["stash", "show", "--stat", "--include-untracked", each.name]) } },
+                        PaletteItem { title: "Look at \(each.name)", detail: "Its files in the navigator, each to compare", icon: "eye-outline", run: {
+                            app.layout.show(navigator: "source")
+                            repository.compareAll(each.compared)
+                        } },
                         PaletteItem { title: "Apply", detail: "Its changes put back; it is kept", icon: "upload", run: { repository.run(["stash", "apply", each.name]) } },
                         PaletteItem { title: "Pop", detail: "Its changes put back; it is dropped where they go in cleanly", icon: "upload", run: { repository.run(["stash", "pop", each.name]) } },
                         PaletteItem { title: "Drop…", detail: "Thrown away", icon: "trash-can-outline", run: {
@@ -694,15 +714,6 @@ extension DenApp {
 
         let explained = last.explained(branch: branch, left: left, files: files, ahead: git.status.upstream.isEmpty ? none : git.status.ahead, upstream: git.status.upstream)
         confirm("Undo the \(last.kind.name)?", explained, "Undo") { run(last.undoing) }
-    }
-
-    fn newTag() {
-        let repository = self.repository
-        let chosen = repository.chosen.peek()
-        let at = chosen.isEmpty ? "HEAD" : chosen
-        ask("Name the tag", { name in
-            name.contains(" ") ? none : (name, "At \(chosen.isEmpty ? "the last commit" : String(chosen.prefix(8)))")
-        }) { name in repository.run(["tag", name, at]) }
     }
 
     // ---- The repository --------------------------------------------------------

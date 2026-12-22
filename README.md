@@ -253,7 +253,16 @@ the console.
 
 - **Changes:** what is in conflict, staged, not staged and untracked; stage,
   unstage and discard each; compare a file in the editor (editable on the
-  right); write the message and Commit, or Commit and Push.
+  right); write the message and Commit, or Commit and Push. ⌘-click picks
+  several files and ⇧-click all up to one: a button on any of them then acts
+  on them all.
+- **Some lines only:** select them, in the editor or on the right of a
+  comparison, and Source Control ▸ Stage Selected Lines. With nothing selected
+  it is the caret's line.
+- **Comparing:** Compare File, or All, with Branch or Commit… takes a branch,
+  a tag, one of the last commits, or a commit you type. All lists the files
+  that differ in the navigator, each to compare. Inline, over a comparison,
+  shows it as one text; Side by Side goes back.
 - **Conflicts:** press a file under Conflicts to merge it: this branch's
   version and the other's side by side, the result under them. What only one
   side changed is taken by itself. For each conflict, press the box by its
@@ -265,7 +274,8 @@ the console.
   a commit's files, each compared with the commit before; a file's or a
   selection's history.
 - **Everything else** in the Source Control menu: pull, push and fetch;
-  branches, merge and rebase (said first what they do); stashes; tags;
+  branches, merge and rebase (said first what they do); stashes, each to look
+  at file by file; tags, to push and delete too, here or on a remote;
   worktrees; remotes; submodules; cherry-pick, revert and reset. A merge or
   rebase under way has Continue, Skip and Abort.
 - **Undo Last Commit, Merge or Reset…** in the same menu moves the branch

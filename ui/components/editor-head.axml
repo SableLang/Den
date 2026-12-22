@@ -2,6 +2,8 @@
 @tag editor-head
 @param docs: Documents
 @param project: Project?
+@param isInline: Bool = false
+@event inlineToggled
 @event selected: OpenDocument
 @event closed: OpenDocument
 @event quickly
@@ -28,6 +30,10 @@
     </editor-tabs>
     <jump-bar class="flex items-center shrink-0 h-[26px] px-3 gap-1 overflow-hidden border-b border-line text-[12px] text-muted">
         <JumpPath document="@shown" project="@project"/>
+        @if (isComparison) {
+            <bar-space class="grow"/>
+            <source-mode on:click="@toggleInline" use:help="One text, or two side by side">@layoutTitle</source-mode>
+        }
     </jump-bar>
 } else {
     <no-editor class="flex grow items-center justify-center text-[22px] text-muted">No Editor</no-editor>
@@ -45,6 +51,14 @@
 
     fn close(_ document: OpenDocument) {
         closed(document)
+    }
+
+    // The other way to show the comparison.
+    var isComparison: Bool => (shown?.comparison ?? none) != none
+    var layoutTitle: String => isInline ? "Side by Side" : "Inline"
+
+    fn toggleInline() {
+        inlineToggled()
     }
 
     fn openQuickly() {

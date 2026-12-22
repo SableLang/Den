@@ -13,6 +13,10 @@ public final class GitRun {
     let done: ConcurrentQueue<GitResult> = ConcurrentQueue()
     var child: Child? = none
 
+    // What it wrote of how far it is, as it writes it, and the last of it.
+    let steps: ConcurrentQueue<String> = ConcurrentQueue()
+    var step: String = ""
+
     /// What git was given.
     public let arguments: String[]
 
@@ -21,6 +25,8 @@ public final class GitRun {
     public init(_ arguments: String[], in folder: String, input: String? = none, program: String = "git") {
         self.arguments = arguments
         let done = self.done
+        let steps = self.steps
+        let watched = arguments.contains("--progress")
         var command = Command(program).arguments(arguments).workingDirectory(folder)
         command = command.environment("LC_ALL", "C").environment("GIT_TERMINAL_PROMPT", "0").environment("GIT_OPTIONAL_LOCKS", "0")
         command = command.stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped)
@@ -33,11 +39,12 @@ public final class GitRun {
                     into.close()
                 }
 
-                let errors = Task.spawn { (try? await started.stderr?.readAll()) ?? [] }
+                let errors = Task.spawn { await GitRun.read(started.stderr, telling: watched ? steps : none) }
                 let output = (try? await started.stdout?.readAll()) ?? []
-                let said = await errors.value
+                let said = String.fromUtf8Lossy(await errors.value)
+                let errorsSaid = GitRun.isMissing(said) ? GitRun.missing : (watched ? GitProgress.without(said) : said)
                 let status = try? await started.wait()
-                done.enqueue(GitResult(arguments: arguments, succeeded: status?.success ?? false, output: .fromUtf8Lossy(output ?? []), errors: .fromUtf8Lossy(said ?? [])))
+                done.enqueue(GitResult(arguments: arguments, succeeded: status?.success ?? false, output: .fromUtf8Lossy(output ?? []), errors: errorsSaid))
             }
         } catch {
             done.enqueue(GitResult(arguments: arguments, succeeded: false, output: "", errors: GitRun.missing))
@@ -48,11 +55,50 @@ public final class GitRun {
     /// taken.
     public fn result() -> GitResult? => done.dequeue()
 
+    /// How far it is, where it was given `--progress` and has said so:
+    /// "Writing objects 45%"; empty otherwise.
+    public var progress: String {
+        get {
+            while let next = steps.dequeue() {
+                step = next
+            }
+
+            return step
+        }
+    }
+
+    // All a stream gives, telling how far git is as it comes.
+    static async fn read(_ stream: ChildOutput?, telling steps: ConcurrentQueue<String>?) -> U8[] {
+        var all: U8[] = []
+        guard let source = stream else {
+            return all
+        }
+
+        while let bytes = try? await source.read(upTo: 65536), !bytes.isEmpty {
+            all.append(contentsOf: bytes)
+            if let told = steps, let step = GitProgress.read(.fromUtf8Lossy(bytes)) {
+                told.enqueue(step)
+            }
+        }
+
+        return all
+    }
+
     /// Ends it.
     public fn stop() {
         child?.kill(tree: true)
     }
 
     /// What is said where git could not be started.
-    public static let missing: String = "git was not found: install it (on a Mac, xcode-select --install; elsewhere, the system's package manager), then come back to Den."
+    public static let missing: String = "git was not found: install it (on a Mac, xcode-select --install; elsewhere, the system's package manager), then press Try Again in the Source Control navigator."
+
+    /// Whether what was said is that git is not there: a Mac without the
+    /// command line tools has a `git` that only says so.
+    ///
+    /// ```sable
+    /// assert(GitRun.isMissing("xcode-select: note: No developer tools were found, requesting install."))
+    /// assert(GitRun.isMissing("xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)"))
+    /// assert(!GitRun.isMissing("fatal: not a git repository"))
+    /// ```
+    public static fn isMissing(_ errors: String) -> Bool => errors.hasPrefix("xcode-select: ") || errors.hasPrefix("xcrun: error: invalid active developer path")
 }

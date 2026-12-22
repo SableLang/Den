@@ -1,0 +1,134 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.SourceControl
+import Sable.IO
+
+// The file shown, or all of them, compared with a branch, a tag or a commit;
+// and some lines staged alone.
+extension DenApp {
+    // The file shown, in the editor or in a comparison, by its path from the
+    // root of the repository the navigator shows.
+    var shownInside: String? {
+        get {
+            guard let shown = showing, let git = repository.git else {
+                return none
+            }
+
+            return shown.comparison?.relative ?? git.relative(shown.path)
+        }
+    }
+
+    fn compareFileWith() {
+        // The repository the file is in, where there are several.
+        if let shown = showing, shown.comparison == none, let owner = repository.owning(shown.path) {
+            repository.choose(owner)
+        }
+
+        guard let inside = shownInside else {
+            console.write("The file shown is in no repository", kind: "warning")
+            return
+        }
+
+        let app = self
+        let name = FilePath(inside).fileName ?? inside
+        chooseRevision("Compare \(name) with", of: inside) { revision in
+            app.compare(Comparison(title: "\(name) — since \(revision)", relative: inside, original: revision, modified: ""))
+        }
+    }
+
+    fn compareAllWith() {
+        let app = self
+        chooseRevision("Compare all files with", of: none) { revision in app.compareAll(with: revision) }
+    }
+
+    fn compareAll(with revision: String) {
+        layout.show(navigator: "source")
+        repository.compareAll(GitCompared(title: revision, original: revision))
+    }
+
+    // A branch, a tag or one of the last commits (of a file, where one is
+    // given), chosen in the palette, or typed as git takes it.
+    fn chooseRevision(_ placeholder: String, of file: String?, _ then: @escaping (String) -> Void) {
+        guard let git = repository.git, git.exists else {
+            return
+        }
+
+        let app = self
+        var arguments = ["log", "-z", GitCommit.format, "--max-count=50"]
+        if let path = file {
+            arguments.append(contentsOf: ["--", path])
+        }
+
+        git.run(arguments, quietly: true) { result in
+            var items = git.branches.map { each in
+                PaletteItem { title: each.name, detail: "\(each.isTag ? "tag" : (each.isRemote ? "remote" : (each.isCurrent ? "checked out" : "branch"))) · \(each.commit)", icon: each.isTag ? "tag" : "source-branch", run: { then(each.name) } }
+            }.toArray()
+
+            for each in result.succeeded ? GitCommit.read(result.output) : [] {
+                items.append(PaletteItem { title: each.subject, detail: "\(each.short) · \(each.author)", icon: "history", run: { then(each.short) } })
+            }
+
+            app.palette.toggle(items, placeholder: placeholder, search: { typed in
+                let wanted = typed.trimmed()
+                if wanted.isEmpty || wanted.hasPrefix("-") || wanted.contains(" ") || git.branches.contains(where: { $0.name == wanted }) {
+                    return
+                }
+
+                // Only what git knows as a commit is offered.
+                git.run(["rev-parse", "--verify", "--quiet", "\(wanted)^{commit}"], quietly: true) { found in
+                    if found.succeeded {
+                        app.palette.add([PaletteItem { title: wanted, detail: "commit \(String(found.output.trimmed().prefix(8)))", icon: "history", run: { then(wanted) } }], for: typed)
+                    }
+                }
+            })
+        }
+    }
+
+    // ---- Some lines staged ------------------------------------------------
+
+    // The lines selected, or the caret's, staged alone: in the editor, or on
+    // the right of a comparison with the file as it is.
+    fn stageLines() {
+        guard let shown = showing, let git = repository.git, let inside = shownInside else {
+            return
+        }
+
+        let compared = shown.comparison
+        if let of = compared, !of.modified.isEmpty || of.isGone {
+            console.write("The lines shown are git's, not the file's: open the file to stage some of it", kind: "warning")
+            return
+        }
+
+        guard let view = compared == none ? editor : diffEditor?.modified else {
+            return
+        }
+
+        let selected = view.selection
+        let first = selected.start.line
+        // A selection that ends at a line's start has nothing of that line.
+        let last = selected.end.line > first && selected.end.column == 0 ? selected.end.line - 1 : selected.end.line
+        let text = view.buffer.text
+        let app = self
+        git.run(["show", ":\(inside)"], quietly: true) { result in
+            if !result.succeeded {
+                app.console.write("git does not have \(inside) yet: stage the whole file first", kind: "warning")
+                return
+            }
+
+            let index = result.output
+            let changes = CodeDiff(original: index, modified: text, ignoreTrimWhitespace: false).changes.map { GitLineChange(start: $0.originalStart, end: $0.originalEnd, newStart: $0.modifiedStart, newEnd: $0.modifiedEnd) }.toArray()
+            guard let patch = GitLines.patch(path: inside, from: index, to: GitLines.taking(changes, of: text, onto: index, first: first, last: last)) else {
+                app.console.write("\(first == last ? "The caret's line is" : "The lines selected are") not changed from what is staged", kind: "warning")
+                return
+            }
+
+            app.repository.run(["apply", "--cached", "--unidiff-zero", "-"], input: patch) { applied in
+                // Its left side was what is staged.
+                if applied.succeeded, let of = compared, of.original == ":", app.showing === shown {
+                    app.compare(of)
+                }
+            }
+        }
+    }
+}

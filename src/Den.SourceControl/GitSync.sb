@@ -3,24 +3,24 @@ module Den.SourceControl
 /// What git is given to fetch and pull, as the settings say it in words.
 ///
 /// ```sable
-/// assert(GitSync.fetch(prunes: true) == ["fetch", "--all", "--prune"])
-/// assert(GitSync.pull("rebase") == ["pull", "--rebase"])
-/// assert(GitSync.pull("as git is set") == ["pull"])
+/// assert(GitSync.fetch(prunes: true) == ["fetch", "--progress", "--all", "--prune"])
+/// assert(GitSync.pull("rebase") == ["pull", "--progress", "--rebase"])
+/// assert(GitSync.pull("as git is set") == ["pull", "--progress"])
 /// assert(GitSync.minutes("every 15 minutes") == 15 && GitSync.minutes("never") == none)
 /// ```
 public enum GitSync {
     /// Every remote's branches, and those gone from a remote taken off here
     /// too where it prunes.
-    public static fn fetch(prunes: Bool) -> String[] => prunes ? ["fetch", "--all", "--prune"] : ["fetch", "--all"]
+    public static fn fetch(prunes: Bool) -> String[] => prunes ? ["fetch", "--progress", "--all", "--prune"] : ["fetch", "--progress", "--all"]
 
     /// How a pull brings the two together: "merge", "rebase" or "fast
     /// forward only"; anything else is as git's own configuration has it.
     public static fn pull(_ how: String) -> String[] {
         return match how {
-            case "merge"             => ["pull", "--no-rebase"]
-            case "rebase"            => ["pull", "--rebase"]
-            case "fast forward only" => ["pull", "--ff-only"]
-            case _                   => ["pull"]
+            case "merge"             => ["pull", "--progress", "--no-rebase"]
+            case "rebase"            => ["pull", "--progress", "--rebase"]
+            case "fast forward only" => ["pull", "--progress", "--ff-only"]
+            case _                   => ["pull", "--progress"]
         }
     }
 

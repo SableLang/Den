@@ -1,0 +1,57 @@
+module Den.SourceControl
+
+/// How far a fetch, a pull, a push or a clone is, as git writes it to its
+/// errors with `--progress`: a line for each stage, written over itself.
+///
+/// ```sable
+/// assert(GitProgress.read("Counting objects: 100% (5/5), done.\nWriting objects:  45% (9/20)\rWriting objects:  50% (10/20)\rWri") == "Writing objects 50%")
+/// assert(GitProgress.read("remote: Compressing objects:   7% (1/14)\r") == "Compressing objects 7%")
+/// assert(GitProgress.read("To /src/den.git\n") == none)
+/// let said = "Enumerating objects: 5, done.\nWriting objects:  50% (1/2)\rWriting objects: 100% (2/2), done.\nTotal 2 (delta 0), reused 0 (delta 0)\nTo /src/den.git\n   72113..6a2c  main -> main\n"
+/// assert(GitProgress.without(said) == "To /src/den.git\n   72113..6a2c  main -> main\n")
+/// ```
+public enum GitProgress {
+    static let stages: String[] = [
+        "Enumerating objects:", "Counting objects:", "Compressing objects:", "Writing objects:", "Receiving objects:", "Resolving deltas:", "Unpacking objects:", "Updating files:",
+        "Checking connectivity:", "Delta compression using", "Total ",
+    ]
+
+    // A line without who says it.
+    static fn bare(_ line: String) -> String {
+        let said = line.trimmed()
+        return said.hasPrefix("remote:") ? String(said.dropFirst("remote:".count)).trimmed() : said
+    }
+
+    /// The last stage some of what git wrote tells, and its figure; none
+    /// where it tells none.
+    public static fn read(_ said: String) -> String? {
+        var found: String? = none
+        for line in said.replacing("\r", with: "\n").split("\n") {
+            let parts = GitProgress.bare(line).split("%")
+            if parts.count < 2 {
+                continue
+            }
+
+            let named = parts[0].split(":")
+            if named.count == 2 && (try? Int.parse(named[1].trimmed())) != none {
+                found = "\(named[0]) \(named[1].trimmed())%"
+            }
+        }
+
+        return found
+    }
+
+    /// What git wrote without its progress, as it is where nobody watches.
+    public static fn without(_ said: String) -> String {
+        var kept: String[] = []
+        for line in said.split("\n") {
+            let last = line.split("\r").last(where: { !$0.trimmed().isEmpty }) ?? ""
+            let bare = GitProgress.bare(last)
+            if !GitProgress.stages.contains(where: { bare.hasPrefix($0) }) {
+                kept.append(last)
+            }
+        }
+
+        return kept.joined(separator: "\n")
+    }
+}

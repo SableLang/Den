@@ -126,6 +126,20 @@ public final class GitRepository {
     /// Whether a command of the user's is running.
     public var isBusy: Bool => commands.contains(where: { !$0.1 })
 
+    /// How far the user's command that runs is, where it says: "Writing
+    /// objects 45%"; empty otherwise.
+    public var progress: String {
+        get {
+            for (each, quietly, _) in commands {
+                if !quietly && !each.progress.isEmpty {
+                    return each.progress
+                }
+            }
+
+            return ""
+        }
+    }
+
     /// Asks git again; at once, or once what it asks now has been answered.
     public fn refresh() {
         if locating != none || asking != none || listing != none {
@@ -175,6 +189,7 @@ public final class GitRepository {
             locating = none
             let lines = result.output.lines()
             if result.succeeded && lines.count >= 2 {
+                failure = ""
                 // Git writes / between a path's parts on Windows too.
                 root = WholePath.native(lines[0])
                 gitFolder = WholePath.native(lines[1])

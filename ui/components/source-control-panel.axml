@@ -6,10 +6,13 @@
 @param signsOff: Bool
 @event changesShown
 @event historyShown
+@event comparedShown
+@event comparedClosed
+@event retried
 @event chosen: ChangeRow
-@event staged: ChangeRow
-@event unstaged: ChangeRow
-@event discarded: ChangeRow
+@event staged: ChangeRow[]
+@event unstaged: ChangeRow[]
+@event discarded: ChangeRow[]
 @event tookOurs: ChangeRow
 @event tookTheirs: ChangeRow
 @event commitChosen: CommitRow
@@ -23,7 +26,8 @@
 @event repositoriesShown
 <!-- The Source Control navigator: its changes, by section, to stage,
      discard or resolve, and the commit's message under them; or its history,
-     filtered, with the commit chosen and its files. Over them, what git is
+     filtered, with the commit chosen and its files; or the files that differ
+     from a branch, a commit or in a stash. Over them, what git is
      in the middle of; under them, what runs. The message, Amend and Sign off
      are bound to the store, which the commands read. Where the project holds
      more than one repository, the one shown is named over them, pressed to
@@ -39,6 +43,9 @@
 <source-modes class="flex items-center shrink-0 gap-1 px-2 pt-1.5 pb-1 @mode">
     <source-mode class="changes" on:click="@showChanges">Changes</source-mode>
     <source-mode class="history" on:click="@showHistory">History</source-mode>
+    @if (hasCompared) {
+        <source-mode class="compared" on:click="@showCompared">Compared</source-mode>
+    }
     <source-space class="grow"/>
     <source-sync class="text-[11px] text-muted">@sync</source-sync>
 </source-modes>
@@ -57,9 +64,12 @@
 @if (isChanges) {
     <ScrollView class="grow min-h-0 py-1">
         @for (var row in rows) {
-            <ChangeItem row="@row" on:chosen="@open" on:staged="@stage" on:unstaged="@unstage" on:discarded="@discard" on:ours="@takeOurs" on:theirs="@takeTheirs"/>
+            <ChangeItem row="@row" isPicked="@(isPicked(row))" on:chosen="@pick" on:toggled="@toggle" on:extended="@extend" on:staged="@stage" on:unstaged="@unstage" on:discarded="@discard" on:ours="@takeOurs" on:theirs="@takeTheirs"/>
         } @empty {
             <Empty title="Source Control">@notice</Empty>
+            @if (hasFailed) {
+                <try-again class="flex justify-center p-2"><Button label="Try Again" on:click="@retry"/></try-again>
+            }
         }
     </ScrollView>
     @if (exists) {
@@ -76,6 +86,15 @@
             </commit-actions>
         </commit-box>
     }
+} else if (isCompared) {
+    <history-of class="flex items-center shrink-0 gap-1.5 px-3 py-1 text-[11px] text-muted"><Icon name="compare-horizontal"/><history-title class="grow truncate">@comparedTitle</history-title><source-mode on:click="@closeCompared">Close</source-mode></history-of>
+    <ScrollView class="grow min-h-0 py-1">
+        @for (var file in comparedFiles) {
+            <ChangeItem row="@file" on:chosen="@open"/>
+        } @empty {
+            <Empty title="No Differences">The files are the same.</Empty>
+        }
+    </ScrollView>
 } else {
     @if (hasHistoryOf) {
         <history-of class="flex items-center shrink-0 gap-1.5 px-3 py-1 text-[11px] text-muted"><Icon name="clock-outline"/><history-title class="grow">@historyOf</history-title><source-mode on:click="@showHistory">All</source-mode></history-of>
@@ -123,6 +142,12 @@
 
     var mode: String => git.mode.value
     var isChanges: Bool => mode == "changes"
+    var isCompared: Bool => mode == "compared"
+    var hasCompared: Bool => git.compared.value != none
+    var hasFailed: Bool => !git.exists.value && !git.failure.value.isEmpty
+
+    // The files picked, to stage, unstage or discard together.
+    var picks = GitPicks()
     var sync: String => git.sync.value
     var exists: Bool => git.exists.value
     var busy: String => git.busy.value
@@ -160,8 +185,28 @@
         }
     }
 
+    // What the files are compared with, and those that differ.
+    var comparedTitle: String => git.compared.value.map { $0.modified.isEmpty ? "Since \($0.title)" : $0.title } ?? ""
+    var comparedFiles: (any Any)[] {
+        get {
+            guard let all = git.compared.value else {
+                return []
+            }
+
+            let root = git.root.value
+            var made = all.files.map { ChangeRow.of("compared", $0.path, letter: $0.letter, from: $0.from, root: root) }.toArray()
+            for path in all.untracked {
+                made.append(ChangeRow.of("compared", path, letter: "?", from: "", root: root))
+            }
+
+            return Rows.boxed(made)
+        }
+    }
+
+    var rows: (any Any)[] => Rows.boxed(changes)
+
     // The changes, by section: each section's title, then its files.
-    var rows: (any Any)[] {
+    var changes: ChangeRow[] {
         get {
             let status = git.status.value
             let root = git.root.value
@@ -183,7 +228,7 @@
                 }
             }
 
-            return Rows.boxed(made)
+            return made
         }
     }
 
@@ -264,16 +309,68 @@
         chosen(row)
     }
 
+    // A row by its section and its file: one in both Staged and Not Staged
+    // is two.
+    fn key(_ row: ChangeRow) -> String => "\(row.section) \(row.path)"
+
+    fn isPicked(_ row: any Any) -> Bool => (row as? ChangeRow).map { picks.holds(key($0)) } ?? false
+
+    // Pressed alone, a file is picked alone, and opened.
+    fn pick(_ row: ChangeRow) {
+        if row.kind == "file" {
+            var made = picks
+            made.only(key(row))
+            picks = made
+        }
+
+        chosen(row)
+    }
+
+    fn toggle(_ row: ChangeRow) {
+        var made = picks
+        made.toggle(key(row))
+        picks = made
+    }
+
+    fn extend(_ row: ChangeRow) {
+        var made = picks
+        made.extend(to: key(row), in: changes.filter { $0.kind == "file" }.map { key($0) }.toArray())
+        picks = made
+    }
+
+    // What a row's button acts on: the files picked with it that the same
+    // can be done to, or the row alone where it is not picked.
+    fn acting(on row: ChangeRow) -> ChangeRow[] {
+        if row.kind != "file" || !picks.holds(key(row)) {
+            return [row]
+        }
+
+        let loose = ["unstaged", "untracked"]
+        return changes.filter { $0.kind == "file" && picks.holds(key($0)) && ($0.section == row.section || (loose.contains($0.section) && loose.contains(row.section))) }.toArray()
+    }
+
     fn stage(_ row: ChangeRow) {
-        staged(row)
+        staged(acting(on: row))
     }
 
     fn unstage(_ row: ChangeRow) {
-        unstaged(row)
+        unstaged(acting(on: row))
     }
 
     fn discard(_ row: ChangeRow) {
-        discarded(row)
+        discarded(acting(on: row))
+    }
+
+    fn showCompared() {
+        comparedShown()
+    }
+
+    fn closeCompared() {
+        comparedClosed()
+    }
+
+    fn retry() {
+        retried()
     }
 
     fn takeOurs(_ row: ChangeRow) {

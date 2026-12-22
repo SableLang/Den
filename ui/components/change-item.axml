@@ -1,7 +1,10 @@
 @component ChangeItem
 @tag change-item
 @param row: ChangeRow
+@param isPicked: Bool = false
 @event chosen: ChangeRow
+@event toggled: ChangeRow
+@event extended: ChangeRow
 @event staged: ChangeRow
 @event unstaged: ChangeRow
 @event discarded: ChangeRow
@@ -9,12 +12,13 @@
 @event theirs: ChangeRow
 <!-- A row of Source Control's changes, or of a commit's files: a section,
      or a file with git's letter. Pressed, a file is compared or opened;
+     with ⌘ or ⇧ held, it is picked with others;
      its buttons stage, unstage or discard it, or a section's files, and
      resolve a conflict with one side. -->
 <style>
     :host { @apply flex flex-col; }
 </style>
-<nav-row class="@classes" on:click="@open">
+<nav-row class="@classes" on:click="@open" on:pointerdown="@press">
     @if (isFile) {
         <change-letter class="@letterClass">@letter</change-letter>
     }
@@ -42,14 +46,27 @@
     var folder: String => row.from.isEmpty ? row.folder : "from \(row.from)"
     var letter: String => row.shownLetter
     var letterClass: String => row.letterClass
-    var classes: String => "change \(row.kind) \(row.section)"
+    var classes: String => "change \(row.kind) \(row.section)\(isPicked ? " picked" : "")"
+
+    // What was held on the keyboard as it was pressed.
+    var held: Anbu.Input.KeyModifiers = .None
     var takesSides: Bool => isFile && row.section == "conflicts"
     var discards: Bool => row.section == "unstaged" || row.section == "untracked"
     var stages: Bool => row.section == "unstaged" || row.section == "untracked" || row.section == "conflicts"
     var unstages: Bool => row.section == "staged"
 
+    fn press(_ event: RoutedEvent<PointerEvent>) {
+        held = event.args.modifiers
+    }
+
     fn open() {
-        chosen(row)
+        if isFile && (held.contains(.Meta) || held.contains(.Control)) {
+            toggled(row)
+        } else if isFile && held.contains(.Shift) {
+            extended(row)
+        } else {
+            chosen(row)
+        }
     }
 
     fn stage() {

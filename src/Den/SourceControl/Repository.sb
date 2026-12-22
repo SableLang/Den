@@ -44,7 +44,7 @@ final class Repository: ProjectPart {
     let root: Signal<String> = Signal("")
     let status: Signal<GitStatus> = Signal(GitStatus())
 
-    // "changes" or "history", which the commands choose too.
+    // "changes", "history" or "compared", which the commands choose too.
     let mode: Signal<String> = Signal("changes")
 
     // The commit's message, whether it amends the last, and whether it is
@@ -59,6 +59,7 @@ final class Repository: ProjectPart {
 
     // What runs that the user asked for, and whether anything does.
     let busy: Signal<String> = Signal("")
+    var doing: String = ""
     let isBusy: Signal<Bool> = Signal(false)
 
     // The history: its commits, of every branch or the one checked out, of
@@ -70,6 +71,10 @@ final class Repository: ProjectPart {
     let historyLines: Signal<Int[]> = Signal([])
     let chosen: Signal<String> = Signal("")
     let commitFiles: Signal<GitFileChange[]> = Signal([])
+
+    // What the files were compared with, or the stash looked at, and the
+    // files that differ: the navigator's third list.
+    let compared: Signal<GitCompared?> = Signal(none)
 
     // The branch, as the toolbar shows it.
     let branch: Signal<String>
@@ -200,6 +205,7 @@ final class Repository: ProjectPart {
         historyFile.value = ""
         historyLines.value = []
         historyArguments = []
+        closeCompared()
         publish()
     }
 
@@ -226,6 +232,15 @@ final class Repository: ProjectPart {
             }
         }
 
+        // How far what runs is, where git says.
+        let progress = repository.progress
+        if busyNow && !progress.isEmpty && !doing.isEmpty {
+            let said = "\(doing) \(progress)"
+            if busy.peek() != said {
+                busy.value = said
+            }
+        }
+
         var any = false
         for each in repositories {
             if each.poll() {
@@ -234,6 +249,7 @@ final class Repository: ProjectPart {
         }
 
         if any {
+            compareAgain()
             publish()
             changed?()
         }
@@ -304,6 +320,7 @@ final class Repository: ProjectPart {
         }
 
         if !doing.isEmpty {
+            self.doing = doing
             busy.value = doing
         }
 
@@ -328,11 +345,12 @@ final class Repository: ProjectPart {
         }
     }
 
-    fn stage(_ row: ChangeRow) {
-        if row.kind == "section" {
-            stageAll(row.section)
-        } else {
-            run(["add", "--", row.relative])
+    // A section's files, or those given.
+    fn stage(_ rows: ChangeRow[]) {
+        if let first = rows.first, first.kind == "section" {
+            stageAll(first.section)
+        } else if !rows.isEmpty {
+            run(Repository.joined(["add", "--"], rows.map { $0.relative }))
         }
     }
 
@@ -347,12 +365,15 @@ final class Repository: ProjectPart {
         }
     }
 
-    fn unstage(_ row: ChangeRow) {
+    fn unstage(_ rows: ChangeRow[]) {
         guard let repository = git else {
             return
         }
 
-        let files = repository.status.changes.filter { $0.isStaged && (row.kind == "section" || $0.path == row.relative) }
+        let files = repository.status.changes.filter { change in
+            change.isStaged && rows.contains(where: { $0.kind == "section" || $0.relative == change.path })
+        }
+
         var paths: String[] = []
         for file in files {
             paths.append(contentsOf: file.stagedPaths)
@@ -377,17 +398,20 @@ final class Repository: ProjectPart {
     }
 
     fn unstageAll() {
-        unstage(ChangeRow(kind: "section", section: "staged", title: ""))
+        unstage([ChangeRow(kind: "section", section: "staged", title: "")])
     }
 
-    // Discards what is not staged of a file, or a section's: asked first,
+    // Discards what is not staged of some files, or a section's: asked first,
     // and untracked files moved to the trash.
-    fn discard(_ row: ChangeRow) {
-        guard let repository = git else {
+    fn discard(_ rows: ChangeRow[]) {
+        guard let repository = git, let row = rows.first else {
             return
         }
 
-        let files = row.kind == "section" ? repository.status.changes.filter { row.section == "untracked" ? $0.isUntracked : $0.isUnstaged } : repository.status.changes.filter { $0.path == row.relative }
+        let files = row.kind == "section" ? repository.status.changes.filter { row.section == "untracked" ? $0.isUntracked : $0.isUnstaged } : repository.status.changes.filter { change in
+            rows.contains(where: { $0.relative == change.path })
+        }
+
         if files.isEmpty {
             return
         }
@@ -421,7 +445,7 @@ final class Repository: ProjectPart {
     }
 
     fn discardAll() {
-        discard(ChangeRow(kind: "section", section: "unstaged", title: ""))
+        discard([ChangeRow(kind: "section", section: "unstaged", title: "")])
     }
 
     // A file in conflict, as one side has it, then marked resolved.
@@ -452,11 +476,19 @@ final class Repository: ProjectPart {
                 }
             }
             case "untracked" => open?(row.path)
-            case "staged"    => compare?(Comparison(title: "\(row.title) — staged", relative: row.relative, original: "HEAD", modified: ":", originalPath: row.from))
-            case "unstaged"  => compare?(Comparison(title: "\(row.title) — not staged", relative: row.relative, original: ":", modified: ""))
+            case "staged"    => compare?(Comparison(title: "\(row.title) — staged", relative: row.relative, original: "HEAD", modified: ":", originalPath: row.from, isGone: row.letter == "D"))
+            case "unstaged"  => compare?(Comparison(title: "\(row.title) — not staged", relative: row.relative, original: ":", modified: "", isGone: row.letter == "D"))
             case "commit" => {
                 let id = chosen.peek()
-                compare?(Comparison(title: "\(row.title) — \(String(id.prefix(8)))", relative: row.relative, original: row.letter == "A" ? "" : "\(id)^", modified: row.letter == "D" ? "" : id, originalPath: row.from))
+                compare?(Comparison(title: "\(row.title) — \(String(id.prefix(8)))", relative: row.relative, original: row.letter == "A" ? "" : "\(id)^", modified: id, originalPath: row.from, isGone: row.letter == "D"))
+            }
+            case "compared" => {
+                guard let all = compared.peek() else {
+                    return
+                }
+
+                let isUntracked = row.letter == "?"
+                compare?(Comparison(title: "\(row.title) — \(all.modified.isEmpty ? "since " : "")\(all.title)", relative: row.relative, original: isUntracked || row.letter == "A" ? "" : all.original, modified: isUntracked ? all.untrackedIn : all.modified, originalPath: row.from, isGone: row.letter == "D"))
             }
             case _ => { }
         }
@@ -592,7 +624,7 @@ final class Repository: ProjectPart {
             run(["remote"], doing: "Pushing…") { result in
                 let names = result.output.lines().map { $0.trimmed() }.filter { !$0.isEmpty }.toArray()
                 let pushTo = { (remote: String) in
-                    store.run(["push", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in
+                    store.run(["push", "--progress", "--set-upstream", remote, status.branch], doing: "Pushing…") { pushed in
                         store.refused(pushed)
                         then(pushed.succeeded)
                     }
@@ -612,7 +644,7 @@ final class Repository: ProjectPart {
                 }
             }
         } else {
-            run(["push"], doing: "Pushing…") { pushed in
+            run(["push", "--progress"], doing: "Pushing…") { pushed in
                 store.refused(pushed)
                 then(pushed.succeeded)
             }
@@ -701,6 +733,63 @@ final class Repository: ProjectPart {
         }
     }
 
+    // ---- Comparing ------------------------------------------------------
+
+    // The files that differ from a branch, a tag or a commit, or in a
+    // stash, listed in the navigator, each to compare.
+    fn compareAll(_ wanted: GitCompared) {
+        let store = self
+        read(wanted) { made in
+            store.compared.value = made
+            store.mode.value = "compared"
+        }
+    }
+
+    // The files as they are now, where it is those that are compared.
+    fn compareAgain() {
+        if let shown = compared.peek(), shown.modified.isEmpty {
+            let store = self
+            read(shown) { made in
+                if let now = store.compared.peek(), now.original == made.original && now != made {
+                    store.compared.value = made
+                }
+            }
+        }
+    }
+
+    fn read(_ wanted: GitCompared, _ then: @escaping (GitCompared) -> Void) {
+        guard let repository = git else {
+            return
+        }
+
+        let store = self
+        repository.run(wanted.listing, quietly: true) { result in
+            if !result.succeeded {
+                store.log?(result.reason, "error")
+                return
+            }
+
+            var made = wanted
+            made.files = GitFileChange.read(result.output)
+            if wanted.untrackedIn.isEmpty {
+                then(made)
+                return
+            }
+
+            repository.run(wanted.untrackedListing, quietly: true) { listed in
+                made.untracked = listed.succeeded ? GitCompared.readUntracked(listed.output) : []
+                then(made)
+            }
+        }
+    }
+
+    fn closeCompared() {
+        compared.value = none
+        if mode.peek() == "compared" {
+            mode.value = "changes"
+        }
+    }
+
     // ---- Markup ----------------------------------------------------------
 
     // The documents': the store itself, what the toolbar shows, what the
@@ -715,6 +804,9 @@ final class Repository: ProjectPart {
         scope.set("signsOff", signal: signsOff)
         scope.on("showChanges") { store.mode.value = "changes" }
         scope.on("showHistory") { store.showHistory(of: "") }
+        scope.on("showCompared") { store.mode.value = "compared" }
+        scope.on("closeCompared") { store.closeCompared() }
+        scope.on("retry") { store.git?.refresh() }
         scope.on("toggleAllBranches") {
             store.allBranches.value = !store.allBranches.peek()
             store.reloadHistory()
@@ -722,9 +814,9 @@ final class Repository: ProjectPart {
 
         scope.on("commit") { store.commit() }
         scope.on("commitAndPush") { store.commit(thenPush: true) }
-        scope.on("stage", taking: ChangeRow.self) { row in store.stage(row) }
-        scope.on("unstage", taking: ChangeRow.self) { row in store.unstage(row) }
-        scope.on("discard", taking: ChangeRow.self) { row in store.discard(row) }
+        scope.on("stage", taking: ChangeRow[].self) { rows in store.stage(rows) }
+        scope.on("unstage", taking: ChangeRow[].self) { rows in store.unstage(rows) }
+        scope.on("discard", taking: ChangeRow[].self) { rows in store.discard(rows) }
         scope.on("ours", taking: ChangeRow.self) { row in store.take(row, ours: true) }
         scope.on("theirs", taking: ChangeRow.self) { row in store.take(row, ours: false) }
         scope.on("choose", taking: ChangeRow.self) { row in store.choose(row) }

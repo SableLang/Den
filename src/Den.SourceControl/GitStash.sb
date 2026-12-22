@@ -3,28 +3,45 @@ module Den.SourceControl
 /// A stash, as `git stash list` writes it with `format`.
 ///
 /// ```sable
-/// let stashes = GitStash.read("stash@{0}\u{1F}On main: before the merge\nstash@{1}\u{1F}WIP on main: 72113 one\n")
+/// let stashes = GitStash.read("stash@{0}\u{1F}a1\u{1F}b1 c1\u{1F}On main: before the merge\nstash@{1}\u{1F}a2\u{1F}b2 c2 d2\u{1F}WIP on main: 72113 one\n")
 /// assert(stashes.count == 2 && stashes[0].name == "stash@{0}" && stashes[0].message == "On main: before the merge")
+/// assert(stashes[0].compared.original == "a1^1" && stashes[0].compared.untrackedIn == "" && stashes[1].compared.untrackedIn == "a2^3")
 /// ```
 @derive(Equatable, Debug)
 public struct GitStash: Sendable {
     public var name: String
     public var message: String
 
-    public init(name: String, message: String) {
+    /// Its commit, which stays its own as others are made and dropped, and
+    /// whether it holds untracked files.
+    public var commit: String
+    public var hasUntracked: Bool
+
+    public init(name: String, message: String, commit: String, hasUntracked: Bool = false) {
         self.name = name
         self.message = message
+        self.commit = commit
+        self.hasUntracked = hasUntracked
+    }
+
+    /// It compared with the commit it was made on.
+    public var compared: GitCompared {
+        get {
+            var made = GitCompared(title: "\(name): \(message)", original: "\(commit)^1", modified: commit)
+            made.untrackedIn = hasUntracked ? "\(commit)^3" : ""
+            return made
+        }
     }
 
     /// What `stash list` is given to write what `read` reads.
-    public static let format: String = "--format=%gd%x1f%s"
+    public static let format: String = "--format=%gd%x1f%H%x1f%P%x1f%s"
 
     public static fn read(_ said: String) -> GitStash[] {
         var found: GitStash[] = []
         for line in said.lines() {
             let parts = line.split("\u{1F}")
-            if parts.count >= 2 {
-                found.append(GitStash(name: parts[0], message: parts[1...].toArray().joined(separator: "\u{1F}")))
+            if parts.count >= 4 {
+                found.append(GitStash(name: parts[0], message: parts[3...].toArray().joined(separator: "\u{1F}"), commit: parts[1], hasUntracked: parts[2].split(" ").count > 2))
             }
         }
 

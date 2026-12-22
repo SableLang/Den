@@ -1,0 +1,85 @@
+module Den
+
+import Den.SourceControl
+
+// Tags in the Source Control menu: made, switched to, compared with, pushed
+// and deleted, here and on a remote.
+extension DenApp {
+    fn tags() {
+        guard let git = repository.git, git.exists else {
+            return
+        }
+
+        let app = self
+        let known = git.branches.filter { $0.isTag }
+        var items = known.map { tag in
+            PaletteItem { title: tag.name, detail: tag.commit, icon: "tag", run: { app.tag(tag) } }
+        }.toArray()
+
+        items.append(PaletteItem { title: "New Tag…", detail: "At the commit chosen in the history, or the last", icon: "plus", run: { app.newTag() } })
+        if !known.isEmpty {
+            items.append(PaletteItem { title: "Push All Tags…", detail: "Those the remote does not have", icon: "upload", run: {
+                app.withRemote("Push the tags to which remote?") { remote in
+                    app.confirm("Push all tags to \(remote)?", "Every tag here that \(remote) does not have is made there: \(known.count) \(known.count == 1 ? "tag" : "tags") in all.", "Push") {
+                        app.repository.run(["push", "--progress", remote, "--tags"], doing: "Pushing the tags…")
+                    }
+                }
+            } })
+        }
+
+        palette.toggle(items, placeholder: known.isEmpty ? "No tags" : "Tags")
+    }
+
+    // What can be done with a tag.
+    fn tag(_ tag: GitBranch) {
+        let app = self
+        let repository = self.repository
+        palette.toggle([
+            PaletteItem { title: "Switch to \(tag.name)", detail: "Its commit, on no branch", icon: "source-branch", run: { app.switchTo(tag) } },
+            PaletteItem { title: "Compare All with \(tag.name)", detail: "The files that differ, in the navigator", icon: "compare-horizontal", run: { app.compareAll(with: tag.name) } },
+            PaletteItem { title: "Push…", detail: "To a remote", icon: "upload", run: {
+                app.withRemote("Push \(tag.name) to which remote?") { remote in
+                    repository.run(["push", "--progress", remote, "refs/tags/\(tag.name)"], doing: "Pushing \(tag.name)…")
+                }
+            } },
+            PaletteItem { title: "Delete Here…", detail: "A remote that has it keeps it", icon: "trash-can-outline", run: {
+                app.confirm("Delete the tag \(tag.name)?", "A remote that has it keeps it. git tag \(tag.name) \(tag.commit) brings it back.", "Delete") {
+                    repository.run(["tag", "--delete", tag.name])
+                }
+            } },
+            PaletteItem { title: "Delete on a Remote…", detail: "For everybody who uses it; it stays here", icon: "trash-can-outline", run: {
+                app.withRemote("Delete \(tag.name) on which remote?") { remote in
+                    app.confirm("Delete the tag \(tag.name) on \(remote)?", "It goes for everybody who uses \(remote). It stays here, and pushing it again brings it back.", "Delete") {
+                        repository.run(["push", "--progress", remote, "--delete", "refs/tags/\(tag.name)"], doing: "Deleting \(tag.name) on \(remote)…")
+                    }
+                }
+            } },
+        ], placeholder: tag.name)
+    }
+
+    fn newTag() {
+        let repository = self.repository
+        let chosen = repository.chosen.peek()
+        let at = chosen.isEmpty ? "HEAD" : chosen
+        ask("Name the tag", { name in
+            name.contains(" ") ? none : (name, "At \(chosen.isEmpty ? "the last commit" : String(chosen.prefix(8)))")
+        }) { name in repository.run(["tag", name, at]) }
+    }
+
+    // A remote for a command: the only one, or the one chosen.
+    fn withRemote(_ question: String, _ then: @escaping (String) -> Void) {
+        let app = self
+        repository.git?.run(["remote"], quietly: true) { result in
+            let names = result.output.lines().map { $0.trimmed() }.filter { !$0.isEmpty }.toArray()
+            if names.isEmpty {
+                app.console.write("The repository has no remote: Source Control ▸ Remotes… adds one", kind: "warning")
+            } else if names.count == 1 {
+                then(names[0])
+            } else {
+                app.palette.toggle(names.map { name in
+                    PaletteItem { title: name, detail: "", icon: "upload", run: { then(name) } }
+                }, placeholder: question)
+            }
+        }
+    }
+}

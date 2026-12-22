@@ -1,0 +1,85 @@
+module Den.SourceControl
+
+/// Some lines of a text's changes, to stage alone: `before` as the index has
+/// the file, `after` as it is now, and what changed between them.
+///
+/// In a change, each new line stands for the old one at the same place in
+/// it: taken, it replaces that one; left, the old one stays. Old lines past
+/// the new ones go with the last new line; a change that only takes lines
+/// out goes with the line that follows them.
+///
+/// ```sable
+/// let changes = [GitLineChange(start: 1, end: 3, newStart: 1, newEnd: 4)]
+/// let taken = GitLines.taking(changes, of: "a\nB\nC\nD\ne", onto: "a\nb\nc\ne", first: 2, last: 2)
+/// assert(taken == "a\nb\nC\ne")
+/// assert(GitLines.taking(changes, of: "a\nB\nC\nD\ne", onto: "a\nb\nc\ne", first: 0, last: 0) == "a\nb\nc\ne")
+/// let patch = GitLines.patch(path: "f.txt", from: "a\nb\n", to: "a\nB\n")
+/// assert(patch == "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n")
+/// assert(GitLines.patch(path: "f.txt", from: "a\n", to: "a\n") == none)
+/// ```
+public enum GitLines {
+    /// The text before with the changes to the lines from `first` to `last`
+    /// of the text after, both from 0, and no others.
+    public static fn taking(_ changes: GitLineChange[], of after: String, onto before: String, first: Int, last: Int) -> String {
+        let old = before.split("\n")
+        let new = after.split("\n")
+        let isTaken = { (line: Int) in line >= first && line <= last }
+        var made: String[] = []
+        var at = 0
+        for change in changes {
+            while at < change.start && at < old.count {
+                made.append(old[at])
+                at += 1
+            }
+
+            let olds = change.end - change.start
+            let news = change.newEnd - change.newStart
+            // Lines only taken out are at the line after them, or at the
+            // text's last where they were its end.
+            let follows = change.newStart < new.count ? change.newStart : new.count - 1
+            let takesEnd = isTaken(news == 0 ? follows : change.newEnd - 1)
+            for each in 0..<(olds > news ? olds : news) {
+                if each < news && isTaken(change.newStart + each) {
+                    made.append(new[change.newStart + each])
+                } else if each < olds && (each < news || !takesEnd) {
+                    made.append(old[change.start + each])
+                }
+            }
+
+            at = change.end
+        }
+
+        while at < old.count {
+            made.append(old[at])
+            at += 1
+        }
+
+        return made.joined(separator: "\n")
+    }
+
+    /// A patch that makes one text the other, as one change; none where they
+    /// are the same.
+    public static fn patch(path: String, from before: String, to after: String) -> String? {
+        if before == after {
+            return none
+        }
+
+        let old = GitPatch.lines(before)
+        let new = GitPatch.lines(after)
+        let least = old.count < new.count ? old.count : new.count
+        var start = 0
+        while start < least && old[start] == new[start] {
+            start += 1
+        }
+
+        // A last line with its newline is another than the same without.
+        var same = 0
+        if GitPatch.ends(before) == GitPatch.ends(after) {
+            while same < least - start && old[old.count - 1 - same] == new[new.count - 1 - same] {
+                same += 1
+            }
+        }
+
+        return GitPatch.of(path: path, before: old, after: new, start: start, end: old.count - same, newStart: start, newEnd: new.count - same, isEnded: GitPatch.ends(before), isNewEnded: GitPatch.ends(after))
+    }
+}

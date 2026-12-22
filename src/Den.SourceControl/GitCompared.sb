@@ -1,0 +1,41 @@
+module Den.SourceControl
+
+/// Two states of a repository's files compared, and the files that differ:
+/// the files as they are with a branch, a tag or a commit, or a stash with
+/// what it was made on.
+@derive(Equatable, Debug)
+public struct GitCompared: Sendable {
+    /// What it is of: "main", "stash@{0}: before the merge".
+    public var title: String
+
+    /// The revisions, as git takes them; `modified` is empty for the files
+    /// as they are.
+    public var original: String
+    public var modified: String
+    public var files: GitFileChange[] = []
+
+    /// A stash's untracked files, which are in a commit of their own.
+    public var untrackedIn: String = ""
+    public var untracked: String[] = []
+
+    public init(title: String, original: String, modified: String = "") {
+        self.title = title
+        self.original = original
+        self.modified = modified
+    }
+
+    /// What lists the files as `GitFileChange.read` reads them.
+    ///
+    /// ```sable
+    /// assert(GitCompared(title: "main", original: "main").listing == ["diff", "--name-status", "-z", "main", "--"])
+    /// ```
+    public var listing: String[] => modified.isEmpty ? ["diff", "--name-status", "-z", original, "--"] : ["diff", "--name-status", "-z", original, modified, "--"]
+
+    /// What lists the untracked files, which `readUntracked` reads.
+    public var untrackedListing: String[] => ["ls-tree", "-r", "--name-only", "-z", untrackedIn]
+
+    /// ```sable
+    /// assert(GitCompared.readUntracked("a.txt\u{0}b c.txt\u{0}") == ["a.txt", "b c.txt"])
+    /// ```
+    public static fn readUntracked(_ said: String) -> String[] => said.split("\u{0}").filter { !$0.isEmpty }
+}

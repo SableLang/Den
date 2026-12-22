@@ -1,0 +1,33 @@
+module GitPicksTests
+
+// GitPicks (Den.SourceControl): rows picked with ⌘ and ⇧.
+
+import Den.SourceControl
+import Sable.Testing
+
+let all: String[] = ["a", "b", "c", "d"]
+
+@test
+fn aRangeGoesUpwardsToo() {
+    var picks = GitPicks()
+    picks.only("d")
+    picks.extend(to: "b", in: all)
+    expect(picks.keys == ["b", "c", "d"])
+}
+
+@test
+fn anotherRangeGoesFromTheSameRow() {
+    var picks = GitPicks()
+    picks.only("b")
+    picks.extend(to: "d", in: all)
+    picks.extend(to: "a", in: all)
+    expect(picks.keys == ["a", "b"])
+}
+
+@test
+fn aRangeFromARowThatWentIsTheOneRow() {
+    var picks = GitPicks()
+    picks.only("gone")
+    picks.extend(to: "c", in: all)
+    expect(picks.keys == ["c"])
+}

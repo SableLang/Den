@@ -1,0 +1,58 @@
+module GitStashTests
+
+// GitStash, GitCompared and GitRepository (Den.SourceControl), on git's own
+// answers: a stash's files, and what is said where there is no git.
+
+import Den.SourceControl
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+fn git(_ arguments: String[], in folder: FilePath) async -> GitResult {
+    var all = ["-c", "core.autocrlf=false", "-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+    all.append(contentsOf: arguments)
+    let run = GitRun(all, in: "\(folder)")
+    while true {
+        if let result = run.result() {
+            return result
+        }
+
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+@test
+async fn aStashIsComparedWithWhatItWasMadeOn() {
+    let folder = try! Temp.directory(startingWith: "den-stash-")
+    let at = folder.path
+    _ = await git(["init", "-q"], in: at)
+    try! File.write(at.appending("f.txt"), "a\n")
+    _ = await git(["add", "."], in: at)
+    _ = await git(["commit", "-qm", "one"], in: at)
+    try! File.write(at.appending("f.txt"), "b\n")
+    try! File.write(at.appending("new file.txt"), "n\n")
+    _ = await git(["stash", "push", "--include-untracked", "--message", "mine"], in: at)
+    let stashes = GitStash.read(await git(["stash", "list", GitStash.format], in: at).output)
+    guard let compared = stashes.first?.compared else {
+        expect(false, "no stash")
+        return
+    }
+
+    expect(stashes[0].message.hasSuffix("mine"))
+    expect(GitFileChange.read(await git(compared.listing, in: at).output) == [GitFileChange(letter: "M", path: "f.txt")])
+    expect(GitCompared.readUntracked(await git(compared.untrackedListing, in: at).output) == ["new file.txt"])
+    expect(await git(["show", "\(compared.original):f.txt"], in: at).output == "a\n")
+}
+
+@test
+async fn withoutGitItSaysHowToGetIt() {
+    let folder = try! Temp.directory(startingWith: "den-nogit-")
+    let repository = GitRepository("\(folder.path)", program: "no-such-git-anywhere")
+    while !repository.isKnown {
+        _ = repository.poll()
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+
+    expect(!repository.exists && repository.failure == GitRun.missing)
+}

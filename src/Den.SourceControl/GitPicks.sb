@@ -1,0 +1,52 @@
+module Den.SourceControl
+
+/// The rows picked in a list, by a key each: one by a press, one more or
+/// less with ⌘, and those from the last one pressed up to another with ⇧.
+///
+/// ```sable
+/// var picks = GitPicks()
+/// picks.only("b")
+/// picks.extend(to: "d", in: ["a", "b", "c", "d"])
+/// assert(picks.keys == ["b", "c", "d"])
+/// picks.toggle("c")
+/// assert(picks.keys == ["b", "d"] && picks.holds("d") && !picks.holds("c"))
+/// ```
+@derive(Equatable, Debug)
+public struct GitPicks: Sendable {
+    public private(set) var keys: String[] = []
+
+    // The row pressed last, which a range goes from.
+    var anchor: String = ""
+
+    public init() { }
+
+    public fn holds(_ key: String) -> Bool => keys.contains(key)
+
+    /// One row, and no other.
+    public mutating fn only(_ key: String) {
+        keys = [key]
+        anchor = key
+    }
+
+    /// One row more, or less where it was picked.
+    public mutating fn toggle(_ key: String) {
+        if let at = keys.firstIndex(where: { $0 == key }) {
+            keys.remove(at: at)
+        } else {
+            keys.append(key)
+        }
+
+        anchor = key
+    }
+
+    /// The rows from the last one pressed up to this one, in the list's
+    /// order; this one alone where that one has gone.
+    public mutating fn extend(to key: String, in all: String[]) {
+        guard let from = all.firstIndex(where: { $0 == anchor }), let to = all.firstIndex(where: { $0 == key }) else {
+            only(key)
+            return
+        }
+
+        keys = all[(from < to ? from : to)..<((from < to ? to : from) + 1)].toArray()
+    }
+}
