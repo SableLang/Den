@@ -51,7 +51,7 @@ commands; this file is what to hold to while changing things.
 
 ```bash
 sable check --deny-warnings
-sable test --doc
+python3 -I tools/test-core.py
 sable fmt --check
 ```
 
