@@ -1,0 +1,133 @@
+module Den.Toolchain
+
+import Sable.Time
+
+/// What the program running holds, asked of `sable diag`: its counters once
+/// a second, and its heap, what keeps the most of it alive and its tasks as
+/// it first answers and when asked again. Of another program nothing is
+/// kept of the one before, but for the heap marked to compare with.
+public final class ProgramMemory {
+    let commands: Commands
+    var folder: String = "."
+    var process: Int? = none
+    var measured: Instant? = none
+
+    public private(set) var counters: DiagCounters = DiagCounters()
+    public private(set) var heap: HeapType[] = []
+    public private(set) var retainers: HeapRetainer[] = []
+    public private(set) var tasks: String = ""
+
+    /// The heap marked to compare with, where one was.
+    public private(set) var marked: HeapType[]? = none
+
+    /// Why there is nothing to show, where there is not.
+    public private(set) var note: String = "Run the program with Product ▸ Profile Memory."
+
+    /// Told as any of those changes.
+    public var changed: () -> Void = { }
+
+    /// Of no program yet; a test gives a runner of its own.
+    public init(through runner: any CommandRunning = SystemCommands()) {
+        commands = Commands(through: runner)
+    }
+
+    /// Another project's: nothing is kept.
+    public fn show(folder given: String) {
+        folder = given
+        marked = none
+        forget()
+    }
+
+    /// Once a frame: takes what was answered, and follows the program that
+    /// runs, where one does. It is asked for its counters only while
+    /// `isShown`.
+    public fn poll(_ started: Int?, isShown: Bool, now: Instant = .now()) {
+        commands.poll()
+        guard let id = started else {
+            process = none
+            return
+        }
+
+        if process != id {
+            process = id
+            measured = none
+            note = ""
+            forget()
+        }
+
+        guard isShown, !commands.isBusy, measured.map({ now - $0 >= Duration.seconds(1) }) ?? true else {
+            return
+        }
+
+        measured = now
+        ask(["counters", "\(id)"]) { memory, succeeded, lines in
+            let said = DiagCounters.read(lines.joined(separator: "\n"))
+            if succeeded && !said.isEmpty {
+                memory.counters = said
+                memory.changed()
+                // The first the program answers, the rest is asked too.
+                if memory.heap.isEmpty && memory.tasks.isEmpty {
+                    memory.refresh()
+                }
+            }
+        }
+    }
+
+    /// The heap, what keeps it and the tasks, asked again.
+    public fn refresh() {
+        guard let id = process else {
+            note = "No program is running. Run it with Product ▸ Profile Memory, which keeps its objects for the heap to be seen."
+            changed()
+            return
+        }
+
+        note = ""
+        changed()
+        ask(["heap", "\(id)", "--retained"]) { memory, _, lines in
+            let said = lines.joined(separator: "\n")
+            memory.heap = HeapType.read(said)
+            memory.retainers = HeapRetainer.read(said)
+            if memory.heap.isEmpty {
+                memory.note = lines.last(where: { !$0.trimmed().isEmpty }) ?? "The heap could not be read: run the program with Profile Memory"
+            }
+
+            memory.changed()
+        }
+
+        ask(["tasks", "\(id)"]) { memory, _, lines in
+            memory.tasks = lines.joined(separator: "\n")
+            memory.changed()
+        }
+    }
+
+    /// The heap now becomes what later ones are compared with.
+    public fn mark() {
+        marked = heap
+        changed()
+    }
+
+    /// Ends what is asked, telling nobody.
+    public fn close() {
+        commands.stop()
+    }
+
+    fn ask(_ arguments: String[], then: @escaping (ProgramMemory, Bool, String[]) -> Void) {
+        var command = [SableProgram.path(), "diag"] as String[]
+        command.append(contentsOf: arguments)
+        commands.run(command, in: folder, then: [weak self] { succeeded, lines in
+            if let memory = self {
+                then(memory, succeeded, lines)
+            }
+        })
+    }
+
+    // What is asked of the program before is not heard either.
+    fn forget() {
+        commands.stop()
+        counters = DiagCounters()
+        heap = []
+        retainers = []
+        tasks = ""
+        changed()
+    }
+}

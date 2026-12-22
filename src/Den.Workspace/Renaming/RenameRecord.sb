@@ -1,4 +1,4 @@
-module Den.Toolchain
+module Den.Workspace
 
 /// A rename made, to be undone as one: each file's text before and after,
 /// and the file it moved. Undoing it in one file (the editor's Undo) is the
@@ -80,6 +80,34 @@ public struct RenameRecord: Sendable {
 
         made.moved = isMovedBack ? none : moved
         return made.paths.isEmpty && made.moved == none ? none : made
+    }
+
+    /// Puts back every file still renamed, by `write`, which says why it could
+    /// not, or none where it did; the files it could not, and why. What is
+    /// left of the rename then is `rest`.
+    public fn putBack(now: (String) -> String?, write: (String, String) -> String?) -> (String, String)[] {
+        var failed: (String, String)[] = []
+        for (path, before) in left(now: now) {
+            if let why = write(path, before) {
+                failed.append((path, why))
+            }
+        }
+
+        return failed
+    }
+
+    /// What to say of it undone, but in the files that failed.
+    ///
+    /// ```sable
+    /// var record = RenameRecord()
+    /// record.add("/p/a.sb", before: "a", after: "b")
+    /// record.add("/p/c.sb", before: "a()", after: "b()")
+    /// assert(record.said(failed: []) == "The rename is undone in 2 files")
+    /// assert(record.said(failed: ["/p/c.sb"]) == "The rename is undone in 1 file")
+    /// ```
+    public fn said(failed: String[]) -> String {
+        let undone = paths.count - failed.count
+        return "The rename is undone in \(undone) \(undone == 1 ? "file" : "files")"
     }
 
     /// The files still renamed, each with the text to put back.

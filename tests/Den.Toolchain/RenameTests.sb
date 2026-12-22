@@ -5,6 +5,7 @@ module RenameTests
 // one.
 
 import Den.Toolchain
+import Den.Workspace
 import Sable.IO
 import Sable.Serialize.Json
 import Sable.Testing
@@ -79,4 +80,39 @@ fn oneUndoTakesAllOfItBack() {
 
     expect(record.state(now: read) == .Gone)
     expect(try! File.read(folder.path.appending("src/main.sb")) == "module M\n/// Makes `Shape`s.\nfn make() -> Shape {\n    // one\n    return Shape()\n}\n")
+}
+
+// SableLang/Den#212.
+@test
+fn aFileThatCannotBeWrittenIsNamedAndLeftToUndoAgain() {
+    let folder = made()
+    let main = "\(folder.path)/src/main.sb"
+    var record = RenameRecord()
+    for (path, text) in plan(folder).changes {
+        record.add(path, before: try! File.read(FilePath(path)), after: text)
+        try! File.write(FilePath(path), text)
+    }
+
+    let read = { (path: String) in try? File.read(FilePath(path)) }
+    let write = { (path: String, text: String) -> String? in
+        do {
+            try WholeFile.write(text, in: path)
+            return none
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    // A folder where it is written first.
+    let between = FilePath("\(main).renaming")
+    try! Directory.create(between)
+    let failed = record.putBack(now: read, write: write)
+    expect(failed.map { $0.0 } == [main] && !failed[0].1.isEmpty)
+    expect(record.said(failed: failed.map { $0.0 }) == "The rename is undone in 1 file")
+    expect(read(main)!.contains("Figure") && read("\(folder.path)/src/Shape.sb") == "module M\n\nstruct Shape { }\n")
+
+    let rest = record.rest(failed.map { $0.0 }, isMovedBack: true)!
+    expect(rest.paths == [main] && rest.state(now: read) == .Standing)
+    try! Directory.remove(between, recursive: true)
+    expect(rest.putBack(now: read, write: write).isEmpty && !read(main)!.contains("Figure"))
 }

@@ -77,7 +77,9 @@ final class GitHub {
     var notice: (String) -> Void = { _ in }
     var openLink: (String) -> Void = { _ in }
 
-    var client: GitHubClient = GitHubClient(token: none)
+    // The client in use, and when to ask again.
+    let session: GitHubSession = GitHubSession()
+    var client: GitHubClient => session.client
     var login: String = ""
     var remotes: GitHubRemote[] = []
     var base: GitHubRemote? = none
@@ -90,7 +92,6 @@ final class GitHub {
     var annotated: String[] = []
     var defaultBranch: String = ""
 
-    var asked: Instant = .now()
     var wasRunning: Bool = false
     var readingRemotes: Bool = false
 
@@ -111,7 +112,7 @@ final class GitHub {
     // branch followed, GitHub asked again when it is time, and its answers
     // taken.
     fn poll() {
-        _ = client.poll()
+        session.poll()
         signing.poll()
 
         guard let repository = git(), repository.isKnown else {
@@ -163,8 +164,7 @@ final class GitHub {
         }
 
         let running = CheckState.all(runs.peek().map { $0.state }) == .Running || pull.peek()?.checks == .Running
-        let wait: Duration = running ? .seconds(15) : .seconds(120)
-        if !client.isBusy && Instant.now() - asked >= wait {
+        if session.isDue(whileRunning: running) {
             refresh()
         }
     }
@@ -253,11 +253,7 @@ final class GitHub {
     static let store: SecretStore = SecretStore(service: "Den GitHub")
 
     fn use(_ given: String?, from: String) {
-        // The one before is let go of with what it was asked: whether
-        // anything is under way is the client's to say, and only the one in
-        // use is polled, so no answer to it comes, or is waited for.
-        client.close()
-        client = GitHubClient(token: given)
+        session.use(token: given)
         signedIn.value = client.isSignedIn
         login = ""
         account.value = given == none ? "Not signed in" : "Signing in…"
@@ -324,7 +320,7 @@ final class GitHub {
 
     // The branch's pull request, and the runs of its commit with their jobs.
     fn refresh() {
-        asked = .now()
+        session.begin()
         guard let to = base, let from = head, !commit.peek().isEmpty else {
             show()
             return
@@ -722,7 +718,7 @@ final class GitHub {
     // As Den quits: the requests still waiting are let go.
     fn close() {
         signing.stop()
-        client.close()
+        session.close()
     }
 
     // The documents': the store itself, the toolbar's flag, what the dialogs

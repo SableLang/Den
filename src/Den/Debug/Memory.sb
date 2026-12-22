@@ -4,16 +4,15 @@ import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
-import Sable.IO
-import Sable.Time
 
 // The Memory window, over `sable diag`: what the program running holds, by
 // type, compared with a moment marked; what keeps the most alive; its tasks;
 // and its counters once a second. Den runs every program it starts with
 // SABLE_DIAGNOSTICS=1, and Profile Memory with SABLE_CHECK_LEAKS=1 too,
-// which the heap needs.
+// which the heap needs. What is asked, and of which program, is
+// ProgramMemory's (Den.Toolchain).
 final class Memory: ProjectPart {
-    var folder: String = "."
+    let program: ProgramMemory = ProgramMemory()
 
     // The program Den started, while it runs.
     var started: () -> Int? = { none }
@@ -32,103 +31,47 @@ final class Memory: ProjectPart {
     let tasks: Signal<String> = Signal("")
     let note: Signal<String> = Signal("Run the program with Product ▸ Profile Memory.")
 
-    let chores: Commands = Commands()
-    var process: Int? = none
-    var resolvedFrom: Int = 0
-    var measured: Instant = .now()
+    init() {
+        program.changed = [weak self] { self?.take() }
+    }
 
     fn open() {
         isOpen.value = true
-        refresh()
+        program.refresh()
     }
 
-    fn run(_ command: String[], then: @escaping (Bool, String[]) -> Void) {
-        chores.run(command, in: folder, then: then)
+    // What the program holds now: the lists only where they are others, as
+    // the counters alone change once a second.
+    fn take() {
+        counters.value = program.counters
+        note.value = program.note
+        tasks.value = program.tasks
+        if heap.peek() != program.heap {
+            heap.value = program.heap
+        }
+
+        if retainers.peek() != program.retainers {
+            retainers.value = program.retainers
+        }
+
+        let kept = program.marked ?? []
+        if marked.peek() != kept {
+            marked.value = kept
+        }
+
+        isMarked.value = program.marked != none
     }
 
     fn show(_ opened: Project) {
-        folder = "\(opened.root)"
-        forget()
-        marked.value = []
-        isMarked.value = false
-    }
-
-    // Nothing of the program before, but for a heap marked to compare with;
-    // what was asked of it is not heard.
-    fn forget() {
-        chores.stop()
-        counters.value = DiagCounters()
-        heap.value = []
-        retainers.value = []
-        tasks.value = ""
+        program.show(folder: "\(opened.root)")
     }
 
     fn close() {
-        chores.stop()
+        program.close()
     }
 
-    // Once a frame: the program's process found, its counters once a second
-    // while the window is open, and what is done.
     fn poll() {
-        chores.poll()
-        guard let first = started() else {
-            process = none
-            resolvedFrom = 0
-            return
-        }
-
-        if first != resolvedFrom {
-            resolvedFrom = first
-            process = first
-            forget()
-            note.value = ""
-        }
-
-        guard isOpen.peek(), !chores.isBusy, let id = process, Instant.now() - measured >= Duration.seconds(1) else {
-            return
-        }
-
-        measured = .now()
-        let memory = self
-        run([SableProgram.path(), "diag", "counters", "\(id)"]) { succeeded, lines in
-            let said = DiagCounters.read(lines.joined(separator: "\n"))
-            if succeeded && !said.isEmpty {
-                memory.counters.value = said
-                // The first the program answers, the rest is asked too.
-                if memory.heap.peek().isEmpty && memory.tasks.peek().isEmpty {
-                    memory.refresh()
-                }
-            }
-        }
-    }
-
-    // The heap, what keeps it and the tasks, asked again.
-    fn refresh() {
-        guard let id = process else {
-            note.value = "No program is running. Run it with Product ▸ Profile Memory, which keeps its objects for the heap to be seen."
-            return
-        }
-
-        note.value = ""
-        let memory = self
-        let sable = SableProgram.path()
-        run([sable, "diag", "heap", "\(id)", "--retained"]) { succeeded, lines in
-            let said = lines.joined(separator: "\n")
-            let heap = HeapType.read(said)
-            memory.heap.value = heap
-            memory.retainers.value = HeapRetainer.read(said)
-            if heap.isEmpty {
-                memory.note.value = lines.last(where: { !$0.trimmed().isEmpty }) ?? "The heap could not be read: run the program with Profile Memory"
-            }
-        }
-
-        run([sable, "diag", "tasks", "\(id)"]) { _, lines in memory.tasks.value = lines.joined(separator: "\n") }
-    }
-
-    // The heap now becomes what later ones are compared with.
-    fn mark() {
-        marked.value = heap.peek()
-        isMarked.value = true
+        program.poll(started(), isShown: isOpen.peek())
     }
 
     static fn grouped(_ number: Int) -> String {
@@ -177,8 +120,8 @@ final class Memory: ProjectPart {
         scope.set("model", self)
         scope.set("isOpen", signal: isOpen)
         scope.on("close") { memory.isOpen.value = false }
-        scope.on("refresh") { memory.refresh() }
-        scope.on("mark") { memory.mark() }
+        scope.on("refresh") { memory.program.refresh() }
+        scope.on("mark") { memory.program.mark() }
         return scope
     }
 }

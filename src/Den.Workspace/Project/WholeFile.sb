@@ -1,0 +1,17 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// Writes a file whole or not at all: beside it first, then in its place.
+public enum WholeFile {
+    public static fn write(_ text: String, in path: String) throws {
+        let between = FilePath("\(path).renaming")
+        do {
+            try File.write(between, text)
+            try File.rename(from: between, to: FilePath(path), overwrite: true)
+        } catch {
+            _ = try? File.remove(between)
+            throw error
+        }
+    }
+}

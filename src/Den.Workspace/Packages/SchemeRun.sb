@@ -65,6 +65,17 @@ public final class SchemeRun {
 
     fn named(_ name: String) -> Scheme? => schemes.first(where: { $0.name == name })
 
+    /// Runs a scheme to a line of a file, where the program stops: a
+    /// breakpoint for this run alone, which goes with it, also where a step
+    /// or a build failed and nothing was started.
+    public fn run(_ scheme: Scheme, to place: (String, Int), in breakpoints: any PassingBreakpoints, then: @escaping (Bool) -> Void = { _ in }) {
+        breakpoints.addPassing(place.0, place.1)
+        run(scheme) { succeeded in
+            breakpoints.dropPassing()
+            then(succeeded)
+        }
+    }
+
     /// Runs a scheme; `then` is told once all of it has ended.
     public fn run(_ scheme: Scheme, then: @escaping (Bool) -> Void = { _ in }) {
         run(scheme, isStep: false, since: stops, then)

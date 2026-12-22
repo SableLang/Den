@@ -1,0 +1,23 @@
+module Den
+
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// The system's trash, as the project's files are put in it (FileWork).
+final class SystemBin: FileBin {
+    let trash: any Trash
+
+    init(_ trash: any Trash) {
+        self.trash = trash
+    }
+
+    fn put(_ path: String) throws -> BinnedFile {
+        let item = try trash.move(FilePath(path))
+        return BinnedFile(original: "\(item.original)", place: "\(item.trashed)")
+    }
+
+    fn putBack(_ item: BinnedFile) throws {
+        try trash.putBack(TrashedItem(original: FilePath(item.original), trashed: FilePath(item.place)))
+    }
+}

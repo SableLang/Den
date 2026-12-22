@@ -1,0 +1,67 @@
+module SharedSchemesTests
+
+// SharedSchemes (Den.Workspace): a project's .den/schemes.json, with another
+// checkout of the project opened after it (SableLang/Den#211).
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn checkout(_ folder: TempDirectory, _ name: String) -> FilePath {
+    let root = folder.path.appending(name)
+    try! Directory.create(root.appending(".den"), recursive: true)
+    try! File.write(root.appending(SchemeFile.path), SchemeFile.written([Scheme(program: "server", name: "Server")]))
+    return root
+}
+
+// What a project shown has, with a scheme of the user's then made in it.
+fn shown(_ root: FilePath) -> String[] {
+    let shared = SharedSchemes(in: root)
+    var all = shared.read(with: []) ?? []
+    all.append(Scheme(program: "", name: "Mine"))
+    expect(shared.keep(all) == none)
+    return all.map { $0.name }
+}
+
+@test
+fn twoProjectsWithTheSameFileEachHaveTheirs() {
+    let folder = try! Temp.directory(startingWith: "den-schemes-")
+    let one = checkout(folder, "one")
+    let two = checkout(folder, "two")
+    let before = try! File.read(two.appending(SchemeFile.path))
+    // And the same project twice.
+    for root in [one, two, two] {
+        expect(shown(root) == ["Server", "Mine"])
+    }
+
+    expect(try! File.read(two.appending(SchemeFile.path)) == before)
+}
+
+@test
+fn aFileAsItWasIsNotReadAgainAndAChangedOneIs() {
+    let folder = try! Temp.directory(startingWith: "den-schemes-")
+    let root = checkout(folder, "one")
+    let shared = SharedSchemes(in: root)
+    var all = shared.read(with: [Scheme(program: "x", name: "Server"), Scheme(program: "", name: "Mine")])!
+    expect(all.map { $0.name } == ["Server", "Mine"] && all[0].isShared && all[0].program == "server")
+    expect(shared.read(with: all) == none)
+    all[0].arguments = "--fast"
+    expect(shared.keep(all) == none && SharedSchemes(in: root).read(with: [])![0].arguments == "--fast")
+    try! File.write(shared.file, SchemeFile.written([]))
+    expect(shared.read(with: all)!.map { $0.name } == ["Mine"])
+}
+
+@test
+fn aFileThatCannotBeReadIsLeftAsItIs() {
+    let folder = try! Temp.directory(startingWith: "den-schemes-")
+    let root = checkout(folder, "one")
+    let file = root.appending(SchemeFile.path)
+    try! File.write(file, "<<<<<<< HEAD")
+    let shared = SharedSchemes(in: root)
+    expect(shared.read(with: []) == [] && shared.isBroken)
+    var mine = Scheme(program: "", name: "Mine")
+    expect(shared.keep([mine]) == none)
+    mine.isShared = true
+    expect(shared.keep([mine]) != none)
+    expect(try! File.read(file) == "<<<<<<< HEAD")
+}

@@ -1,0 +1,76 @@
+module ProgramMemoryTests
+
+// ProgramMemory (Den.Toolchain): the Memory window's questions to `sable
+// diag`, of one program and then another (SableLang/Den#214).
+
+import CannedCommands
+import Den.Toolchain
+import Sable.Testing
+import Sable.Time
+
+fn heap(_ type: String) -> String[] => ["     objects           bytes  type", "        1000          24,000  \(type)", "        1000          24,000  in all", "", "      retained         own  the objects that keep the most alive, and the way to each", "        24,000          24  \(type).keeper"]
+
+// Answers everything asked since `from`, of a program that holds a type.
+fn answer(_ runner: CannedRunner, from: Int, holding type: String) {
+    for each in runner.asked[from...] {
+        if each.command.contains("counters") {
+            each.answer = (true, ["    memory.live_objects    1,000"])
+        } else {
+            each.answer = (true, each.command.contains("heap") ? heap(type) : ["task of \(type)"])
+        }
+    }
+}
+
+@test
+fn anotherProgramBeginsWithNothingOfTheOneBefore() {
+    let runner = CannedRunner()
+    let memory = ProgramMemory(through: runner)
+    let start = Instant.now()
+    memory.show(folder: "/shop")
+    memory.poll(1, isShown: true, now: start)
+    expect(runner.asked.count == 1 && runner.asked[0].folder == "/shop" && runner.asked[0].command.last == "1")
+    answer(runner, from: 0, holding: "Alpha.Thing")
+    memory.poll(1, isShown: true, now: start)
+    answer(runner, from: 1, holding: "Alpha.Thing")
+    memory.poll(1, isShown: true, now: start)
+    expect(memory.heap.map { $0.type } == ["Alpha.Thing"] && memory.tasks == "task of Alpha.Thing" && memory.retainers.count == 1)
+    memory.mark()
+
+    // Asked again of the first, which ends before it answers.
+    memory.refresh()
+    let late = runner.asked.count
+    memory.poll(2, isShown: true, now: start)
+    expect(memory.heap.isEmpty && memory.retainers.isEmpty && memory.tasks == "" && memory.counters.isEmpty)
+    expect(memory.marked?.map { $0.type } == ["Alpha.Thing"])
+    expect(runner.asked[late - 1].wasStopped && runner.asked.count == late + 1 && runner.asked[late].command.last == "2")
+
+    // And its own heap is asked for by itself.
+    answer(runner, from: late, holding: "Beta.Thing")
+    memory.poll(2, isShown: true, now: start)
+    answer(runner, from: late + 1, holding: "Beta.Thing")
+    memory.poll(2, isShown: true, now: start)
+    expect(memory.heap.map { $0.type } == ["Beta.Thing"] && memory.tasks == "task of Beta.Thing")
+}
+
+@test
+fn countersAreAskedOnceASecondWhileShown() {
+    let runner = CannedRunner()
+    let memory = ProgramMemory(through: runner)
+    let start = Instant.now()
+    memory.poll(1, isShown: false, now: start)
+    expect(runner.asked.isEmpty)
+    memory.poll(1, isShown: true, now: start)
+    runner.asked[0].answer = (false, ["error: no program 1 is listening"])
+    memory.poll(1, isShown: true, now: start + Duration.milliseconds(500))
+    expect(runner.asked.count == 1)
+    memory.poll(1, isShown: true, now: start + Duration.milliseconds(1000))
+    expect(runner.asked.count == 2)
+}
+
+@test
+fn anotherProjectKeepsNoMark() {
+    let memory = ProgramMemory(through: CannedRunner())
+    memory.mark()
+    memory.show(folder: "/other")
+    expect(memory.marked == none)
+}

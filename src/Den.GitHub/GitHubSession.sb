@@ -1,0 +1,42 @@
+module Den.GitHub
+
+import Sable.Net.Http
+import Sable.Time
+
+/// The client in use, and when GitHub is to be asked again: every 15 seconds
+/// while a check runs, every 2 minutes otherwise, and not while an answer is
+/// waited for. As someone signs in or out another client takes its place,
+/// and what the one before was asked is neither heard nor waited for.
+public final class GitHubSession {
+    public private(set) var client: GitHubClient = GitHubClient(token: none)
+    var asked: Instant = .now()
+
+    /// Signed out, and nothing asked.
+    public init() { }
+
+    /// Another client takes the place of the one in use.
+    public fn use(token: String?, through pipeline: any HttpHandler = HttpClientHandler()) {
+        client.close()
+        client = GitHubClient(token: token, through: pipeline)
+    }
+
+    /// Gives each answer that has come to its asker; whether any had.
+    @discardable
+    public fn poll() -> Bool => client.poll()
+
+    /// That everything is asked now.
+    public fn begin(now: Instant = .now()) {
+        asked = now
+    }
+
+    /// Whether it is time to ask again.
+    public fn isDue(whileRunning: Bool, now: Instant = .now()) -> Bool {
+        let wait: Duration = whileRunning ? .seconds(15) : .seconds(120)
+        return !client.isBusy && now - asked >= wait
+    }
+
+    /// Lets go of what is asked: Den quits.
+    public fn close() {
+        client.close()
+    }
+}

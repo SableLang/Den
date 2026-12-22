@@ -1,0 +1,385 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// What the project navigator does on the disk: moves, copies and deletes
+/// files, and takes the last of these back. Whoever has the window gives it
+/// the trash, and is told what is gone from the disk (`closed`), what has
+/// another path (`followed`), and what to ask of one that collides (`ask`):
+/// only of what was really done.
+public final class FileWork {
+    /// What was done, the last at the end.
+    public var steps: FileStep[] = []
+
+    /// The trash, where there is one.
+    public var bin: (any FileBin)? = none
+
+    /// What to say, and its kind, as the console has them.
+    public var log: (String, String) -> Void = { _, _ in }
+
+    /// Files and folders no longer there, whose tabs are to close.
+    public var closed: (String[]) -> Void = { _ in }
+
+    /// A file or folder with another path now, from and to.
+    public var followed: (String, String) -> Void = { _, _ in }
+
+    /// Asks what to do with one that collides, given how many are left with
+    /// it, and is told the choice, and whether it is for the rest too.
+    public var ask: (FileTransferItem, Int, @escaping (FileCollision, Bool) -> Void) -> Void = { _, _, _ in }
+
+    /// Changes a file's `module` line, from one to another, and the paths of
+    /// files moved in a manifest; and takes a rename back. Each says whether
+    /// it did.
+    public var setModule: (String, String, String) -> Bool = { _, _, _ in false }
+    public var setPaths: ((String, String)[], String) -> Bool = { _, _ in false }
+    public var undoRename: (RenameRecord) -> Bool = { _ in false }
+
+    let rename: (String, String) throws -> Void
+
+    /// `renaming` gives a file another path, writing over nothing: the
+    /// system's, unless a test has its own.
+    public init(renaming: @escaping (String, String) throws -> Void = { from, to in try File.rename(from: FilePath(from), to: FilePath(to), overwrite: false) }) {
+        rename = renaming
+    }
+
+    public static fn exists(_ path: String) -> Bool => File.exists(FilePath(path)) || Directory.exists(FilePath(path))
+
+    /// Whether its folder has a file or folder by exactly its name.
+    public static fn lists(_ path: String) -> Bool {
+        let at = FilePath(path)
+        guard let folder = at.parent, let name = at.fileName, let names = try? Directory.list(folder) else {
+            return false
+        }
+
+        return names.contains(name)
+    }
+
+    static fn folder(of path: String) -> String => FilePath(path).parent.map { "\($0)" } ?? ""
+
+    static fn name(of path: String) -> String => FilePath(path).fileName ?? path
+
+    // ---- Moving ----------------------------------------------------------------
+
+    /// Moves a file or folder, writing over nothing, and what is open of it
+    /// with it; whether it did.
+    @discardable
+    public fn move(_ from: String, to: String) -> Bool {
+        if !relocate(from, to: to) {
+            return false
+        }
+
+        followed(from, to)
+        return true
+    }
+
+    fn relocate(_ from: String, to: String) -> Bool {
+        do {
+            if from.lowercased() == to.lowercased() {
+                // A change of case alone, on a disk that does not tell them
+                // apart: by another name first.
+                let between = "\(from).renaming"
+                try rename(from, between)
+                do {
+                    try rename(between, to)
+                } catch {
+                    // Its old name again, not the one between.
+                    try rename(between, from)
+                    throw error
+                }
+            } else {
+                let parent = FilePath(to).parent ?? FilePath(to)
+                if !Directory.exists(parent) {
+                    try Directory.create(parent, recursive: true)
+                }
+
+                try rename(from, to)
+            }
+        } catch {
+            log("\(FileWork.name(of: from)) could not be moved: \(error)", "error")
+            return false
+        }
+
+        return true
+    }
+
+    // ---- Deleting ----------------------------------------------------------------
+
+    /// Puts files in the trash, all or none; `title` is what they are called.
+    public fn trash(_ chosen: String[], called title: String) {
+        guard let bin = self.bin else {
+            return
+        }
+
+        do {
+            let items = try FileWork.put(chosen, in: bin)
+            closed(chosen)
+            steps.append(FileStep(kind: .Trashed, trashed: items, title: "Delete \(title)"))
+            log("\(title) moved to the trash: Undo puts \(chosen.count == 1 ? "it" : "them") back", "info")
+        } catch {
+            log("\(title) could not be moved to the trash, and nothing was: \(error)", "error")
+        }
+    }
+
+    // The first that cannot go is thrown, and those before it put back.
+    static fn put(_ paths: String[], in bin: any FileBin) throws -> BinnedFile[] {
+        var items: BinnedFile[] = []
+        for path in paths {
+            do {
+                items.append(try bin.put(path))
+            } catch {
+                for item in items.reversed() {
+                    _ = try? bin.putBack(item)
+                }
+
+                throw error
+            }
+        }
+
+        return items
+    }
+
+    /// Deletes files for good.
+    public fn remove(_ chosen: String[]) {
+        var gone: String[] = []
+        for path in chosen {
+            do {
+                if Directory.exists(FilePath(path)) {
+                    try Directory.remove(FilePath(path), recursive: true)
+                } else {
+                    try File.remove(FilePath(path))
+                }
+
+                gone.append(path)
+            } catch {
+                log("\(path) could not be deleted: \(error)", "error")
+            }
+        }
+
+        if !gone.isEmpty {
+            closed(gone)
+        }
+    }
+
+    // ---- Copying and moving into a folder ----------------------------------------
+
+    /// Moves or copies files into a folder, asking of each that collides;
+    /// `then` is given those that went, from and to, where any did.
+    public fn transfer(_ sources: String[:], into folder: String, copying: Bool, then: @escaping ((String, String)[]) -> Void = { _ in }) {
+        let plan = FileTransfer.plan(sources, into: folder, copying: copying, exists: FileWork.exists)
+        for reason in plan.refused {
+            log(reason, "warning")
+        }
+
+        carry(plan.items, at: 0, copying: copying, done: [], replaced: [], answer: none, then)
+    }
+
+    // One by one from `first`, until one is to be asked about; `answer` is
+    // what was chosen for all the rest, and `replaced` what went to the trash
+    // for those done.
+    fn carry(_ items: FileTransferItem[], at first: Int, copying: Bool, done: (String, String)[], replaced: BinnedFile[], answer: FileCollision?, _ then: @escaping ((String, String)[]) -> Void) {
+        var finished = done
+        var binned = replaced
+        for at in first..<items.count {
+            let item = items[at]
+            if !item.collides {
+                put(item, copying: copying, replacing: none, &finished, &binned)
+                continue
+            }
+
+            guard let how = answer else {
+                let before = finished
+                let there = binned
+                ask(item, items.count - at) { chosen, isForAll in
+                    var after = before
+                    var bin = there
+                    self.settle(item, chosen, copying: copying, &after, &bin)
+                    self.carry(items, at: at + 1, copying: copying, done: after, replaced: bin, answer: isForAll ? chosen : none, then)
+                }
+
+                return
+            }
+
+            settle(item, how, copying: copying, &finished, &binned)
+        }
+
+        if !finished.isEmpty {
+            steps.append(FileStep(kind: copying ? .Copied : .Moved, pairs: finished, trashed: binned, title: "\(copying ? "Copy" : "Move") \(finished.count) item(s)"))
+            then(finished)
+        }
+    }
+
+    // One that collides, as was chosen.
+    fn settle(_ item: FileTransferItem, _ how: FileCollision, copying: Bool, _ finished: inout (String, String)[], _ binned: inout BinnedFile[]) {
+        match how {
+            case .Skip => { }
+            case .KeepBoth => {
+                var other = item
+                other.to = FileNaming.copy(of: FileWork.name(of: item.to), in: FileWork.folder(of: item.to), exists: FileWork.exists)
+                put(other, copying: copying, replacing: none, &finished, &binned)
+            }
+            case .Replace => {
+                guard let bin = self.bin, let old = try? bin.put(item.to) else {
+                    log("\(item.to) could not be moved to the trash, so it was not replaced", "error")
+                    return
+                }
+
+                put(item, copying: copying, replacing: old, &finished, &binned)
+            }
+        }
+    }
+
+    // One of them, in place of `old`, which is in the trash: kept with what
+    // was done, for Undo to put it back too; put back now where this fails,
+    // its tabs still open.
+    fn put(_ item: FileTransferItem, copying: Bool, replacing old: BinnedFile?, _ finished: inout (String, String)[], _ binned: inout BinnedFile[]) {
+        if !(copying ? copy(item) : relocate(item.from, to: item.to)) {
+            if let one = old {
+                _ = putBack([one])
+            }
+
+            return
+        }
+
+        if let one = old {
+            closed([item.to])
+            binned.append(one)
+        }
+
+        if !copying {
+            followed(item.from, item.to)
+        }
+
+        finished.append((item.from, item.to))
+    }
+
+    fn copy(_ item: FileTransferItem) -> Bool {
+        do {
+            if Directory.exists(FilePath(item.from)) {
+                try Directory.copy(from: FilePath(item.from), to: FilePath(item.to))
+            } else {
+                try File.copy(from: FilePath(item.from), to: FilePath(item.to), overwrite: false)
+            }
+
+            return true
+        } catch {
+            log("\(FileWork.name(of: item.from)) could not be copied: \(error)", "error")
+            return false
+        }
+    }
+
+    // Things put back from the trash, the last first; the folders they are
+    // in.
+    fn putBack(_ items: BinnedFile[]) -> String[] {
+        var folders: String[] = []
+        for item in items.reversed() {
+            do {
+                try bin?.putBack(item)
+                folders.append(FileWork.folder(of: item.original))
+            } catch {
+                log("\(FileWork.name(of: item.original)) could not be put back: \(error)", "warning")
+            }
+        }
+
+        return folders
+    }
+
+    // ---- What followed a move ------------------------------------------------------
+
+    /// Whether the last step is the move of these files.
+    public fn isLast(moved pairs: (String, String)[]) -> Bool => steps.last.map { ($0.kind == .Moved || $0.kind == .Renamed) && $0.pairs == pairs } ?? false
+
+    /// That files moved had their `module` line changed, for Undo to take
+    /// back with the move.
+    public fn keep(modules: (String, String)[], now name: String, moved pairs: (String, String)[]) {
+        if isLast(moved: pairs) {
+            steps[steps.count - 1].modules = modules
+            steps[steps.count - 1].moduleNow = name
+        }
+    }
+
+    /// That manifests' paths of files moved followed them.
+    public fn keep(manifests: String[], moved pairs: (String, String)[]) {
+        if isLast(moved: pairs) {
+            steps[steps.count - 1].manifests = manifests
+        }
+    }
+
+    /// The paths in the manifests as they were, the files being back.
+    public fn takeBackManifests(of step: FileStep) {
+        for path in step.manifests {
+            if !setPaths(step.pairs.map { ($0.1, $0.0) }, path) {
+                log("\(FileWork.name(of: path)) no longer names what was moved, so it stays", "warning")
+            }
+        }
+    }
+
+    // ---- Undo ------------------------------------------------------------------------
+
+    /// Takes the last step back, where nothing else has touched what it did;
+    /// the folders it changed.
+    public fn undo() -> String[] {
+        guard let step = steps.last else {
+            log("Nothing done to the files to undo", "info")
+            return []
+        }
+
+        steps.removeLast()
+
+        var folders: String[] = []
+        match step.kind {
+            case .Made | .Copied => {
+                let made = step.pairs.map { $0.1 }
+                guard let bin = self.bin, (try? FileWork.put(made, in: bin)) != none else {
+                    log("\(step.title) could not be taken back: there is no trash to put it in", "warning")
+                    return []
+                }
+
+                closed(made)
+                folders = made.map { FileWork.folder(of: $0) }
+                folders.append(contentsOf: putBack(step.trashed))
+            }
+            case .Moved => {
+                for (path, old) in step.modules {
+                    if !setModule(path, step.moduleNow, old) {
+                        log("\(FileWork.name(of: path)) no longer says module \(step.moduleNow), so its module line stays", "warning")
+                    }
+                }
+
+                for (from, to) in step.pairs.reversed() {
+                    // A change of case alone is there by both names, where
+                    // the disk does not tell them apart.
+                    let isCase = from.lowercased() == to.lowercased()
+                    if !FileWork.exists(to) || (isCase ? FileWork.lists(from) : FileWork.exists(from)) {
+                        log("\(FileWork.name(of: to)) has changed since, so it stays", "warning")
+                        continue
+                    }
+
+                    move(to, to: from)
+                    folders.append(FileWork.folder(of: from))
+                    folders.append(FileWork.folder(of: to))
+                }
+
+                folders.append(contentsOf: putBack(step.trashed))
+                takeBackManifests(of: step)
+            }
+            case .Trashed => folders = putBack(step.trashed)
+            case .Renamed => {
+                let left = steps.count
+                guard let record = step.rename, undoRename(record) else {
+                    log("\(step.title) is not taken back: a file it changed has changed since", "warning")
+                    return []
+                }
+
+                takeBackManifests(of: step)
+                folders = step.pairs.map { FileWork.folder(of: $0.0) }
+                // What could not be written back is a step again, and said.
+                if steps.count > left {
+                    return folders
+                }
+            }
+        }
+
+        log("Undid \(step.title)", "info")
+        return folders
+    }
+}

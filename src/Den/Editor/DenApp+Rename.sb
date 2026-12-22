@@ -180,7 +180,7 @@ extension DenApp {
                 }
             } else {
                 do {
-                    try writeWhole(after, in: path)
+                    try WholeFile.write(after, in: path)
                 } catch {
                     console.write("\(path) could not be written: \(error); the files before it are renamed, Undo takes them back", kind: "error")
                     break
@@ -190,7 +190,7 @@ extension DenApp {
             record.add(path, before: before, after: after)
         }
 
-        if let moving = plan.moving, moving.isChosen, fileActions.move(moving.from, to: moving.to) {
+        if let moving = plan.moving, moving.isChosen, fileActions.work.move(moving.from, to: moving.to) {
             for index in 0..<record.paths.count where record.paths[index] == moving.from {
                 record.paths[index] = moving.to
             }
@@ -198,7 +198,7 @@ extension DenApp {
             record.moved = moving
             // The navigator's Undo takes all of it back too: none of its
             // files need be open.
-            fileActions.steps.append(FileStep(kind: "renamed", pairs: [(moving.from, moving.to)], title: "Rename \(plan.oldName) to \(plan.newName)", rename: record))
+            fileActions.work.steps.append(FileStep(kind: .Renamed, pairs: [(moving.from, moving.to)], title: "Rename \(plan.oldName) to \(plan.newName)", rename: record))
             fileActions.show(moved: moving.from, to: moving.to)
         }
 
@@ -211,18 +211,6 @@ extension DenApp {
         }
 
         console.write("\(plan.said). \(isShown ? "Undo takes it all back" : "Undo in the project navigator takes it all back")")
-    }
-
-    // Writes a file whole or not at all.
-    fn writeWhole(_ text: String, in path: String) throws {
-        let between = FilePath("\(path).renaming")
-        do {
-            try File.write(between, text)
-            try File.rename(from: between, to: FilePath(path), overwrite: true)
-        } catch {
-            _ = try? File.remove(between)
-            throw error
-        }
     }
 
     // Puts a text in an open file, not saved: by the editor where it shows
@@ -264,10 +252,10 @@ extension DenApp {
             case .Gone     => renaming.record = none
             case .Undoing => {
                 renaming.record = none
-                let step = fileActions.steps.first(where: { $0.rename == record })
-                fileActions.steps = fileActions.steps.filter { $0.rename != record }
+                let step = fileActions.work.steps.first(where: { $0.rename == record })
+                fileActions.work.steps = fileActions.work.steps.filter { $0.rename != record }
                 if takeBack(record), let taken = step {
-                    fileActions.takeBackManifests(of: taken)
+                    fileActions.work.takeBackManifests(of: taken)
                 }
             }
         }
@@ -282,7 +270,7 @@ extension DenApp {
             return false
         }
 
-        if let moving = record.moved, moving.from.lowercased() != moving.to.lowercased(), FileActions.exists(moving.from) {
+        if let moving = record.moved, moving.from.lowercased() != moving.to.lowercased(), FileWork.exists(moving.from) {
             console.write("The rename stays: there is another \(FilePath(moving.from).fileName ?? moving.from) now", kind: "warning")
             return false
         }
@@ -291,28 +279,9 @@ extension DenApp {
             renaming.record = none
         }
 
-        var failed: String[] = []
-        for (path, before) in record.left(now: now) {
-            if let open = opened(path) {
-                rewrite(open, before)
-                continue
-            }
-
-            var why = ""
-            if isReadOnly(path) {
-                why = "it is read-only"
-            } else {
-                do {
-                    try writeWhole(before, in: path)
-                } catch {
-                    why = "\(error)"
-                }
-            }
-
-            if !why.isEmpty {
-                failed.append(path)
-                console.write("\(project.shortened(path)) could not be written, and keeps the new name: \(why)", kind: "error")
-            }
+        let refused = record.putBack(now: now) { path, before in self.putBack(before, in: path) }
+        for (path, why) in refused {
+            console.write("\(project.shortened(path)) could not be written, and keeps the new name: \(why)", kind: "error")
         }
 
         // Saved again where the rename saved them.
@@ -325,20 +294,40 @@ extension DenApp {
 
         var isMovedBack = true
         if let moving = record.moved {
-            isMovedBack = fileActions.move(moving.to, to: moving.from)
+            isMovedBack = fileActions.work.move(moving.to, to: moving.from)
             if isMovedBack {
                 fileActions.show(moved: moving.to, to: moving.from)
             }
         }
 
-        let undone = record.paths.count - failed.count
-        console.write("The rename is undone in \(undone) \(undone == 1 ? "file" : "files")")
+        let failed = refused.map { $0.0 }
+        console.write(record.said(failed: failed))
         if let rest = record.rest(failed, isMovedBack: isMovedBack) {
-            fileActions.steps.append(FileStep(kind: "renamed", pairs: rest.moved.map { [($0.from, $0.to)] } ?? [], title: "the rest of the rename", rename: rest))
+            fileActions.work.steps.append(FileStep(kind: .Renamed, pairs: rest.moved.map { [($0.from, $0.to)] } ?? [], title: "the rest of the rename", rename: rest))
             console.write("Undo in the project navigator undoes the rest, once it can be written", kind: "warning")
         }
 
         return true
+    }
+
+    // A file's text as it was before a rename: in its tab, or written; why it
+    // could not be.
+    fn putBack(_ text: String, in path: String) -> String? {
+        if let open = opened(path) {
+            rewrite(open, text)
+            return none
+        }
+
+        if isReadOnly(path) {
+            return "it is read-only"
+        }
+
+        do {
+            try WholeFile.write(text, in: path)
+            return none
+        } catch {
+            return "\(error)"
+        }
     }
 
     // Escape while the server works a rename out: it is stopped.

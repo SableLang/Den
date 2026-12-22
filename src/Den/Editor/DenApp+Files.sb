@@ -62,12 +62,12 @@ extension DenApp {
         let actions = self.fileActions
         actions.documents = documents
         actions.platform = application?.platform
-        actions.trash = application?.platform.trash
+        actions.work.bin = application?.platform.trash.map { SystemBin($0) }
         repository.trash = application?.platform.trash
         actions.log = { text, kind in app.console.write(text, kind: kind == "info" ? "tool" : kind) }
         actions.confirm = { (title: String, message: String, yes: String, then: @escaping () -> Void) in app.confirm(title, message, yes, then) }
         actions.renamesType = { old, new, alone in app.renamesType(of: old, to: new, alone: alone) }
-        actions.undoRename = { record in app.takeBack(record) }
+        actions.work.undoRename = { record in app.takeBack(record) }
         // Undo and a type renamed with its file move files too.
         actions.followed = { from, to in app.debugger.follow(from, to: to) }
         wireModuleMoves()

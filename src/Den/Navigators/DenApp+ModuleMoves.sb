@@ -10,13 +10,13 @@ extension DenApp {
         let app = self
         moduleMoves.found = { moved, plan in app.offerModule(plan, of: moved) }
         fileActions.moved = { pairs in app.moved(pairs) }
-        fileActions.setModule = { path, old, new in app.setModule(of: path, from: old, to: new) }
-        fileActions.setPaths = { pairs, manifest in app.setPaths(pairs, in: manifest) }
+        fileActions.work.setModule = { path, old, new in app.setModule(of: path, from: old, to: new) }
+        fileActions.work.setPaths = { pairs, manifest in app.setPaths(pairs, in: manifest) }
     }
 
     fn offerModule(_ plan: ModuleMove, of moved: (String, String)[]) {
         // Taken back, or moved on, while it was worked out.
-        if !fileActions.isLast(moved: moved) {
+        if !fileActions.work.isLast(moved: moved) {
             return
         }
 
@@ -53,7 +53,7 @@ extension DenApp {
             return
         }
 
-        fileActions.keep(modules: changed, now: plan.name, moved: moved)
+        fileActions.work.keep(modules: changed, now: plan.name, moved: moved)
         console.write("\(changed.map { FilePath($0.0).fileName ?? $0.0 }.joined(separator: ", ")): module \(plan.name) now. Undo in the project navigator takes this and the move back")
         for (path, what) in plan.needs {
             console.write("\(project.shortened(path)): \(what)", kind: "warning")

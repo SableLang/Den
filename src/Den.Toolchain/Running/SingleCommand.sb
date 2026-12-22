@@ -1,0 +1,68 @@
+module Den.Toolchain
+
+/// The `sable` command a window runs, one at a time, saying how it goes:
+/// what is running, then the last thing it said, or what went wrong.
+/// Another asked for meanwhile is not run.
+public final class SingleCommand {
+    let commands: Commands
+
+    /// Whether one is running; what it does, or said; what went wrong.
+    public private(set) var isBusy: Bool = false
+    public private(set) var status: String = ""
+    public private(set) var problem: String = ""
+
+    /// Told as any of those changes.
+    public var changed: () -> Void = { }
+
+    /// None yet; a test gives a runner of its own.
+    public init(through runner: any CommandRunning = SystemCommands()) {
+        commands = Commands(through: runner)
+    }
+
+    /// Runs `sable` with arguments, unless one is running; `then` is told
+    /// how it ended, and may run the next.
+    public fn run(_ arguments: String[], in folder: String, saying: String, then: @escaping (Bool, String[]) -> Void) {
+        if isBusy {
+            return
+        }
+
+        var command = ["sable"] as String[]
+        command.append(contentsOf: arguments)
+        isBusy = true
+        say(saying)
+        commands.run(command, in: folder, then: [weak self] { succeeded, lines in
+            guard let single = self else {
+                return
+            }
+
+            single.isBusy = false
+            let said = lines.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
+            if succeeded {
+                single.say(said)
+            } else {
+                single.say("", problem: said.isEmpty ? "sable \(arguments.first ?? "") failed" : said)
+            }
+
+            then(succeeded, lines)
+        })
+    }
+
+    /// Says something else of it.
+    public fn say(_ text: String, problem why: String = "") {
+        status = text
+        problem = why
+        changed()
+    }
+
+    /// Once a frame: takes what it answered.
+    public fn poll() {
+        commands.poll()
+    }
+
+    /// Ends what is running, telling nobody: another can be run at once.
+    public fn close() {
+        commands.stop()
+        isBusy = false
+        say("")
+    }
+}

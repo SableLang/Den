@@ -1,0 +1,48 @@
+module SingleCommandTests
+
+// SingleCommand (Den.Toolchain): the Packages window's one command at a
+// time, and that closing the project lets go of it (SableLang/Den#218).
+
+import CannedCommands
+import Den.Toolchain
+import Sable.Testing
+
+@test
+fn oneRunsAtATimeAndSaysHowItWent() {
+    let runner = CannedRunner()
+    let single = SingleCommand(through: runner)
+    var changes = 0
+    single.changed = { changes += 1 }
+    single.run(["update"], in: "/shop", saying: "Updating…") { _, _ in }
+    single.run(["search", "x"], in: "/shop", saying: "Searching…") { _, _ in }
+    expect(runner.asked.count == 1 && runner.asked[0].command == ["sable", "update"] && runner.asked[0].folder == "/shop")
+    expect(single.isBusy && single.status == "Updating…" && changes == 1)
+    runner.asked[0].answer = (false, ["error: no network", ""])
+    single.poll()
+    expect(!single.isBusy && single.status == "" && single.problem == "error: no network" && changes == 2)
+    // What is told may run the next.
+    single.run(["uninstall", "x"], in: "/shop", saying: "Removing…") { _, _ in
+        single.run(["install", "--list"], in: "/shop", saying: "Reading…") { _, _ in }
+    }
+
+    runner.asked[1].answer = (true, ["removed"])
+    single.poll()
+    expect(runner.asked.count == 3 && single.isBusy && single.status == "Reading…" && single.problem == "")
+}
+
+@test
+fn closedDuringACommandItRunsAnother() {
+    let runner = CannedRunner()
+    let single = SingleCommand(through: runner)
+    var told: String[] = []
+    single.run(["update"], in: "/one", saying: "Updating…") { _, _ in told.append("one") }
+    single.poll()
+    single.close()
+    expect(runner.asked[0].wasStopped && !single.isBusy && single.status == "")
+    single.run(["update"], in: "/two", saying: "Updating…") { _, _ in told.append("two") }
+    expect(runner.asked.count == 2 && single.isBusy)
+    runner.asked[0].answer = (true, [])
+    runner.asked[1].answer = (true, ["done"])
+    single.poll()
+    expect(told == ["two"] && single.status == "done")
+}

@@ -3,52 +3,13 @@ module CommandsTests
 // Commands (Den.Toolchain): the commands a store has running, over a runner
 // that starts nothing: what is told, and what no longer is once stopped.
 
+import CannedCommands
 import Den.Toolchain
 import Sable.Testing
 
-// A command that ends when a test answers it.
-final class Canned: RunningCommand {
-    let command: String[]
-    let folder: String
-    var then: ((Bool, String[]) -> Void)?
-    var answer: (Bool, String[])? = none
-    var wasStopped: Bool = false
-
-    init(_ command: String[], in folder: String, then: @escaping (Bool, String[]) -> Void) {
-        self.command = command
-        self.folder = folder
-        self.then = then
-    }
-
-    var isOver: Bool => then == none
-
-    fn poll() {
-        if let (succeeded, lines) = answer, let tell = then {
-            then = none
-            tell(succeeded, lines)
-        }
-    }
-
-    fn stop() {
-        then = none
-        wasStopped = true
-    }
-}
-
-// Starts nothing, and keeps what was asked.
-final class CannedCommands: CommandRunning {
-    var asked: Canned[] = []
-
-    fn start(_ command: String[], in folder: String, output: Bool, input: String?, then: @escaping (Bool, String[]) -> Void) -> any RunningCommand {
-        let made = Canned(command, in: folder, then: then)
-        asked.append(made)
-        return made
-    }
-}
-
 @test
 fn anAnswerIsToldOnceAsItIsPolled() {
-    let runner = CannedCommands()
+    let runner = CannedRunner()
     let commands = Commands(through: runner)
     var told: String[][] = []
     commands.run(["sable", "test", "--list"], in: "/shop") { succeeded, lines in told.append(succeeded ? lines : ["failed"]) }
@@ -64,7 +25,7 @@ fn anAnswerIsToldOnceAsItIsPolled() {
 
 @test
 fn whatIsStoppedTellsNothing() {
-    let runner = CannedCommands()
+    let runner = CannedRunner()
     let commands = Commands(through: runner)
     var told: String[] = []
     commands.run(["a"], in: "/") { _, lines in told.append(contentsOf: lines) }
@@ -79,7 +40,7 @@ fn whatIsStoppedTellsNothing() {
 
 @test
 fn severalEndInAnyOrder() {
-    let runner = CannedCommands()
+    let runner = CannedRunner()
     let commands = Commands(through: runner)
     var told: String[] = []
     for name in ["a", "b"] {
@@ -97,7 +58,7 @@ fn severalEndInAnyOrder() {
 // As the schemes do: what is told asks the next question.
 @test
 fn whatIsToldMayAskAgain() {
-    let runner = CannedCommands()
+    let runner = CannedRunner()
     let commands = Commands(through: runner)
     var busy: Bool[] = []
     commands.run(["first"], in: "/") { _, _ in
@@ -114,7 +75,7 @@ fn whatIsToldMayAskAgain() {
 // As a project is closed by what is told.
 @test
 fn whatIsToldMayStopTheRest() {
-    let runner = CannedCommands()
+    let runner = CannedRunner()
     let commands = Commands(through: runner)
     var told: String[] = []
     commands.run(["a"], in: "/") { _, _ in

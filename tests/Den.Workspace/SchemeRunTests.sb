@@ -134,3 +134,40 @@ fn whatCannotRunIsSaidFirst() {
     expect(run.problem(more) == none)
     expect(SchemeRun(among: [scheme("a")]).problem(lost) == "c runs gone, and there is no scheme of that name")
 }
+
+// The breakpoints there are, as Den's list has them.
+final class Breaks: PassingBreakpoints {
+    var items: Breakpoint[] = []
+
+    fn addPassing(_ path: String, _ line: Int) {
+        var one = Breakpoint(9, path: path, line: line)
+        one.isPassing = true
+        items.append(one)
+    }
+
+    fn dropPassing() {
+        items = items.filter { !$0.isPassing }
+    }
+}
+
+// Continue to Current Line, which starts the program (SableLang/Den#213).
+@test(arguments: ["up", "build app", "start app", ""])
+fn theLineRunToGoesWithTheRun(_ failing: String) {
+    let one = scheme("app", before: [shell("up")])
+    let doer = Doer([one])
+    doer.fails = [failing]
+    let breaks = Breaks()
+    breaks.items = [Breakpoint(1, path: "/p/a.sb", line: 3)]
+    var there: Int[] = []
+    let start = doer.run.start!
+    doer.run.start = { schemes, isStep, then in
+        there.append(breaks.items.count)
+        start(schemes, isStep, then)
+    }
+
+    doer.run.run(one, to: ("/p/a.sb", 8), in: breaks) { succeeded in doer.did.append(succeeded ? "well" : "badly") }
+    expect(there == (["up", "build app"].contains(failing) ? [] : [2]))
+    expect(doer.did.last == (failing.isEmpty ? "well" : "badly"))
+    // What the next program debugged is given.
+    expect(BreakpointRules().given(breaks.items, areActive: true).map { $0.line } == [3])
+}

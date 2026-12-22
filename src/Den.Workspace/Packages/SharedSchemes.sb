@@ -1,0 +1,82 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A project's shared schemes, in its `.den/schemes.json`: read as the
+/// project opens and as the file changes, and written where they changed.
+/// One is of one project: another's file is never taken for this one's,
+/// though its text is the same.
+public final class SharedSchemes {
+    public let file: FilePath
+
+    // The file as it was last read or written.
+    var text: String = ""
+
+    /// Whether the file could not be made sense of: it is then left as it is.
+    public private(set) var isBroken: Bool = false
+
+    /// None read yet.
+    public init(in root: FilePath) {
+        file = root.appending(SchemeFile.path)
+    }
+
+    /// All the schemes, the shared ones as the file has them now before the
+    /// user's own, one of which is hidden by a shared one of its name; none
+    /// where the file is as it was.
+    public fn read(with all: Scheme[]) -> Scheme[]? {
+        let given = try? File.read(file)
+        let now = given ?? ""
+        if now == text && !now.isEmpty {
+            return none
+        }
+
+        text = now
+        isBroken = given == none && File.exists(file)
+        var shared: Scheme[] = []
+        if !now.isEmpty {
+            if let found = SchemeFile.read(now) {
+                shared = found
+            } else {
+                isBroken = true
+            }
+        }
+
+        for at in 0..<shared.count {
+            shared[at].isShared = true
+        }
+
+        let own = all.filter { each in
+            !each.isShared && !shared.contains(where: { $0.name == each.name })
+        }
+
+        shared.append(contentsOf: own)
+        return shared
+    }
+
+    /// Writes the shared ones of all, where they changed; why it could not,
+    /// where it could not.
+    public fn keep(_ all: Scheme[]) -> String? {
+        let shared = all.filter { $0.isShared }
+        if shared.isEmpty && text.isEmpty {
+            return none
+        }
+
+        if isBroken {
+            return shared.isEmpty ? none : "The shared schemes were not kept: \(file) could not be read, and is left as it is"
+        }
+
+        let written = SchemeFile.written(shared)
+        if SchemeFile.read(text).map({ SchemeFile.written($0) }) == written {
+            return none
+        }
+
+        do {
+            try Directory.create(file.parent!, recursive: true)
+            try File.write(file, written)
+            text = written
+            return none
+        } catch {
+            return "Could not keep the shared schemes in \(file): \(error)"
+        }
+    }
+}

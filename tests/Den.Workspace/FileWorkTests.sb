@@ -1,0 +1,201 @@
+module FileWorkTests
+
+// FileWork (Den.Workspace): files moved, copied and deleted in a temporary
+// folder, with a trash that is a folder beside them, and what is open of
+// them as Den's tabs are told of it.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+final class Bin: FileBin {
+    let folder: FilePath
+    var refuses: String = ""
+    var count: Int = 0
+
+    init(_ folder: FilePath) {
+        self.folder = folder
+    }
+
+    fn put(_ path: String) throws -> BinnedFile {
+        if !refuses.isEmpty && path.hasSuffix(refuses) {
+            // As the system says of what is not there.
+            _ = try File.read(folder.appending("nothing"))
+        }
+
+        count += 1
+        let place = folder.appending("\(count)")
+        try File.rename(from: FilePath(path), to: place, overwrite: false)
+        return BinnedFile(original: path, place: "\(place)")
+    }
+
+    fn putBack(_ item: BinnedFile) throws {
+        try File.rename(from: FilePath(item.place), to: FilePath(item.original), overwrite: false)
+    }
+}
+
+final class Desk {
+    let folder: TempDirectory
+    let bin: Bin
+    let work: FileWork
+
+    // The tabs: each path with its unsaved text.
+    var open: [String: String] = [:]
+    var said: String[] = []
+
+    init(_ made: FileWork = FileWork()) {
+        folder = try! Temp.directory(startingWith: "den-files-")
+        for name in ["bin", "src", "lib"] {
+            try! Directory.create(folder.path.appending(name))
+        }
+
+        bin = Bin(folder.path.appending("bin"))
+        work = made
+        work.bin = bin
+        work.log = { text, kind in self.said.append("\(kind): \(text)") }
+        work.closed = { paths in
+            for path in paths {
+                self.open[path] = none
+            }
+        }
+
+        work.followed = { from, to in
+            if let text = self.open[from] {
+                self.open[from] = none
+                self.open[to] = text
+            }
+        }
+    }
+
+    fn path(_ name: String) -> String => "\(folder.path.appending(name))"
+
+    fn write(_ name: String, _ text: String) {
+        try! File.write(FilePath(path(name)), text)
+    }
+
+    fn read(_ name: String) -> String? => try? File.read(FilePath(path(name)))
+}
+
+// SableLang/Den#179.
+@test
+fn aTrashThatRefusesClosesNothing() {
+    let desk = Desk()
+    desk.write("src/a.sb", "a")
+    desk.write("src/b.sb", "b")
+    desk.open = [desk.path("src/a.sb"): "a, unsaved", desk.path("src/b.sb"): "b, unsaved"]
+    desk.bin.refuses = "b.sb"
+    // All or none: a, which went, is back.
+    desk.work.trash([desk.path("src/a.sb"), desk.path("src/b.sb")], called: "2 items")
+    expect(desk.open[desk.path("src/a.sb")] == "a, unsaved" && desk.open[desk.path("src/b.sb")] == "b, unsaved")
+    expect(desk.read("src/a.sb") == "a" && desk.read("src/b.sb") == "b" && desk.work.steps.isEmpty)
+    expect(desk.said.count == 1 && desk.said[0].contains("could not be moved to the trash, and nothing was"))
+
+    desk.bin.refuses = ""
+    desk.work.trash([desk.path("src/a.sb")], called: "a.sb")
+    expect(desk.open[desk.path("src/a.sb")] == none && desk.read("src/a.sb") == none)
+    _ = desk.work.undo()
+    expect(desk.read("src/a.sb") == "a")
+}
+
+@test
+fn deletedForGoodOnlyWhatIsGoneIsClosed() {
+    let desk = Desk()
+    desk.write("src/a.sb", "a")
+    let missing = desk.path("src/none.sb")
+    desk.open = [desk.path("src/a.sb"): "a", missing: "unsaved"]
+    desk.work.remove([missing, desk.path("src/a.sb")])
+    expect(desk.open[missing] == "unsaved" && desk.open[desk.path("src/a.sb")] == none)
+    expect(desk.read("src/a.sb") == none && desk.said.count == 1)
+}
+
+// SableLang/Den#207.
+@test
+fn aNameThatIsAnothersIsRefusedAlsoByCaseAlone() {
+    let there = ["/p/a.sb", "/p/A.sb"]
+    let isThere = { (path: String) in there.contains(path) }
+    expect(FileNaming.problem("A.sb", in: "/p", renaming: "a.sb", exists: isThere, lists: isThere) == "A.sb is in p already")
+    // A disk that does not tell case apart has it by one name.
+    expect(FileNaming.problem("B.sb", in: "/p", renaming: "b.sb", exists: { _ in true }, lists: { $0 == "/p/b.sb" }) == none)
+}
+
+@test
+fn aRenameOfCaseThatFailsGivesTheOldNameBack() {
+    // As a disk that tells case apart, with the other name there.
+    let desk = Desk(FileWork(renaming: { from, to in
+        if to.hasSuffix("/A.sb") {
+            _ = try File.read(FilePath("\(to).nothing"))
+        }
+
+        try File.rename(from: FilePath(from), to: FilePath(to), overwrite: false)
+    }))
+
+    desk.write("src/a.sb", "a")
+    desk.open = [desk.path("src/a.sb"): "unsaved"]
+    expect(!desk.work.move(desk.path("src/a.sb"), to: desk.path("src/A.sb")))
+    expect(try! Directory.list(FilePath(desk.path("src"))) == ["a.sb"])
+    expect(desk.open[desk.path("src/a.sb")] == "unsaved" && desk.said.count == 1)
+}
+
+@test
+fn aRenameOfCaseIsMadeAndTakenBack() {
+    let desk = Desk()
+    desk.write("src/a.sb", "a")
+    let (from, to) = (desk.path("src/a.sb"), desk.path("src/A.sb"))
+    expect(desk.work.move(from, to: to))
+    expect(try! Directory.list(FilePath(desk.path("src"))) == ["A.sb"])
+    desk.work.steps.append(FileStep(kind: .Moved, pairs: [(from, to)], title: "Rename a.sb to A.sb"))
+    _ = desk.work.undo()
+    expect(try! Directory.list(FilePath(desk.path("src"))) == ["a.sb"])
+}
+
+// SableLang/Den#208.
+@test(arguments: [true, false])
+fn undoAfterReplaceBringsTheReplacedOneBack(_ copying: Bool) {
+    let desk = Desk()
+    desk.write("lib/a.sb", "new")
+    desk.write("src/a.sb", "old")
+    desk.open = [desk.path("lib/a.sb"): "new tab", desk.path("src/a.sb"): "old tab"]
+    desk.work.ask = { _, _, chosen in chosen(.Replace, false) }
+    desk.work.transfer([desk.path("lib/a.sb")], into: desk.path("src"), copying: copying)
+    expect(desk.read("src/a.sb") == "new" && desk.read("lib/a.sb") == (copying ? "new" : none))
+    expect(desk.open[desk.path("src/a.sb")] == (copying ? none : "new tab"))
+    _ = desk.work.undo()
+    expect(desk.read("src/a.sb") == "old" && desk.read("lib/a.sb") == "new")
+    expect(desk.open[desk.path("lib/a.sb")] == "new tab" && desk.work.steps.isEmpty)
+}
+
+@test
+fn eachThatCollidesIsAskedAboutUntilOneAnswerIsForAll() {
+    let desk = Desk()
+    for name in ["a", "b", "c", "d"] {
+        desk.write("lib/\(name)", "new")
+        if name != "d" {
+            desk.write("src/\(name)", "old")
+        }
+    }
+
+    var left: Int[] = []
+    desk.work.ask = { _, count, chosen in
+        left.append(count)
+        chosen(left.count == 1 ? .Skip : .KeepBoth, left.count == 2)
+    }
+
+    var went = 0
+    desk.work.transfer(["a", "b", "c", "d"].map { desk.path("lib/\($0)") }, into: desk.path("src"), copying: true) { went = $0.count }
+    expect(left == [4, 3] && went == 3)
+    expect(desk.read("src/a") == "old" && desk.read("src/a copy") == none)
+    expect(desk.read("src/b") == "old" && desk.read("src/b copy") == "new" && desk.read("src/c copy") == "new" && desk.read("src/d") == "new")
+}
+
+// The one replaced is back, and its tab was never closed.
+@test
+fn aReplaceThatFailsLeavesTheOneThere() {
+    let desk = Desk(FileWork(renaming: { from, _ in _ = try File.read(FilePath("\(from).nothing")) }))
+    desk.write("lib/a.sb", "new")
+    desk.write("src/a.sb", "old")
+    desk.open = [desk.path("src/a.sb"): "unsaved"]
+    desk.work.ask = { _, _, chosen in chosen(.Replace, false) }
+    desk.work.transfer([desk.path("lib/a.sb")], into: desk.path("src"), copying: false)
+    expect(desk.read("src/a.sb") == "old" && desk.read("lib/a.sb") == "new")
+    expect(desk.open[desk.path("src/a.sb")] == "unsaved" && desk.work.steps.isEmpty)
+}

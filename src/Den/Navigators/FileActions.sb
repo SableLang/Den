@@ -13,8 +13,9 @@ import Sable.IO
 // What the project navigator does to files and folders: makes them, with a
 // row to type the name in where they go; renames, moves, copies, pastes,
 // duplicates and puts them in the trash; and takes the last of these back.
-// What will do is decided in Den.Workspace (FileNaming, FileTransfer); this
-// asks, touches the disk, and keeps the open tabs and the tree as the disk is.
+// What will do is decided in Den.Workspace (FileNaming, FileTransfer), and
+// done on the disk there (FileWork); this asks, and keeps the open tabs and
+// the tree as the disk is.
 final class FileActions {
     let navigator: ProjectNavigator
     var project: Project
@@ -41,11 +42,11 @@ final class FileActions {
     var held: String[] = []
     var heldIsCut: Bool = false
 
-    var steps: FileStep[] = []
+    // What is done on the disk, and taken back.
+    let work: FileWork = FileWork()
 
     // What it needs of the window.
     var documents: Documents? = none
-    var trash: (any Trash)? = none
     var platform: (any Platform)? = none
     var log: ((String, String) -> Void)? = none
     var confirm: ((String, String, String, @escaping () -> Void) -> Void)? = none
@@ -56,21 +57,20 @@ final class FileActions {
 
     // Asked before a file is renamed, given its path, the new one, and what
     // renames it alone: whether the rename is taken over, to rename the type
-    // the file is named after too. And told to take such a rename back.
+    // the file is named after too.
     var renamesType: ((String, String, @escaping () -> Void) -> Bool)? = none
-    var undoRename: ((RenameRecord) -> Bool)? = none
 
-    // Told of files moved or renamed, from and to; and asked to change a
-    // file's `module` line, from one to another, and the paths of files moved
-    // in a manifest.
+    // Told of files moved or renamed, from and to.
     var moved: (((String, String)[]) -> Void)? = none
-    var setModule: ((String, String, String) -> Bool)? = none
     var followed: ((String, String) -> Void)? = none
-    var setPaths: (((String, String)[], String) -> Bool)? = none
 
     init(navigator: ProjectNavigator, project: Project) {
         self.navigator = navigator
         self.project = project
+        work.log = [weak self] { text, kind in self?.log?(text, kind) }
+        work.closed = [weak self] { paths in self?.closeTabs(of: paths) }
+        work.followed = [weak self] { from, to in self?.follow(from, to: to) }
+        work.ask = [weak self] { item, left, chosen in self?.ask(item, left: left, chosen) }
     }
 
     // ---- What is selected ----------------------------------------------------
@@ -118,18 +118,6 @@ final class FileActions {
         canDelete.value = !chosen.isEmpty && !chosen.contains(where: { $0.isProject })
         canPaste.value = !held.isEmpty
         canCompare.value = chosen.count == 1 && !chosen[0].entry.isFolder
-    }
-
-    static fn exists(_ path: String) -> Bool => File.exists(FilePath(path)) || Directory.exists(FilePath(path))
-
-    // Whether its folder has a file or folder by exactly its name.
-    static fn lists(_ path: String) -> Bool {
-        let at = FilePath(path)
-        guard let folder = at.parent, let name = at.fileName, let names = try? Directory.list(folder) else {
-            return false
-        }
-
-        return names.contains(name)
     }
 
     // ---- Making ---------------------------------------------------------------
@@ -182,7 +170,7 @@ final class FileActions {
         naming = none
         node.parent?.remove(node)
         let name = kind?.named(text) ?? text
-        if let problem = FileNaming.problem(name, in: folder, exists: FileActions.exists) {
+        if let problem = FileNaming.problem(name, in: folder, exists: FileWork.exists) {
             log?("\(problem): nothing was made", "warning")
             navigator.tree?.refresh()
             return
@@ -208,7 +196,7 @@ final class FileActions {
             return
         }
 
-        steps.append(FileStep(kind: "made", pairs: [(path, path)], title: "New \(kind?.title ?? "Folder") \(name)"))
+        work.steps.append(FileStep(kind: .Made, pairs: [(path, path)], title: "New \(kind?.title ?? "Folder") \(name)"))
         navigator.sync([folder, "\(FilePath(path).parent ?? FilePath(folder))"])
         navigator.reveal(path)
         if kind != none {
@@ -243,7 +231,7 @@ final class FileActions {
         // The tree shows a Sable file's name without its extension, and the
         // field has that: the extension is kept.
         let name = FileNaming.renamed(node.text, from: node.entry.name)
-        if let problem = FileNaming.problem(name, in: folder, renaming: node.entry.name, exists: FileActions.exists, lists: FileActions.lists) {
+        if let problem = FileNaming.problem(name, in: folder, renaming: node.entry.name, exists: FileWork.exists, lists: FileWork.lists) {
             node.text = previous
             navigator.tree?.refresh()
             log?("\(problem): \(previous) keeps its name", "warning")
@@ -264,9 +252,9 @@ final class FileActions {
     // Renames a file alone, and shows it in the tree.
     fn rename(_ old: String, to new: String) {
         let names = (FilePath(old).fileName ?? old, FilePath(new).fileName ?? new)
-        let isMoved = move(old, to: new)
+        let isMoved = work.move(old, to: new)
         if isMoved {
-            steps.append(FileStep(kind: "moved", pairs: [(old, new)], title: "Rename \(names.0) to \(names.1)"))
+            work.steps.append(FileStep(kind: .Moved, pairs: [(old, new)], title: "Rename \(names.0) to \(names.1)"))
         }
 
         show(moved: old, to: new)
@@ -282,40 +270,6 @@ final class FileActions {
         })
 
         navigator.reveal(new)
-    }
-
-    // Moves a file or folder on the disk, writing over nothing, and the tabs
-    // of what was in it with it; whether it did.
-    @discardable
-    fn move(_ from: String, to: String) -> Bool {
-        do {
-            if from.lowercased() == to.lowercased() {
-                // A change of case alone, on a disk that does not tell them
-                // apart: by another name first.
-                let between = "\(from).renaming"
-                try File.rename(from: FilePath(from), to: FilePath(between), overwrite: false)
-                do {
-                    try File.rename(from: FilePath(between), to: FilePath(to), overwrite: false)
-                } catch {
-                    // Its old name again, not the one between.
-                    try File.rename(from: FilePath(between), to: FilePath(from), overwrite: false)
-                    throw error
-                }
-            } else {
-                let parent = FilePath(to).parent ?? FilePath(to)
-                if !Directory.exists(parent) {
-                    try Directory.create(parent, recursive: true)
-                }
-
-                try File.rename(from: FilePath(from), to: FilePath(to), overwrite: false)
-            }
-        } catch {
-            log?("\(FilePath(from).fileName ?? from) could not be moved: \(error)", "error")
-            return false
-        }
-
-        follow(from, to: to)
-        return true
     }
 
     // The tabs of a file moved, or of what was in a folder moved, keep their
@@ -352,21 +306,13 @@ final class FileActions {
         }
 
         let actions = self
-        guard let bin = trash else {
+        if work.bin == none {
             confirm?("Delete \(named) for good?", "There is no trash here: it cannot be brought back.", "Delete") { actions.remove(chosen) }
             return
         }
 
         let put = {
-            do {
-                let items = try bin.move(all: chosen.map { FilePath($0) })
-                actions.closeTabs(of: chosen)
-                actions.steps.append(FileStep(kind: "trashed", trashed: items, title: "Delete \(named)"))
-                actions.log?("\(named) moved to the trash: Undo puts \(chosen.count == 1 ? "it" : "them") back", "info")
-            } catch {
-                actions.log?("\(named) could not be moved to the trash, and nothing was: \(error)", "error")
-            }
-
+            actions.work.trash(chosen, called: named)
             actions.navigator.sync(chosen.map { FilePath($0).parent.map { "\($0)" } ?? "" })
         }
 
@@ -378,22 +324,7 @@ final class FileActions {
     }
 
     fn remove(_ chosen: String[]) {
-        var gone: String[] = []
-        for path in chosen {
-            do {
-                if Directory.exists(FilePath(path)) {
-                    try Directory.remove(FilePath(path), recursive: true)
-                } else {
-                    try File.remove(FilePath(path))
-                }
-
-                gone.append(path)
-            } catch {
-                log?("\(path) could not be deleted: \(error)", "error")
-            }
-        }
-
-        closeTabs(of: gone)
+        work.remove(chosen)
         navigator.sync(chosen.map { FilePath($0).parent.map { "\($0)" } ?? "" })
     }
 
@@ -423,7 +354,7 @@ final class FileActions {
         var sources = held
         var cut = heldIsCut
         if sources.isEmpty, let text = clipboard?()?.read() {
-            sources = text.lines().map { $0.trimmed() }.filter { WholePath.isAbsolute($0) && FileActions.exists($0) }
+            sources = text.lines().map { $0.trimmed() }.filter { WholePath.isAbsolute($0) && FileWork.exists($0) }
             cut = false
         }
 
@@ -449,148 +380,37 @@ final class FileActions {
     // Files moved or copied into a folder: what collides asked about, Replace
     // (to the trash), Keep Both or Skip, for one or all the rest.
     fn transfer(_ sources: String[:], into folder: String, copying: Bool) {
-        let plan = FileTransfer.plan(sources, into: folder, copying: copying, exists: FileActions.exists)
-        for reason in plan.refused {
-            log?(reason, "warning")
-        }
-
-        carry(plan.items, copying: copying, done: [], replaced: [], answer: "")
-    }
-
-    // One by one, asking where one collides; `answer` is what was chosen for
-    // all the rest, and `replaced` what went to the trash for those done.
-    fn carry(_ items: FileTransferItem[:], copying: Bool, done: (String, String)[], replaced: TrashedItem[], answer: String) {
-        var finished = done
-        var binned = replaced
-        var at = 0
-        while at < items.count {
-            var item = items[at]
-            var old: TrashedItem? = none
-            at += 1
-            if item.collides {
-                let how = answer
-                if how.isEmpty {
-                    let rest = items[(at - 1)...].toArray()
-                    let actions = self
-                    let name = FilePath(item.to).fileName ?? item.to
-                    let folder = FilePath(item.to).parent.map { "\($0.fileName ?? "")" } ?? ""
-                    var offered: PaletteItem[] = []
-                    for (title, chosen, detail) in [("Replace", "replace", "What is there goes to the trash"), ("Keep Both", "both", "This one is named as a copy"), ("Skip", "skip", "This one is left where it is")] {
-                        offered.append(PaletteItem { title: title, detail: detail, icon: "source-branch", run: { actions.carry(rest, copying: copying, done: finished, replaced: binned, answer: "\(chosen)!") } })
-                        if rest.count > 1 {
-                            offered.append(PaletteItem { title: "\(title) All", detail: "\(detail), and the same for the \(rest.count - 1) after it", icon: "source-branch", run: { actions.carry(rest, copying: copying, done: finished, replaced: binned, answer: chosen) } })
-                        }
-                    }
-
-                    choose?("\(name) is in \(folder) already", offered)
-                    return
-                }
-
-                // "x!" is for this one alone.
-                let once = how.hasSuffix("!")
-                let chosen = once ? String(how.dropLast(1)) : how
-                if chosen == "skip" {
-                    if once {
-                        carry(items[at...].toArray(), copying: copying, done: finished, replaced: binned, answer: "")
-                        return
-                    }
-
-                    continue
-                }
-
-                if chosen == "both" {
-                    let folder = FilePath(item.to).parent.map { "\($0)" } ?? ""
-                    item.to = FileNaming.copy(of: FilePath(item.to).fileName ?? "", in: folder, exists: FileActions.exists)
-                } else if chosen == "replace" {
-                    guard let bin = trash, let moved = try? bin.move(FilePath(item.to)) else {
-                        log?("\(item.to) could not be moved to the trash, so it was not replaced", "error")
-                        if once {
-                            carry(items[at...].toArray(), copying: copying, done: finished, replaced: binned, answer: "")
-                            return
-                        }
-
-                        continue
-                    }
-
-                    old = moved
-                }
-
-                if once {
-                    put(item, copying: copying, replacing: old, &finished, &binned)
-                    carry(items[at...].toArray(), copying: copying, done: finished, replaced: binned, answer: "")
-                    return
-                }
-            }
-
-            put(item, copying: copying, replacing: old, &finished, &binned)
-        }
-
-        if !finished.isEmpty {
-            steps.append(FileStep(kind: copying ? "copied" : "moved", pairs: finished, trashed: binned, title: "\(copying ? "Copy" : "Move") \(finished.count) item(s)"))
+        let actions = self
+        work.transfer(sources, into: folder, copying: copying) { finished in
             var folders: String[] = []
             for (from, to) in finished {
                 folders.append(FilePath(from).parent.map { "\($0)" } ?? "")
                 folders.append(FilePath(to).parent.map { "\($0)" } ?? "")
             }
 
-            navigator.sync(folders)
-            navigator.reveal(finished[0].1)
+            actions.navigator.sync(folders)
+            actions.navigator.reveal(finished[0].1)
             if !copying {
-                moved?(finished)
+                actions.moved?(finished)
             }
         }
     }
 
-    // One of them, in place of `old`, which is in the trash: kept with what
-    // was done, for Undo to put it back too; put back now where this fails.
-    fn put(_ item: FileTransferItem, copying: Bool, replacing old: TrashedItem?, _ finished: inout (String, String)[], _ binned: inout TrashedItem[]) {
-        if old != none {
-            closeTabs(of: [item.to])
-        }
-
-        if put(item, copying: copying) {
-            finished.append((item.from, item.to))
-            if let one = old {
-                binned.append(one)
-            }
-        } else if let one = old {
-            _ = putBack([one])
-        }
-    }
-
-    // Things put back from the trash, the last first; the folders they are
-    // in.
-    fn putBack(_ items: TrashedItem[]) -> String[] {
-        var folders: String[] = []
-        for item in items.reversed() {
-            do {
-                try trash?.putBack(item)
-                folders.append(item.original.parent.map { "\($0)" } ?? "")
-            } catch {
-                log?("\(item.original.fileName ?? "") could not be put back: \(error)", "warning")
+    // Asks what to do with one that collides, for it alone or, where others
+    // are left, for all of them.
+    fn ask(_ item: FileTransferItem, left: Int, _ chosen: @escaping (FileCollision, Bool) -> Void) {
+        let name = FilePath(item.to).fileName ?? item.to
+        let folder = FilePath(item.to).parent.map { "\($0.fileName ?? "")" } ?? ""
+        let ways: (String, FileCollision, String)[] = [("Replace", .Replace, "What is there goes to the trash"), ("Keep Both", .KeepBoth, "This one is named as a copy"), ("Skip", .Skip, "This one is left where it is")]
+        var offered: PaletteItem[] = []
+        for (title, how, detail) in ways {
+            offered.append(PaletteItem { title: title, detail: detail, icon: "source-branch", run: { chosen(how, false) } })
+            if left > 1 {
+                offered.append(PaletteItem { title: "\(title) All", detail: "\(detail), and the same for the \(left - 1) after it", icon: "source-branch", run: { chosen(how, true) } })
             }
         }
 
-        return folders
-    }
-
-    fn put(_ item: FileTransferItem, copying: Bool) -> Bool {
-        if !copying {
-            return move(item.from, to: item.to)
-        }
-
-        do {
-            if Directory.exists(FilePath(item.from)) {
-                try Directory.copy(from: FilePath(item.from), to: FilePath(item.to))
-            } else {
-                try File.copy(from: FilePath(item.from), to: FilePath(item.to), overwrite: false)
-            }
-
-            return true
-        } catch {
-            log?("\(FilePath(item.from).fileName ?? item.from) could not be copied: \(error)", "error")
-            return false
-        }
+        choose?("\(name) is in \(folder) already", offered)
     }
 
     // Nodes dropped on a node: moved, or copied, into it where it is a
@@ -615,101 +435,9 @@ final class FileActions {
         navigator.sync(folders)
     }
 
-    // Whether the last step is the move of these files.
-    fn isLast(moved pairs: (String, String)[]) -> Bool => steps.last.map { ["moved", "renamed"].contains($0.kind) && $0.pairs == pairs } ?? false
-
-    // That files moved had their `module` line changed, for Undo to take back
-    // with the move.
-    fn keep(modules: (String, String)[], now name: String, moved pairs: (String, String)[]) {
-        if isLast(moved: pairs) {
-            steps[steps.count - 1].modules = modules
-            steps[steps.count - 1].moduleNow = name
-        }
-    }
-
-    // That manifests' paths of files moved followed them.
-    fn keep(manifests: String[], moved pairs: (String, String)[]) {
-        if isLast(moved: pairs) {
-            steps[steps.count - 1].manifests = manifests
-        }
-    }
-
-    // The paths in the manifests as they were, the files being back.
-    fn takeBackManifests(of step: FileStep) {
-        for path in step.manifests {
-            if !(setPaths?(step.pairs.map { ($0.1, $0.0) }, path) ?? false) {
-                log?("\(FilePath(path).fileName ?? path) no longer names what was moved, so it stays", "warning")
-            }
-        }
-    }
-
-    // ---- Undo ------------------------------------------------------------------
-
-    // The last step taken back, where nothing else has touched what it did.
+    // The last step taken back.
     fn undo() {
-        guard let step = steps.last else {
-            log?("Nothing done to the files to undo", "info")
-            return
-        }
-
-        steps.removeLast()
-
-        var folders: String[] = []
-        match step.kind {
-            case "made", "copied" => {
-                let made = step.pairs.map { $0.1 }
-                guard let bin = trash, let items = try? bin.move(all: made.map { FilePath($0) }) else {
-                    log?("\(step.title) could not be taken back: there is no trash to put it in", "warning")
-                    return
-                }
-
-                _ = items
-                closeTabs(of: made)
-                folders = made.map { FilePath($0).parent.map { "\($0)" } ?? "" }
-                folders.append(contentsOf: putBack(step.trashed))
-            }
-            case "moved" => {
-                for (path, old) in step.modules {
-                    if !(setModule?(path, step.moduleNow, old) ?? false) {
-                        log?("\(FilePath(path).fileName ?? path) no longer says module \(step.moduleNow), so its module line stays", "warning")
-                    }
-                }
-
-                for (from, to) in step.pairs.reversed() {
-                    if !FileActions.exists(to) || FileActions.exists(from) {
-                        log?("\(FilePath(to).fileName ?? to) has changed since, so it stays", "warning")
-                        continue
-                    }
-
-                    move(to, to: from)
-                    folders.append(FilePath(from).parent.map { "\($0)" } ?? "")
-                    folders.append(FilePath(to).parent.map { "\($0)" } ?? "")
-                }
-
-                folders.append(contentsOf: putBack(step.trashed))
-                takeBackManifests(of: step)
-            }
-            case "trashed" => folders = putBack(step.trashed)
-            case "renamed" => {
-                let left = steps.count
-                guard let record = step.rename, undoRename?(record) ?? false else {
-                    log?("\(step.title) is not taken back: a file it changed has changed since", "warning")
-                    return
-                }
-
-                takeBackManifests(of: step)
-                folders = step.pairs.map { FilePath($0.0).parent.map { "\($0)" } ?? "" }
-                // What could not be written back is a step again, and said.
-                if steps.count > left {
-                    navigator.sync(folders)
-                    return
-                }
-            }
-            case _ => { }
-        }
-
-        log?("Undid \(step.title)", "info")
-        navigator.sync(folders)
+        navigator.sync(work.undo())
     }
 
     // ---- The rest of the menu ---------------------------------------------------
@@ -794,7 +522,7 @@ final class FileActions {
         let typed = field.value
         let folder = file === naming ? namingFolder : (FilePath(file.entry.path).parent.map { "\($0)" } ?? "")
         let name = file === naming ? (namingKind?.named(typed) ?? typed) : FileNaming.renamed(typed, from: file.entry.name)
-        let problem = typed.isEmpty && file === naming ? none : FileNaming.problem(name, in: folder, renaming: file === naming ? "" : file.entry.name, exists: FileActions.exists, lists: FileActions.lists)
+        let problem = typed.isEmpty && file === naming ? none : FileNaming.problem(name, in: folder, renaming: file === naming ? "" : file.entry.name, exists: FileWork.exists, lists: FileWork.lists)
         let said = problem ?? ""
         if hint.peek() != said {
             hint.value = said

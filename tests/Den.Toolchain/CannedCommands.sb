@@ -1,0 +1,47 @@
+module CannedCommands
+
+// A runner of commands that starts nothing, for the tests of what runs them.
+
+import Den.Toolchain
+
+// A command that ends when a test answers it.
+public final class Canned: RunningCommand {
+    public let command: String[]
+    public let folder: String
+    var then: ((Bool, String[]) -> Void)?
+    public var answer: (Bool, String[])? = none
+    public var wasStopped: Bool = false
+
+    init(_ command: String[], in folder: String, then: @escaping (Bool, String[]) -> Void) {
+        self.command = command
+        self.folder = folder
+        self.then = then
+    }
+
+    public var isOver: Bool => then == none
+
+    public fn poll() {
+        if let (succeeded, lines) = answer, let tell = then {
+            then = none
+            tell(succeeded, lines)
+        }
+    }
+
+    public fn stop() {
+        then = none
+        wasStopped = true
+    }
+}
+
+// Starts nothing, and keeps what was asked.
+public final class CannedRunner: CommandRunning {
+    public var asked: Canned[] = []
+
+    public init() { }
+
+    public fn start(_ command: String[], in folder: String, output: Bool, input: String?, then: @escaping (Bool, String[]) -> Void) -> any RunningCommand {
+        let made = Canned(command, in: folder, then: then)
+        asked.append(made)
+        return made
+    }
+}

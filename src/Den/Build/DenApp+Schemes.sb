@@ -108,16 +108,12 @@ extension DenApp {
             beginDebugging()
         }
 
-        // The line to run to is a breakpoint for this run alone: gone with
-        // it, also where a step or the build failed and nothing was started.
-        if let (path, line) = place {
-            debugger.breakpoints.addPassing(path, line)
-        }
-
         schemeRun = run
-        run.run(scheme) { _ in
-            app.schemeRun = none
-            app.debugger.breakpoints.dropPassing()
+        let over = { (_: Bool) in app.schemeRun = none }
+        if let line = place {
+            run.run(scheme, to: line, in: debugger.breakpoints, then: over)
+        } else {
+            run.run(scheme, then: over)
         }
     }
 

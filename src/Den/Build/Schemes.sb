@@ -19,10 +19,8 @@ final class Schemes: ProjectPart {
     var settings: ProjectSettings = ProjectSettings()
     var folder: FilePath? = none
 
-    // The file of the project's shared schemes as it was last read or
-    // written, and whether it could not be made sense of.
-    var sharedText: String = ""
-    var isSharedBroken: Bool = false
+    // The project's shared schemes, in its folder: one for each project.
+    var shared: SharedSchemes
 
     // The scheme chosen, by name, and the sheet one is edited in.
     let chosen: Signal<String> = Signal("")
@@ -46,6 +44,7 @@ final class Schemes: ProjectPart {
     init(project: Project, console: Console) {
         self.project = project
         self.console = console
+        shared = SharedSchemes(in: project.root)
         editor.accepted = [weak self] (scheme, was) => self?.accept(scheme, was)
     }
 
@@ -57,10 +56,7 @@ final class Schemes: ProjectPart {
         close()
         project = opened
         settings = ProjectSettings()
-        // What was read is the project before's: its file may have the very
-        // same text.
-        sharedText = ""
-        isSharedBroken = false
+        shared = SharedSchemes(in: opened.root)
         if let file = kept, let text = try? File.read(file) {
             settings = .read(text)
         }
@@ -75,64 +71,22 @@ final class Schemes: ProjectPart {
     // and again as their file changes, by a pull or another editor. One of
     // the user's of the same name is hidden by it.
     fn readShared() {
-        let file = project.root.appending(SchemeFile.path)
-        let given = try? File.read(file)
-        let text = given ?? ""
-        if text == sharedText && !text.isEmpty {
+        guard let all = shared.read(with: settings.schemes) else {
             return
         }
 
-        sharedText = text
-        isSharedBroken = given == none && File.exists(file)
-        var shared: Scheme[] = []
-        if !text.isEmpty {
-            if let found = SchemeFile.read(text) {
-                shared = found
-            } else {
-                isSharedBroken = true
-            }
+        if shared.isBroken {
+            console.write("\(shared.file) could not be read, so the project's shared schemes are not there; it is left as it is until it is put right", kind: "error")
         }
 
-        if isSharedBroken {
-            console.write("\(file) could not be read, so the project's shared schemes are not there; it is left as it is until it is put right", kind: "error")
-        }
-
-        for at in 0..<shared.count {
-            shared[at].isShared = true
-        }
-
-        let own = settings.schemes.filter { each in
-            !each.isShared && !shared.contains(where: { $0.name == each.name })
-        }
-
-        shared.append(contentsOf: own)
-        settings.schemes = shared
+        settings.schemes = all
         chosen.value = current.name
     }
 
     // Writes them, where they changed.
     fn keepShared() {
-        let shared = settings.schemes.filter { $0.isShared }
-        if shared.isEmpty && sharedText.isEmpty {
-            return
-        }
-
-        let file = project.root.appending(SchemeFile.path)
-        let text = SchemeFile.written(shared)
-        if isSharedBroken || SchemeFile.read(sharedText).map({ SchemeFile.written($0) }) == text {
-            if isSharedBroken && !shared.isEmpty {
-                console.write("The shared schemes were not kept: \(file) could not be read, and is left as it is", kind: "error")
-            }
-
-            return
-        }
-
-        do {
-            try Directory.create(file.parent!, recursive: true)
-            try File.write(file, text)
-            sharedText = text
-        } catch {
-            console.write("Could not keep the shared schemes in \(file): \(error)", kind: "error")
+        if let why = shared.keep(settings.schemes) {
+            console.write(why, kind: "error")
         }
     }
 

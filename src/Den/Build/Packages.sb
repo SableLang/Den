@@ -13,7 +13,6 @@ import Sable.IO
 // first and read again after (`before`, `after`).
 final class Packages: ProjectPart {
     var project: Project
-    let sable: SableCommands
     let console: Console
 
     // The window is open, and its page, as the commands that open it say;
@@ -31,34 +30,46 @@ final class Packages: ProjectPart {
     let problem: Signal<String> = Signal("")
     let isBusy: Signal<Bool> = Signal(false)
 
+    // The command it runs.
+    let command: SingleCommand = SingleCommand()
+
     // What DenApp does around a change, and to ask before a removal.
     var before: () -> Void = { }
     var after: () -> Void = { }
     var confirm: (String, @escaping () -> Void) -> Void = { _, then in then() }
     var chooseFolder: (@escaping (String) -> Void) -> Void = { _ in }
 
-    init(project: Project, sable: SableCommands, console: Console) {
+    init(project: Project, console: Console) {
         self.project = project
-        self.sable = sable
         self.console = console
+        command.changed = [weak self] {
+            if let packages = self {
+                packages.isBusy.value = packages.command.isBusy
+                packages.status.value = packages.command.status
+                packages.problem.value = packages.command.problem
+            }
+        }
     }
 
     fn show(_ opened: Project) {
         project = opened
     }
 
-    // Its commands are SableCommands' to end, which tells nobody: so what
-    // it waited for is let go of here.
+    fn poll() {
+        command.poll()
+    }
+
+    // Ends the command it runs, telling nobody.
     fn close() {
-        isBusy.value = false
-        status.value = ""
-        problem.value = ""
+        command.close()
     }
 
     fn open(tab named: String = "dependencies") {
         tab.value = named
-        problem.value = ""
-        status.value = ""
+        if !command.isBusy {
+            command.say("")
+        }
+
         isOpen.value = true
         show()
         if named == "installed" {
@@ -75,7 +86,7 @@ final class Packages: ProjectPart {
 
     // Runs `sable` with arguments, saying so, and then what it said.
     fn run(_ arguments: String[], saying: String, changes: Bool = true, then: @escaping (Bool, String[]) -> Void = { _, _ in }) {
-        if isBusy.peek() {
+        if command.isBusy {
             return
         }
 
@@ -83,23 +94,11 @@ final class Packages: ProjectPart {
             before()
         }
 
-        isBusy.value = true
-        problem.value = ""
-        status.value = saying
         console.write("$ sable \(arguments.joined(separator: " "))", kind: "tool")
         let packages = self
-        sable.run(arguments) { succeeded, lines in
-            packages.isBusy.value = false
+        command.run(arguments, in: "\(project.root)", saying: saying) { succeeded, lines in
             for line in lines {
                 packages.console.write(line)
-            }
-
-            let said = lines.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
-            if succeeded {
-                packages.status.value = said
-            } else {
-                packages.status.value = ""
-                packages.problem.value = said.isEmpty ? "sable \(arguments[0]) failed" : said
             }
 
             if changes {
@@ -118,7 +117,7 @@ final class Packages: ProjectPart {
             let found = RegistryPackage.read(lines[first...].toArray().joined(separator: "\n"))
             packages.results.value = found
             if succeeded {
-                packages.status.value = found.isEmpty ? "Nothing in the registry has \(words) in it" : "\(found.count) found"
+                packages.command.say(found.isEmpty ? "Nothing in the registry has \(words) in it" : "\(found.count) found")
             }
         }
     }
