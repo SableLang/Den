@@ -116,8 +116,8 @@ seconds; the bar under the editor says so.
   off to begin with). None of them touches a file that does not parse, and
   nothing you type while they run is lost.
 - **Git in the editor:** a bar by the line numbers of each line added or
-  changed; who last changed the caret's line (Settings ▸ Editor); Compare with
-  Last Commit (⌘D in the project navigator).
+  changed; who last changed the caret's line, or every line (Settings ▸
+  Source Control); Compare with Last Commit (⌘D in the project navigator).
 - **Tests in the editor:** a mark by each test, coloured as it last ran, that
   runs it; a failed test's message at the line that failed; coverage by the
   line numbers.
@@ -278,9 +278,21 @@ in through `gh`, or with a token kept in the system's keychain.
 
 ### Settings
 
-Settings (⌘,) has General, Appearance, Editor, Navigators, Saving, Source
-Control and Key Bindings, with a search across them. ⌘+ and ⌘− change the
-editor's font size.
+Settings (⌘,) has a page for each part of Den, with a search across them.
+⌘+ and ⌘− change the editor's font size. Beside the looks and the editor:
+
+- **Completion and Help:** whether the list opens as you type or only with
+  ⌃Space, whether it has snippets, and which help comes by itself.
+- **Build and Run:** saving first, what opens as something starts or fails,
+  and builds that fail on a compiler's warning (not on a lint's) or on a
+  change to `sable.lock`.
+- **Source Control:** the marks of changed lines and of who changed them, how
+  a pull is made, how long the history is, and fetching by itself, which is
+  off to begin with.
+- **Accounts:** who is signed in to GitHub, signing in and out, and your
+  Enterprise hosts.
+- **Toolchains** opens the Toolchains window, and **Advanced** has how much
+  the console and the reports keep.
 
 Settings come in layers, each over the one before:
 
@@ -356,13 +368,12 @@ Each has an issue with what it will take.
   ([#158](https://github.com/SableLang/Den/issues/158)), variables
   ([#159](https://github.com/SableLang/Den/issues/159)) and your own file
   templates ([#160](https://github.com/SableLang/Den/issues/160)).
-- **Files:** a file moved to another module, or named in
-  `package.sb`, is not followed there
-  ([#74](https://github.com/SableLang/Den/issues/74)); dragging several files,
-  drops from outside Den, and Finder's clipboard
-  ([#75](https://github.com/SableLang/Den/issues/75)); Open in Terminal.
+- **Files:** dragging several files, drops from outside Den, and Finder's
+  clipboard ([#75](https://github.com/SableLang/Den/issues/75)); Open in
+  Terminal.
 - **A terminal** ([#13](https://github.com/SableLang/Den/issues/13)): a run's
-  program has no terminal of its own, only the console.
+  program has no terminal of its own, only the console, and Settings ▸
+  Terminal has nothing to set.
 - **Projects:** more than one window, and the rest of the welcome window
   ([#78](https://github.com/SableLang/Den/issues/78)).
 - **Schemes** ([#101](https://github.com/SableLang/Den/issues/101)):
@@ -380,8 +391,10 @@ Each has an issue with what it will take.
 - **Notebooks:** completion and errors in a cell, as the language server does
   not read `.sbnb` files; a run reuses nothing from the one before; pictures
   other than SVG, and export.
-- **Settings:** themes ([#146](https://github.com/SableLang/Den/issues/146)),
-  import from VS Code ([#147](https://github.com/SableLang/Den/issues/147)),
+- **Settings:** more accounts than GitHub's
+  ([#25](https://github.com/SableLang/Den/issues/25)); themes
+  ([#146](https://github.com/SableLang/Den/issues/146)), import from VS Code
+  ([#147](https://github.com/SableLang/Den/issues/147)),
   key binding presets ([#149](https://github.com/SableLang/Den/issues/149)),
   line endings and encoding
   ([#150](https://github.com/SableLang/Den/issues/150)), and a language's

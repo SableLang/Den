@@ -1,14 +1,17 @@
 @component SettingsWindow
 @tag settings-view
 @param settings: UserSettings
+@param github: GitHub
 @param query: String
 @event pageChosen: String
 @event changed: SettingRow
 @event reset: SettingRow
 @event textOpened
 @event layerChosen: Bool
+@event acted: String
 <!-- The Settings window: the pages and a search on the left, the page on
-     the right, each setting of it, or of the search, with its control. The
+     the right, what it says of itself, and each
+     setting of it, or of the search, with its control. The
      search typed is the parent's (`bind:query`), which the commands that
      open the window clear; Enter searches. With a project open, the user's
      settings or the project's own (.den/settings, over each person's) are
@@ -42,6 +45,9 @@
     @if (isList) {
         <ScrollView class="grow min-h-0">
             <settings-rows class="flex flex-col w-[600px]">
+                @for (var note in notes) {
+                    <SettingNoteItem note="@note" on:acted="@act"/>
+                }
                 @for (var row in rows) {
                     <SettingItem row="@row" on:changed="@change" on:reset="@resetRow"/>
                 }
@@ -115,7 +121,36 @@
         return SettingRow(setting, value: value, differs: isProject ? own != none : file.differs(key), note: note)
     }
 
-    var isEmpty: Bool => shown.isEmpty
+    // What the page says, or those the search finds: Accounts' says who is
+    // signed in too.
+    var said: SettingNote[] {
+        get {
+            var all = SettingCatalog.notes
+            all.append(accounts)
+            return all.filter { self.wanted.isEmpty ? $0.page == self.chosen : $0.matches(self.wanted) }
+        }
+    }
+
+    var accounts: SettingNote {
+        get {
+            var text = "GitHub, for pull requests and checks. Den signs in for the repository a project is in: open one that has a remote on GitHub."
+            var actions: SettingAction[] = []
+            if github.hasRemote.value {
+                text = "GitHub: \(github.account.value). A token pasted in is kept in the system's keychain, never in a file."
+                actions.append(SettingAction(github.signedIn.value ? "Change Sign-In…" : "Sign In…", command: "signInGitHub"))
+                if github.signedIn.value {
+                    actions.append(SettingAction("Sign Out", command: "signOutGitHub"))
+                }
+            }
+
+            return SettingNote(page: "Accounts", text: text, actions: actions)
+        }
+    }
+
+    var notes: (any Any)[] => Rows.boxed(said)
+
+    // A page that only says where its part is has no settings to miss.
+    var isEmpty: Bool => shown.isEmpty && (said.isEmpty || SettingCatalog.all.contains(where: { $0.page == self.chosen }) && wanted.isEmpty)
     var nothing: String => isProject ? "A project gives none of these: they are each person's own." : "No setting is found by \(wanted)."
 
     var rows: (any Any)[] => Rows.boxed(shown)
@@ -141,6 +176,10 @@
 
     fn resetRow(_ row: SettingRow) {
         reset(row)
+    }
+
+    fn act(_ command: String) {
+        acted(command)
     }
 
     fn openAsText() {

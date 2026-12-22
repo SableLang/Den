@@ -1,0 +1,35 @@
+module SettingCatalogTests
+
+// SettingCatalog (Den.Workspace): every page has something on it, and every
+// setting has one name.
+
+import Den.Workspace
+import Sable.Testing
+
+@test
+fn everyPageHasASettingOrSaysWhereItsPartIs() {
+    for page in SettingCatalog.pages where page != "Key Bindings" {
+        expect(SettingCatalog.all.contains(where: { $0.page == page }) || SettingCatalog.note(page) != none, "\(page) is empty")
+    }
+}
+
+@test
+fn everyNoteIsOnAPage() {
+    for note in SettingCatalog.notes {
+        expect(SettingCatalog.pages.contains(note.page) && !note.text.isEmpty)
+    }
+}
+
+@test
+fn noSettingIsThereTwice() {
+    var seen: String[] = []
+    for one in SettingCatalog.all {
+        expect(!seen.contains(one.key), "\(one.key) is there twice")
+        seen.append(one.key)
+    }
+}
+
+@test
+fn whatIsNotBuiltNamesItsIssue() {
+    expect(SettingCatalog.note("Terminal")?.actions.contains(where: { $0.isLink }) ?? false)
+}

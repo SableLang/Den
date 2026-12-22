@@ -93,6 +93,11 @@ final class GitHub {
     var asking: Int = 0
     var wasRunning: Bool = false
     var readingRemotes: Bool = false
+
+    // The settings as they were last followed: the hosts the remotes were
+    // read for, and whether gh was asked for the token.
+    var hostsRead: String[] = []
+    var askedGh: Bool = false
     let signing: Commands = Commands()
 
     init(settings: UserSettings, console: Console) {
@@ -170,6 +175,7 @@ final class GitHub {
         }
 
         readingRemotes = true
+        hostsRead = hosts
         let github = self
         repository.run(["remote", "-v"], quietly: true) { result in
             github.readingRemotes = false
@@ -179,6 +185,18 @@ final class GitHub {
             if github.base != none {
                 github.signIn(quietly: true)
             }
+        }
+    }
+
+    // The settings changed: the remotes read again for other hosts, and
+    // signed in again where gh is to be asked, or no more.
+    fn settingsChanged() {
+        if !root.isEmpty && hosts != hostsRead {
+            readRemotes()
+        }
+
+        if base != none && settings.isOn("github.useGh") != askedGh {
+            signIn(quietly: true)
         }
     }
 
@@ -205,7 +223,8 @@ final class GitHub {
             return
         }
 
-        if settings.isOn("github.useGh") {
+        askedGh = settings.isOn("github.useGh")
+        if askedGh {
             let github = self
             signing.stop()
             signing.run(["gh", "auth", "token", "--hostname", remote.host], in: root) { succeeded, lines in
@@ -260,8 +279,12 @@ final class GitHub {
 
     // Through gh, once the user has said so here.
     fn useGh() {
-        settings.set("github.useGh", "true")
-        signIn(quietly: false)
+        // Turned on, it is signed in at once (settingsChanged).
+        if settings.isOn("github.useGh") {
+            signIn(quietly: false)
+        } else {
+            settings.set("github.useGh", "true")
+        }
     }
 
     // A token pasted in, kept in the keychain and never written elsewhere.

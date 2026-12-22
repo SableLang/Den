@@ -132,8 +132,9 @@ extension DenApp {
     fn product(_ id: String, _ title: String, _ chord: String, _ make: @escaping () -> ToolchainCommand) {
         let app = self
         command(id, title, "Product", chord, when: { app.isIdle() }) {
-            if app.documents?.saveAll() ?? true {
-                app.builder.start(make())
+            let made = make()
+            if made.writesFiles ? (app.documents?.saveAll() ?? true) : app.savedToRun() {
+                app.builder.start(made)
             }
         }
     }
@@ -145,8 +146,29 @@ extension DenApp {
             return
         }
 
-        if documents?.saveAll() ?? true {
+        if savedToRun() {
             builder.start(command)
+        }
+    }
+
+    // Before what builds or runs the project: its files saved, unless the
+    // settings say to take them as they are on the disk. False where one
+    // could not be, or the user chose not to go on.
+    fn savedToRun() -> Bool => !settings.isOn("build.saveFirst") || (documents?.saveAll() ?? true)
+
+    // What the settings add to each `sable build`.
+    var buildFlags: String[] {
+        get {
+            var made: String[] = []
+            if settings.isOn("build.denyWarnings") {
+                made.append("--deny-warnings")
+            }
+
+            if settings.isOn("build.locked") {
+                made.append("--locked")
+            }
+
+            return made
         }
     }
 
@@ -161,7 +183,7 @@ extension DenApp {
     // `sable doc` for the scheme's member, then the page it wrote, in the
     // browser.
     fn buildDocumentation() {
-        if !(documents?.saveAll() ?? true) {
+        if !savedToRun() {
             return
         }
 
@@ -186,7 +208,7 @@ extension DenApp {
     // Builds the scheme for the destination chosen; one that needs what this
     // computer has not says so, and is not built.
     fn build(timed: Bool = false) {
-        if !(documents?.saveAll() ?? true) {
+        if !savedToRun() {
             return
         }
 
@@ -199,6 +221,7 @@ extension DenApp {
 
         var options = schemes.current.buildOptions
         options.append(contentsOf: destination.buildOptions)
+        options.append(contentsOf: buildFlags)
         builder.start(timed ? .buildWithTimings(options) : .build(options))
     }
 

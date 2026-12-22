@@ -7,15 +7,39 @@ import Anbu.Controls
 // while nothing is debugged, Stop while nothing runs): each item that runs a
 // command says which (`data-command` in ui/app.axml), and its command's
 // enablement is asked a few times a second, an item changed only where it
-// differs, so that the system's menu is told only then.
+// differs, so that the system's menu is told only then. Its shortcut is put
+// in its <shortcut> by the command too, not by a binding for each: with
+// those, Den's markup was more than the compiler takes in one statement (a
+// workaround, SableLang/Den#175, for SableLang/Anbu#893).
 extension DenApp {
-    fn gatherCommandItems(in element: Element) {
-        for child in element.children {
-            if let item = child as? MenuItem, let id = item.attribute("data-command"), commands.command(id) != none {
-                commandItems.append((item, id))
+    // The items of the bar's menus: a menu is not among the bar's children.
+    fn gatherCommandItems(in bar: MenuBar) {
+        commandItems = []
+        for each in bar.items {
+            gatherCommandItems(of: each.menu)
+        }
+    }
+
+    fn gatherCommandItems(of menu: Menu) {
+        for child in menu.children {
+            guard let item = child as? MenuItem else {
+                continue
             }
 
-            gatherCommandItems(in: child)
+            if let under = item.submenu {
+                gatherCommandItems(of: under)
+            } else if let id = item.attribute("data-command"), commands.command(id) != none {
+                commandItems.append((item, id))
+            }
+        }
+    }
+
+    // Each item's shortcut, as the key map has it now.
+    fn writeShortcuts() {
+        for (item, id) in commandItems {
+            for child in item.children where child.tag == "shortcut" {
+                child.text = shortcut(of: id)
+            }
         }
     }
 

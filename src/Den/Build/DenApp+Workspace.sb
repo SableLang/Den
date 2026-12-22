@@ -22,8 +22,8 @@ extension DenApp {
         command("newWorkspace", "New Workspace…", "File") { app.newWorkspace() }
         command("makeWorkspace", "Make a Workspace of This Package", "File", when: { app.hasProject && File.exists(app.project.root.appending("package.sb")) && !app.project.isWorkspace }) { app.makeWorkspace() }
         command("buildAll", "Build All Members", "Product", when: inWorkspace) {
-            if app.documents?.saveAll() ?? true {
-                app.builder.start(.build([]))
+            if app.savedToRun() {
+                app.builder.start(.build(app.buildFlags))
             }
         }
     }

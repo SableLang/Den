@@ -12,7 +12,7 @@ module Den.Workspace
 /// }
 /// ```
 public enum SettingCatalog {
-    public static let pages: String[] = ["General", "Appearance", "Editor", "Navigators", "Saving", "Source Control", "Key Bindings"]
+    public static let pages: String[] = ["General", "Appearance", "Editor", "Completion and Help", "Navigators", "Saving", "Build and Run", "Toolchains", "Source Control", "Accounts", "Terminal", "Key Bindings", "Advanced"]
 
     public static let all: Setting[] = [
         Setting("general.reopenFiles", "Reopen a project's files", page: "General", kind: .Switch, byDefault: "true", help: "The tabs a project had open come back when it is opened", words: ["restore", "tabs", "session"]),
@@ -51,10 +51,41 @@ public enum SettingCatalog {
         Setting("saving.trimTrailingSpaces", "Trim trailing spaces", page: "Saving", kind: .Switch, byDefault: "true", help: "Spaces and tabs at the ends of lines are taken off as a file is saved", words: ["whitespace", "trailing"], scope: .File),
         Setting("editor.noteWords", "Notes to list", page: "Editor", kind: .Text, byDefault: "TODO, FIXME, HACK, MARK", help: "The words in comments the TODO navigator lists, and the jump bar shows beside the symbols", words: ["todo", "fixme", "task list", "comments"], scope: .Project),
         Setting("sourceControl.checkBeforeCommit", "Check before commit", page: "Source Control", kind: .Switch, byDefault: "true", help: "Asks before a commit whose changes add a TODO note, or while the project has errors", words: ["todo", "errors", "commit", "checks"], scope: .Project),
-        Setting("github.useGh", "Use gh's sign-in", page: "Source Control", kind: .Switch, byDefault: "false", help: "Den asks GitHub with the token gh auth token gives, in place of one pasted in", words: ["github", "token", "account", "gh"]),
-        Setting("github.hosts", "GitHub Enterprise hosts", page: "Source Control", kind: .Text, byDefault: "", help: "Hosts of GitHub Enterprise whose remotes Den shows pull requests and checks for: git.example.com", words: ["github", "enterprise", "host"]),
+        Setting("github.useGh", "Use gh's sign-in", page: "Accounts", kind: .Switch, byDefault: "false", help: "Den asks GitHub with the token gh auth token gives, in place of one pasted in", words: ["github", "token", "account", "gh"]),
+        Setting("github.hosts", "GitHub Enterprise hosts", page: "Accounts", kind: .Text, byDefault: "", help: "Hosts of GitHub Enterprise whose remotes Den shows pull requests and checks for: git.example.com", words: ["github", "enterprise", "host"]),
         Setting("saving.finalNewline", "End with a newline", page: "Saving", kind: .Switch, byDefault: "true", help: "A file saved ends with one line break", words: ["newline", "eol", "end of file"], scope: .File),
+        Setting("completion.asTyped", "Suggest while typing", page: "Completion and Help", kind: .Switch, byDefault: "true", help: "The completion list opens at a word's first letter and after a dot; off, only ⌃Space opens it", words: ["completion", "autocomplete", "intellisense", "suggestions"]),
+        Setting("completion.snippets", "Snippets in the list", page: "Completion and Help", kind: .Switch, byDefault: "true", help: "Snippets are offered by their shortcuts among the completions; the library has them either way", words: ["completion", "snippets", "templates"]),
+        Setting("completion.replace", "Replace the word", page: "Completion and Help", kind: .Switch, byDefault: "false", help: "A completion taken inside a word replaces the rest of it; ⇧↩ takes it the other way", words: ["completion", "insert", "overwrite"]),
+        Setting("help.hover", "Help under the pointer", page: "Completion and Help", kind: .Switch, byDefault: "true", help: "Resting on a name shows its declaration and documentation. Errors, and values while the program is stopped, are shown either way", words: ["hover", "tooltip", "documentation", "quick help"]),
+        Setting("help.parameters", "Parameters while typing", page: "Completion and Help", kind: .Switch, byDefault: "true", help: "Typing ( or , in a call shows the parameters it takes", words: ["signature", "arguments", "call"]),
+        Setting("help.marksUses", "Mark a name's other uses", page: "Completion and Help", kind: .Switch, byDefault: "true", help: "The uses of the name at the caret are marked through the file", words: ["highlight", "occurrences", "references"]),
+        Setting("build.saveFirst", "Save before running", page: "Build and Run", kind: .Switch, byDefault: "true", help: "Files with changes are saved before a build, a run or the tests; off, those take them as they are on the disk", words: ["save", "build", "run", "test"]),
+        Setting("build.showsConsole", "Show the console", page: "Build and Run", kind: .Switch, byDefault: "true", help: "The debug area opens as a program, the debugger or the tests start", words: ["debug area", "output", "console"]),
+        Setting("build.showsIssues", "Show the issues", page: "Build and Run", kind: .Switch, byDefault: "true", help: "The Issues navigator opens when a build fails with errors", words: ["errors", "navigator", "failure"]),
+        Setting("build.clearsConsole", "Clear the console", page: "Build and Run", kind: .Switch, byDefault: "true", help: "What was in the console goes as something new is started", words: ["output", "clean", "log"]),
+        Setting("build.denyWarnings", "Warnings fail a build", page: "Build and Run", kind: .Switch, byDefault: "false", help: "A build fails on a warning of the compiler, a manifest or a generator, as on an error: sable build --deny-warnings. The lints are Analyze's, and fail none", words: ["warnings", "errors", "strict"], scope: .Project),
+        Setting("build.locked", "Keep sable.lock as it is", page: "Build and Run", kind: .Switch, byDefault: "false", help: "A build that would change sable.lock fails instead: sable build --locked", words: ["lock", "packages", "dependencies"], scope: .Project),
+        Setting("sourceControl.changeBars", "Mark changed lines", page: "Source Control", kind: .Switch, byDefault: "true", help: "A bar by the number of each line added, changed or removed since the last commit", words: ["diff", "gutter", "changes", "git"]),
+        Setting("sourceControl.authors", "Who changed a line", page: "Source Control", kind: .Choice(words: ["none", "caret's line", "every line"]), byDefault: "none", help: "At the end of a line: who last changed it, when, and in which commit", words: ["blame", "authors", "annotate", "git"]),
+        Setting("sourceControl.fetch", "Fetch by itself", page: "Source Control", kind: .Choice(words: ["never", "every 5 minutes", "every 15 minutes", "every hour"]), byDefault: "never", help: "Asks the remotes for what is new, so that ↑ and ↓ are as they are; nothing is pulled", words: ["remote", "sync", "background", "git"]),
+        Setting("sourceControl.prune", "Drop branches that are gone", page: "Source Control", kind: .Switch, byDefault: "true", help: "A fetch takes off the remote's branches that were deleted there; your own stay", words: ["prune", "fetch", "branches", "git"]),
+        Setting("sourceControl.pull", "Pull by", page: "Source Control", kind: .Choice(words: ["as git is set", "merge", "rebase", "fast forward only"]), byDefault: "as git is set", help: "How a pull brings your commits and the remote's together", words: ["merge", "rebase", "fast-forward", "git"]),
+        Setting("sourceControl.historyLength", "Commits in the history", page: "Source Control", kind: .Number(least: 50, most: 5000), byDefault: "500", help: "How many the History lists, newest first", words: ["log", "commits", "git"]),
+        Setting("advanced.consoleLines", "Console lines kept", page: "Advanced", kind: .Number(least: 100, most: 5000), byDefault: "400", help: "The oldest go as more come. A long console takes longer to draw", words: ["output", "scrollback", "log"]),
+        Setting("advanced.reports", "Reports kept", page: "Advanced", kind: .Number(least: 1, most: 200), byDefault: "30", help: "How many builds and runs the Reports navigator lists, until Den ends", words: ["history", "builds", "log"]),
     ]
+
+    /// What a page says above its settings. Accounts' also says who is
+    /// signed in, which the window adds.
+    public static let notes: SettingNote[] = [
+        SettingNote(page: "Toolchains", text: "The Sable toolchains on this computer, the default and the one the project pins, the sysroots for building for Linux, and the build cache are in the Toolchains window.", actions: [SettingAction("Toolchains…", command: "toolchains")]),
+        SettingNote(page: "Terminal", text: "Den has no terminal yet, so there is nothing to set. What a program writes is in the console, in the debug area.", actions: [SettingAction("The Terminal's Issue", command: "https://github.com/SableLang/Den/issues/13")]),
+        SettingNote(page: "Advanced", text: "Every setting is also a line in a text file, which can give a language its own.", actions: [SettingAction("Open as Text", command: "openSettingsText"), SettingAction("Restart Language Server", command: "restartLanguageServer")]),
+    ]
+
+    /// The note of a page, where it has one.
+    public static fn note(_ page: String) -> SettingNote? => notes.first(where: { $0.page == page })
 
     /// The setting of a name.
     public static fn setting(_ key: String) -> Setting? => all.first(where: { $0.key == key })

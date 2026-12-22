@@ -7,6 +7,7 @@ import Den.Workspace
 import Platform
 import Sable.Concurrency
 import Sable.IO
+import Sable.Time
 
 // Source Control: the repository the project is in (`GitRepository`), and
 // what the Source Control navigator (SourceControlPanel) shows of it — its
@@ -87,6 +88,16 @@ final class Repository: ProjectPart {
     // is origin: asked of the user.
     var chooseRemote: ((String[], @escaping (String) -> Void) -> Void)? = none
 
+    // As the settings say: how a pull is made, whether a fetch prunes, the
+    // commits the history lists, and the minutes between the fetches it
+    // makes by itself, where it does.
+    var pulls: String = ""
+    var prunes: Bool = true
+    var historyLength: Int = 500
+    var fetchEvery: Int? = none
+    var fetchedAt: Instant = .now()
+    var fetching: Bool = false
+
     // The system's trash, where it has one.
     var trash: (any Trash)? = none
     var changed: (() -> Void)? = none
@@ -101,6 +112,9 @@ final class Repository: ProjectPart {
         }
 
         folder = "\(project.root)"
+        // One cut off is told to nobody.
+        fetching = false
+        fetchedAt = .now()
         let made = opened(folder)
         main = made
         nested = []
@@ -220,6 +234,8 @@ final class Repository: ProjectPart {
             publish()
             changed?()
         }
+
+        fetchByItself()
     }
 
     // The repositories found in the folder: those known kept, the new
@@ -509,11 +525,34 @@ final class Repository: ProjectPart {
     // ---- The network ---------------------------------------------------
 
     fn fetch() {
-        run(["fetch", "--all", "--prune"], doing: "Fetching…")
+        run(GitSync.fetch(prunes: prunes), doing: "Fetching…")
+    }
+
+    // Once a frame: a fetch when it is time, where the settings ask for one,
+    // while nothing else runs. It says nothing: one that fails, as with no
+    // network, is only tried again at the next.
+    fn fetchByItself() {
+        guard let minutes = fetchEvery, let repository = git, repository.exists, !fetching && !repository.isBusy else {
+            return
+        }
+
+        if Instant.now() - fetchedAt < .seconds(minutes * 60) {
+            return
+        }
+
+        fetchedAt = .now()
+        fetching = true
+        let store = self
+        repository.run(GitSync.fetch(prunes: prunes), quietly: true) { _ in
+            // Whatever it said: with one remote not there, the others were
+            // still fetched.
+            store.fetching = false
+            repository.refresh()
+        }
     }
 
     fn pull(then: @escaping () -> Void = { }) {
-        run(["pull"], doing: "Pulling…") { result in
+        run(GitSync.pull(pulls), doing: "Pulling…") { result in
             if result.succeeded {
                 then()
             }
@@ -595,7 +634,7 @@ final class Repository: ProjectPart {
             return
         }
 
-        var arguments = ["log", "--topo-order", "-z", GitCommit.format, "--max-count=500"]
+        var arguments = ["log", "--topo-order", "-z", GitCommit.format, "--max-count=\(historyLength)"]
         if allBranches.peek() {
             arguments.append("--all")
         }

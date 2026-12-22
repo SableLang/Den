@@ -38,6 +38,9 @@ final class Snippets {
     // For a file no language server serves: completion of snippets alone.
     let services: CodeLanguageServices = CodeLanguageServices("snippets")
 
+    // Whether completion offers them.
+    var isOffered: Bool = true
+
     // The language of the file shown, by its section's name (sable, axml).
     var shownLanguage = ""
 
@@ -50,7 +53,7 @@ final class Snippets {
         user = SnippetFolder(FilePath(home).appending(".den/snippets"), source: .User)
         let snippets = self
         services.completionTriggerCharacters = "\(LanguageSupport.wordCharacters)@"
-        services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.items(in: buffer, at: query.position))) }
+        services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.offered(in: buffer, at: query.position))) }
         read()
     }
 
@@ -94,6 +97,15 @@ final class Snippets {
     }
 
     // ---- Completion -------------------------------------------------------------------------
+
+    // As the settings say: whether completion offers them, and as a word is
+    // typed.
+    fn use(inCompletion: Bool, asTyped: Bool) {
+        isOffered = inCompletion
+        services.completionTriggerCharacters = asTyped ? "\(LanguageSupport.wordCharacters)@" : ""
+    }
+
+    fn offered(in buffer: CodeBuffer, at position: TextPosition) -> CompletionItem[] => isOffered ? items(in: buffer, at: position) : []
 
     // The snippets a file offers where the caret is, as completion items:
     // by their shortcut, at the kind of place it is. An `@` typed before the

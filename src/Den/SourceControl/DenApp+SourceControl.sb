@@ -53,16 +53,8 @@ extension DenApp {
             }),
             ("fileHistory", "History of File", "", { app.fileHistory(lines: false) }),
             ("lineHistory", "History of Selected Lines", "", { app.fileHistory(lines: true) }),
-            ("showAuthors", "Show Authors", "", {
-                app.changeMarks.showsAll = !app.changeMarks.showsAll;
-                app.changeMarks.blamedVersion = -1;
-                app.marksStale = true
-            }),
-            ("blameLine", "Blame the Caret's Line", "", {
-                app.changeMarks.showsLine = !app.changeMarks.showsLine;
-                app.changeMarks.blamed = none;
-                app.marksStale = true
-            }),
+            ("showAuthors", "Show Authors", "", { app.showAuthors("every line") }),
+            ("blameLine", "Blame the Caret's Line", "", { app.showAuthors("caret's line") }),
             ("lineCommit", "Show Commit of Line", "", { app.lineCommit(before: false) }),
             ("lineBefore", "Compare Line Before Its Commit", "", { app.lineCommit(before: true) }),
             ("cherryPick", "Cherry-Pick Commit", "", { app.onChosen("cherry-pick") }),
@@ -81,6 +73,11 @@ extension DenApp {
         command("createRepository", "Create Repository", menu, when: { (repository.git?.isKnown ?? false) && !(repository.git?.exists ?? true) }) { app.createRepository() }
         command("cloneRepository", "Clone Repository…", "File") { app.cloneRepository() }
         command("stopComparing", "Close Comparison", "View") { app.closeComparison() }
+    }
+
+    // Who changed which lines, or nobody again: the setting, turned over.
+    fn showAuthors(_ wanted: String) {
+        settings.set("sourceControl.authors", settings.value("sourceControl.authors") == wanted ? "none" : wanted)
     }
 
     // What the store asks of the window.

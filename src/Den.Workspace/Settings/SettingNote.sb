@@ -1,0 +1,28 @@
+module Den.Workspace
+
+/// What a page of the Settings window says above its settings: where what it
+/// is about is found, or that Den does not have it yet, with buttons.
+///
+/// ```sable
+/// let note = SettingNote(page: "Terminal", text: "Den has no terminal yet.", actions: [])
+/// assert(note.matches("TERMINAL") && note.matches("not yet") == false && !note.matches(""))
+/// ```
+@derive(Equatable, Debug)
+public struct SettingNote: Sendable {
+    public let page: String
+    public let text: String
+    public let actions: SettingAction[]
+
+    public init(page: String, text: String, actions: SettingAction[]) {
+        self.page = page
+        self.text = text
+        self.actions = actions
+    }
+
+    /// Whether what is typed in the search finds it: in its page or its
+    /// text, case aside.
+    public fn matches(_ query: String) -> Bool {
+        let wanted = query.trimmed().lowercased()
+        return !wanted.isEmpty && (page.lowercased().contains(wanted) || text.lowercased().contains(wanted))
+    }
+}

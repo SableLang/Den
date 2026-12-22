@@ -9,7 +9,12 @@ import Anbu.Reactive
 // published once a frame (`publish`), however many came in it; the debug
 // area (ConsoleArea) shows those its filter finds.
 final class Console {
-    static let kept: Int = 400
+    // How many lines are kept, as the settings say.
+    var kept: Int
+
+    init(keeping lines: Int = 400) {
+        kept = lines
+    }
 
     var written: ConsoleLine[] = []
     var count: Int = 0
@@ -29,7 +34,7 @@ final class Console {
     fn write(_ text: String, kind: String = "info") {
         count += 1
         written.append(ConsoleLine(id: count, kind: kind, text: text))
-        if written.count > Console.kept {
+        while written.count > kept {
             written.remove(at: 0)
         }
 

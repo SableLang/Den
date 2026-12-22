@@ -484,7 +484,7 @@ public final class DenApp {
 
         todos.open = { path, line, column in app.open(path, line: line, column: column) }
         builder.began = { run in
-            if run.isProgram || run.command.runsTests {
+            if (run.isProgram || run.command.runsTests) && app.settings.isOn("build.showsConsole") {
                 app.layout.debugAreaShown.value = true
             }
 
@@ -503,7 +503,7 @@ public final class DenApp {
                 app.documents?.check()
             }
 
-            if !succeeded && !app.issues.items.isEmpty {
+            if !succeeded && !app.issues.items.isEmpty && app.settings.isOn("build.showsIssues") {
                 app.layout.show(navigator: "issues")
             }
         }
@@ -633,6 +633,7 @@ public final class DenApp {
 
         if let bar = scope.element(named: "menuBar") as? MenuBar {
             gatherCommandItems(in: bar)
+            writeShortcuts()
             application.showMenuBar(bar)
         }
 

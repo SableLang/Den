@@ -12,8 +12,10 @@ import Sable.Time
 // lines in the console — and the result, with its lines, in the report
 // navigator.
 final class Builder: ProjectPart {
-    // How many reports are kept, newest first.
-    static let kept: Int = 30
+    // How many reports are kept, newest first; and whether what is begun
+    // clears the console: as the settings say.
+    var kept: Int = 30
+    var clearsConsole: Bool = true
 
     let console: Console
     let issues: IssueList
@@ -188,7 +190,10 @@ final class Builder: ProjectPart {
 
     fn begin(_ progress: String, _ then: ((Bool) -> Void)?, clear: Bool = true) {
         if clear {
-            console.clear()
+            if clearsConsole {
+                console.clear()
+            }
+
             written = []
             programs.clear()
         }
@@ -359,7 +364,7 @@ final class Builder: ProjectPart {
         var all = reports.peek()
         let timings = timed ? BuildTiming.read(written.map { $0.0 }) : []
         all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count, timings: timings, tests: ran }, at: 0)
-        if all.count > Builder.kept {
+        while all.count > kept {
             all.removeLast()
         }
 

@@ -1,0 +1,29 @@
+@component SettingNoteItem
+@tag setting-note-item
+@param note: SettingNote
+@event acted: String
+<!-- What a page of the Settings window says above its settings, with its
+     buttons: a command's name, or a link, is what a press gives. -->
+<style>
+    :host { @apply flex flex-col items-start gap-2 px-4 py-3 border-b border-line; }
+    note-text { @apply text-[12px] text-muted; white-space: normal; overflow-wrap: break-word; }
+    note-actions { @apply flex items-center gap-2; }
+</style>
+<note-text>@text</note-text>
+@if (hasActions) {
+    <note-actions>
+        @for (var one in actions) {
+            <SettingActionItem action="@one" on:acted="@press"/>
+        }
+    </note-actions>
+}
+
+@code {
+    var text: String => note.text
+    var actions: (any Any)[] => Rows.boxed(note.actions)
+    var hasActions: Bool => !note.actions.isEmpty
+
+    fn press(_ command: String) {
+        acted(command)
+    }
+}

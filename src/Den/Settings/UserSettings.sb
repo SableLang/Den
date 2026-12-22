@@ -45,6 +45,9 @@ final class UserSettings {
     var log: ((String, String) -> Void)? = none
     var openText: ((String) -> Void)? = none
 
+    // A page's button pressed: a command, or a link.
+    var acts: ((String) -> Void)? = none
+
     init() {
         let home = Environment.variable("HOME") ?? Environment.variable("USERPROFILE")
         store = home.map { SettingsStore(FilePath($0).appending(".den/settings")) }
@@ -226,6 +229,7 @@ final class UserSettings {
             settings.page.value = name
         }
 
+        scope.on("act", taking: String.self) { wanted in settings.acts?(wanted) }
         scope.on("chooseLayer", taking: Bool.self) { project in settings.showsProject.value = project && settings.hasProject }
         scope.on("change", taking: SettingRow.self) { row in settings.set(row.key, row.value) }
         scope.on("reset", taking: SettingRow.self) { row in settings.reset(row.key) }

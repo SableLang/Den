@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
+import Den.SourceControl
 import Den.Workspace
 import Platform
 import Sable.IO
@@ -43,6 +44,18 @@ extension DenApp {
         settings.log = { text, kind in app.console.write(text, kind: kind) }
         settings.openText = { path in app.documents?.open(path) }
         settings.changed = { key in app.apply(key) }
+        // A page's button. What opens something else is not left under this
+        // window.
+        settings.acts = { wanted in
+            if wanted.hasPrefix("https://") {
+                app.github.openLink(wanted)
+                return
+            }
+
+            app.settings.isOpen.value = false
+            app.commands.execute(wanted)
+        }
+
         for problem in settings.file.problems {
             console.write("Settings: \(problem); its default is used", kind: "warning")
         }
@@ -113,8 +126,14 @@ extension DenApp {
             language?.insertSpaces = settings.isOn("editor.insertSpaces")
         }
 
+        applyParts(key)
         guard let view = editor else {
             return
+        }
+
+        if all || key.hasPrefix("completion.") {
+            view.quickSuggestions = settings.isOn("completion.asTyped")
+            view.completionReplaces = settings.isOn("completion.replace")
         }
 
         if all || key == "editor.fontSize" || key == "editor.lineHeight" || key == "editor.font" {
@@ -168,6 +187,42 @@ extension DenApp {
 
         if all || key == "editor.smoothScrolling" {
             view.smoothScrolling = settings.isOn("editor.smoothScrolling")
+        }
+    }
+
+    // What the settings change of Den's parts: completion and help, builds,
+    // source control and GitHub.
+    fn applyParts(_ key: String) {
+        let all = key.isEmpty
+        if all || key.hasPrefix("completion.") || key.hasPrefix("help.") {
+            let asTyped = settings.isOn("completion.asTyped")
+            language?.use(asTyped: asTyped, help: settings.isOn("help.hover"), parameters: settings.isOn("help.parameters"), uses: settings.isOn("help.marksUses"))
+            snippets.use(inCompletion: settings.isOn("completion.snippets"), asTyped: asTyped)
+        }
+
+        if all || key == "build.clearsConsole" || key == "advanced.reports" {
+            builder.clearsConsole = settings.isOn("build.clearsConsole")
+            builder.kept = settings.number("advanced.reports")
+        }
+
+        if all || key == "advanced.consoleLines" {
+            console.kept = settings.number("advanced.consoleLines")
+        }
+
+        if all || key.hasPrefix("sourceControl.") {
+            changeMarks.show(authors: settings.value("sourceControl.authors"), changes: settings.isOn("sourceControl.changeBars"))
+            repository.prunes = settings.isOn("sourceControl.prune")
+            repository.pulls = settings.value("sourceControl.pull")
+            repository.fetchEvery = GitSync.minutes(settings.value("sourceControl.fetch"))
+            let length = settings.number("sourceControl.historyLength")
+            if length != repository.historyLength {
+                repository.historyLength = length
+                repository.reloadHistory()
+            }
+        }
+
+        if all || key.hasPrefix("github.") {
+            github.settingsChanged()
         }
     }
 
@@ -317,7 +372,10 @@ extension DenApp {
         }
 
         let app = self
-        keys.observe { map in app.writeKeys(map) }
+        keys.observe { map in
+            app.writeKeys(map)
+            app.writeShortcuts()
+        }
     }
 
     fn writeKeys(_ map: KeyMap) {

@@ -29,14 +29,35 @@ final class ChangeMarks {
     var all: GitBlame[] = []
     var showsAll: Bool = false
 
-    // Off until Source Control ▸ Blame the Caret's Line turns it on.
+    // Off until Source Control ▸ Blame the Caret's Line turns it on, or
+    // the settings.
     var showsLine: Bool = false
+
+    // Whether the changed lines are marked, as the settings say.
+    var showsChanges: Bool = true
 
     // That the marks are to be drawn again.
     var stale: (() -> Void)? = none
 
     init(repository: Repository) {
         self.repository = repository
+    }
+
+    // Who is shown, as the settings say it: "none", "caret's line" or
+    // "every line".
+    fn show(authors wanted: String, changes marked: Bool) {
+        let every = wanted == "every line"
+        let caret = wanted == "caret's line"
+        if every == showsAll && caret == showsLine && marked == showsChanges {
+            return
+        }
+
+        showsAll = every
+        showsLine = caret
+        showsChanges = marked
+        blamed = none
+        blamedVersion = -1
+        stale?()
     }
 
     // The repository changed: a commit, a checkout. Asked for again.
@@ -136,7 +157,7 @@ final class ChangeMarks {
     fn decorations(_ buffer: CodeBuffer) -> CodeDecoration[] {
         var made: CodeDecoration[] = []
         let count = buffer.lineCount
-        for change in changes {
+        for change in showsChanges ? changes : [] {
             if change.modifiedStart == change.modifiedEnd {
                 let line = change.modifiedStart < count ? change.modifiedStart : count - 1
                 made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineNumberClass: "change-removed", overviewClass: "change-removed"))

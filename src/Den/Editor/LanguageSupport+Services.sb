@@ -13,6 +13,11 @@ extension LanguageSupport {
         services.hover = { buffer, query, reply in
             // What it holds first, where the program is stopped.
             support.value(at: query.position, in: buffer) { held in
+                if !support.showsHelp {
+                    reply.answer(CodeMarkup(markdown: held))
+                    return
+                }
+
                 support.ask("textDocument/hover", buffer, reply, [support.at(query.position, buffer)], otherwise: CodeMarkup(markdown: held)) { answer, _ in
                     let said = HoverText.brief(field(answer, "contents").flatMap { field($0, "value") }.flatMap { asText($0) } ?? "")
                     return CodeMarkup(markdown: held.isEmpty || said.isEmpty ? "\(held)\(said)" : "\(held)\n\n---\n\n\(said)")
@@ -27,7 +32,14 @@ extension LanguageSupport {
             }
         }
 
-        services.documentHighlights = { buffer, query, reply in support.highlight(buffer, query, reply) }
+        services.documentHighlights = { buffer, query, reply in
+            if support.marksUses {
+                support.highlight(buffer, query, reply)
+            } else {
+                reply.answer([])
+            }
+        }
+
         services.selectionRanges = { buffer, query, reply in support.surround(buffer, query, reply) }
         services.documentText = { buffer, query, reply in reply.answer(support.buffer(of: query.text).text) }
         services.signatureTriggerCharacters = "(,"
@@ -164,13 +176,21 @@ extension LanguageSupport {
 
     // ---- Completion ---------------------------------------------------------
 
+    // What the settings say of completion and help, of an editor with it.
+    fn use(asTyped: Bool, help: Bool, parameters: Bool, uses: Bool) {
+        suggestsAsTyped = asTyped
+        showsHelp = help
+        marksUses = uses
+        services.signatureTriggerCharacters = parameters ? "(," : ""
+    }
+
     // A word is completed from its first letter, as in Xcode: a letter asks
     // while no list is shown, and while one is, only filters it. Once a
     // frame, as the editor asks on every character it is given here.
     // Not in a string or a comment, where words are not code.
     fn watchCompletion(_ view: CodeEditor) {
         let open = view.isCompleting || view.isAwaitingCompletion
-        let wanted = open ? "." : (LanguageSupport.inWords(view) ? "" : LanguageSupport.wordCharacters)
+        let wanted = !suggestsAsTyped ? "" : open ? "." : (LanguageSupport.inWords(view) ? "" : LanguageSupport.wordCharacters)
         if services.completionTriggerCharacters != wanted {
             services.completionTriggerCharacters = wanted
         }

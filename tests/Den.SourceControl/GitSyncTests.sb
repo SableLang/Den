@@ -1,0 +1,44 @@
+module GitSyncTests
+
+// GitSync (Den.SourceControl): what git is given to fetch and pull, for the
+// words of the settings.
+
+import Den.SourceControl
+import Den.Workspace
+import Sable.Testing
+
+@test
+fn eachWayToPullIsItsOwn() {
+    guard let setting = SettingCatalog.setting("sourceControl.pull"), case .Choice(let words) = setting.kind else {
+        expect(false)
+        return
+    }
+
+    var seen: String[] = []
+    for word in words {
+        let given = GitSync.pull(word).joined(separator: " ")
+        expect(given.hasPrefix("pull") && !seen.contains(given), "\(word) is another's: \(given)")
+        seen.append(given)
+    }
+
+    expect(GitSync.pull(setting.byDefault) == ["pull"])
+}
+
+@test
+fn everyWordButNeverIsATime() {
+    guard let setting = SettingCatalog.setting("sourceControl.fetch"), case .Choice(let words) = setting.kind else {
+        expect(false)
+        return
+    }
+
+    for word in words {
+        expect((GitSync.minutes(word) == none) == (word == "never"), "\(word) is no time")
+    }
+
+    expect(setting.byDefault == "never")
+}
+
+@test
+fn branchesGoneAreKeptWhereItDoesNotPrune() {
+    expect(GitSync.fetch(prunes: false) == ["fetch", "--all"])
+}
