@@ -1,0 +1,28 @@
+module Den.Http
+
+/// A request of a `.http` file, as it is written: its variables not yet put
+/// in.
+@derive(Equatable, Debug)
+public struct RequestEntry: Sendable {
+    /// What `###` or `# @name` calls it; empty for none.
+    public var name: String = ""
+
+    /// The line its method and address are on, and the last line of it, from
+    /// 0; `start` is its `###`'s, or the first of the file.
+    public var start: Int = 0
+    public var line: Int = 0
+    public var end: Int = 0
+    public var method: String = "GET"
+    public var url: String = ""
+    public var fields: RequestVariable[] = []
+    public var body: String = ""
+
+    /// Whether a redirect is followed: not with `# @no-redirect`.
+    public var followsRedirects: Bool = true
+    public var problems: RequestProblem[] = []
+
+    public init() { }
+
+    /// What the jump bar and the history call it.
+    public var title: String => name.isEmpty ? "\(method) \(url)" : name
+}

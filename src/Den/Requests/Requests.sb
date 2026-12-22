@@ -1,0 +1,296 @@
+module Den
+
+import Anbu.Reactive
+import Den.Http
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+import Sable.Time
+
+// The requests of the `.http` file shown (Den.Http): read again as it is
+// typed, sent when asked and at no other time, and their answers, the last
+// of each file beside it and those before it in ~/.den/requests.json,
+// without what is secret.
+final class Requests: ProjectPart {
+    let console: Console
+    let sender: RequestSender = RequestSender()
+    var root: String = ""
+
+    // The file shown, and the version of its text that was read.
+    var path: String = ""
+    var version: Int = -1
+    let file: Signal<RequestFile> = Signal(RequestFile(""))
+
+    // Whether the pane is there: while a `.http` file is shown.
+    let isShown: Signal<Bool> = Signal(false)
+
+    // The environments of the file shown, read as it is shown, chosen for
+    // and sent; and the one chosen.
+    var environments: RequestEnvironments = RequestEnvironments()
+    var hasPrivate: Bool = false
+    let environment: Signal<String> = Signal("")
+
+    // Each file's answer shown beside it, by its path; the title of the one
+    // under way, with its file, or empty.
+    var answers: [String: RequestRecord] = [:]
+    let sending: Signal<String> = Signal("")
+    var sendingFrom: String = ""
+
+    // What is shown of an answer: "body", "fields" or "history"; why a
+    // request was not sent; and a count that changes with any of it.
+    let part: Signal<String> = Signal("body")
+    let refusal: Signal<String> = Signal("")
+    let changes: Signal<Int> = Signal(0)
+
+    // The name the window's images have the answer's picture by, or empty.
+    let picture: Signal<String> = Signal("")
+    var addPicture: (U8[], String) -> Bool = { _, _ in false }
+    var pictures: Int = 0
+
+    // A request was sent with a private file there: its folder, for Den to
+    // see that git leaves it alone.
+    var usedPrivate: (String) -> Void = { _ in }
+
+    // The marks in the editor are to be drawn again.
+    var stale: () -> Void = { () in }
+
+    let kept: FilePath?
+    var history: RequestHistory
+
+    init(console: Console) {
+        self.console = console
+        kept = HomeFolder.path.map { FilePath($0).appending(".den/requests.json") }
+        history = kept.flatMap { try? File.read($0) }.map { RequestHistory(json: $0) } ?? RequestHistory()
+    }
+
+    fn show(_ opened: Project) {
+        close()
+        root = "\(opened.root)"
+        answers = [:]
+        environment.value = history.environment(of: root)
+    }
+
+    fn close() {
+        stop()
+    }
+
+    fn poll() {
+        _ = sender.poll()
+    }
+
+    // Once a frame, with the file shown, or none.
+    fn follow(_ document: OpenDocument?) {
+        guard let shown = document, shown.isText && RequestFile.isOne(shown.path) else {
+            if isShown.peek() {
+                isShown.value = false
+                path = ""
+                version = -1
+            }
+
+            return
+        }
+
+        if path != shown.path {
+            path = shown.path
+            version = -1
+            isShown.value = true
+            refusal.value = ""
+            if part.peek() == "history" {
+                part.value = "body"
+            }
+
+            readEnvironments()
+            changed()
+        }
+
+        if version != shown.buffer.version {
+            version = shown.buffer.version
+            file.value = RequestFile(shown.buffer.text)
+            stale()
+        }
+    }
+
+    // The nearest folder of the file's, up to the project's, that has an
+    // environment file; its own where none has.
+    var environmentFolder: String {
+        get {
+            let own = FilePath(path).parent
+            var at = own
+            while let folder = at {
+                if File.exists(folder.appending(RequestEnvironments.sharedName)) || File.exists(folder.appending(RequestEnvironments.privateName)) {
+                    return "\(folder)"
+                }
+
+                if "\(folder)" == root || !WholePath.isBelow("\(folder)", root) {
+                    break
+                }
+
+                at = folder.parent
+            }
+
+            return own.map { "\($0)" } ?? root
+        }
+    }
+
+    fn readEnvironments() {
+        let folder = FilePath(environmentFolder)
+        let shared = (try? File.read(folder.appending(RequestEnvironments.sharedName))) ?? ""
+        let personal = (try? File.read(folder.appending(RequestEnvironments.privateName))) ?? ""
+        environments = RequestEnvironments(shared: shared, personal: personal)
+        hasPrivate = !personal.isEmpty
+    }
+
+    fn choose(environment name: String) {
+        environment.value = name
+        history.choose(name, in: root)
+        save()
+        changed()
+    }
+
+    // Sends the request at a line, from 0.
+    fn send(at line: Int) {
+        guard let entry = file.peek().request(at: line) else {
+            return
+        }
+
+        stop()
+        readEnvironments()
+        for problem in environments.problems {
+            console.write(problem, kind: "warning")
+        }
+
+        let name = environment.peek()
+        let (made, why) = ReadyRequest.make(entry, in: file.peek(), environments, name)
+        refusal.value = why
+        guard let ready = made else {
+            changed()
+            return
+        }
+
+        let from = path
+        sendingFrom = from
+        sending.value = entry.title
+        let requests = self
+        sender.send(ready) { answer in
+            requests.sending.value = ""
+            requests.take(answer, to: ready, from: from, in: name)
+        }
+
+        changed()
+        if hasPrivate {
+            usedPrivate(environmentFolder)
+        }
+    }
+
+    fn take(_ answer: RequestAnswer, to sent: ReadyRequest, from file: String, in environment: String) {
+        let now = UtcDateTime.now().unixMilliseconds / 1000
+        answers[file] = RequestRecord(file: file, title: sent.title, written: sent.written, environment: environment, at: now, answer: answer)
+        history.keep(sent, answer, file: file, environment: environment, at: now)
+        save()
+        // As the file has it: no value of a variable is in the console.
+        let took = answer.failure.isEmpty ? " in \(answer.took)" : ""
+        console.write(sent.secrets.hidden("\(sent.written): \(answer.said)\(took)"), kind: answer.failure.isEmpty ? "" : "error")
+        if part.peek() == "history" {
+            part.value = "body"
+        }
+
+        changed()
+    }
+
+    fn stop() {
+        if sender.stop() {
+            sending.value = ""
+            refusal.value = "Stopped"
+            changed()
+        }
+    }
+
+    // One of the history shown in the place of the last.
+    fn show(_ record: RequestRecord) {
+        answers[path] = record
+        refusal.value = ""
+        part.value = "body"
+        changed()
+    }
+
+    fn changed() {
+        picture.value = ""
+        if let shown = answers[path], shown.answer.kind == .Picture {
+            pictures += 1
+            let name = "answer-\(pictures)"
+            if addPicture(shown.answer.body, name) {
+                picture.value = name
+            }
+        }
+
+        changes.value = changes.peek() + 1
+        stale()
+    }
+
+    // The answer shown; none where the file has none, or while the request
+    // was refused.
+    var answer: RequestRecord? {
+        get {
+            _ = changes.value
+            return refusal.value.isEmpty ? answers[path] : none
+        }
+    }
+
+    // What the text beside the file is, and the name its language is known
+    // by; none where there is no text to show.
+    var text: (String, String)? {
+        get {
+            guard let shown = answer, sending.value.isEmpty else {
+                return none
+            }
+
+            let given = shown.answer
+            if part.value == "fields" {
+                return given.fields.isEmpty ? none : (given.head, "fields.http")
+            }
+
+            if part.value != "body" || !picture.value.isEmpty {
+                return none
+            }
+
+            let body = given.display.isEmpty ? given.shown : given.display
+            if body.isEmpty {
+                return none
+            }
+
+            return (body, given.kind == .Json ? "a.json" : (given.type.contains("html") ? "a.html" : (given.type.contains("xml") ? "a.xml" : "a.txt")))
+        }
+    }
+
+    // The mark of a request in the editor.
+    fn mark(_ entry: RequestEntry) -> String {
+        if sendingFrom == path && sending.peek() == entry.title {
+            return "test-running"
+        }
+
+        if let last = answers[path], last.title == entry.title {
+            return last.answer.failure.isEmpty && last.answer.status < 400 ? "test-passed" : "test-failed"
+        }
+
+        return "request-ready"
+    }
+
+    // The user's alone to read, as an answer may have what its service
+    // meant for them only.
+    fn save() {
+        guard let place = kept else {
+            return
+        }
+
+        if let folder = place.parent {
+            try? Directory.create(folder, recursive: true)
+        }
+
+        if !File.exists(place) {
+            try? File.write(place, "")
+        }
+
+        try? File.setPermissions(place, FilePermissions(mode: 0o600))
+        try? File.write(place, history.json)
+    }
+}

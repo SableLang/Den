@@ -1,0 +1,145 @@
+module Den.Http
+
+import Sable.Text
+
+/// What a request was answered, or why it was not.
+@derive(Equatable, Debug)
+public struct RequestAnswer: Sendable {
+    public var status: Int = 0
+    public var reason: String = ""
+    public var fields: RequestVariable[] = []
+    public var body: U8[] = []
+
+    /// Whether there was more of the body than is read.
+    public var isCut: Bool = false
+
+    /// From when it was sent until its body was read.
+    public var milliseconds: Int = 0
+
+    /// Why there is no answer; empty where there is one.
+    public var failure: String = ""
+
+    /// Something to know of it: a redirect not followed.
+    public var note: String = ""
+
+    /// The body as it is shown, worked out where it was read (`RequestSender`);
+    /// empty where it has not been.
+    public var display: String = ""
+
+    /// The most of a body that is shown; Save As has the rest.
+    public static let shownLimit: Int = 1_000_000
+
+    public init() { }
+
+    /// It with no more of its body than so much, which is then cut.
+    public fn shortened(to limit: Int) -> RequestAnswer {
+        if body.count <= limit {
+            return self
+        }
+
+        var made = self
+        made.body = body[0..<limit].toArray()
+        made.isCut = true
+        return made
+    }
+
+    public fn value(of name: String) -> String {
+        let wanted = name.lowercased()
+        return fields.first(where: { $0.name.lowercased() == wanted })?.value ?? ""
+    }
+
+    /// Its media type, without what comes after it.
+    public var type: String => String(value(of: "Content-Type").split(";").first ?? "").trimmed().lowercased()
+
+    public var kind: AnswerKind {
+        get {
+            let type = self.type
+            if body.isEmpty {
+                return .Nothing
+            }
+
+            if type == "application/json" || type.hasSuffix("+json") {
+                return .Json
+            }
+
+            if type.hasPrefix("image/") {
+                return .Picture
+            }
+
+            if type.hasPrefix("text/") || type.hasSuffix("+xml") || ["application/xml", "application/javascript", "application/x-www-form-urlencoded", "application/yaml", "application/graphql"].contains(type) {
+                return .Text
+            }
+
+            // With no type, by what it is.
+            if type.isEmpty && !body.contains(0) {
+                return .Text
+            }
+
+            return .Other
+        }
+    }
+
+    /// The body as it is shown: JSON indented, another text as it is, and
+    /// what is neither by its type and size.
+    ///
+    /// ```sable
+    /// var answer = RequestAnswer()
+    /// answer.body = "{\"a\":[1,2.50],\"b\":{}}".utf8Bytes()
+    /// answer.fields = [RequestVariable("content-type", "application/json; charset=utf-8")]
+    /// assert(answer.shown == "{\n  \"a\": [\n    1,\n    2.50\n  ],\n  \"b\": {}\n}")
+    /// answer.fields = [RequestVariable("Content-Type", "application/zip")]
+    /// assert(answer.shown == "application/zip, 21 B")
+    /// ```
+    public var shown: String {
+        get {
+            match kind {
+                case .Nothing => return ""
+                case .Json    => return JsonIndent.of(text)
+                case .Text    => return text
+                case _        => return "\(type.isEmpty ? "Bytes of no type" : type), \(size)"
+            }
+        }
+    }
+
+    /// The body as text, in the encoding its type names: UTF-8 or Latin-1.
+    public var text: String {
+        get {
+            let said = value(of: "Content-Type").lowercased()
+            if said.contains("iso-8859-1") || said.contains("windows-1252") {
+                var made = ""
+                for byte in body {
+                    made += "\(Char.fromCodePoint(value: byte as Int) ?? ' ')"
+                }
+
+                return made
+            }
+
+            return .fromUtf8Lossy(body)
+        }
+    }
+
+    /// Its size: `21 B`, `1.5 KB`.
+    public var size: String => "\(RequestAnswer.sized(body.count))\(isCut ? ", and more" : "")"
+
+    /// ```sable
+    /// assert(RequestAnswer.sized(999) == "999 B" && RequestAnswer.sized(1500) == "1.5 KB" && RequestAnswer.sized(2_040_000) == "2.0 MB")
+    /// ```
+    public static fn sized(_ count: Int) -> String {
+        if count < 1000 {
+            return "\(count) B"
+        }
+
+        let isKilo = count < 1_000_000
+        let tenths = count / (isKilo ? 100 : 100_000)
+        return "\(tenths / 10).\(tenths % 10) \(isKilo ? "KB" : "MB")"
+    }
+
+    /// How long it took: `12 ms`, `1.2 s`.
+    public var took: String => milliseconds < 1000 ? "\(milliseconds) ms" : "\(milliseconds / 1000).\(milliseconds % 1000 / 100) s"
+
+    /// It in a line: `200 OK`, or why there is none.
+    public var said: String => failure.isEmpty ? "\(status) \(reason)".trimmed() : failure
+
+    /// The header fields, one to a line.
+    public var head: String => fields.map { "\($0.name): \($0.value)" }.joined(separator: "\n")
+}

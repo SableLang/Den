@@ -122,6 +122,7 @@ public final class DenApp {
     let repl: Repl
     let scratches: Scratches
     let notebooks: Notebooks
+    let requests: Requests
     let benchmarks: Benchmarks
     let fuzzing: Fuzzing
     let compiled: CompiledCode
@@ -186,6 +187,13 @@ public final class DenApp {
     var navBar: Element? = none
     var navigatorArea: Element? = none
     var canvasHost: Element? = none
+
+    // The answer beside a `.http` file, and what of it was last put there;
+    // and the folders whose private environment file git was asked about.
+    var answerEditor: CodeEditor? = none
+    var answerSeen: Int = -1
+    var answerPart: String = ""
+    var ignoringOffered: String[] = []
     var navWidth: F32 = -1
     var navButtons: F32 = -1
 
@@ -311,10 +319,11 @@ public final class DenApp {
         repl = Repl(project: opened)
         scratches = Scratches(project: opened, console: console)
         notebooks = Notebooks(console: console)
+        requests = Requests(console: console)
         benchmarks = Benchmarks(project: opened, console: console)
         fuzzing = Fuzzing(project: opened, console: console)
         compiled = CompiledCode(project: opened, console: console)
-        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, profiler, benchmarks, fuzzing, compiled, navigator, repository]
+        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, compiled, navigator, repository]
     }
 
     // Where Den's own view is: the `ui` folder beside the program or above
@@ -776,6 +785,13 @@ public final class DenApp {
         wireBreakpoints(scope)
         navigatorArea = scope.element(named: "navigatorHost")
         canvasHost = scope.element(named: "canvasHost")
+        if let view = scope.element(named: "answerEditor") as? CodeEditor {
+            answerEditor = view
+            view.isReadOnly = true
+            view.minimap = false
+            view.stickyScroll = false
+        }
+
         if let view = scope.element(named: "editor") as? CodeEditor {
             editor = view
             view.isReadOnly = true
@@ -1289,6 +1305,7 @@ public final class DenApp {
         github.poll()
         canvas.fit(in: canvasHost)
         bindNotebookViews()
+        followRequests()
 
         followNavigator()
         centre()

@@ -1,0 +1,207 @@
+module Den.Http
+
+/// A `.http` file, in the format Rider, Visual Studio and VS Code's REST
+/// Client share: requests parted by `###`, each a method and an address,
+/// header fields, an empty line and a body; `@name = value` declares a
+/// variable, and `#` and `//` begin a comment before the body.
+///
+/// ```sable
+/// let file = RequestFile("@host = http://localhost:8080\n\n### Sign in\nPOST {{host}}/login\nContent-Type: application/json\n\n{ \"name\": \"me\" }\n\n###\n{{host}}/orders\n    ?page=1\n    &size=5\n")
+/// assert(file.variables == [RequestVariable("host", "http://localhost:8080")])
+/// assert(file.requests.map { $0.title } == ["Sign in", "GET {{host}}/orders?page=1&size=5"])
+/// assert(file.requests[0].fields == [RequestVariable("Content-Type", "application/json")] && file.requests[0].body == "{ \"name\": \"me\" }")
+/// assert(file.requests[0].line == 3 && file.request(at: 6)!.name == "Sign in")
+/// ```
+@derive(Equatable, Debug)
+public struct RequestFile: Sendable {
+    public private(set) var variables: RequestVariable[] = []
+    public private(set) var requests: RequestEntry[] = []
+
+    // What a request being read is up to.
+    enum Part {
+        Before
+        Fields
+        Body
+    }
+
+    /// Whether a file is one, by its name.
+    ///
+    /// ```sable
+    /// assert(RequestFile.isOne("api/orders.HTTP") && RequestFile.isOne("a.rest") && !RequestFile.isOne("http.sb"))
+    /// ```
+    public static fn isOne(_ path: String) -> Bool {
+        let name = path.lowercased()
+        return name.hasSuffix(".http") || name.hasSuffix(".rest")
+    }
+
+    public init(_ text: String) {
+        var lines: String[] = []
+        for each in text.replacing("\u{FEFF}", with: "").replacing("\r\n", with: "\n").split("\n") {
+            lines.append(String(each))
+        }
+
+        var entry = RequestEntry()
+        var part = Part.Before
+        var body: String[] = []
+        // A script not closed yet: its lines are no part of the request.
+        var inScript = false
+        var at = 0
+        while at < lines.count {
+            let line = lines[at]
+            let bare = line.trimmed()
+            if bare.hasPrefix("###") {
+                finish(entry, body)
+                entry = RequestEntry()
+                entry.start = at
+                entry.name = String(bare.dropFirst(3)).trimmed()
+                part = .Before
+                body = []
+                inScript = false
+                at += 1
+                continue
+            }
+
+            entry.end = at
+            if inScript {
+                inScript = !bare.hasSuffix("%}")
+                at += 1
+                continue
+            }
+
+            // What comes after the answer: a script, or a file it is put in.
+            if bare.hasPrefix("> ") || bare.hasPrefix(">> ") || bare.hasPrefix(">>! ") || bare.hasPrefix("<> ") {
+                if part != .Before {
+                    let isScript = bare.hasPrefix("> {%")
+                    let said = isScript ? "Den runs no scripts: the request is sent without this one" : "Den does not do this: the request is sent, and its answer only shown"
+                    entry.problems.append(RequestProblem(line: at, text: said, stops: false))
+                    inScript = isScript && !bare.hasSuffix("%}")
+                    at += 1
+                    continue
+                }
+            }
+
+            if part != .Fields && (bare == "<" || bare.hasPrefix("< ") || bare.hasPrefix("<@")) {
+                let isScript = bare.hasPrefix("< {%")
+                entry.problems.append(RequestProblem(line: at, text: isScript ? "Den runs no scripts, so this request is not sent" : "Den does not read a body from a file yet, so this request is not sent", stops: true))
+                inScript = isScript && !bare.hasSuffix("%}")
+                at += 1
+                continue
+            }
+
+            match part {
+                case .Before => {
+                    if bare.hasPrefix("#") || bare.hasPrefix("//") {
+                        RequestFile.note(String(bare.dropFirst(bare.hasPrefix("//") ? 2 : 1)).trimmed(), at: at, in: &entry)
+                    } else if let made = RequestFile.variable(bare) {
+                        variables.removeAll(where: { $0.name == made.name })
+                        variables.append(made)
+                    } else if !bare.isEmpty {
+                        entry.line = at
+                        RequestFile.begin(bare, at: at, in: &entry)
+                        part = .Fields
+                    }
+                }
+                case .Fields => {
+                    if bare.isEmpty {
+                        part = .Body
+                    } else if bare.hasPrefix("#") || bare.hasPrefix("//") {
+                        RequestFile.note(String(bare.dropFirst(bare.hasPrefix("//") ? 2 : 1)).trimmed(), at: at, in: &entry)
+                    } else if entry.fields.isEmpty && line.count > line.trimmedStart().count && (bare.hasPrefix("?") || bare.hasPrefix("&") || bare.hasPrefix("/")) {
+                        entry.url += bare
+                    } else if let (name, value) = RequestFile.halves(bare, at: ':') {
+                        entry.fields.append(RequestVariable(name, value))
+                    } else {
+                        entry.problems.append(RequestProblem(line: at, text: "This is no header field: a name, a colon and a value; an empty line comes before the body", stops: true))
+                    }
+                }
+                case .Body => body.append(line)
+            }
+
+            at += 1
+        }
+
+        finish(entry, body)
+    }
+
+    /// The request a line, from 0, is part of; none before the first.
+    public fn request(at line: Int) -> RequestEntry? => requests.last(where: { $0.start <= line })
+
+    /// Everything in it Den does not do, by line.
+    public var problems: RequestProblem[] => requests.flatMap { $0.problems }
+
+    mutating fn finish(_ entry: RequestEntry, _ body: String[]) {
+        if entry.url.isEmpty {
+            return
+        }
+
+        var made = entry
+        var lines = body
+        while let last = lines.last, last.trimmed().isEmpty {
+            lines.removeLast()
+        }
+
+        made.body = lines.joined(separator: "\n")
+        requests.append(made)
+    }
+
+    // The line with the method and the address; a line of an address alone
+    // is a GET.
+    static fn begin(_ line: String, at place: Int, in entry: inout RequestEntry) {
+        var said = line
+        for version in [" HTTP/1.0", " HTTP/1.1", " HTTP/2", " HTTP/2.0", " HTTP/3"] {
+            if said.hasSuffix(version) {
+                said = String(said.dropLast(version.count)).trimmed()
+                break
+            }
+        }
+
+        entry.url = said
+        if let (first, rest) = halves(said, at: ' '), first.allSatisfy({ $0 >= 'A' && $0 <= 'Z' }) {
+            entry.method = first
+            entry.url = rest
+        }
+
+        if ["GRAPHQL", "GRPC", "WEBSOCKET", "RSOCKET"].contains(entry.method) {
+            entry.problems.append(RequestProblem(line: place, text: "Den sends no \(entry.method) requests", stops: true))
+        }
+    }
+
+    // A comment, which may say something of the request: `@name sign-in`.
+    static fn note(_ said: String, at line: Int, in entry: inout RequestEntry) {
+        if !said.hasPrefix("@") {
+            return
+        }
+
+        let words = String(said.dropFirst(1))
+        let (key, value) = halves(words.replacing("=", with: " "), at: ' ') ?? (words, "")
+        match key {
+            case "name"        => entry.name = value
+            case "no-redirect" => entry.followsRedirects = false
+            case _             => entry.problems.append(RequestProblem(line: line, text: "Den does not know @\(key): the request is sent as if it were not there", stops: false))
+        }
+    }
+
+    // `@name = value`.
+    static fn variable(_ line: String) -> RequestVariable? {
+        if !line.hasPrefix("@") {
+            return none
+        }
+
+        guard let (name, value) = halves(String(line.dropFirst(1)), at: '='), !name.contains(" ") else {
+            return none
+        }
+
+        return RequestVariable(name, value)
+    }
+
+    // What is before the first of a character and what is after it, trimmed;
+    // none where it is not there, or nothing is before it.
+    static fn halves(_ text: String, at mark: Char) -> (String, String)? {
+        guard let (first, rest) = text.splitOnce("\(mark)") else {
+            return none
+        }
+
+        let name = String(first).trimmed()
+        return name.isEmpty ? none : (name, String(rest).trimmed())
+    }
+}

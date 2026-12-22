@@ -1,0 +1,30 @@
+@component AnswerItem
+@tag answer-item
+@param record: RequestRecord
+@event chosen: RequestRecord
+<!-- An answer a request had before: its status, how long ago, in which
+     environment, its time and size. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-3 px-3 py-1.5 border-b border-line text-[12px]; }
+    :host(:hover) { @apply bg-hover; }
+    item-status { @apply grow min-w-0 truncate text-fg; }
+    item-fact { @apply shrink-0 text-[11px] text-muted; }
+</style>
+<item-status on:click="@choose">@said</item-status>
+<item-fact>@facts</item-fact>
+
+@code {
+    var said: String => record.answer.said
+
+    var facts: String {
+        get {
+            let age = GitCommit.age(record.at, now: UtcDateTime.now().unixMilliseconds / 1000)
+            let place = record.environment.isEmpty ? "" : "\(record.environment)  ·  "
+            return "\(place)\(record.answer.took)  ·  \(record.answer.size)  ·  \(age)"
+        }
+    }
+
+    fn choose() {
+        chosen(record)
+    }
+}

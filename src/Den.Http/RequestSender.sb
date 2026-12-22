@@ -1,0 +1,219 @@
+module Den.Http
+
+import Sable.Concurrency
+import Sable.Crypto.X509
+import Sable.IO
+import Sable.Net
+import Sable.Net.Http
+import Sable.Net.Tls
+import Sable.Time
+
+/// Sends a request beside the caller, which polls it (`poll`) and never
+/// waits; one at a time, another stopping the one before. It sends when
+/// `send` is called and at no other time.
+///
+/// A redirect is followed within the host it was sent to. One to another
+/// host is shown instead: whatever the request has in it, a token in a field
+/// of any name, was meant for the first.
+///
+/// ```sable
+/// import Sable.Net.Http
+/// let fake = FakeHttpHandler()
+/// fake.respond(.ok, text: "hello")
+/// let file = RequestFile("GET http://localhost/a\n")
+/// let sender = RequestSender(through: fake)
+/// var said = ""
+/// sender.send(ReadyRequest.make(file.requests[0], in: file, RequestEnvironments(), "").0!) { said = "\($0.said) \($0.shown)" }
+/// await sender.wait()
+/// assert(said == "200 OK hello")
+/// ```
+public final class RequestSender {
+    /// The most of a body that is read.
+    public static let most: Int = 32 * 1024 * 1024
+
+    let given: (any HttpHandler)?
+    let limit: Int
+    let patience: Duration
+    let done: ConcurrentQueue<(Int, RequestAnswer)> = ConcurrentQueue()
+    var number: Int = 0
+    var task: Task<Void>? = none
+    var then: ((RequestAnswer) -> Void)? = none
+
+    /// Through a pipeline, or connections of its own; reading as much of a
+    /// body as the limit, and waiting so long for an answer to begin.
+    public init(through pipeline: (any HttpHandler)? = none, limit: Int = RequestSender.most, patience: Duration = .seconds(60)) {
+        given = pipeline
+        self.limit = limit
+        self.patience = patience
+    }
+
+    public var isBusy: Bool => then != none
+
+    public fn send(_ request: ReadyRequest, then: @escaping (RequestAnswer) -> Void) {
+        stop()
+        number += 1
+        self.then = then
+        let id = number
+        let done = self.done
+        let limit = self.limit
+        let patience = self.patience
+        let pipeline = given ?? RequestSender.connections(takingAny: request.takesAnyCertificate)
+        task = Task.spawn {
+            let began = Instant.now()
+            var answer = await RequestSender.ask(request, through: pipeline, limit: limit, patience: patience)
+            answer.milliseconds = (Instant.now() - began).totalMilliseconds
+            // Here, so that a long one does not hold the window up.
+            answer.display = answer.shortened(to: RequestAnswer.shownLimit).shown
+            done.enqueue((id, answer))
+        }
+    }
+
+    /// Ends the one under way, which is told nothing more; whether one was.
+    @discardable
+    public fn stop() -> Bool {
+        let wasBusy = isBusy
+        task?.cancel()
+        task = none
+        then = none
+        return wasBusy
+    }
+
+    /// Gives an answer that has come to its `then`: whether one had.
+    public fn poll() -> Bool {
+        var any = false
+        while let (id, answer) = done.dequeue() {
+            if id == number, let told = then {
+                then = none
+                task = none
+                told(answer)
+                any = true
+            }
+        }
+
+        return any
+    }
+
+    /// Polls until nothing is waiting: for tests, never on the frame loop.
+    public fn wait() async {
+        while isBusy {
+            if !poll() {
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+    }
+
+    static fn connections(takingAny: Bool) -> any HttpHandler {
+        var options = HttpConnectionOptions()
+        options.allowRedirects = false
+        if takingAny {
+            options.tls = TlsClientOptions(trust: .Validated(verifier: CertificateVerifier(roots: .system())) { _ in })
+        }
+
+        return HttpClientHandler(options: options)
+    }
+
+    static fn ask(_ request: ReadyRequest, through pipeline: any HttpHandler, limit: Int, patience: Duration) async -> RequestAnswer {
+        var answer = RequestAnswer()
+        guard var url = try? Url.parse(request.url) else {
+            answer.failure = "Not sent: \(request.secrets.hidden(request.url)) is no address"
+            return answer
+        }
+
+        var headers = HttpHeaders()
+        for each in request.fields {
+            headers.add(each.name, each.value)
+        }
+
+        if !headers.contains("User-Agent") {
+            headers.set("User-Agent", "Den")
+        }
+
+        var method = request.method
+        var body = request.body
+        let client = HttpClient(pipeline, timeout: patience)
+        var hops = 0
+        do {
+            while true {
+                let sent = HttpRequest(HttpMethod(method), url, headers: headers, body: body.isEmpty ? none : HttpBody(text: body, contentType: headers["Content-Type"] ?? "text/plain; charset=utf-8"))
+                let response = try await client.send(sent)
+                let status = response.status.code
+                let place = response.headers["Location"] ?? ""
+                if request.followsRedirects && [301, 302, 303, 307, 308].contains(status) && !place.isEmpty, let next = try? url.resolve(place) {
+                    if RequestSender.stays(url, next) && hops < 10 {
+                        hops += 1
+                        response.body.close()
+                        // As browsers do: what follows a POST is a GET, but
+                        // for the two made to keep it.
+                        if status == 303 && method != "HEAD" || (status == 301 || status == 302) && method == "POST" {
+                            method = "GET"
+                            body = ""
+                            headers.remove("Content-Type")
+                        }
+
+                        url = next
+                        continue
+                    }
+
+                    answer.note = hops < 10 ? "Not followed to \(next.origin), another host: send a request there yourself" : "Not followed further, after 10 redirects"
+                }
+
+                answer.status = status
+                answer.reason = response.status.reasonPhrase
+                for field in response.headers {
+                    answer.fields.append(RequestVariable(field.name, field.value))
+                }
+
+                while answer.body.count < limit {
+                    let left = limit - answer.body.count
+                    let step = try await RequestSender.more(of: response.body, upTo: left < 65536 ? left : 65536)
+                    if step.isEmpty {
+                        return answer
+                    }
+
+                    answer.body.append(contentsOf: step)
+                }
+
+                answer.isCut = !(try await RequestSender.more(of: response.body, upTo: 1)).isEmpty
+                response.body.close()
+                return answer
+            }
+        } catch {
+            let said = RequestSender.why(error, patience)
+            if answer.status == 0 {
+                answer.failure = said
+            } else {
+                // The answer began, and is shown as far as it came.
+                answer.isCut = true
+                answer.note = "The body ended early: \(said)"
+            }
+
+            return answer
+        }
+    }
+
+    // Whether what was sent to one address may be sent to the other: the
+    // same host and port, or the same host from http to https.
+    static fn stays(_ from: Url, _ to: Url) -> Bool {
+        return from.origin == to.origin || (from.hostname == to.hostname && from.scheme == "http" && to.scheme == "https" && from.effectivePort == 80 && to.effectivePort == 443)
+    }
+
+    // Some more of a body.
+    static fn more(of body: HttpBody, upTo count: Int) async throws(HttpError) -> U8[] {
+        do {
+            return try await body.read(upTo: count)
+        } catch {
+            throw .Io(error)
+        }
+    }
+
+    // Which of the ways to fail it was.
+    static fn why(_ failed: HttpError, _ patience: Duration) -> String {
+        return match failed {
+            case .Timeout(_)      => "No answer in \(patience.totalSeconds) s"
+            case .Tls(let reason) => "No secure connection: \(reason.description())"
+            case .Io(let reason)  => "No connection: \(reason.description())"
+            case .Cancelled       => "Stopped"
+            case _                => "No answer: \(failed.description())"
+        }
+    }
+}

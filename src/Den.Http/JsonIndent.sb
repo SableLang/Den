@@ -1,0 +1,77 @@
+module Den.Http
+
+/// JSON with a line for each member and element, two spaces in for each it
+/// is within. Every number and string stays as it was sent, which reading
+/// and writing it again would not promise.
+///
+/// ```sable
+/// assert(JsonIndent.of("[ ]") == "[]" && JsonIndent.of("{\"a\" : \"{,}\\\"\", \"n\":1.0e2}") == "{\n  \"a\": \"{,}\\\"\",\n  \"n\": 1.0e2\n}")
+/// assert(JsonIndent.of("[1}") == "[1}")
+/// ```
+public enum JsonIndent {
+    public static fn of(_ text: String) -> String {
+        var made: String[] = []
+        var open: Char[] = []
+        var isText = false
+        var isEscaped = false
+        // Whether the last bracket opened has had nothing in it yet.
+        var isFresh = false
+        for character in text {
+            if isText {
+                made.append("\(character)")
+                if isEscaped {
+                    isEscaped = false
+                } else if character == '\\' {
+                    isEscaped = true
+                } else if character == '"' {
+                    isText = false
+                }
+
+                continue
+            }
+
+            if character == ' ' || character == '\n' || character == '\r' || character == '\t' {
+                continue
+            }
+
+            if character == '}' || character == ']' {
+                if open.last != (character == '}' ? '{' : '[') {
+                    // No JSON: as it came.
+                    return text
+                }
+
+                open.removeLast()
+                if !isFresh {
+                    made.append(line(open.count))
+                }
+
+                made.append("\(character)")
+                isFresh = false
+                continue
+            }
+
+            if isFresh {
+                made.append(line(open.count))
+                isFresh = false
+            }
+
+            match character {
+                case '{', '[' => {
+                    made.append("\(character)")
+                    open.append(character)
+                    isFresh = true
+                }
+                case ',' => made.append(",\(line(open.count))")
+                case ':' => made.append(": ")
+                case _ => {
+                    made.append("\(character)")
+                    isText = character == '"'
+                }
+            }
+        }
+
+        return open.isEmpty && !isText ? made.joined(separator: "") : text
+    }
+
+    static fn line(_ depth: Int) -> String => "\n" + "  ".repeated(depth)
+}

@@ -3,14 +3,17 @@
 @param docs: Documents
 @param project: Project?
 @param isInline: Bool = false
+@param request: String = ""
 @event inlineToggled
+@event requestAsked
 @event selected: OpenDocument
 @event closed: OpenDocument
 @event quickly
 @event back
 @event forward
 <!-- Over the editor: Open Quickly, Back and Forward, and a tab for each
-     open file, as Xcode's; the jump bar, the steps to the file shown. With
+     open file, as Xcode's; the jump bar, the steps to the file shown, and in
+     a .http file the request the caret is in, which lists them all. With
      nothing open, "No Editor" (ui/editor.acss hides the editor then). -->
 <style>
     :host { @apply flex flex-col shrink-0; }
@@ -30,6 +33,10 @@
     </editor-tabs>
     <jump-bar class="flex items-center shrink-0 h-[26px] px-3 gap-1 overflow-hidden border-b border-line text-[12px] text-muted">
         <JumpPath document="@shown" project="@project"/>
+        @if (hasRequest) {
+            <jump-arrow><Icon name="chevron-right"/></jump-arrow>
+            <step-body class="request" on:click="@askRequest" use:help="The requests of this file">@request</step-body>
+        }
         @if (isComparison) {
             <bar-space class="grow"/>
             <source-mode on:click="@toggleInline" use:help="One text, or two side by side">@layoutTitle</source-mode>
@@ -51,6 +58,12 @@
 
     fn close(_ document: OpenDocument) {
         closed(document)
+    }
+
+    var hasRequest: Bool => !request.isEmpty
+
+    fn askRequest() {
+        requestAsked()
     }
 
     // The other way to show the comparison.

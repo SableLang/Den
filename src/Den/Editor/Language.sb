@@ -38,8 +38,53 @@ struct Language {
         indentsInBrackets: false
     )
 
+    // `.http` files: a grammar with no nesting, so that a body still being
+    // typed colours no request after it.
+    static let requests: CodeGrammar = try! CodeGrammar("http", states: [
+        CodeGrammarState("root", rules: [
+            CodeGrammarRule(#"^###.*"#, scope: "entity.name.type"),
+            CodeGrammarRule(#"^\s*(?:#|//).*"#, scope: "comment.line"),
+            CodeGrammarRule(#"^(@[\w.$-]+)(\s*)(=)"#, groups: ["variable", "", "keyword.operator"], next: .Push("line")),
+            CodeGrammarRule(#"^([A-Z]+)(\s+)"#, groups: ["keyword.control", ""], next: .Push("fields")),
+            CodeGrammarRule(#"^https?:"#, scope: "string", next: .Push("fields")),
+            CodeGrammarRule(#"^\{\{[^}]*\}\}"#, scope: "variable", next: .Push("fields")),
+            CodeGrammarRule(#"\{\{[^}]*\}\}"#, scope: "variable"),
+            CodeGrammarRule(#"("(?:[^"\\]|\\.)*")(\s*)(:)"#, groups: ["support.type.property-name", "", "punctuation"]),
+            CodeGrammarRule(#""(?:[^"\\]|\\.)*"?"#, scope: "string.quoted.double"),
+            CodeGrammarRule(#"-?\d+(?:\.\d+)?"#, scope: "constant.numeric"),
+            CodeGrammarRule(#"[A-Za-z_]\w*"#, words: [("constant.language", ["true", "false", "null"])]),
+        ]),
+        CodeGrammarState("line", scope: "string", rules: [
+            CodeGrammarRule(#"\{\{[^}]*\}\}"#, scope: "variable"),
+            CodeGrammarRule("$", next: .Pop),
+        ]),
+        CodeGrammarState("fields", scope: "string", rules: [
+            CodeGrammarRule(#"^###.*"#, scope: "entity.name.type", next: .Pop),
+            CodeGrammarRule(#"^\s*(?:#|//).*"#, scope: "comment.line"),
+            CodeGrammarRule(#"^([\w-]+)(\s*:)"#, groups: ["support.type.property-name", "punctuation"]),
+            CodeGrammarRule(#"\{\{[^}]*\}\}"#, scope: "variable"),
+            CodeGrammarRule(#"^\s*$"#, next: .Pop),
+        ]),
+    ])
+
+    static let requestRules: CodeLanguageConfiguration = CodeLanguageConfiguration(
+        lineComment: "#",
+        brackets: [('{', '}'), ('[', ']')],
+        autoClosingPairs: [('{', '}'), ('[', ']'), ('"', '"')],
+        indentsInBrackets: true
+    )
+
     static fn of(_ path: String) -> Language {
         let name = path.lowercased()
+        // An answer's header fields too, which are a file's (Requests.text).
+        if name.hasSuffix(".http") || name.hasSuffix(".rest") {
+            return Language(name: "HTTP", tokenizer: requests, rules: requestRules)
+        }
+
+        if name.hasSuffix(".html") || name.hasSuffix(".xml") {
+            return Language(name: name.hasSuffix(".xml") ? "XML" : "HTML", tokenizer: name.hasSuffix(".xml") ? CodeGrammar.xml : CodeGrammar.html, rules: markup)
+        }
+
         if name.hasSuffix(".sb") || name.hasSuffix(".sbnb") {
             return Language(name: "Sable", tokenizer: CodeGrammar.sable, rules: .cStyle)
         }

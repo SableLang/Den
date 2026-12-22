@@ -1,0 +1,204 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Den.Http
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// The requests of a `.http` file: their commands, their marks, and the pane
+// beside the editor.
+extension DenApp {
+    var showsRequests: Bool => requests.isShown.peek()
+
+    fn registerRequests() {
+        let app = self
+        let shows = { app.showsRequests }
+        command("newRequests", "New HTTP Request File", "File") { app.newRequests() }
+        command("sendRequest", "Send Request", "Editor", when: shows) {
+            if let view = app.editor {
+                app.requests.send(at: view.caret.line)
+            }
+        }
+
+        command("stopRequest", "Stop Request", "Editor", when: { app.requests.sender.isBusy }) { app.requests.stop() }
+        command("requestEnvironment", "Choose Request Environment…", "Editor", when: shows) { app.chooseEnvironment() }
+        command("saveAnswer", "Save Answer As…", "Editor", when: { app.requests.answers[app.requests.path] != none }) { app.saveAnswer() }
+
+        requests.addPicture = { bytes, name in
+            guard let document = app.application?.document else {
+                return false
+            }
+
+            return (try? document.images.add(encoded: bytes, named: name)) != none
+        }
+
+        requests.stale = { () in app.marksStale = true }
+        requests.usedPrivate = { folder in app.offerIgnoring(in: folder) }
+    }
+
+    // Once a frame.
+    fn followRequests() {
+        requests.follow(showing)
+        let changes = requests.changes.peek()
+        let part = requests.part.peek()
+        if changes == answerSeen && part == answerPart {
+            return
+        }
+
+        answerSeen = changes
+        answerPart = part
+        if let view = answerEditor, let (text, name) = requests.text {
+            view.tokenizer = Language.of(name).tokenizer
+            view.buffer = CodeBuffer(text)
+            view.isReadOnly = true
+        }
+    }
+
+    // The request the caret is in, for the jump bar; empty in another file.
+    var requestPlace: String {
+        get {
+            if !requests.isShown.value {
+                return ""
+            }
+
+            return requests.file.value.request(at: caret.value.line)?.title ?? "No Request"
+        }
+    }
+
+    var answerClass: String => requests.isShown.value && requests.text != none ? "" : "hidden"
+    var besideClass: String => requests.isShown.value ? "shown" : canvas.splitClass
+    var requestsShown: (any Any)[] => requests.isShown.value ? [requests] : []
+
+    fn requestItems() -> PaletteItem[] {
+        let app = self
+        let path = requests.path
+        return requests.file.peek().requests.map { entry in
+            PaletteItem { title: entry.title, detail: entry.name.isEmpty ? "line \(entry.line + 1)" : "\(entry.method) \(entry.url)", icon: "web", run: { app.open(path, line: entry.line + 1, column: 1) }, line: entry.line }
+        }
+    }
+
+    // The marks of the file's requests, and what Den does not do in them, at
+    // the ends of their lines.
+    fn requestMarks(in view: CodeEditor) -> CodeDecoration[] {
+        var made: CodeDecoration[] = []
+        for entry in requests.file.peek().requests where entry.line < view.buffer.lineCount {
+            let mark = requests.mark(entry)
+            made.append(CodeDecoration(range: TextRange(at: TextPosition(line: entry.line, column: 0)), lineNumberClass: mark, glyphClass: mark))
+        }
+
+        for problem in requests.file.peek().problems where problem.line < view.buffer.lineCount {
+            let end = TextPosition(line: problem.line, column: view.buffer.lines[problem.line].count)
+            made.append(CodeDecoration(range: TextRange(at: end), inlineClass: "request-problem", inlay: "   \(problem.text)"))
+        }
+
+        return made
+    }
+
+    fn chooseEnvironment() {
+        let app = self
+        let requests = self.requests
+        requests.readEnvironments()
+        var items = [PaletteItem { title: "No Environment", detail: "The file's own variables alone", icon: "close", run: { requests.choose(environment: "") } }]
+        for name in requests.environments.names {
+            items.append(PaletteItem { title: name, detail: name == requests.environment.peek() ? "chosen" : "", icon: "web", run: { requests.choose(environment: name) } })
+        }
+
+        items.append(PaletteItem { title: "Edit Shared Variables", detail: RequestEnvironments.sharedName, icon: "pencil-outline", run: { app.editEnvironments(RequestEnvironments.sharedName) } })
+        items.append(PaletteItem { title: "Edit Private Variables", detail: "\(RequestEnvironments.privateName), for what is secret", icon: "pencil-outline", run: { app.editEnvironments(RequestEnvironments.privateName) } })
+        palette.toggle(items, placeholder: "The environment {{names}} have their values from")
+    }
+
+    // An environment file opened, made where there is none.
+    fn editEnvironments(_ name: String) {
+        let folder = requests.environmentFolder
+        let path = WholePath.joined(folder, name)
+        if !File.exists(path) {
+            do {
+                try File.write(path, "{\n  \"dev\": {\n  }\n}\n")
+            } catch {
+                console.write("\(path) could not be made: \(error)", kind: "error")
+                return
+            }
+        }
+
+        documents?.open(path)
+        if name == RequestEnvironments.privateName {
+            offerIgnoring(in: folder)
+        }
+    }
+
+    // Offers, once a run for each folder, to have git leave the private file
+    // alone where it does not.
+    fn offerIgnoring(in folder: String) {
+        let path = WholePath.joined(folder, RequestEnvironments.privateName)
+        guard !ignoringOffered.contains(folder), let git = repository.owning(path), let inside = git.relative(path) else {
+            return
+        }
+
+        ignoringOffered.append(folder)
+        let app = self
+        git.run(["check-ignore", "-q", "--", inside], quietly: true) { result in
+            // 1, which says nothing, is that it is not ignored.
+            if result.succeeded || !result.errors.trimmed().isEmpty {
+                return
+            }
+
+            app.confirm("Keep \(RequestEnvironments.privateName) out of git?", "It is for what is secret, and git would take it into a commit. A line for it is added to the .gitignore beside it.", "Add to .gitignore") {
+                let place = WholePath.joined(folder, ".gitignore")
+                do {
+                    let before = File.exists(place) ? try File.read(place) : ""
+                    try File.write(place, IgnoreFile.added(to: before))
+                } catch {
+                    app.console.write("\(place) could not be written: \(error)", kind: "error")
+                }
+            }
+        }
+    }
+
+    // The whole body as it came, to a file.
+    fn saveAnswer() {
+        guard let shown = requests.answers[requests.path], let dialogs = self.dialogs else {
+            return
+        }
+
+        let app = self
+        let answer = shown.answer
+        var options = FileDialogOptions()
+        options.title = answer.isCut ? "Save the part of the answer that was kept" : "Save the answer"
+        options.suggestedFileName = answer.kind == .Json ? "answer.json" : (answer.type.hasPrefix("image/") ? "answer.\(String(answer.type.dropFirst(6)))" : "answer.txt")
+        dialogs.saveFile(options) { chosen in
+            guard let path = chosen else {
+                return
+            }
+
+            do {
+                try File.writeBytes(path, answer.body)
+            } catch {
+                app.console.write("The answer could not be saved to \(path): \(error)", kind: "error")
+            }
+        }
+    }
+
+    // requests.http, requests-2.http and so on in the project's folder.
+    fn newRequests() {
+        guard hasProject else {
+            return
+        }
+
+        var number = 1
+        var path = WholePath.joined("\(project.root)", "requests.http")
+        while File.exists(path) {
+            number += 1
+            path = WholePath.joined("\(project.root)", "requests-\(number).http")
+        }
+
+        do {
+            try File.write(path, "@host = http://localhost:8080\n\n### Home\nGET {{host}}/\nAccept: */*\n")
+            documents?.open(path)
+        } catch {
+            console.write("The request file could not be made at \(path): \(error)", kind: "error")
+        }
+    }
+}

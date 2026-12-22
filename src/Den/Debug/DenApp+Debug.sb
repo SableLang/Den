@@ -449,6 +449,13 @@ extension DenApp {
                 return
             }
 
+            // A request's mark sends it.
+            if args.phase == .Down && args.part != .Fold && args.button == .Primary && app.showsRequests && app.requests.file.peek().requests.contains(where: { $0.line == args.line }) {
+                app.requests.send(at: args.line)
+                event.handled = true
+                return
+            }
+
             if args.phase != .Down || args.part == .Fold || !app.canBreak {
                 return
             }
@@ -603,6 +610,10 @@ extension DenApp {
                 let mark = tests.mark(test)
                 made.append(CodeDecoration(range: TextRange(at: TextPosition(line: test.line - 1, column: 0)), lineNumberClass: mark, glyphClass: mark))
             }
+        }
+
+        if showsRequests {
+            made.append(contentsOf: requestMarks(in: view))
         }
 
         // Each fuzz target's, as a test's.

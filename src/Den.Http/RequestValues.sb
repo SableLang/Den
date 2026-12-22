@@ -1,0 +1,57 @@
+module Den.Http
+
+/// The values `{{name}}` stands for: the file's own variables, then the
+/// chosen environment's. A variable's value may have others in it.
+///
+/// ```sable
+/// var values = RequestValues(file: [RequestVariable("host", "http://{{name}}:80"), RequestVariable("a", "{{b}}"), RequestVariable("b", "{{a}}")], environment: [RequestVariable("name", "localhost")])
+/// assert(values.fill("{{host}}/x?{{ name }}") == "http://localhost:80/x?localhost" && values.missing.isEmpty)
+/// _ = values.fill("{{token}} {{a}} {{token}}")
+/// assert(values.missing == ["token", "a"])
+/// ```
+public struct RequestValues: Sendable {
+    let known: RequestVariable[]
+
+    /// The names asked for that have no value, each once.
+    public private(set) var missing: String[] = []
+
+    public init(file: RequestVariable[], environment: RequestVariable[]) {
+        var all = file
+        all.append(contentsOf: environment)
+        known = all
+    }
+
+    /// The text with the values in; a name with none stays, and is missing.
+    public mutating fn fill(_ text: String) -> String => fill(text, within: [])
+
+    mutating fn fill(_ text: String, within names: String[]) -> String {
+        var made = ""
+        var rest = text
+        while let (before, after) = rest.splitOnce("{{") {
+            made += String(before)
+            guard let (inside, end) = String(after).splitOnce("}}") else {
+                return made + "{{" + String(after)
+            }
+
+            let name = String(inside).trimmed()
+            if !names.contains(name), let found = known.first(where: { $0.name == name }) {
+                var within = names
+                within.append(name)
+                made += fill(found.value, within: within)
+            } else {
+                // One that stands for itself has no value either.
+                let said = names.first ?? name
+                let blamed = names.contains(name) ? said : name
+                if !missing.contains(blamed) {
+                    missing.append(blamed)
+                }
+
+                made += "{{\(inside)}}"
+            }
+
+            rest = String(end)
+        }
+
+        return made + rest
+    }
+}

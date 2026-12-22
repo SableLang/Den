@@ -277,6 +277,7 @@ extension DenApp {
         registerCompiled()
         registerRepl()
         registerNotebooks()
+        registerRequests()
         command("stop", "Stop", "Product", "Ctrl+Period", when: { app.builder.isRunning || app.debugger.isLive }) {
             app.schemeRun?.stop()
             app.debugger.stop()
@@ -378,6 +379,11 @@ extension DenApp {
     // Xcode's jump bar shows them.
     fn goToSymbol() {
         guard let shown = showing, let view = editor else {
+            return
+        }
+
+        if showsRequests {
+            palette.toggle(requestItems(), placeholder: "Go to Request")
             return
         }
 

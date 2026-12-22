@@ -1,0 +1,102 @@
+module Den.Http
+
+import Sable.Serialize.Json
+
+/// The environments of a project's requests, as Rider and Visual Studio have
+/// them: `http-client.env.json`, which is shared, has an object for each, of
+/// its variables; `http-client.private.env.json` has the same with what is
+/// secret, and its values are the ones used where both have a name. What is
+/// under `$shared` is in every environment.
+///
+/// ```sable
+/// let both = RequestEnvironments(shared: "{\"$shared\": {\"page\": 1}, \"dev\": {\"host\": \"localhost\"}, \"staging\": {\"host\": \"s.example.org\"}}", personal: "{\"dev\": {\"token\": \"t0k\"}}")
+/// assert(both.names == ["dev", "staging"] && both.problems.isEmpty)
+/// assert(both.values(of: "dev") == [RequestVariable("page", "1"), RequestVariable("host", "localhost"), RequestVariable("token", "t0k")])
+/// assert(both.secrets == ["t0k"] && !both.takesAnyCertificate("dev"))
+/// ```
+public struct RequestEnvironments: Sendable {
+    public static let sharedName: String = "http-client.env.json"
+    public static let privateName: String = "http-client.private.env.json"
+
+    /// Their names, in the files' order.
+    public private(set) var names: String[] = []
+
+    /// A file that cannot be read, said.
+    public private(set) var problems: String[] = []
+    var shared: (String, RequestVariable[])[] = []
+    var personal: (String, RequestVariable[])[] = []
+    var trusting: String[] = []
+
+    /// Of the two files' texts, empty for one that is not there.
+    public init(shared: String = "", personal: String = "") {
+        self.shared = take(shared, RequestEnvironments.sharedName, isPrivate: false)
+        self.personal = take(personal, RequestEnvironments.privateName, isPrivate: true)
+    }
+
+    mutating fn take(_ text: String, _ file: String, isPrivate: Bool) -> (String, RequestVariable[])[] {
+        if text.trimmed().isEmpty {
+            return []
+        }
+
+        guard let read = try? parse(text), case .Object(let environments) = read else {
+            // Not what is wrong with it, which could quote a secret.
+            problems.append("\(file) is not a JSON object, so none of it is used")
+            return []
+        }
+
+        var made: (String, RequestVariable[])[] = []
+        for each in environments {
+            var values: RequestVariable[] = []
+            for one in membersOf(each.value) {
+                match one.value {
+                    case .Text(let value)      => values.append(RequestVariable(one.key, value))
+                    case .Number(_)            => values.append(RequestVariable(one.key, render(one.value)))
+                    case .BigNumber(let value) => values.append(RequestVariable(one.key, value))
+                    case .Bool(let value)      => values.append(RequestVariable(one.key, value ? "true" : "false"))
+                    case _ => {
+                        // Rider's; taken from the user's own file alone, as
+                        // the shared one comes with a project's clone.
+                        if one.key == "SSLConfiguration", let checks = field(one.value, "verifyHostCertificate").flatMap({ asBool($0) }) {
+                            if isPrivate && !checks {
+                                trusting.append(each.key)
+                            } else if !checks {
+                                problems.append("\(file) turns off the check of certificates, which only \(RequestEnvironments.privateName) can")
+                            }
+                        }
+                    }
+                }
+            }
+
+            made.append((each.key, values))
+            if each.key != "$shared" && !names.contains(each.key) {
+                names.append(each.key)
+            }
+        }
+
+        return made
+    }
+
+    /// An environment's variables, each name once; those of `$shared` alone
+    /// for a name that is none.
+    public fn values(of name: String) -> RequestVariable[] {
+        var made: RequestVariable[] = []
+        for (from, key) in [(shared, "$shared"), (personal, "$shared"), (shared, name), (personal, name)] {
+            for (each, values) in from where each == key {
+                for value in values {
+                    made.removeAll(where: { $0.name == value.name })
+                    made.append(value)
+                }
+            }
+        }
+
+        return made
+    }
+
+    /// Whether a server's certificate is taken unchecked in it: never unless
+    /// the private file says so.
+    public fn takesAnyCertificate(_ name: String) -> Bool => trusting.contains(name)
+
+    /// Every value the private file has, of any environment: what is shown
+    /// nowhere but in the answer itself.
+    public var secrets: String[] => personal.flatMap { $0.1.map { $0.value } }
+}

@@ -309,6 +309,50 @@ in through `gh`, or with a token kept in the system's keychain.
   modules, and shows what each gave at the end of its line.
 - **The REPL**, in the debug area: `sable repl` with your package's modules.
 
+### HTTP requests
+
+Try a service's endpoints without leaving for Postman or `curl`. Requests are
+text in `.http` files, the format Rider, Visual Studio and VS Code share, so
+they are kept and reviewed with the project. File ▸ New HTTP Request File makes
+one:
+
+```http
+@host = http://localhost:8080
+
+### Sign in
+POST {{host}}/login
+Content-Type: application/json
+
+{ "name": "me", "password": "{{password}}" }
+
+### The orders
+GET {{host}}/orders?page=1
+Authorization: Bearer {{token}}
+```
+
+- **Send** one by the mark beside it, or ⇧⌘⏎ with the caret in it. Nothing is
+  sent until you do, and Stop ends one that takes too long.
+- **The answer** is beside the file: status, time and size, the body (JSON
+  indented, pictures drawn), its header fields, and the last five answers under
+  History. Save As… saves the body, up to 32 MB of it.
+- **Go between requests** by the last step of the jump bar.
+- **Environments** give `{{name}}` its value: press the globe over the answer
+  to choose one, such as `dev` or `staging`, or to edit its variables. What
+  everyone may see goes in `http-client.env.json`; passwords and tokens go in
+  `http-client.private.env.json`, which Den offers to keep out of git. A
+  variable the file itself declares comes first. A name with no value stops the
+  request, and says which.
+- **Secrets** from the private file, credentials and cookies are taken out of
+  the history. What a service itself sends back, such as a new token in a body,
+  is kept there with the answer.
+- **A redirect to another host** is shown, not followed, so that a token is not
+  sent there.
+- **A test server's own certificate** is taken where the private file says so
+  for an environment: `"SSLConfiguration": { "verifyHostCertificate": false }`.
+  Den shows a warning while it is chosen.
+
+What a file has that Den does not do, such as a script, is said at its line.
+
 ### Settings
 
 Settings (⌘,) has a page for each part of Den, with a search across them.
@@ -358,6 +402,7 @@ and Den leaves the file alone until you put it right.
 |---|---|
 | `~/.den/settings`, `~/.den/keys.yaml` | your settings and key bindings |
 | `~/.den/recents.json` | the projects you opened, with their open files and folders |
+| `~/.den/requests.json` | the last answers of your HTTP requests, without your secrets, and the environment chosen in each project |
 | `~/.den/snippets/`, `~/.den/templates/` | your snippets and file templates, one file each |
 | `~/.den/scratches/` | scratch files |
 | `.den/settings`, `.den/snippets/`, `.den/templates/` in a project | the project's settings, snippets and file templates, to commit |
@@ -422,6 +467,10 @@ Each has an issue with what it will take.
 - **Source Control:** what is left for several repositories
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).
+- **HTTP requests** ([#232](https://github.com/SableLang/Den/issues/232)): a
+  list of your service's own endpoints, `curl` commands copied and pasted, a
+  form in place of the text, bodies read from files, and `{{$uuid}}` and its
+  like. Scripts, WebSocket and gRPC are not planned.
 - **Notebooks:** completion and errors in a cell, as the language server does
   not read `.sbnb` files; a run reuses nothing from the one before; pictures
   other than SVG, and export.

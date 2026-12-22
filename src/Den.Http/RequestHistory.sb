@@ -1,0 +1,161 @@
+module Den.Http
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// The last answers of each request, the newest first, by the whole path of
+/// its file and its title: kept in the user's folder, not in the project.
+/// Nothing secret is in it: not a value of the private environment file, a
+/// credential sent, or a cookie set. A long body is kept in part.
+///
+/// ```sable
+/// let file = RequestFile("### Me\nGET http://localhost/{{token}}\n")
+/// let known = RequestEnvironments(personal: "{\"dev\": {\"token\": \"t0k\"}}")
+/// let sent = ReadyRequest.make(file.requests[0], in: file, known, "dev").0!
+/// var answer = RequestAnswer()
+/// answer.status = 200
+/// answer.fields = [RequestVariable("Set-Cookie", "id=abc")]
+/// answer.body = "you sent t0k".utf8Bytes()
+/// var history = RequestHistory()
+/// history.keep(sent, answer, file: "/p/a.http", environment: "dev", at: 5)
+/// assert(!history.json.contains("t0k") && !history.json.contains("abc"))
+/// let kept = RequestHistory(json: history.json).of("/p/a.http", "Me")
+/// assert(kept.count == 1 && kept[0].answer.text == "you sent •••" && kept[0].written == "GET http://localhost/{{token}}")
+/// ```
+@derive(Equatable, Debug)
+public struct RequestHistory: Sendable {
+    /// How many answers of a request are kept, of all, and how many bytes of
+    /// a body.
+    public static let each: Int = 5
+    public static let all: Int = 100
+    public static let bodyLimit: Int = 16 * 1024
+
+    public private(set) var records: RequestRecord[] = []
+
+    // The environment last chosen in each project, by its folder.
+    var chosen: RequestVariable[] = []
+
+    public init() { }
+
+    /// ```sable
+    /// var history = RequestHistory()
+    /// history.choose("dev", in: "/p")
+    /// history.choose("live", in: "/p")
+    /// assert(RequestHistory(json: history.json).environment(of: "/p") == "live" && history.environment(of: "/q") == "")
+    /// ```
+    public fn environment(of project: String) -> String => chosen.first(where: { $0.name == project })?.value ?? ""
+
+    public mutating fn choose(_ environment: String, in project: String) {
+        chosen.removeAll(where: { $0.name == project })
+        if !environment.isEmpty {
+            chosen.append(RequestVariable(project, environment))
+        }
+    }
+
+    /// Read from what `json` wrote; nothing where it cannot be read.
+    public init(json written: String) {
+        guard let value = try? parse(written) else {
+            return
+        }
+
+        let word: (JsonValue, String) -> String = { from, key in
+            field(from, key).flatMap { asText($0) } ?? ""
+        }
+
+        let count: (JsonValue, String) -> Int = { from, key in
+            field(from, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+        }
+
+        for pair in itemsOf(field(value, "environments") ?? .Null) {
+            chosen.append(RequestVariable(word(pair, "project"), word(pair, "name")))
+        }
+
+        for one in itemsOf(field(value, "answers") ?? .Null) {
+            var answer = RequestAnswer()
+            answer.status = count(one, "status")
+            answer.reason = word(one, "reason")
+            answer.milliseconds = count(one, "milliseconds")
+            answer.failure = word(one, "failure")
+            answer.note = word(one, "note")
+            answer.body = word(one, "body").utf8Bytes()
+            answer.isCut = field(one, "cut").flatMap { asBool($0) } ?? false
+            for pair in itemsOf(field(one, "fields") ?? .Null) {
+                answer.fields.append(RequestVariable(word(pair, "name"), word(pair, "value")))
+            }
+
+            records.append(RequestRecord(file: word(one, "file"), title: word(one, "title"), written: word(one, "request"), environment: word(one, "environment"), at: count(one, "at"), answer: answer))
+        }
+    }
+
+    public var json: String {
+        get {
+            var made: JsonValue[] = []
+            for each in records {
+                let fields = each.answer.fields.map { object([member("name", text($0.name)), member("value", text($0.value))]) }
+                made.append(object([
+                    member("file", text(each.file)),
+                    member("title", text(each.title)),
+                    member("request", text(each.written)),
+                    member("environment", text(each.environment)),
+                    member("at", integer(each.at)),
+                    member("status", integer(each.answer.status)),
+                    member("reason", text(each.answer.reason)),
+                    member("milliseconds", integer(each.answer.milliseconds)),
+                    member("failure", text(each.answer.failure)),
+                    member("note", text(each.answer.note)),
+                    member("fields", array(fields)),
+                    member("cut", boolean(each.answer.isCut)),
+                    member("body", text(each.answer.text)),
+                ]))
+            }
+
+            let environments = chosen.map { object([member("project", text($0.name)), member("name", text($0.value))]) }
+            return render(object([member("environments", array(environments)), member("answers", array(made))]))
+        }
+    }
+
+    /// The answers of a request.
+    public fn of(_ file: String, _ title: String) -> RequestRecord[] => records.filter { $0.file == file && $0.title == title }
+
+    /// Keeps an answer, and lets the oldest go.
+    public mutating fn keep(_ sent: ReadyRequest, _ answer: RequestAnswer, file: String, environment: String, at time: Int) {
+        let secrets = sent.secrets
+        // Some more than is kept is looked through, so that what is secret is
+        // whole there; where little is left of that, none of it is kept.
+        let start = answer.shortened(to: RequestHistory.bodyLimit * 4)
+        var kept = answer
+        kept.display = ""
+        kept.failure = secrets.hidden(answer.failure)
+        kept.note = secrets.hidden(answer.note)
+        kept.fields = answer.fields.map { each in
+            let name = each.name.lowercased()
+            return RequestVariable(each.name, name == "set-cookie" || name.contains("token") ? RequestSecrets.mark : secrets.hidden(each.value))
+        }
+
+        // Taken out before it is cut, so that no half of one is left.
+        let isText = answer.kind == .Json || answer.kind == .Text
+        let bytes = isText ? secrets.hidden(start.text).utf8Bytes() : []
+        kept.isCut = answer.isCut || !isText && !answer.body.isEmpty || bytes.count > RequestHistory.bodyLimit
+        if start.isCut && !answer.isCut && bytes.count <= RequestHistory.bodyLimit {
+            kept.isCut = true
+            kept.body = []
+        } else {
+            kept.body = bytes.count > RequestHistory.bodyLimit ? String.fromUtf8Lossy(bytes[0..<RequestHistory.bodyLimit]).utf8Bytes() : bytes
+        }
+
+        records.insert(RequestRecord(file: file, title: secrets.hidden(sent.title), written: secrets.hidden(sent.written), environment: environment, at: time, answer: kept), at: 0)
+        var made: RequestRecord[] = []
+        for each in records {
+            if made.count < RequestHistory.all && made.filter({ $0.file == each.file && $0.title == each.title }).count < RequestHistory.each {
+                made.append(each)
+            }
+        }
+
+        records = made
+    }
+
+    /// Forgets a request's answers.
+    public mutating fn forget(_ file: String, _ title: String) {
+        records = records.filter { $0.file != file || $0.title != title }
+    }
+}

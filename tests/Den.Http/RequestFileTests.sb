@@ -1,0 +1,67 @@
+module RequestFileTests
+
+// Reading `.http` files (RequestFile) as other editors write them, and their
+// environments (RequestEnvironments).
+
+import Den.Http
+import Sable.Testing
+
+@test
+fn commentsNamesAndBodies() {
+    let file = RequestFile("# a file\r\n@a=1\r\n// @name first\r\nGET http://x/{{a}} HTTP/1.1\r\n# not sent: X: 1\r\nAccept: */*\r\n\r\n###\r\n\r\n### Second ###\r\nDELETE http://x/2\r\n\r\n# a line of the body\r\n\r\n// another\r\n\r\n")
+    expect(file.requests.count == 2)
+    expect(file.requests[0].name == "first" && file.requests[0].url == "http://x/{{a}}")
+    expect(file.requests[0].fields == [RequestVariable("Accept", "*/*")] && file.requests[0].body.isEmpty)
+    expect(file.requests[1].method == "DELETE" && file.requests[1].body == "# a line of the body\n\n// another")
+    expect(file.problems.isEmpty)
+    expect(file.request(at: 4)?.name == "first" && file.request(at: 12)?.method == "DELETE")
+}
+
+@test
+fn whatIsNotDoneIsSaid() {
+    let file = RequestFile("< {%\n request.x = 1\n%}\nGET http://x/1\n\n> {%\n client.log(1)\n%}\n### B\nPOST http://x/2\n\n< ./body.json\n### C\n# @timeout 5\nGET http://x/3\nnonsense\n### D\nGRPC x/y\n")
+    expect(file.requests.count == 4)
+    expect(file.problems.map { $0.line } == [0, 5, 11, 13, 15, 17])
+    expect(file.problems.map { $0.stops } == [true, false, true, false, true, true])
+    expect(file.requests[0].body.isEmpty && file.requests[1].body.isEmpty)
+    for entry in file.requests {
+        let (made, why) = ReadyRequest.make(entry, in: file, RequestEnvironments(), "")
+        expect(made == none && why.hasPrefix("Not sent, for line "), why)
+    }
+}
+
+@test
+fn anAddressMayHaveSpacesInItsNames() {
+    let file = RequestFile("GET {{ host }}/a\n")
+    expect(file.requests[0].method == "GET" && file.requests[0].url == "{{ host }}/a")
+    expect(RequestFile("{{ host }}/a\n").requests[0].url == "{{ host }}/a")
+}
+
+@test
+fn aValueCannotAddAField() {
+    let file = RequestFile("GET http://x/\nX-A: {{a}}\n")
+    let known = RequestEnvironments(shared: "{\"dev\": {\"a\": \"1\\r\\nX-B: 2\"}}")
+    let (made, why) = ReadyRequest.make(file.requests[0], in: file, known, "dev")
+    expect(made == none && why.contains("line break"))
+}
+
+@test
+fn environmentsAreReadAndChecked() {
+    let shared = "{\"dev\": {\"host\": \"a\", \"n\": 2, \"on\": true, \"SSLConfiguration\": {\"verifyHostCertificate\": false}}}"
+    let personal = "{\"dev\": {\"host\": \"b\"}, \"mine\": {\"SSLConfiguration\": {\"verifyHostCertificate\": false}}}"
+    let both = RequestEnvironments(shared: shared, personal: personal)
+    expect(both.names == ["dev", "mine"])
+    expect(both.values(of: "dev") == [RequestVariable("n", "2"), RequestVariable("on", "true"), RequestVariable("host", "b")])
+    // Only the user's own file may turn the check of certificates off.
+    expect(!both.takesAnyCertificate("dev") && both.takesAnyCertificate("mine") && both.problems.count == 1)
+    let broken = RequestEnvironments(shared: "", personal: "{\"dev\": {\"token\": \"s3cret\" oops")
+    expect(broken.names.isEmpty && broken.problems.count == 1 && !broken.problems[0].contains("s3cret"))
+}
+
+@test
+fn theFilesOwnVariablesComeFirst() {
+    let file = RequestFile("@host = http://mine\nGET {{host}}/{{path}}\n")
+    let known = RequestEnvironments(shared: "{\"dev\": {\"host\": \"http://theirs\", \"path\": \"p\"}}")
+    expect(ReadyRequest.make(file.requests[0], in: file, known, "dev").0!.url == "http://mine/p")
+    expect(ReadyRequest.make(file.requests[0], in: file, known, "live").1 == "Not sent: {{path}} has no value in live")
+}

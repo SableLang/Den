@@ -1,0 +1,150 @@
+module RequestSenderTests
+
+// Sending a file's requests (RequestSender), through a handler that uses no
+// network, and what is kept of the answers (RequestHistory).
+
+import Den.Http
+import Sable.Concurrency
+import Sable.Net.Http
+import Sable.Testing
+import Sable.Time
+
+fn ready(_ text: String, _ environments: RequestEnvironments = RequestEnvironments(), _ name: String = "") -> ReadyRequest {
+    let file = RequestFile(text)
+    let (made, why) = ReadyRequest.make(file.requests[0], in: file, environments, name)
+    expect(made != none, why)
+    return made!
+}
+
+fn answer(_ request: ReadyRequest, _ fake: FakeHttpHandler, limit: Int = 1000) async -> RequestAnswer {
+    let sender = RequestSender(through: fake, limit: limit)
+    var got = RequestAnswer()
+    sender.send(request) { got = $0 }
+    await sender.wait()
+    return got
+}
+
+@test
+async fn aRequestIsSentAsItIsWritten() {
+    let fake = FakeHttpHandler()
+    fake.respond(.created, headers: HttpHeaders([HttpField("Content-Type", "application/json")]), text: "{\"id\":7}")
+    let got = await answer(ready("POST http://localhost:8080/orders?a=1\nContent-Type: application/json\nX-One: 1\nX-One: 2\n\n{ \"n\": 1 }\n\n"), fake)
+    expect(got.said == "201 Created")
+    expect(got.shown == "{\n  \"id\": 7\n}")
+    let sent = fake.requests[0]
+    expect(sent.method.name == "POST" && sent.url.href == "http://localhost:8080/orders?a=1")
+    expect(sent.headers.values(for: "X-One") == ["1", "2"] && sent.headers["User-Agent"] == "Den")
+    expect((try! await sent.body!.text()) == "{ \"n\": 1 }")
+    expect(sent.body!.contentType == "application/json")
+}
+
+@test
+async fn nothingIsSentUnlessAsked() {
+    let fake = FakeHttpHandler()
+    fake.respond(.ok, always: true)
+    let sender = RequestSender(through: fake)
+    let file = RequestFile("GET http://localhost/\n")
+    _ = ReadyRequest.make(file.requests[0], in: file, RequestEnvironments(), "")
+    expect(!sender.poll() && !sender.isBusy)
+    expect(fake.requests.isEmpty)
+}
+
+@test
+async fn aFailureSaysWhich() {
+    let fake = FakeHttpHandler()
+    fake.fail(with: .Timeout(.seconds(60)))
+    fake.fail(with: .TooManyRedirects(3))
+    let request = ready("http://localhost/\n")
+    expect((await answer(request, fake)).said == "No answer in 60 s")
+    expect((await answer(request, fake)).said.hasPrefix("No answer: "))
+    expect((await answer(ready("GET nowhere\n"), fake)).said == "Not sent: nowhere is no address")
+}
+
+@test
+async fn oneStoppedIsToldNothing() {
+    let fake = FakeHttpHandler()
+    fake.respond(.ok, text: "first")
+    fake.respond(.ok, text: "second")
+    let sender = RequestSender(through: fake)
+    var said: String[] = []
+    sender.send(ready("GET http://localhost/1\n")) { said.append($0.text) }
+    expect(sender.stop() && !sender.isBusy && !sender.stop())
+    sender.send(ready("GET http://localhost/2\n")) { _ in said.append("answered") }
+    await sender.wait()
+    expect(said == ["answered"])
+}
+
+@test
+async fn aRedirectStaysWithItsHost() {
+    let fake = FakeHttpHandler()
+    fake.respond(HttpStatus(code: 302), headers: HttpHeaders([HttpField("Location", "/b")]), to: .post, url: "/a")
+    fake.respond(.ok, text: "b", to: .get, url: "/b")
+    let followed = await answer(ready("POST http://localhost/a\nContent-Type: text/plain\n\nx\n"), fake)
+    expect(followed.text == "b" && fake.requests.count == 2 && fake.requests[1].body == none)
+
+    let other = FakeHttpHandler()
+    other.respond(HttpStatus(code: 307), headers: HttpHeaders([HttpField("Location", "https://evil.example/")]), always: true)
+    let kept = await answer(ready("GET http://localhost/a\nX-Api-Key: k\n"), other)
+    expect(kept.status == 307 && kept.note.contains("https://evil.example"))
+    expect(other.requests.count == 1)
+
+    let asked = FakeHttpHandler()
+    asked.respond(HttpStatus(code: 302), headers: HttpHeaders([HttpField("Location", "/b")]), always: true)
+    expect((await answer(ready("# @no-redirect\nGET http://localhost/a\n"), asked)).status == 302)
+    expect(asked.requests.count == 1)
+}
+
+@test
+async fn aLongBodyIsCut() {
+    let fake = FakeHttpHandler()
+    fake.respond(.ok, text: "0123456789")
+    fake.respond(.ok, text: "0123456789")
+    let request = ready("GET http://localhost/\n")
+    let cut = await answer(request, fake, limit: 4)
+    expect(cut.text == "0123" && cut.isCut && cut.size == "4 B, and more")
+    expect(!(await answer(request, fake, limit: 10)).isCut)
+}
+
+@test
+async fn noSecretIsKept() {
+    let known = RequestEnvironments(shared: "{\"dev\": {\"host\": \"http://localhost\"}}", personal: "{\"dev\": {\"password\": \"p&ss \\\"w\\\"\", \"key\": \"k3y\"}, \"live\": {\"key\": \"l1ve\"}}")
+    let text = "### In\nPOST {{host}}/in?key={{key}}\nAuthorization: Basic me {{password}}\nX-Key: {{key}}\n\n{{password}}\n"
+    let fake = FakeHttpHandler()
+    // A service that says back everything it was sent.
+    fake.respond(always: true) { request in
+        var fields = HttpHeaders([HttpField("Set-Cookie", "session=s3ss"), HttpField("X-Echo", request.headers["X-Key"] ?? "")])
+        fields.add("Content-Type", "text/plain")
+        return HttpResponse(.ok, headers: fields, body: HttpBody(text: "\(request.url.href) \(request.headers["Authorization"] ?? "") p&ss \"w\" p&ss \\\"w\\\" l1ve"))
+    }
+
+    let request = ready(text, known, "dev")
+    let got = await answer(request, fake)
+    expect(got.text.contains("k3y") && got.text.contains("p&ss"))
+    var history = RequestHistory()
+    history.keep(request, got, file: "/p/in.http", environment: "dev", at: 1)
+    let credential = String((fake.requests[0].headers["Authorization"] ?? "").dropFirst(6))
+    for secret in ["k3y", "p&ss", "p%26ss", "l1ve", "s3ss", credential] {
+        expect(!secret.isEmpty && !history.json.contains(secret), secret)
+        expect(!request.written.contains(secret) && !request.title.contains(secret), secret)
+    }
+}
+
+@test
+fn aHistoryHasItsLimits() {
+    let request = ready("GET http://localhost/\n")
+    var answer = RequestAnswer()
+    answer.status = 200
+    answer.body = U8[](repeating: 0x61, count: RequestHistory.bodyLimit + 5)
+    var history = RequestHistory()
+    for at in 0..<RequestHistory.each + 3 {
+        history.keep(request, answer, file: "/a.http", environment: "", at: at)
+    }
+
+    let kept = history.of("/a.http", request.title)
+    expect(kept.count == RequestHistory.each && kept[0].at == RequestHistory.each + 2)
+    expect(kept[0].answer.isCut && kept[0].answer.body.count == RequestHistory.bodyLimit)
+    expect(RequestHistory(json: history.json) == history)
+    expect(RequestHistory(json: "no").records.isEmpty)
+    history.forget("/a.http", request.title)
+    expect(history.records.isEmpty)
+}

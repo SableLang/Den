@@ -1,0 +1,202 @@
+@component AnswerPane
+@tag answer-pane
+@param requests: Requests
+@event environmentAsked
+@event stopped
+@event saved
+<!-- Beside a .http file (Requests): the environment its requests are sent
+     in, and the last one's answer: its status, time and size, then its body,
+     header fields or those before it. The text itself is the answerEditor
+     under this (ui/editor.axml). -->
+<style>
+    :host { @apply flex flex-col shrink-0 min-w-0 text-[12px] bg-side; }
+    :host(.filling) { @apply grow min-h-0; }
+    answer-bar { @apply flex items-center shrink-0 gap-2 px-3 h-[30px] border-b border-line; }
+    answer-status { @apply min-w-0 truncate font-semibold; }
+    answer-status.good { color: var(--den-ok); }
+    answer-status.bad { color: var(--den-removed); }
+    answer-said { @apply shrink-0 text-[11px] text-muted; }
+    answer-gap { @apply grow; }
+    answer-part { @apply shrink-0 px-2 py-0.5 rounded text-[11px] text-muted; }
+    answer-part:hover { @apply text-fg; }
+    answer-part.chosen { @apply bg-row text-fg; }
+    answer-choice { @apply flex items-center shrink-0 gap-1 px-1.5 py-0.5 rounded text-[11px] text-muted; }
+    answer-choice:hover { @apply bg-hover text-fg; }
+    answer-note { @apply px-3 py-1.5 border-b border-line text-[11px]; color: var(--warning); }
+    answer-help { @apply p-4 text-muted; }
+    answer-picture { @apply flex items-center justify-center grow min-h-0 p-4; }
+    answer-row { @apply flex items-center shrink-0 gap-3 px-3 py-1.5 border-b border-line; }
+    answer-row:hover { @apply bg-hover; }
+</style>
+<answer-bar>
+    <answer-status class="@statusClass">@status</answer-status>
+    <answer-said>@facts</answer-said>
+    <answer-gap/>
+    @if (isSending) {
+        <Button label="Stop" variant="Subtle" on:click="@stop"/>
+    }
+    <answer-choice on:click="@chooseEnvironment" use:help="The environment variables have their values from"><Icon name="web"/>@environment</answer-choice>
+</answer-bar>
+@if (isUnchecked) {
+    <answer-note>@uncheckedSaid</answer-note>
+}
+@if (hasNote) {
+    <answer-note>@note</answer-note>
+}
+@if (hasParts) {
+    <answer-bar>
+        <answer-part class="@bodyClass" on:click="@showBody">Body</answer-part>
+        <answer-part class="@fieldsClass" on:click="@showFields">Header Fields</answer-part>
+        <answer-part class="@historyClass" on:click="@showHistory">History</answer-part>
+        <answer-gap/>
+        @if (canSave) {
+            <answer-choice on:click="@save" use:help="Save the whole body as it came">Save As…</answer-choice>
+        }
+    </answer-bar>
+}
+@if (hasHelp) {
+    <answer-help>@help</answer-help>
+}
+@if (hasPicture) {
+    <answer-picture><Image source="@picture" description="The picture the request was answered with"/></answer-picture>
+}
+@if (showsHistory) {
+    <ScrollView class="grow min-h-0">
+        @for (var row in rows) {
+            <AnswerItem record="@row" on:chosen="@show"/>
+        }
+    </ScrollView>
+}
+
+@code {
+    var record: RequestRecord? => requests.answer
+    var isSending: Bool => !requests.sending.value.isEmpty
+    var refusal: String => requests.refusal.value
+    var part: String => requests.part.value
+
+    var status: String {
+        get {
+            if isSending {
+                return "Sending \(requests.sending.value)…"
+            }
+
+            // Why is under the bar, where there is room for it.
+            if !refusal.isEmpty {
+                return refusal == "Stopped" ? refusal : "Not sent"
+            }
+
+            return record.map { $0.answer.failure.isEmpty ? $0.answer.said : "No answer" } ?? ""
+        }
+    }
+
+    var statusClass: String {
+        get {
+            if isSending {
+                return ""
+            }
+
+            if !refusal.isEmpty {
+                return "bad"
+            }
+
+            return record.map { $0.answer.failure.isEmpty && $0.answer.status < 400 ? "good" : "bad" } ?? ""
+        }
+    }
+
+    var facts: String {
+        get {
+            guard !isSending, let shown = record, shown.answer.failure.isEmpty else {
+                return ""
+            }
+
+            return "\(shown.answer.took)  ·  \(shown.answer.size)"
+        }
+    }
+
+    var environment: String => requests.environment.value.isEmpty ? "No Environment" : requests.environment.value
+
+    var isUnchecked: Bool {
+        get {
+            _ = requests.changes.value
+            return requests.environments.takesAnyCertificate(requests.environment.value)
+        }
+    }
+
+    var uncheckedSaid: String => "Certificates are not checked in \(environment): anyone between here and the server can read and change what is sent"
+    var note: String => isSending ? "" : (record?.answer.note ?? "")
+    var hasNote: Bool => !note.isEmpty
+    var hasParts: Bool => !isSending && record != none
+    var bodyClass: String => part == "body" ? "chosen" : ""
+    var fieldsClass: String => part == "fields" ? "chosen" : ""
+    var historyClass: String => part == "history" ? "chosen" : ""
+    var canSave: Bool => !(record?.answer.body.isEmpty ?? true)
+    var picture: String => requests.picture.value
+    var hasPicture: Bool => hasParts && part == "body" && !picture.isEmpty
+    var showsHistory: Bool => hasParts && part == "history"
+
+    var help: String {
+        get {
+            if isSending || refusal == "Stopped" {
+                return ""
+            }
+
+            if !refusal.isEmpty {
+                return refusal
+            }
+
+            guard let shown = record else {
+                return "Press the mark beside a request to send it. Nothing is sent until you do."
+            }
+
+            if part == "history" || requests.text != none || !picture.isEmpty {
+                return ""
+            }
+
+            if !shown.answer.failure.isEmpty {
+                return shown.answer.failure
+            }
+
+            return part == "fields" ? "No header fields" : (shown.answer.isCut ? "Its body was not kept" : "The answer has no body")
+        }
+    }
+
+    var hasHelp: Bool => !help.isEmpty
+
+    var rows: (any Any)[] {
+        get {
+            guard let shown = record else {
+                return []
+            }
+
+            return Rows.boxed(requests.history.of(shown.file, shown.title))
+        }
+    }
+
+    fn showBody() {
+        requests.part.value = "body"
+    }
+
+    fn showFields() {
+        requests.part.value = "fields"
+    }
+
+    fn showHistory() {
+        requests.part.value = "history"
+    }
+
+    fn show(_ record: RequestRecord) {
+        requests.show(record)
+    }
+
+    fn chooseEnvironment() {
+        environmentAsked()
+    }
+
+    fn stop() {
+        stopped()
+    }
+
+    fn save() {
+        saved()
+    }
+}

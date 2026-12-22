@@ -15,9 +15,9 @@ commands; this file is what to hold to while changing things.
   upstream issue and lists what to undo once it is fixed; the workaround's
   comment links both.
 - **The core modules know nothing of a window.** `Den.Toolchain`,
-  `Den.Workspace`, `Den.SourceControl`, `Den.GitHub`, `Den.Vim` and
-  `Den.Notebook` import neither Anbu nor Platform; what can be decided without a window is decided there, and
-  tested.
+  `Den.Workspace`, `Den.SourceControl`, `Den.GitHub`, `Den.Vim`,
+  `Den.Http` and `Den.Notebook` import neither Anbu nor Platform; what can be
+  decided without a window is decided there, and tested.
 - **The view is markup and stylesheets.** Elements are made in code only where
   markup cannot (a `TreeView`'s nodes and their icons). Colours are tokens
   from `ui/theme.acss`, in both themes.
