@@ -46,7 +46,7 @@ fn theWholeRenameIsWorkedOutFirst() {
     let folder = made()
     let worked = plan(folder)
     expect(worked.problems.isEmpty && worked.files.count == 2 && worked.places == 4 && worked.hasProse)
-    expect(worked.moving?.to == "\(folder.path)/src/Figure.sb")
+    expect(worked.moving?.to == "\(folder.path.appending("src").appending("Figure.sb"))")
     expect(worked.files[1].lines(prose: true).map { $0.after } == ["/// Makes `Figure`s.", "fn make() -> Figure {", "    return Figure()"])
     expect(worked.said == "Renamed Shape to Figure in 4 places in 2 files, and its file renamed")
 }
@@ -86,7 +86,7 @@ fn oneUndoTakesAllOfItBack() {
 @test
 fn aFileThatCannotBeWrittenIsNamedAndLeftToUndoAgain() {
     let folder = made()
-    let main = "\(folder.path)/src/main.sb"
+    let main = "\(folder.path.appending("src").appending("main.sb"))"
     var record = RenameRecord()
     for (path, text) in plan(folder).changes {
         record.add(path, before: try! File.read(FilePath(path)), after: text)

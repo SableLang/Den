@@ -429,7 +429,7 @@ final class GitHub {
         let elsewhere = run.commit != commit.peek() ? " (checked at \(String(run.commit.prefix(7))), not the commit checked out)" : ""
         var made: Issue[] = []
         for (_, code, message, path, line, column, isError) in said {
-            made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHub.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: "\(root)/\(path)", line: line, column: column))
+            made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHub.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: WholePath.joined(root, path), line: line, column: column))
         }
 
         failed(made)
@@ -620,7 +620,7 @@ final class GitHub {
     // The repository's pull request template, where it has one.
     fn template() -> String {
         for place in [".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/pull_request_template.md"] {
-            if let text = try? File.read(FilePath("\(root)/\(place)")) {
+            if let text = try? File.read(FilePath(WholePath.joined(root, place))) {
                 return text
             }
         }

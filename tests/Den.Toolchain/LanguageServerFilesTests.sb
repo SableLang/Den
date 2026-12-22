@@ -1,0 +1,73 @@
+module LanguageServerFilesTests
+
+// LanguageServer (Den.Toolchain) with the `sable` installed, which is there
+// where it runs these: what it says of a project's files names them by the
+// paths Den has (SableLang/Den#191).
+
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Testing
+
+// Polls until something is there.
+async fn wait(_ server: LanguageServer, until done: () -> Bool) {
+    while !done() && server.isRunning {
+        server.poll()
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+fn at(_ path: String, _ line: Int, _ unit: Int) -> Member[] => [
+    member("textDocument", object([member("uri", .Text(value: FileUri.of(path)))])),
+    member("position", ServerPlace(line: line, unit: unit).json),
+]
+
+@test(timeout: .seconds(240))
+fn whatItNamesIsTheFileAsDenHasIt() async {
+    // A space, and a letter that is not ASCII.
+    let made = try! Temp.directory(startingWith: "den lsp é ")
+    let root = made.path
+    try! Directory.create(root.appending("src"))
+    try! File.write(root.appending("package.sb"), "import Sable.Build\n\nlet manifest = Package {\n    name: \"small\",\n    version: \"0.1.0\",\n    edition: 2027,\n    targets: [.library(path: \"src/lib.sb\")],\n}\n")
+    let text = "module Small\n\npublic fn one() -> Int => 1\n\npublic fn two() -> Int => one() + wrong\n"
+    let path = WholePath.joined("\(root)", "src/lib.sb")
+    try! File.write(FilePath(path), text)
+
+    let server = LanguageServer(in: "\(root)")
+    var ended = ""
+    var wrong: String[] = []
+    server.ended = { ended = $0 }
+    server.told = { method, said in
+        if method == "textDocument/publishDiagnostics", !itemsOf(field(said, "diagnostics") ?? .Null).isEmpty {
+            wrong.append(FileUri.path(field(said, "uri").flatMap { asText($0) } ?? "") ?? "")
+        }
+    }
+
+    server.notify("textDocument/didOpen", object([member("textDocument", object([member("uri", .Text(value: FileUri.of(path))), member("languageId", .Text(value: "sable")), member("version", integer(1)), member("text", .Text(value: text))]))]))
+    await wait(server, until: { !wrong.isEmpty })
+    expect(wrong.first == path, "\(wrong) \(ended)")
+
+    var answer: JsonValue? = none
+    server.request("textDocument/definition", object(at(path, 4, 27))) { answer = $0 ?? .Null }
+    await wait(server, until: { answer != none })
+    let places = ServerLocation.all(in: answer ?? .Null)
+    expect(places.map { $0.path } == [path], "\(places) \(ended)")
+
+    // As the file is once the error is mended.
+    server.notify("textDocument/didChange", object([member("textDocument", object([member("uri", .Text(value: FileUri.of(path))), member("version", integer(2))])), member("contentChanges", array([object([member("text", .Text(value: text.replacing("wrong", with: "1")))])]))]))
+    var renamed: JsonValue? = none
+    var refusal = ""
+    var asked = at(path, 2, 10)
+    asked.append(member("newName", .Text(value: "uno")))
+    server.request("textDocument/rename", object(asked), refused: {
+        refusal = $0
+        renamed = .Null
+    }) { renamed = $0 ?? .Null }
+
+    await wait(server, until: { renamed != none })
+    let edits = ServerEdit.all(inWorkspaceEdit: renamed ?? .Null)
+    expect(edits.count == 2 && edits.filter { $0.path != path }.isEmpty, "\(edits) \(refusal) \(ended)")
+    server.stop()
+}

@@ -38,9 +38,14 @@ public struct MemberProblem: Sendable {
     /// where it failed for another reason.
     public static fn of(failure lines: String[]) -> MemberProblem? {
         for line in lines {
-            // A path with a colon in it is not read.
-            let parts = line.split(":").map { String($0) }
-            guard line.hasPrefix("error: "), parts.count >= 6, parts[1].hasSuffix("/package.sb"), let number = try? Int.parse(parts[2]) else {
+            // A path with a colon in it is not read, but for a drive's.
+            var parts = line.split(":").map { String($0) }
+            if parts.count > 2 && WholePath.isWindows("\(parts[1].trimmed()):\(parts[2])") {
+                parts[1] = "\(parts[1]):\(parts[2])"
+                parts.remove(at: 2)
+            }
+
+            guard line.hasPrefix("error: "), parts.count >= 6, WholePath.slashed(parts[1].trimmed()).hasSuffix("/package.sb"), let number = try? Int.parse(parts[2]) else {
                 continue
             }
 
@@ -62,8 +67,8 @@ public struct MemberProblem: Sendable {
         var found: MemberProblem[] = []
         for member in manifest.named {
             let parts = WorkspaceManifest.parts(member)
-            let folder = parts.isEmpty ? root : "\(root)/\(parts.joined(separator: "/"))"
-            if !exists("\(folder)/package.sb") {
+            let folder = parts.isEmpty ? root : WholePath.joined(root, parts.joined(separator: "/"))
+            if !exists(WholePath.joined(folder, "package.sb")) {
                 found.append(MemberProblem(folder: folder, reason: "not there"))
             }
         }

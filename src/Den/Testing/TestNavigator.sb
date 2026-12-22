@@ -202,7 +202,7 @@ final class TestNavigator: ProjectPart {
 
         var read: [String: FileCoverage] = [:]
         for file in FileCoverage.read(text) {
-            let whole = WholePath.isAbsolute(file.path) ? file.path : "\(project.root.appending(file.path))"
+            let whole = WholePath.isAbsolute(file.path) ? file.path : WholePath.joined("\(project.root)", file.path)
             read[whole] = file
             coveredText[whole] = (try? File.read(FilePath(whole))) ?? ""
         }
@@ -426,7 +426,7 @@ final class TestNavigator: ProjectPart {
         runs?(.test(options))
     }
 
-    fn whole(_ file: String) -> String => WholePath.isAbsolute(file) ? file : "\(project.root.appending(file))"
+    fn whole(_ file: String) -> String => WholePath.isAbsolute(file) ? file : WholePath.joined("\(project.root)", file)
 
     // ---- The benchmarks ---------------------------------------------------------
 

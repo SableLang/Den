@@ -65,6 +65,23 @@ fn aReadOnlyFileIsLeftAndTheChangeStillHolds() {
     _ = folder
 }
 
+// Where it is written first there is a folder: no system writes it.
+@test
+fn aFileThatCannotBeWrittenLosesNothing() {
+    let (folder, path) = place()
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.write(path, "editor.fontSize = 14\n")
+    try! Directory.create(FilePath("\(path).writing"))
+    let store = SettingsStore(path)
+    expect(store.set("editor.tabSize", "2") != none)
+    expect(store.file.value("editor.tabSize") == "2")
+    expect(try! File.read(path) == "editor.fontSize = 14\n")
+    _ = folder
+}
+
+#if !os(windows)
+
+// Windows keeps no folder from being written in by its permissions.
 @test
 fn aFolderThatCannotBeWrittenLosesNothing() {
     let (folder, path) = place()
@@ -78,6 +95,8 @@ fn aFolderThatCannotBeWrittenLosesNothing() {
     try! File.setPermissions(path.parent!, FilePermissions(mode: 0o755))
     _ = folder
 }
+
+#endif
 
 @test
 fn aFileThatCannotBeReadIsLeftAsItIs() {

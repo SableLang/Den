@@ -58,7 +58,8 @@ def main():
     text = MANIFEST.format(edition=edition[1], modules=", ".join(f'.core("{each}")' for each in modules))
     (PLACE / "package.sb").write_text(text, encoding="utf-8")
 
-    sable = os.environ.get("SABLE") or "sable"
+    # On Windows it is a sable.cmd, which only its whole path starts.
+    sable = os.environ.get("SABLE") or shutil.which("sable") or "sable"
     sys.exit(subprocess.run([sable, "test", "--doc", *sys.argv[1:]], cwd=PLACE).returncode)
 
 

@@ -1,17 +1,19 @@
 module CommandOutputTests
 
 // CommandOutput (Den.Toolchain): a command's lines, given together as it
-// ends. The programs run are the system's, not `sable`.
+// ends. The programs run are the system's, and on Windows `sable` too, which
+// is there where it runs these.
 
 import Den.Toolchain
 import Sable.Concurrency
+import Sable.IO
 import Sable.Testing
 
 // What a command told, waited for.
-async fn told(_ command: String[], output: Bool, input: String? = none) -> (Bool, String[]) {
+async fn told(_ command: String[], in folder: String = "/", output: Bool, input: String? = none) -> (Bool, String[]) {
     var answer: (Bool, String[])? = none
     let commands = Commands()
-    commands.run(command, in: "/", output: output, input: input) { succeeded, lines in answer = (succeeded, lines) }
+    commands.run(command, in: folder, output: output, input: input) { succeeded, lines in answer = (succeeded, lines) }
     while true {
         commands.poll()
         if let given = answer {
@@ -46,6 +48,43 @@ fn itIsGivenItsInput() async {
 fn oneThatIsNotThereFails() async {
     let (succeeded, lines) = await told(["/no/such/program"], output: true)
     expect(!succeeded && !lines.isEmpty)
+}
+
+#else
+
+@test(timeout: .seconds(60))
+fn theErrorsOfOneAreGivenWhereItFailed() async {
+    let (succeeded, lines) = await told(["cmd.exe", "/C", "echo out& echo warning>&2"], in: "C:\\", output: true)
+    expect(succeeded && lines == ["out"], "\(lines)")
+    let (failed, all) = await told(["cmd.exe", "/C", "echo out& echo wrong>&2& exit 2"], in: "C:\\", output: true)
+    expect(!failed && all == ["out", "wrong"], "\(all)")
+}
+
+// A scheme's Shell step means what it means typed at a prompt
+// (SableLang/Den#224), in a folder with a space in its name too.
+@test(timeout: .seconds(60))
+fn aStepWithQuotesDoesWhatWasTyped() async {
+    let folder = try! Temp.directory(startingWith: "den step ")
+    let step = try! ShellStep.write("mkdir \"new folder\" && echo \"a & b\" é> \"new folder\\said.txt\" && for %i in (1 2) do @echo %i", in: folder.path)
+    let (succeeded, lines) = await told(["cmd.exe", "/C", step], in: "\(folder.path)", output: true)
+    expect(succeeded && lines == ["1", "2"], "\(lines)")
+    let said = try? File.read(folder.path.appending("new folder").appending("said.txt"))
+    expect(said?.trimmed() == "\"a & b\" é", said ?? "nothing was written")
+}
+
+@test(timeout: .seconds(60))
+fn aStepThatFailsSaysSo() async {
+    let folder = try! Temp.directory(startingWith: "den-step-")
+    let step = try! ShellStep.write("exit /b 3", in: folder.path)
+    let (succeeded, _) = await told(["cmd.exe", "/C", step], in: "\(folder.path)", output: true)
+    expect(!succeeded)
+}
+
+// The one installed, which is a script beside a .cmd (SableLang/Den#227).
+@test(timeout: .seconds(60))
+fn theSableInstalledIsStarted() async {
+    let (succeeded, lines) = await told(["sable", "--version"], in: "C:\\", output: true)
+    expect(succeeded && (lines.first ?? "").contains("sable"), "\(SableProgram.path()): \(lines)")
 }
 
 #endif

@@ -518,13 +518,13 @@ extension DenApp {
             palette.add(["--bin", "--lib"].map { kind in
                 PaletteItem { title: name, detail: kind == "--bin" ? "A program, in \(parent)" : "A library, in \(parent)", icon: "package-variant-closed", run: {
                     app.sable.run(["new", name, kind], in: parent) { succeeded, lines in
-                        if succeeded && app.hasProject && app.project.isWorkspace && WholePath.isInside("\(parent)/\(name)", "\(app.project.root)") {
+                        if succeeded && app.hasProject && app.project.isWorkspace && WholePath.isInside(WholePath.joined(parent, name), "\(app.project.root)") {
                             // `sable new` has made it a member.
                             app.schemes.describe()
                             app.navigator.sync([parent])
                             app.console.write("\(name) is a member of \(app.project.name)", kind: "info")
                         } else if succeeded {
-                            app.show(Project("\(parent)/\(name)"))
+                            app.show(Project(WholePath.joined(parent, name)))
                         } else {
                             app.console.write("sable new \(name) failed: \(lines.last ?? "")", kind: "error")
                         }

@@ -30,7 +30,7 @@ public enum WholePath {
     /// The path with `/` between its parts.
     ///
     /// ```sable
-    /// assert(WholePath.slashed("C:\\p\\src") == "C:/p/src" && WholePath.slashed("/p/a\\b") == "/p/a\\b")
+    /// assert(WholePath.slashed("C:\\p\\src") == "C:/p/src" && WholePath.slashed("/p/src") == "/p/src")
     /// ```
     public static fn slashed(_ path: String) -> String {
         #if os(windows)
@@ -39,6 +39,22 @@ public enum WholePath {
         return isWindows(path) ? path.replacing("\\", with: "/") : path
         #endif
     }
+
+    /// The path as its system writes it, so that one file is spelled one way:
+    /// a path of Windows with `\` between its parts, though git and some of
+    /// what is typed have `/`.
+    ///
+    /// ```sable
+    /// assert(WholePath.native("C:/p/src\\a.sb") == "C:\\p\\src\\a.sb" && WholePath.native("/p/a.sb") == "/p/a.sb")
+    /// ```
+    public static fn native(_ path: String) -> String => isWindows(path) ? path.replacing("/", with: "\\") : path
+
+    /// What is in a folder, by its path from there.
+    ///
+    /// ```sable
+    /// assert(WholePath.joined("/p", "src/a.sb") == "/p/src/a.sb" && WholePath.joined("C:\\p", "src/a.sb") == "C:\\p\\src\\a.sb")
+    /// ```
+    public static fn joined(_ folder: String, _ inside: String) -> String => native("\(folder)/\(inside)")
 
     /// Its last part.
     ///

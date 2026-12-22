@@ -1,5 +1,7 @@
 module Den.SourceControl
 
+import Den.Workspace
+
 /// A worktree of a repository, as `git worktree list --porcelain -z` says
 /// it: the main one first, then those added, each checked out at its own
 /// folder.
@@ -30,7 +32,7 @@ public struct GitWorktree: Sendable {
     }
 
     /// Its folder's name.
-    public var name: String => path.split("/").last.map { String($0) } ?? path
+    public var name: String => WholePath.name(path)
 
     /// What `worktree list` is given to write what `read` reads.
     public static let listing: String[] = ["worktree", "list", "--porcelain", "-z"]
@@ -57,7 +59,7 @@ public struct GitWorktree: Sendable {
                     found.append(made)
                 }
 
-                var made = GitWorktree(path: value)
+                var made = GitWorktree(path: WholePath.native(value))
                 made.isMain = found.isEmpty
                 current = made
                 continue

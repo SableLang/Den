@@ -92,7 +92,7 @@ public final class GitRepository {
                     continue
                 }
 
-                let path = "\(at)/\(name)"
+                let path = WholePath.joined(at, name)
                 if hasGit(path) {
                     found.append(path)
                     if found.count >= atMost {
@@ -175,9 +175,10 @@ public final class GitRepository {
             locating = none
             let lines = result.output.lines()
             if result.succeeded && lines.count >= 2 {
-                root = lines[0]
-                gitFolder = lines[1]
-                commonFolder = lines.count >= 3 ? lines[2] : lines[1]
+                // Git writes / between a path's parts on Windows too.
+                root = WholePath.native(lines[0])
+                gitFolder = WholePath.native(lines[1])
+                commonFolder = WholePath.native(lines.count >= 3 ? lines[2] : lines[1])
                 ask()
             } else {
                 failure = result.errors.contains("not a git repository") || result.succeeded ? "" : result.reason
@@ -259,7 +260,7 @@ public final class GitRepository {
     public fn relative(_ path: String) -> String? => WholePath.inside(path, of: root)
 
     /// A path git names, made whole.
-    public fn whole(_ path: String) -> String => "\(root)/\(path)"
+    public fn whole(_ path: String) -> String => WholePath.joined(root, path)
 
     /// The change git has for a file, by its whole path; none where it has
     /// none.

@@ -67,7 +67,7 @@ final class Desk {
         }
     }
 
-    fn path(_ name: String) -> String => "\(folder.path.appending(name))"
+    fn path(_ name: String) -> String => WholePath.joined("\(folder.path)", name)
 
     fn write(_ name: String, _ text: String) {
         try! File.write(FilePath(path(name)), text)
@@ -122,7 +122,7 @@ fn aNameThatIsAnothersIsRefusedAlsoByCaseAlone() {
 fn aRenameOfCaseThatFailsGivesTheOldNameBack() {
     // As a disk that tells case apart, with the other name there.
     let desk = Desk(FileWork(renaming: { from, to in
-        if to.hasSuffix("/A.sb") {
+        if FilePath(to).fileName == "A.sb" {
             _ = try File.read(FilePath("\(to).nothing"))
         }
 

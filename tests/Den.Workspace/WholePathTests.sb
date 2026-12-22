@@ -13,7 +13,7 @@ fn whatIsInAFolderIsSaidFromThere(_ line: String) {
     expect(WholePath.inside(parts[1], of: parts[0]) == "src/a.sb" && WholePath.isInside(parts[1], parts[0]))
 }
 
-@test(arguments: ["/p|/pa/a.sb", "C:\\p|C:\\pa\\a.sb", "C:\\p|D:\\p\\a.sb", "/p|C:\\p\\a.sb", "/p|/p\\a.sb"])
+@test(arguments: ["/p|/pa/a.sb", "C:\\p|C:\\pa\\a.sb", "C:\\p|D:\\p\\a.sb", "/p|C:\\p\\a.sb"])
 fn whatIsNotInItIsNot(_ line: String) {
     let parts = line.split("|").map { String($0) }
     expect(WholePath.inside(parts[1], of: parts[0]) == none && !WholePath.isInside(parts[1], parts[0]))
@@ -38,4 +38,35 @@ fn aProjectsNameIsItsFoldersOnWindowsToo() {
 fn aBreakpointFollowsItsFolder() {
     var one = Breakpoint(1, path: "C:\\p\\src\\main.sb", line: 2)
     expect(one.follow("C:\\p\\src", to: "C:\\p\\code") && one.path == "C:\\p\\code\\main.sb" && one.file == "main.sb")
+}
+
+#if !os(windows)
+
+// There a \ is a letter of a name.
+@test
+fn aBackslashIsOfTheName() {
+    expect(WholePath.inside("/p\\a.sb", of: "/p") == none && WholePath.slashed("/p/a\\b") == "/p/a\\b")
+}
+
+#endif
+
+// What is made of a folder and a name is spelled as the system's own paths
+// are, and as the tabs have them: they are compared as text.
+@test
+fn aFileOfWindowsIsSpelledOneWay() {
+    let nothing = { (_: String) in false }
+    expect(FileTransfer.plan(["C:\\p\\a.sb"], into: "C:\\p\\src", copying: false, exists: nothing).items[0].to == "C:\\p\\src\\a.sb")
+    expect(FileNaming.copy(of: "a.sb", in: "C:\\p", exists: nothing) == "C:\\p\\a copy.sb")
+    let broken = MemberProblem.of(failure: ["error: C:\\w\\app\\package.sb:3:5: S1001: expected ')'"])
+    expect(broken?.folder == "C:\\w\\app" && broken?.line == 3)
+}
+
+@test
+fn aPathOfTheSystemsIsAsItIsWritten() {
+    let folder = try! Temp.directory(startingWith: "den-paths-")
+    try! File.write(folder.path.appending("a.sb"), "")
+    let listed = Project.entries(of: folder.path)[0].path
+    expect(listed == WholePath.joined("\(folder.path)", "a.sb"))
+    // A tab's path (Documents.open), however the file was named.
+    expect("\(FilePath("\(folder.path)/a.sb").absolute().lexicallyNormalized())" == listed)
 }

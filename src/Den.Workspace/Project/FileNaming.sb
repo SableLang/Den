@@ -57,7 +57,7 @@ public enum FileNaming {
             return none
         }
 
-        let whole = "\(folder)/\(name)"
+        let whole = WholePath.joined(folder, name)
         let isCase = !renaming.isEmpty && name.lowercased() == renaming.lowercased()
         if isCase ? lists(whole) : exists(whole) {
             return "\(name) is in \(FilePath(folder).fileName ?? folder) already"
@@ -162,7 +162,7 @@ public enum FileNaming {
         let ext = dot > 0 ? String(name.dropFirst(dot)) : ""
         var number = 1
         while true {
-            let tried = "\(folder)/\(stem) copy\(number == 1 ? "" : " \(number)")\(ext)"
+            let tried = WholePath.joined(folder, "\(stem) copy\(number == 1 ? "" : " \(number)")\(ext)")
             if !exists(tried) {
                 return tried
             }

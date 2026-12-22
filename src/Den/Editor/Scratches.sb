@@ -45,7 +45,7 @@ final class Scratches: ProjectPart {
         let names = (try? Directory.list(Scratches.folder)) ?? []
         var found: String[] = []
         for name in names where name.hasSuffix(".sb") {
-            found.append("\(Scratches.folder)/\(name)")
+            found.append(WholePath.joined(Scratches.folder, name))
         }
 
         return found
@@ -55,10 +55,10 @@ final class Scratches: ProjectPart {
     fn make() {
         _ = try? Directory.create(Scratches.folder, recursive: true)
         var number = 1
-        var path = "\(Scratches.folder)/scratch.sb"
+        var path = WholePath.joined(Scratches.folder, "scratch.sb")
         while File.exists(path) {
             number += 1
-            path = "\(Scratches.folder)/scratch-\(number).sb"
+            path = WholePath.joined(Scratches.folder, "scratch-\(number).sb")
         }
 
         let named = project.isPackage ? "import a module of \(project.name) by name, " : ""
