@@ -1,7 +1,8 @@
 @param den: DenApp
 <!-- The editor: its tabs and jump bar (EditorHead), or "No Editor"; one
      CodeEditor whose buffer is the active file's — DenApp swaps it as the
-     tab changes — or, for a comparison's tab, the CodeDiffEditor, or for a
+     tab changes — or, for a comparison's tab, the CodeDiffEditor, for a merge's
+     its own CodeMergeEditor under a MergeBar (DenApp.show(merge:)), or for a
      notebook its cells (NotebookEditor); beside an .axml file, the canvas
      (CanvasPane); and the bar under them. -->
 <editor-area class="flex flex-col grow min-h-0 bg-editor">
@@ -12,6 +13,10 @@
     @for (var notebook in den.notebookShown.value) {
         <NotebookEditor notebooks="@notebook" on:ran="@cmd.runNotebook" on:stopped="@cmd.stopNotebook"/>
     }
+    @for (var merge in den.mergeShown.value) {
+        <MergeBar merge="@merge" on:nextAsked="@cmd.nextConflict" on:previousAsked="@cmd.previousConflict" on:baseToggled="@cmd.showBase" on:textAsked="@cmd.mergeAsText" on:resolved="@cmd.markResolved"/>
+    }
+    <merge-host ref="@mergeHost" class="flex flex-col grow min-h-0 @(den.mergeClass)"/>
     <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @(den.diffClass)"/>
     <editor-row class="flex grow min-h-0 @(den.editorClass)">
         <SplitView class="canvas-split grow min-w-0 min-h-0 @(den.canvas.splitClass)" ratio="0.55" minimumRatio="0.15">

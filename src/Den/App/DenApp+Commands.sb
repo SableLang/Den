@@ -122,10 +122,13 @@ extension DenApp {
         command("quit", "Quit Den", "File", "Ctrl+Q") { app.askToQuit() }
 
         command("undo", "Undo", "Edit") {
-            if app.inTree { app.fileActions.undo() } else { app.editor?.undo() }
+            if app.inTree { app.fileActions.undo() } else if let merge = app.merging { merge.view.undo() } else { app.editor?.undo() }
         }
 
-        command("redo", "Redo", "Edit") { _ = app.editor?.redo() }
+        command("redo", "Redo", "Edit") {
+            if let merge = app.merging { merge.view.redo() } else { app.editor?.redo() }
+        }
+
         command("cut", "Cut", "Edit") {
             if app.inTree { app.fileActions.copy(cut: true) } else { app.editor?.cut() }
         }
@@ -258,6 +261,7 @@ extension DenApp {
 
         registerToolchain()
         registerSourceControl()
+        registerMerging()
         registerRepositories()
         registerGitHub()
         registerFiles()

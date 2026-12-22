@@ -1,0 +1,53 @@
+module Den
+
+import Anbu.Controls.Advanced
+
+// A change since the last commit, shown under its lines as its bar is
+// pressed: what was there before, and what Stage and Discard are for.
+final class ChangePeek {
+    static let linesAtMost: Int = 14
+
+    let path: String
+    let change: CodeLineChange
+
+    // The line it was asked for at, which is in the change.
+    let line: Int
+    let old: String[]
+    var zone: CodeViewZone? = none
+
+    init(path: String, change: CodeLineChange, line: Int, old: String[]) {
+        self.path = path
+        self.change = change
+        self.line = line
+        self.old = old
+    }
+
+    var title: String {
+        get {
+            let now = change.modifiedCount == 1 ? "1 line" : "\(change.modifiedCount) lines"
+            let was = change.originalCount == 1 ? "1 line" : "\(change.originalCount) lines"
+            if change.isInsertion {
+                return "\(now) added since the last commit"
+            }
+
+            return change.isDeletion ? "\(was) removed since the last commit" : "\(was) of the last commit, now \(now)"
+        }
+    }
+
+    // The lines there were, the first of them where they are many.
+    var shown: String[] {
+        get {
+            if old.count <= ChangePeek.linesAtMost {
+                return old
+            }
+
+            var made = old[0..<ChangePeek.linesAtMost].toArray()
+            made.append("… \(old.count - ChangePeek.linesAtMost) more lines")
+            return made
+        }
+    }
+
+    // How many of the editor's rows it takes: its title and its buttons, and
+    // a row for each line.
+    var rows: Int => 1 + shown.count
+}

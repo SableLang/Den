@@ -138,12 +138,12 @@ extension DenApp {
         }
 
         if all || key == "editor.fontSize" || key == "editor.lineHeight" || key == "editor.font" {
-            let size = settings.number("editor.fontSize")
-            let height = (size * settings.number("editor.lineHeight") + 50) / 100
-            view.setStyle("font-size", "\(size)px")
-            view.setStyle("--row-height", "\(height < size + 2 ? size + 2 : height)px")
-            let family = settings.value("editor.font").replacing("\"", with: "").trimmed()
-            view.setStyle("font-family", family.isEmpty ? "\"JetBrains Mono\", monospace" : "\"\(family)\", \"JetBrains Mono\", monospace")
+            setFont(of: view)
+            for tab in documents?.items ?? [] {
+                if let merge = tab.merge {
+                    setFont(of: merge.view)
+                }
+            }
         }
 
         // What is a file's: its language's, .editorconfig's and the
@@ -426,5 +426,15 @@ extension DenApp {
     fn wireKeyBindings(_ view: KeyBindingsView) {
         view.presetNames = KeyPreset.all.map { $0.name }
         view.show(commands, keys)
+    }
+
+    // The editor's font, its size and its lines' height, as the settings say.
+    fn setFont(of view: Element) {
+        let size = settings.number("editor.fontSize")
+        let height = (size * settings.number("editor.lineHeight") + 50) / 100
+        view.setStyle("font-size", "\(size)px")
+        view.setStyle("--row-height", "\(height < size + 2 ? size + 2 : height)px")
+        let family = settings.value("editor.font").replacing("\"", with: "").trimmed()
+        view.setStyle("font-family", family.isEmpty ? "\"JetBrains Mono\", monospace" : "\"\(family)\", \"JetBrains Mono\", monospace")
     }
 }

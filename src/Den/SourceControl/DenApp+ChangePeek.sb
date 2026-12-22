@@ -1,0 +1,97 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Den.SourceControl
+
+// A change bar pressed: the change under its lines (`ChangePeek`), in a zone
+// of the editor's rows that holds `change-peek.axml`, until it is pressed
+// again, closed, or the change is another one.
+extension DenApp {
+    // Whether a press on the gutter is on git's bar: the strip beside the
+    // code, wider than the bar, which is thin to aim at.
+    fn isOnBar(_ x: F32, in view: CodeEditor) -> Bool {
+        let box = view.gutter.bounds
+        return x >= box.x + box.width - 9
+    }
+
+    fn showChange() {
+        guard let view = editor else {
+            return
+        }
+
+        guard let change = changeMarks.change(at: view.caret.line) else {
+            console.write("The caret's line is not changed from the last commit", kind: "warning")
+            return
+        }
+
+        toggle(change, at: view.caret.line)
+    }
+
+    fn toggle(_ change: CodeLineChange, at line: Int) {
+        let was = changePeek
+        closePeek()
+        guard let view = editor, let shown = showing, let head = changeMarks.heads[shown.path] else {
+            return
+        }
+
+        if let old = was, old.path == shown.path && old.change == change {
+            return
+        }
+
+        let before = GitPatch.lines(head)
+        var lines: String[] = []
+        for at in change.originalStart..<change.originalEnd {
+            if at < before.count {
+                lines.append(before[at])
+            }
+        }
+
+        let peek = ChangePeek(path: shown.path, change: change, line: line, old: lines)
+        let element = Element("change-peek-zone")
+        let scope = MarkupScope()
+        scope.set("change", peek)
+        scope.set("peek", peekScope())
+        files?.mount("change-peek.axml", in: element, scope: scope)
+        let last = view.buffer.lineCount - 1
+        let after = change.modifiedEnd - 1
+        let zone = CodeViewZone(afterLine: after > last ? last : after, rows: peek.rows, element: element)
+        view.addZone(zone)
+        peek.zone = zone
+        changePeek = peek
+    }
+
+    fn peekScope() -> MarkupScope {
+        let scope = MarkupScope()
+        let app = self
+        scope.on("stage", taking: ChangePeek.self) { peek in
+            app.closePeek()
+            app.stageChange(at: peek.line)
+        }
+
+        scope.on("discard", taking: ChangePeek.self) { peek in
+            app.closePeek()
+            app.discardChange(at: peek.line)
+        }
+
+        scope.on("close") { app.closePeek() }
+        return scope
+    }
+
+    fn closePeek() {
+        if let peek = changePeek, let zone = peek.zone {
+            editor?.removeZone(zone)
+        }
+
+        changePeek = none
+    }
+
+    // Once a frame: closed where another file is shown, or its change is no
+    // longer as it was.
+    fn followPeek(_ shown: OpenDocument) {
+        if let peek = changePeek, peek.path != shown.path || !changeMarks.changes.contains(where: { $0 == peek.change }) {
+            closePeek()
+        }
+    }
+}

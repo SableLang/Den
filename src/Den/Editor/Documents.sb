@@ -276,6 +276,11 @@ final class Documents {
     // Writes a document where it came from, or where the save picker says
     // for one that came from nowhere; `then` hears whether it was written.
     fn save(_ document: OpenDocument, as asking: Bool = false, done: @escaping (Bool) -> Void = { _ in }) {
+        if document.merge != none {
+            done(saveMerge?(document) ?? false)
+            return
+        }
+
         if document.isUntitled || asking {
             var options = FileDialogOptions()
             options.title = "Save \(document.name)"
@@ -297,6 +302,9 @@ final class Documents {
 
         done(write(document))
     }
+
+    // Writes a merge's tab to the file it merges.
+    var saveMerge: ((OpenDocument) -> Bool)? = none
 
     // What a file's text becomes as it is saved, by the settings.
     var tidy: ((String, String) -> String)? = none

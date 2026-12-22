@@ -1,0 +1,115 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.SourceControl
+
+// A file in conflict, in a tab of its own: git's three versions of it in a
+// merge editor. The editor is the tab's, not one the tabs share, so what is
+// resolved in it, and its undo, stay while another tab is shown.
+final class MergeTab {
+    let git: GitRepository
+    let relative: String
+    let view: CodeMergeEditor = CodeMergeEditor(classes: ["merging"])
+
+    // What the bar over it says: what the sides are, and how many conflicts
+    // are left, counted again as the result changes (`poll`).
+    let ours: String
+    let theirs: String
+    let left: Signal<Int> = Signal(0)
+    let showsBase: Signal<Bool> = Signal(false)
+    var counted: Int = -1
+
+    init(git: GitRepository, relative: String, base: String?, ours: String?, theirs: String?) {
+        self.git = git
+        self.relative = relative
+        let (here, other) = GitOperation.sides(git.operation, branch: git.status.branch)
+        self.ours = ours == none ? "\(here) (deleted)" : here
+        self.theirs = theirs == none ? "\(other) (deleted)" : other
+        view.tokenizer = Language.of(relative).tokenizer
+        view.load(base: base, ours: ours, theirs: theirs)
+        poll()
+    }
+
+    var path: String => git.whole(relative)
+    var total: Int => view.merge.conflictCount
+    var isInConflict: Bool => git.status.conflicts.contains(where: { $0.path == relative })
+
+    // What git leaves in the file before anyone changes it.
+    var untouched: String[] {
+        get {
+            let merge = view.merge
+            if merge.isOursMissing || merge.isTheirsMissing {
+                return merge.isOursMissing ? merge.theirs : merge.ours
+            }
+
+            return merge.lines(resolving: .Ours)
+        }
+    }
+
+    // Counts what is left where the result changed; whether it had.
+    @discardable
+    fn poll() -> Bool {
+        let version = view.result.buffer.version
+        if version == counted {
+            return false
+        }
+
+        counted = version
+        left.value = view.conflictsLeft
+        return true
+    }
+
+    // Makes the result these lines, only those that differ put in, so that
+    // each conflict is still known by the lines about it.
+    fn start(from lines: String[]) {
+        let buffer = view.result.buffer
+        var edits: CodeTextEdit[] = []
+        for change in CodeDiff(original: buffer.text, modified: lines.joined(separator: "\n"), ignoreTrimWhitespace: false).changes {
+            let put = lines[change.modifiedStart..<change.modifiedEnd].toArray()
+            let count = buffer.lineCount
+            if change.originalEnd < count {
+                let range = TextRange(start: TextPosition(line: change.originalStart, column: 0), end: TextPosition(line: change.originalEnd, column: 0))
+                edits.append(CodeTextEdit(range: range, text: put.map { "\($0)\n" }.joined(separator: "")))
+            } else if change.originalStart > 0 {
+                // The last lines, with what ends the line before them.
+                let before = change.originalStart - 1
+                let range = TextRange(start: TextPosition(line: before, column: buffer.lines[before].count), end: TextPosition(line: count - 1, column: buffer.lines[count - 1].count))
+                edits.append(CodeTextEdit(range: range, text: put.map { "\n\($0)" }.joined(separator: "")))
+            } else {
+                let range = TextRange(start: TextPosition(line: 0, column: 0), end: TextPosition(line: count - 1, column: buffer.lines[count - 1].count))
+                edits.append(CodeTextEdit(range: range, text: put.joined(separator: "\n")))
+            }
+        }
+
+        if !edits.isEmpty {
+            view.result.applyEdits(edits)
+            view.update()
+        }
+    }
+
+    // Whether what it came to is that there is no such file, as the side
+    // that deleted it has it.
+    var isRemoved: Bool => (view.merge.isOursMissing || view.merge.isTheirsMissing) && view.mergedText.isEmpty
+
+    // The result, each conflict still left between git's markers.
+    var text: String {
+        get {
+            let merge = view.merge
+            var parts: ConflictPart[] = []
+            for index in 0..<merge.regions.count {
+                if view.isUnresolved(at: index) {
+                    let (start, end) = view.resultLines(at: index)
+                    let changed = merge.regions[index]
+                    parts.append(ConflictPart(start: start, end: end, ours: merge.oursLines(changed), base: merge.baseLines(changed), theirs: merge.theirsLines(changed)))
+                }
+            }
+
+            if parts.isEmpty {
+                return view.mergedText
+            }
+
+            return ConflictText.marked(view.result.buffer.lines.map { "\($0)" }, parts).joined(separator: merge.lineEnding)
+        }
+    }
+}

@@ -141,6 +141,12 @@ public final class DenApp {
     var diffEditor: CodeDiffEditor? = none
     let comparing: Signal<Bool> = Signal(false)
 
+    // A merge's tab in the editor's place, none or one, and what holds its
+    // merge editor; and the change shown under its lines.
+    let mergeShown: Signal<(any Any)[]> = Rows.values()
+    var mergeHost: Element? = none
+    var changePeek: ChangePeek? = none
+
     // The memory tab shown, none or one, in the editor's place; and the
     // notebook's cells, in its place while one is shown.
     let memoryShown: Signal<(any Any)[]> = Rows.values()
@@ -155,8 +161,9 @@ public final class DenApp {
 
     // The editor's class and the comparison's: the comparison, a memory tab
     // or a notebook shows in the editor's place.
-    var editorClass: String => comparing.value || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty ? "hidden" : ""
+    var editorClass: String => comparing.value || !mergeShown.value.isEmpty || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty ? "hidden" : ""
     var diffClass: String => comparing.value ? "" : "hidden"
+    var mergeClass: String => mergeShown.value.isEmpty ? "hidden" : ""
 
     // What the language server says of itself, in the bar under the editor.
     var languageStatus: String => language?.status.value ?? ""
@@ -803,6 +810,8 @@ public final class DenApp {
             diff.hideUnchangedRegions = true
         }
 
+        mergeHost = scope.element(named: "mergeHost")
+
         if let view = scope.element(named: "snippetEditor") as? CodeEditor {
             snippets.attach(view)
         }
@@ -905,6 +914,7 @@ public final class DenApp {
             stopComparing()
         }
 
+        show(merge: shown?.merge)
         var memory: (any Any)[] = []
         if let view = shown?.memory {
             memory.append(view)
@@ -922,13 +932,13 @@ public final class DenApp {
             notebookShown.value = notebook
         }
 
-        let isText = shown.map { $0.comparison == none && $0.memory == none } ?? false
+        let isText = shown?.isText ?? false
         canvas.show(isText ? shown!.path : "", isText ? shown!.onDisk : "")
 
         marksStale = true
         justShown = true
         application?.window.title = shown.map { "\(project.name) — \($0.name)" } ?? project.name
-        guard let chosen = shown, chosen.comparison == none && chosen.memory == none else {
+        guard let chosen = shown, chosen.isText else {
             view.languageServices = none
             view.buffer = CodeBuffer("")
             view.isReadOnly = true
@@ -1237,6 +1247,7 @@ public final class DenApp {
         settings.poll()
         saveAfterPause()
         watchRename()
+        followMerge()
         fileActions.poll()
         canvas.follow(documents?.items ?? [])
         for part in parts {

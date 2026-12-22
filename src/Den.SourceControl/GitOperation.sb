@@ -19,6 +19,24 @@ public enum GitOperation {
         return ""
     }
 
+    /// What ours and theirs are in a conflict of it: a rebase puts the
+    /// branch's own commits on the other's, so there ours is the other's.
+    ///
+    /// ```sable
+    /// assert(GitOperation.sides("rebase", branch: "topic") == ("Ours: what is rebased onto", "Theirs: your commit"))
+    /// assert(GitOperation.sides("merge", branch: "main") == ("Ours: main", "Theirs: what is merged in"))
+    /// ```
+    public static fn sides(_ operation: String, branch: String) -> (String, String) {
+        let here = branch.isEmpty ? "Ours: what is checked out" : "Ours: \(branch)"
+        return match operation {
+            case "rebase"      => ("Ours: what is rebased onto", "Theirs: your commit")
+            case "merge"       => (here, "Theirs: what is merged in")
+            case "cherry-pick" => (here, "Theirs: the commit picked")
+            case "revert"      => (here, "Theirs: before the commit reverted")
+            case _             => (here, "Theirs: the other version")
+        }
+    }
+
     /// Whether it can be skipped: a merge cannot.
     public static fn skips(_ operation: String) -> Bool => operation != "merge" && !operation.isEmpty
 }

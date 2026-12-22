@@ -1,0 +1,113 @@
+module Den.SourceControl
+
+/// A file's text with git's conflict markers in it: read for what a merge
+/// editor starts from, and written for the conflicts it leaves.
+///
+/// ```sable
+/// let part = ConflictPart(start: 1, end: 2, ours: ["mine"], base: ["old"], theirs: ["yours"])
+/// let marked = ConflictText.marked(["a", "old", "b"], [part])
+/// assert(marked == ["a", "<<<<<<< ours", "mine", "||||||| base", "old", "=======", "yours", ">>>>>>> theirs", "b"])
+/// assert(ConflictText.start(from: marked.joined(separator: "\n"), untouched: ["a", "mine", "b"]) == .Text(lines: ["a", "old", "b"]))
+/// ```
+public enum ConflictText {
+    // What Den names the common lines, by which it knows its own markers.
+    static let baseMark: String = "||||||| base"
+
+    /// The lines with each conflict left in them between markers, its common
+    /// lines too, so that it can be gone on with (`start`). The parts are in
+    /// order.
+    public static fn marked(_ lines: String[], _ parts: ConflictPart[]) -> String[] {
+        var made: String[] = []
+        var at = 0
+        for part in parts {
+            while at < part.start {
+                made.append(lines[at])
+                at += 1
+            }
+
+            made.append("<<<<<<< ours")
+            made.append(contentsOf: part.ours)
+            made.append(ConflictText.baseMark)
+            made.append(contentsOf: part.base)
+            made.append("=======")
+            made.append(contentsOf: part.theirs)
+            made.append(">>>>>>> theirs")
+            at = part.end
+        }
+
+        while at < lines.count {
+            made.append(lines[at])
+            at += 1
+        }
+
+        return made
+    }
+
+    /// What to start from for a file that holds `text` now, none where it is
+    /// gone. `untouched` is what git left in it, with ours taken in each
+    /// conflict, or the version there is where one side deleted it.
+    ///
+    /// ```sable
+    /// let git = "a\n<<<<<<< HEAD\nmine\n=======\nyours\n>>>>>>> topic\n"
+    /// assert(ConflictText.start(from: git, untouched: ["a", "mine", ""]) == .Merged)
+    /// assert(ConflictText.start(from: "a\nboth\n", untouched: ["a", "mine", ""]) == .Text(lines: ["a", "both", ""]))
+    /// assert(ConflictText.start(from: "new\n\(git)", untouched: ["a", "mine", ""]) == .Changed)
+    /// ```
+    public static fn start(from text: String?, untouched: String[]) -> ConflictStart {
+        guard let held = text else {
+            return .Merged
+        }
+
+        let lines = held.replacing("\r\n", with: "\n").split("\n").map { "\($0)" }
+        guard let (ours, bases, count, own) = ConflictText.read(lines) else {
+            return .Changed
+        }
+
+        if count > 0 && own == count {
+            return .Text(lines: bases)
+        }
+
+        if ours == untouched {
+            return .Merged
+        }
+
+        return count == 0 ? .Text(lines: lines) : .Changed
+    }
+
+    // The lines with ours in each conflict, and with its common lines; how
+    // many conflicts there are, and how many of them Den marked. None where
+    // a marker has no end.
+    static fn read(_ lines: String[]) -> (String[], String[], Int, Int)? {
+        var ours: String[] = []
+        var bases: String[] = []
+        var count = 0
+        var own = 0
+        // Outside a conflict, in ours, in the common lines, in theirs.
+        var part = 0
+        for line in lines {
+            if part == 0 && ConflictText.isMark(line, "<<<<<<<") {
+                part = 1
+                count += 1
+            } else if part == 1 && ConflictText.isMark(line, "|||||||") {
+                part = 2
+                own += line == ConflictText.baseMark ? 1 : 0
+            } else if (part == 1 || part == 2) && line == "=======" {
+                part = 3
+            } else if part == 3 && ConflictText.isMark(line, ">>>>>>>") {
+                part = 0
+            } else {
+                if part == 0 || part == 1 {
+                    ours.append(line)
+                }
+
+                if part == 0 || part == 2 {
+                    bases.append(line)
+                }
+            }
+        }
+
+        return part == 0 ? (ours, bases, count, own) : none
+    }
+
+    static fn isMark(_ line: String, _ mark: String) -> Bool => line == mark || line.hasPrefix("\(mark) ")
+}

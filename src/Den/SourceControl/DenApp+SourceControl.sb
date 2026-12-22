@@ -31,6 +31,7 @@ extension DenApp {
             ("stageAll", "Stage All Changes", "", { repository.stageAll() }),
             ("unstageAll", "Unstage All Changes", "", { repository.unstageAll() }),
             ("discardAll", "Discard All Changes…", "", { repository.discardAll() }),
+            ("showChange", "Show Change at Caret", "", { app.showChange() }),
             ("stageChange", "Stage Change at Caret", "", { app.stageChange() }),
             ("discardChange", "Discard Change at Caret", "", { app.discardChange() }),
             ("compareFile", "Compare File with Last Commit", "", { app.compareShown() }),
@@ -86,6 +87,8 @@ extension DenApp {
         let repository = self.repository
         repository.open = { path in app.documents?.open(path) }
         repository.compare = { wanted in app.compare(wanted) }
+        repository.merge = { git, relative in app.merge(relative, in: git) }
+        documents?.saveMerge = { tab in app.save(merge: tab) }
         repository.log = { text, kind in
             app.console.write(text, kind: kind == "command" || kind == "output" ? "tool" : kind)
         }
@@ -172,19 +175,19 @@ extension DenApp {
 
     // The change at the caret staged alone: a patch of it, against what the
     // index has of the file, applied to the index.
-    fn stageChange() {
+    fn stageChange(at given: Int? = none) {
         guard let view = editor, let shown = showing, let git = repository.git, let inside = git.relative(shown.path) else {
             return
         }
 
-        let line = view.caret.line
+        let line = given ?? view.caret.line
         let text = view.buffer.text
         let app = self
         git.run(["show", ":\(inside)"], quietly: true) { result in
             let index = result.succeeded ? result.output : ""
             let changes = CodeDiff(original: index, modified: text, ignoreTrimWhitespace: false).changes
             guard let change = changes.first(where: { line >= $0.modifiedStart && line < ($0.modifiedEnd == $0.modifiedStart ? $0.modifiedStart + 1 : $0.modifiedEnd) }) else {
-                app.console.write("The caret's line is not changed from what is staged", kind: "warning")
+                app.console.write("\(given == none ? "The caret's line" : "The change") is not changed from what is staged", kind: "warning")
                 return
             }
 
@@ -195,8 +198,8 @@ extension DenApp {
 
     // The change at the caret taken back to the last commit's text, as an
     // edit that can be undone.
-    fn discardChange() {
-        guard let view = editor, let shown = showing, let change = changeMarks.change(at: view.caret.line), let head = changeMarks.heads[shown.path] else {
+    fn discardChange(at line: Int? = none) {
+        guard let view = editor, let shown = showing, let change = changeMarks.change(at: line ?? view.caret.line), let head = changeMarks.heads[shown.path] else {
             console.write("The caret's line is not changed from the last commit", kind: "warning")
             return
         }

@@ -1,0 +1,78 @@
+module ConflictTextTests
+
+// ConflictText (Den.SourceControl): what a merge editor starts from, with
+// the markers git itself writes, and what it leaves in the file.
+
+import Den.SourceControl
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+fn git(_ arguments: String[], in folder: FilePath) async -> GitResult {
+    var all = ["-c", "core.autocrlf=false", "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    all.append(contentsOf: arguments)
+    let run = GitRun(all, in: "\(folder)")
+    while true {
+        if let result = run.result() {
+            return result
+        }
+
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+@test
+async fn gitsOwnMarkersAreUntouched() {
+    for style in ["merge", "diff3"] {
+        let folder = try! Temp.directory(startingWith: "den-conflict-")
+        let file = folder.path.appending("f.txt")
+        _ = await git(["init", "-q", "-b", "main"], in: folder.path)
+        try! File.write(file, "a\nold\nb\n")
+        _ = await git(["add", "f.txt"], in: folder.path)
+        _ = await git(["commit", "-qm", "one"], in: folder.path)
+        _ = await git(["switch", "-qc", "topic"], in: folder.path)
+        try! File.write(file, "a\nyours\nb\n")
+        _ = await git(["commit", "-qam", "two"], in: folder.path)
+        _ = await git(["switch", "-q", "main"], in: folder.path)
+        try! File.write(file, "a\nmine\nb\n")
+        _ = await git(["commit", "-qam", "three"], in: folder.path)
+        let merged = await git(["-c", "merge.conflictStyle=\(style)", "merge", "topic"], in: folder.path)
+        expect(!merged.succeeded)
+        let text = try! File.read(file)
+        expect(text.contains("<<<<<<<"))
+        expect(ConflictText.start(from: text, untouched: ["a", "mine", "b", ""]) == .Merged)
+        expect(await git(["show", ":1:f.txt"], in: folder.path).output == "a\nold\nb\n")
+        expect(await git(["show", ":3:f.txt"], in: folder.path).output == "a\nyours\nb\n")
+    }
+}
+
+@test
+fn aFileResolvedByHandIsStartedFrom() {
+    expect(ConflictText.start(from: "a\r\nboth\r\n", untouched: ["a", "mine", ""]) == .Text(lines: ["a", "both", ""]))
+}
+
+@test
+fn aFileOneSideDeletedIsAsGitLeftIt() {
+    expect(ConflictText.start(from: "a\nb\n", untouched: ["a", "b", ""]) == .Merged)
+    expect(ConflictText.start(from: none, untouched: ["a"]) == .Merged)
+}
+
+@test
+fn whatIsLeftIsGoneOnWith() {
+    // The first conflict taken as ours, the second left.
+    let part = ConflictPart(start: 2, end: 2, ours: ["m2"], base: [], theirs: ["y2"])
+    let marked = ConflictText.marked(["m1", "k", ""], [part])
+    expect(marked == ["m1", "k", "<<<<<<< ours", "m2", "||||||| base", "=======", "y2", ">>>>>>> theirs", ""])
+    expect(ConflictText.start(from: marked.joined(separator: "\n"), untouched: ["m1", "k", "m2", ""]) == .Text(lines: ["m1", "k", ""]))
+}
+
+@test
+fn aMarkerWithoutItsEndIsAChange() {
+    expect(ConflictText.start(from: "<<<<<<< HEAD\na\n", untouched: ["a", ""]) == .Changed)
+}
+
+@test
+fn anUnderlinedHeadingIsNoMarker() {
+    expect(ConflictText.start(from: "Title\n=======\n", untouched: ["Title", "=======", ""]) == .Merged)
+}

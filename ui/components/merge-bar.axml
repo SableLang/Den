@@ -1,0 +1,51 @@
+@component MergeBar
+@tag merge-bar
+@param merge: MergeTab
+@event nextAsked
+@event previousAsked
+@event baseToggled
+@event textAsked
+@event resolved
+<!-- Over the merge editor: what each side is, how many conflicts are left,
+     the steps between them, the version both sides were made from, the file
+     with its markers, and Mark Resolved. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2.5 px-3 h-[34px] text-[12px] border-b border-line bg-editor; }
+    merge-side { @apply text-muted whitespace-nowrap; }
+    merge-left { @apply font-semibold whitespace-nowrap; }
+</style>
+<merge-left>@said</merge-left>
+<merge-side>@sides</merge-side>
+<bar-space class="grow"/>
+<tool-button class="small" on:click="@previous" use:help="Previous conflict"><Icon name="chevron-up"/></tool-button>
+<tool-button class="small" on:click="@next" use:help="Next conflict"><Icon name="chevron-down"/></tool-button>
+<Button label="@baseTitle" variant="Subtle" on:click="@toggleBase"/>
+<Button label="Open as Text" variant="Subtle" on:click="@openText"/>
+<Button label="Mark Resolved" variant="Primary" on:click="@resolve"/>
+
+@code {
+    var left: Int => merge.left.value
+    var said: String => merge.total == 0 ? "No conflicts" : (left == 0 ? "All conflicts resolved" : "\(left) of \(merge.total) \(merge.total == 1 ? "conflict" : "conflicts") left")
+    var sides: String => "\(merge.ours)  ·  \(merge.theirs)"
+    var baseTitle: String => merge.showsBase.value ? "Hide Base" : "Show Base"
+
+    fn next() {
+        nextAsked()
+    }
+
+    fn previous() {
+        previousAsked()
+    }
+
+    fn toggleBase() {
+        baseToggled()
+    }
+
+    fn openText() {
+        textAsked()
+    }
+
+    fn resolve() {
+        resolved()
+    }
+}

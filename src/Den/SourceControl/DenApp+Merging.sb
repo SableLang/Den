@@ -1,0 +1,227 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.SourceControl
+import Sable.IO
+
+// A file in conflict, merged in the editor area: ours and theirs beside each
+// other, the result under them, in a tab of its own (`MergeTab`). Saving
+// writes the result to the file; Mark Resolved stages it too.
+extension DenApp {
+    fn registerMerging() {
+        let app = self
+        let menu = "Source Control"
+        let merging = { app.merging != none }
+        let inConflict = { app.showing.map { shown in app.repository.owning(shown.path)?.change(of: shown.path)?.isConflicted ?? false } ?? false }
+        command("mergeFile", "Open in Merge Editor", menu, when: inConflict) {
+            if let shown = app.showing, let git = app.repository.owning(shown.path), let inside = git.relative(shown.path) {
+                app.merge(inside, in: git)
+            }
+        }
+
+        command("nextConflict", "Next Conflict", menu, when: merging) { app.merging?.view.nextConflict() }
+        command("previousConflict", "Previous Conflict", menu, when: merging) { app.merging?.view.previousConflict() }
+        command("showBase", "Show What Both Were Made From", menu, when: merging) {
+            if let merge = app.merging {
+                merge.showsBase.value = !merge.showsBase.peek()
+                merge.view.baseShown = merge.showsBase.peek()
+            }
+        }
+
+        command("mergeAsText", "Open Conflict as Text", menu, when: merging) {
+            if let merge = app.merging {
+                app.documents?.open(merge.path)
+            }
+        }
+
+        command("markResolved", "Mark Resolved", menu, when: merging) { app.markResolved() }
+    }
+
+    // The merge in the editor area, if one is.
+    var merging: MergeTab? => showing?.merge
+
+    // Opens a file in conflict in the merge editor: git's three versions of
+    // it read first, and what was resolved of it already kept.
+    fn merge(_ relative: String, in git: GitRepository) {
+        guard let documents = self.documents else {
+            return
+        }
+
+        let path = git.whole(relative)
+        for at in 0..<documents.items.count {
+            if documents.items[at].merge?.path == path {
+                documents.select(at)
+                return
+            }
+        }
+
+        let app = self
+        git.run(["show", ":1:\(relative)"], quietly: true) { base in
+            git.run(["show", ":2:\(relative)"], quietly: true) { ours in
+                git.run(["show", ":3:\(relative)"], quietly: true) { theirs in
+                    app.showMerge(relative, in: git, base.succeeded ? base.output : none, ours.succeeded ? ours.output : none, theirs.succeeded ? theirs.output : none)
+                }
+            }
+        }
+    }
+
+    fn showMerge(_ relative: String, in git: GitRepository, _ base: String?, _ ours: String?, _ theirs: String?) {
+        guard let documents = self.documents else {
+            return
+        }
+
+        let path = git.whole(relative)
+        let name = FilePath(path).fileName ?? relative
+        if ours == none && theirs == none {
+            console.write("\(name) has no version on either side to merge: stage it, or its removal, as it should be", kind: "warning")
+            return
+        }
+
+        if [base, ours, theirs].contains(where: { $0?.contains("\0") ?? false }) {
+            console.write("\(name) is not text, so it cannot be merged here: take Ours or Theirs of it", kind: "warning")
+            return
+        }
+
+        let made = MergeTab(git: git, relative: relative, base: base, ours: ours, theirs: theirs)
+        let held = documents.items.first(where: { $0.path == path && !$0.isGenerated })?.buffer.text ?? (try? File.read(FilePath(path)))
+        match ConflictText.start(from: held, untouched: made.untouched) {
+            case .Merged => add(made, called: name)
+            case .Text(let lines) => {
+                made.start(from: lines)
+                add(made, called: name)
+            }
+            case .Changed => {
+                let app = self
+                confirm("Merge \(name) from the start?", "It was changed since git left it, with conflicts still in it. The merge editor starts from git's versions, without those changes; the file keeps them until you save the merge.", "Merge from the Start") { app.add(made, called: name) }
+            }
+        }
+    }
+
+    fn add(_ made: MergeTab, called name: String) {
+        let tab = OpenDocument(path: "", title: "\(name) — merge", text: "")
+        tab.isGenerated = true
+        tab.merge = made
+        made.poll()
+        documents?.add(tab)
+    }
+
+    // The merge editor of the tab shown put in the editor area, or taken out.
+    fn show(merge wanted: MergeTab?) {
+        let shown = mergeShown.peek().first as? MergeTab
+        if shown === wanted {
+            return
+        }
+
+        if let host = mergeHost {
+            shown?.view.removeFromParent()
+            if let made = wanted {
+                setFont(of: made.view)
+                host.append(made.view)
+            }
+        }
+
+        var made: (any Any)[] = []
+        if let merge = wanted {
+            made.append(merge)
+        }
+
+        mergeShown.value = made
+        if let merge = wanted {
+            EffectScheduler.shared.flush()
+            merge.view.document?.focus(merge.view.result)
+            merge.view.nextConflict()
+        }
+    }
+
+    // Once a frame: what is left of the merge shown, and that it is not
+    // saved where it changed.
+    fn followMerge() {
+        if let shown = showing, let merge = shown.merge, merge.poll() {
+            shown.dirty.value = true
+            documents?.refresh()
+        }
+    }
+
+    // Writes a merge to its file, the conflicts left in it between git's
+    // markers; whether it was written.
+    fn save(merge tab: OpenDocument) -> Bool {
+        guard let merge = tab.merge else {
+            return false
+        }
+
+        if !merge.isInConflict {
+            console.write("\(merge.relative) is no longer in conflict, so the merge is not written over it", kind: "warning")
+            return false
+        }
+
+        if !write(merge.text, to: merge.path) {
+            return false
+        }
+
+        tab.dirty.value = false
+        documents?.refresh()
+        return true
+    }
+
+    // A text put in a file, and in its tab where it has one.
+    fn write(_ text: String, to path: String) -> Bool {
+        do {
+            try File.write(FilePath(path), text)
+        } catch {
+            console.write("Could not save \(path): \(error)", kind: "error")
+            return false
+        }
+
+        for document in documents?.items ?? [] {
+            if document.path == path && !document.isGenerated {
+                document.take(text)
+                document.isGone = false
+            }
+        }
+
+        console.write("Saved \(path)")
+        return true
+    }
+
+    // The merge shown written to its file and staged, which is what tells
+    // git it is resolved, and its tab closed.
+    fn markResolved() {
+        guard let tab = showing, let merge = tab.merge else {
+            return
+        }
+
+        merge.poll()
+        let left = merge.left.peek()
+        if left == 0 {
+            resolve(tab, merge)
+            return
+        }
+
+        let app = self
+        let lines = left == 1 ? "1 conflict is" : "\(left) conflicts are"
+        confirm("Mark \(merge.relative) resolved?", "\(lines) not resolved: the lines there stay as they were before either side changed them.", "Mark Resolved") { app.resolve(tab, merge) }
+    }
+
+    fn resolve(_ tab: OpenDocument, _ merge: MergeTab) {
+        if !merge.isInConflict {
+            console.write("\(merge.relative) is no longer in conflict: nothing was changed", kind: "warning")
+            return
+        }
+
+        let app = self
+        let isRemoved = merge.isRemoved
+        if !isRemoved && !write(merge.view.mergedText, to: merge.path) {
+            return
+        }
+
+        merge.git.run([isRemoved ? "rm" : "add", "--", merge.relative]) { result in
+            if result.succeeded {
+                tab.dirty.value = false
+                app.documents?.remove(tab)
+            }
+        }
+    }
+}

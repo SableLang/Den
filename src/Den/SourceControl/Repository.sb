@@ -80,6 +80,9 @@ final class Repository: ProjectPart {
     // line for the log, a question with a yes, that the state changed.
     var open: ((String) -> Void)? = none
     var compare: ((Comparison) -> Void)? = none
+
+    // Told to merge a file in conflict.
+    var merge: ((GitRepository, String) -> Void)? = none
     var log: ((String, String) -> Void)? = none
     var confirm: ((String, String, String, @escaping () -> Void) -> Void)? = none
     var saveAll: (() -> Bool)? = none
@@ -434,8 +437,8 @@ final class Repository: ProjectPart {
         }
     }
 
-    // What a row opens: a file in conflict, itself, with the markers; a
-    // change, compared with the last commit; a commit's file, with the
+    // What a row opens: a file in conflict, in the merge editor; a change,
+    // compared with the last commit; a commit's file, with the
     // commit before.
     fn choose(_ row: ChangeRow) {
         if row.kind != "file" {
@@ -443,9 +446,14 @@ final class Repository: ProjectPart {
         }
 
         match row.section {
-            case "conflicts", "untracked" => open?(row.path)
-            case "staged"                 => compare?(Comparison(title: "\(row.title) — staged", relative: row.relative, original: "HEAD", modified: ":", originalPath: row.from))
-            case "unstaged"               => compare?(Comparison(title: "\(row.title) — not staged", relative: row.relative, original: ":", modified: ""))
+            case "conflicts" => {
+                if let repository = git {
+                    merge?(repository, row.relative)
+                }
+            }
+            case "untracked" => open?(row.path)
+            case "staged"    => compare?(Comparison(title: "\(row.title) — staged", relative: row.relative, original: "HEAD", modified: ":", originalPath: row.from))
+            case "unstaged"  => compare?(Comparison(title: "\(row.title) — not staged", relative: row.relative, original: ":", modified: ""))
             case "commit" => {
                 let id = chosen.peek()
                 compare?(Comparison(title: "\(row.title) — \(String(id.prefix(8)))", relative: row.relative, original: row.letter == "A" ? "" : "\(id)^", modified: row.letter == "D" ? "" : id, originalPath: row.from))

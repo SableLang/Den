@@ -457,6 +457,13 @@ extension DenApp {
                 return
             }
 
+            // Git's bar, beside the code: what was there before.
+            if args.button == .Primary && args.part == .Number && app.isOnBar(args.x, in: view), let change = app.changeMarks.change(at: args.line) {
+                app.toggle(change, at: args.line)
+                event.handled = true
+                return
+            }
+
             // A test's diamond runs it, and its menu is the secondary button's.
             if args.part == .Glyph, let test = app.tests.cases(in: shown.path).first(where: { $0.line == args.line + 1 }) {
                 if args.button == .Primary {
@@ -531,6 +538,7 @@ extension DenApp {
             }
 
             holdIssues(shown, in: view)
+            followPeek(shown)
         }
 
         if !marksStale {

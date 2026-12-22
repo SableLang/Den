@@ -1,0 +1,43 @@
+@component ChangePeekView
+@tag change-peek-view
+@param change: ChangePeek
+@event staged: ChangePeek
+@event discarded: ChangePeek
+@event closed
+<!-- What a change was before, in the editor under its lines, with Stage and
+     Discard. Each line is one of the editor's rows tall, as the zone it is in
+     is counted in rows (ChangePeek.rows). -->
+<style>
+    :host { @apply flex flex-col h-full px-3 font-mono border-l-2 border-line; line-height: var(--row-height); background-color: var(--den-diff-removed-line); }
+    peek-head { @apply flex items-center gap-4 font-sans text-[11px] text-muted; height: var(--row-height); }
+    peek-title { @apply grow min-w-0 truncate; }
+    peek-action { @apply text-accent font-medium; }
+    peek-action:hover { @apply underline; }
+    peek-line { @apply whitespace-pre text-fg; height: var(--row-height); }
+</style>
+<peek-head>
+    <peek-title>@title</peek-title>
+    <peek-action on:click="@stage" use:help="Stage this change alone">Stage</peek-action>
+    <peek-action on:click="@discard" use:help="Put back what the last commit has; Undo brings the change back">Discard</peek-action>
+    <tool-button class="small" on:click="@close" use:help="Close"><Icon name="close"/></tool-button>
+</peek-head>
+@for (var line in lines) {
+    <peek-line>@line</peek-line>
+}
+
+@code {
+    var title: String => change.title
+    var lines: (any Any)[] => Rows.boxed(change.shown)
+
+    fn stage() {
+        staged(change)
+    }
+
+    fn discard() {
+        discarded(change)
+    }
+
+    fn close() {
+        closed()
+    }
+}

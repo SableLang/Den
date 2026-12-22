@@ -124,8 +124,9 @@ seconds; the bar under the editor says so.
   off to begin with). None of them touches a file that does not parse, and
   nothing you type while they run is lost.
 - **Git in the editor:** a bar by the line numbers of each line added or
-  changed; who last changed the caret's line, or every line (Settings ▸
-  Source Control); Compare with Last Commit (⌘D in the project navigator).
+  changed. Press it to see what was there before, and to stage or discard
+  that change alone; press it again to close it. Also who last changed the
+  caret's line, or every line (Settings ▸ Source Control); Compare with Last Commit (⌘D in the project navigator).
 - **Tests in the editor:** a mark by each test, coloured as it last ran, that
   runs it; a failed test's message at the line that failed; coverage by the
   line numbers.
@@ -253,6 +254,13 @@ the console.
 - **Changes:** what is in conflict, staged, not staged and untracked; stage,
   unstage and discard each; compare a file in the editor (editable on the
   right); write the message and Commit, or Commit and Push.
+- **Conflicts:** press a file under Conflicts to merge it: this branch's
+  version and the other's side by side, the result under them. What only one
+  side changed is taken by itself. For each conflict, press the box by its
+  lines on either side to take that side, or both sides, one after the other;
+  or type in the result. Mark Resolved writes the file and stages it. ⌘S
+  writes what you have so far, and you can go on with it later. Open as Text
+  shows the file with git's markers.
 - **History:** the commits and their lanes, of the branch or all, filtered;
   a commit's files, each compared with the commit before; a file's or a
   selection's history.
