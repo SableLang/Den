@@ -1,0 +1,51 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The lines of files that are not open, read from the disk once and kept
+/// until they are said to have changed.
+public final class FileLines {
+    var kept: [String: String[]] = [:]
+
+    public init() { }
+
+    /// A file's lines; none for one that cannot be read.
+    public fn lines(of path: String) -> String[] {
+        if let there = kept[path] {
+            return there
+        }
+
+        guard let text = try? File.read(FilePath(path)) else {
+            return []
+        }
+
+        let read = text.split("\n").map { String($0) }
+        kept[path] = read
+        return read
+    }
+
+    /// Lets go of a file's, or of all in a folder: whether there were any.
+    @discardable
+    public fn forget(_ path: String) -> Bool {
+        let gone = kept.map { $0.0 }.filter { WholePath.isInside($0, path) }
+        for each in gone {
+            kept[each] = none
+        }
+
+        return !gone.isEmpty
+    }
+
+    /// Lets go of what changed: whether any of it was kept.
+    public fn forget(_ changes: ProjectChange[]) -> Bool {
+        var any = false
+        for change in changes {
+            any = forget(change.path) || any
+        }
+
+        return any
+    }
+
+    public fn forgetAll() {
+        kept = [:]
+    }
+}

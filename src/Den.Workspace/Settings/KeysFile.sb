@@ -1,0 +1,78 @@
+module Den.Workspace
+
+import Sable.IO
+import Sable.Serialize.Yaml
+import Sable.Text
+
+/// The file the user's key bindings are kept in, `~/.den/keys.yaml`, which
+/// may be edited by hand. One that is there and is not read, or is not YAML
+/// from a slip, is left as it is until it is put right: what is in it is not
+/// known, and would be lost.
+public final class KeysFile {
+    public let path: FilePath
+
+    public init(_ path: FilePath) {
+        self.path = path
+    }
+
+    /// Its text, none where there is no file or it will not do; and why it
+    /// will not.
+    public fn read() -> (text: String?, problem: String?) {
+        do {
+            let text = try String.fromUtf8(try File.readBytes(path))
+            if let why = KeysFile.problem(in: text) {
+                return (text: none, problem: why)
+            }
+
+            return (text: text, problem: none)
+        } catch {
+            return (text: none, problem: File.exists(path) || Directory.exists(path) ? "\(error)" : none)
+        }
+    }
+
+    /// Writes the bindings, whole or not at all; none where they are kept,
+    /// else why they are not.
+    public fn write(_ text: String) -> String? {
+        let now = read()
+        if let why = now.problem {
+            return "\(path) could not be read, and is left as it is until it is put right: \(why)"
+        }
+
+        if now.text == text {
+            return none
+        }
+
+        let between = FilePath("\(path).writing")
+        do {
+            if let folder = path.parent, !Directory.exists(folder) {
+                try Directory.create(folder, recursive: true)
+            }
+
+            try File.write(between, text)
+            try File.rename(from: between, to: path, overwrite: true)
+            return none
+        } catch {
+            _ = try? File.remove(between)
+            return "The key bindings could not be written to \(path): \(error)"
+        }
+    }
+
+    /// Why a text is no file of bindings; none for one that is, and for one
+    /// with nothing in it but comments.
+    ///
+    /// ```sable
+    /// assert(KeysFile.problem(in: "bindings:\n  file.save: \"Ctrl+J\"\n") == none && KeysFile.problem(in: "# none yet\n") == none)
+    /// assert(KeysFile.problem(in: "bindings:\n  file.save: \"Ctrl+J\n") != none && KeysFile.problem(in: "- a\n") != none)
+    /// ```
+    public static fn problem(in text: String) -> String? {
+        if !text.lines().contains(where: { !$0.trimmed().isEmpty && !$0.trimmed().hasPrefix("#") }) {
+            return none
+        }
+
+        do {
+            return try Yaml.parse(text).resolved.kind == .Mapping ? none : "it does not name its bindings under `bindings:`"
+        } catch {
+            return "\(error)"
+        }
+    }
+}

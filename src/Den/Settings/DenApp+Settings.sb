@@ -359,17 +359,19 @@ extension DenApp {
 
     // ---- Key bindings ---------------------------------------------------------
 
-    var keysFile: FilePath? {
-        get {
-            let home = HomeFolder.path
-            return home.map { FilePath($0).appending(".den/keys.yaml") }
-        }
-    }
+    var keysFile: KeysFile? => HomeFolder.path.map { KeysFile(FilePath($0).appending(".den/keys.yaml")) }
 
     // The user's bindings, read at the start and written as one changes.
     fn readKeys() {
-        if let file = keysFile, let text = try? File.read(file) {
-            KeyMapYaml.read(text, into: keys)
+        if let file = keysFile {
+            let (text, problem) = file.read()
+            if let given = text {
+                KeyMapYaml.read(given, into: keys)
+            }
+
+            if let why = problem {
+                console.write("The key bindings in \(file.path) could not be read, and are left as they are: until that is put right none is in force, and none changed here is kept (\(why))", kind: "error")
+            }
         }
 
         let app = self
@@ -384,18 +386,8 @@ extension DenApp {
             return
         }
 
-        if (try? File.read(file)) == text {
-            return
-        }
-
-        do {
-            if let folder = file.parent, !Directory.exists(folder) {
-                try Directory.create(folder, recursive: true)
-            }
-
-            try File.write(file, text)
-        } catch {
-            console.write("The key bindings could not be written to \(file): \(error)", kind: "error")
+        if let why = file.write(text) {
+            console.write(why, kind: "error")
         }
     }
 

@@ -313,7 +313,8 @@ Settings window switches between **You** and **This Project**, and says where
 a setting in force for the file shown comes from.
 
 Both files are plain text, read again when you change them by hand. Key
-bindings are in `~/.den/keys.yaml`.
+bindings are in `~/.den/keys.yaml`; with a slip in it, the console says where,
+and Den leaves the file alone until you put it right.
 
 ## Where Den keeps things
 

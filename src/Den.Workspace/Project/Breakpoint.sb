@@ -85,6 +85,26 @@ public struct Breakpoint: Sendable {
         return true
     }
 
+    /// The most hits one lets by: more is held to this.
+    public static let mostIgnored: Int = 999_999_999
+
+    /// The hit it stops from (`hitCount`) where as many are let by as is
+    /// typed; empty for none, and for what is no number.
+    ///
+    /// ```sable
+    /// assert(Breakpoint.hits(ignoring: " 5 ") == "6" && Breakpoint.hits(ignoring: "0") == "" && Breakpoint.hits(ignoring: "x") == "")
+    /// assert(Breakpoint.hits(ignoring: "9223372036854775807") == "1000000000" && Breakpoint.hits(ignoring: "99999999999999999999") == "1000000000")
+    /// ```
+    public static fn hits(ignoring typed: String) -> String {
+        let text = typed.trimmed()
+        if text.isEmpty || text.contains(where: { $0 < '0' || $0 > '9' }) {
+            return ""
+        }
+
+        let number = (try? Int.parse(text)) ?? mostIgnored
+        return number == 0 ? "" : "\((number < mostIgnored ? number : mostIgnored) + 1)"
+    }
+
     /// Whether it does other than stop each time.
     public var hasOptions: Bool => !condition.isEmpty || !hitCount.isEmpty || !message.isEmpty || isOnce || !after.isEmpty || !thread.isEmpty
 

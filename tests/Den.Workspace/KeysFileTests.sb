@@ -1,0 +1,48 @@
+module KeysFileTests
+
+// KeysFile (Den.Workspace): the key bindings' file, in a temporary folder.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+fn place() -> (TempDirectory, FilePath) {
+    let folder = try! Temp.directory(startingWith: "den-keys-")
+    return (folder, folder.path.appending(".den/keys.yaml"))
+}
+
+@test
+fn whatIsWrittenIsRead() {
+    let (folder, path) = place()
+    let file = KeysFile(path)
+    expect(file.read().text == none && file.read().problem == none)
+    expect(file.write("bindings:\n  a.b: \"\"\n") == none && file.read().text == "bindings:\n  a.b: \"\"\n")
+    expect(file.write("bindings:\n  a.b: \"F2\"\n") == none && file.read().text == "bindings:\n  a.b: \"F2\"\n")
+    _ = folder
+}
+
+@test
+fn oneWithASlipIsNotWrittenOver() {
+    let (folder, path) = place()
+    let slip = "bindings:\n  a.b: \"F2\n  c.d: \"F3\"\n"
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.write(path, slip)
+    let file = KeysFile(path)
+    expect(file.read().text == none && file.read().problem != none)
+    expect(file.write("bindings:\n  e.f: \"\"\n") != none)
+    expect(try! File.read(path) == slip)
+    // Put right, it is kept again.
+    try! File.write(path, "bindings:\n  a.b: \"F2\"\n")
+    expect(file.write("bindings:\n  e.f: \"\"\n") == none)
+    _ = folder
+}
+
+@test
+fn oneThatIsNoTextIsNotWrittenOver() {
+    let (folder, path) = place()
+    let bytes: U8[] = [97, 255, 254]
+    try! Directory.create(path.parent!, recursive: true)
+    try! File.writeBytes(path, bytes)
+    expect(KeysFile(path).write("bindings:\n") != none && (try! File.readBytes(path)) == bytes)
+    _ = folder
+}

@@ -1,0 +1,59 @@
+module DiagramGraphTests
+
+// DiagramGraph and ModuleReading (Den.Workspace): answers that come late for
+// a diagram, and a switch turned while the modules are read.
+
+import Den.Workspace
+import Sable.Testing
+
+fn asked(_ graph: inout DiagramGraph<String>, _ name: String) -> Int {
+    graph.begin([name])
+    return graph.number
+}
+
+@test
+fn anAnswerForTheTypeBeforeIsLeft() {
+    var graph = DiagramGraph<String>()
+    let shape = asked(&graph, "Shape")
+    let other = asked(&graph, "Other")
+    expect(!graph.join(above: ["Base"], below: ["Circle"], to: 0, of: shape, same: { $0 == $1 }))
+    expect(graph.nodes == ["Other"] && graph.edges.isEmpty)
+    expect(graph.join(above: ["Root"], below: [], to: 0, of: other, same: { $0 == $1 }))
+    expect(graph.nodes == ["Other", "Root"] && graph.edges.map { "\($0.0)>\($0.1)" } == ["1>0"])
+}
+
+@test
+fn anAnswerForANodeNoLongerThereIsLeft() {
+    var graph = DiagramGraph<String>()
+    let shape = asked(&graph, "Shape")
+    _ = graph.join(above: ["Base"], below: ["Circle"], to: 0, of: shape, same: { $0 == $1 })
+    _ = asked(&graph, "Other")
+    expect(!graph.join(above: ["Shape"], below: ["Dot"], to: 2, of: shape, same: { $0 == $1 }))
+    let laid = LayeredLayout(nodes: graph.nodes.count, edges: graph.edges)
+    expect(laid.x.count == 1)
+}
+
+@test
+fn aSwitchTurnedWhileReadingIsReadAgain() {
+    var reading = ModuleReading()
+    expect(reading.ask("/p", standard: false))
+    expect(!reading.ask("/p", standard: true))
+    expect(!reading.came() && reading.ask("/p", standard: true) && reading.came())
+}
+
+@test
+fn turnedBackOrLeftWhatCameIsWanted() {
+    var reading = ModuleReading()
+    _ = reading.ask("/p", standard: false)
+    _ = reading.ask("/p", standard: true)
+    _ = reading.ask("/p", standard: false)
+    expect(reading.came())
+}
+
+@test
+fn anotherProjectsIsNotWanted() {
+    var reading = ModuleReading()
+    _ = reading.ask("/p", standard: false)
+    reading.forget()
+    expect(!reading.came() && reading.ask("/q", standard: false))
+}

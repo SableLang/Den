@@ -1,0 +1,48 @@
+module SableProgramTests
+
+// SableProgram, ProgramFile and ShellStep (Den.Toolchain): the sable that is
+// installed, a program's file and a scheme's step, as Windows has them and
+// as the others do.
+
+import Den.Toolchain
+import Sable.IO
+import Sable.Testing
+
+fn home(_ files: (String, String)[]) -> TempDirectory {
+    let folder = try! Temp.directory(startingWith: "den-home-")
+    for (path, text) in files {
+        let file = folder.path.appending(path)
+        try! Directory.create(file.parent!, recursive: true)
+        try! File.write(file, text)
+    }
+
+    return folder
+}
+
+@test
+fn onWindowsItIsTheDefaultToolchains() {
+    let folder = home([(".sable/bin/sable", "#!/bin/sh"), (".sable/bin/sable.cmd", "@echo"), (".sable/default-toolchain", "0.24.0\r\n"), (".sable/toolchains/0.24.0/sable.exe", ""), (".sable/toolchains/0.23.0/sable.exe", "")])
+    expect(SableProgram.installed(in: folder.path, onWindows: true) == "\(folder.path.appending(".sable").appending("toolchains").appending("0.24.0").appending("sable.exe"))")
+    expect(SableProgram.installed(in: folder.path, onWindows: false) == "\(folder.path.appending(".sable").appending("bin").appending("sable"))")
+}
+
+@test
+fn oneThatIsNotThereIsNone() {
+    let folder = home([(".sable/bin/sable", ""), (".sable/default-toolchain", "0.24.0")])
+    expect(SableProgram.installed(in: folder.path, onWindows: true) == none)
+    expect(SableProgram.installed(in: home([]).path, onWindows: false) == none)
+}
+
+@test
+fn aProgramEndsInExeOnWindowsAlone() {
+    expect(ProgramFile.name("brk", onWindows: true) == "brk.exe" && ProgramFile.name("brk", onWindows: false) == "brk")
+}
+
+@test
+fn aStepIsWrittenWithItsQuotes() {
+    let folder = home([])
+    let path = try! ShellStep.write("mkdir \"new folder\"", in: folder.path)
+    expect(path.hasPrefix("target\\den\\step-") && !path.contains(" "))
+    let name = path.split("\\").last ?? ""
+    expect((try! File.read(folder.path.appending("target/den/\(name)"))).contains("\r\nmkdir \"new folder\"\r\n"))
+}

@@ -1,0 +1,66 @@
+module Den.Workspace
+
+/// The diagram shown: its nodes, and the edges between them by their
+/// places. An answer that comes late is for the diagram it was asked for
+/// (`number`), and is left where another is shown by then.
+///
+/// ```sable
+/// var graph = DiagramGraph<String>()
+/// graph.begin(["Shape"])
+/// let first = graph.number
+/// assert(graph.join(above: ["Base"], below: ["Circle"], to: 0, of: first, same: { $0 == $1 }))
+/// assert(graph.nodes == ["Shape", "Base", "Circle"] && graph.edges.count == 2)
+/// graph.begin(["Other"])
+/// assert(!graph.join(above: ["Base"], below: [], to: 2, of: first, same: { $0 == $1 }) && graph.nodes == ["Other"] && graph.edges.isEmpty)
+/// ```
+public struct DiagramGraph<Node> {
+    public var nodes: Node[] = []
+    public private(set) var edges: (Int, Int)[] = []
+
+    /// Which diagram it is: another for each begun.
+    public private(set) var number: Int = 0
+
+    public init() { }
+
+    /// Another diagram in its place.
+    public mutating fn begin(_ nodes: Node[], edges: (Int, Int)[] = []) {
+        self.nodes = nodes
+        self.edges = edges
+        number += 1
+    }
+
+    /// What is above and below a node of the diagram `number`, put in, each
+    /// once; whether it was, not where that diagram is no longer shown.
+    public mutating fn join(above: Node[], below: Node[], to at: Int, of number: Int, same: (Node, Node) -> Bool) -> Bool {
+        if number != self.number || at >= nodes.count {
+            return false
+        }
+
+        for each in above {
+            let node = add(each, same)
+            link(node, at)
+        }
+
+        for each in below {
+            let node = add(each, same)
+            link(at, node)
+        }
+
+        return true
+    }
+
+    mutating fn add(_ node: Node, _ same: (Node, Node) -> Bool) -> Int {
+        if let found = nodes.firstIndex(where: { same($0, node) }) {
+            return found
+        }
+
+        nodes.append(node)
+        return nodes.count - 1
+    }
+
+    mutating fn link(_ from: Int, _ to: Int) {
+        if from != to && !edges.contains(where: { $0.0 == from && $0.1 == to }) {
+            edges.append((from, to))
+        }
+    }
+}

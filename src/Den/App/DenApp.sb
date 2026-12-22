@@ -59,6 +59,9 @@ public final class DenApp {
     // Tells what happens to its files.
     var watcher: ProjectWatcher? = none
 
+    // The files breakpoints are in that are not open, to name their functions.
+    let breakpointLines: FileLines = FileLines()
+
     // The repository's git folders outside the project's, watched apart
     // (a worktree's), and which they are.
     var gitWatchers: ProjectWatcher[] = []
@@ -459,7 +462,11 @@ public final class DenApp {
 
         documents.caret = { app.editor?.caret ?? .start }
         documents.go = { position in app.reveal(position) }
-        documents.closed = { document in language.forget(document) }
+        documents.closed = { document in
+            language.forget(document)
+            app.forgetLines([ProjectChange(document.path, .Modified)])
+        }
+
         documents.saved = { document in app.saved(document) }
         language.checked = { app.diagnose() }
         language.changed = { app.serve() }
@@ -548,19 +555,15 @@ public final class DenApp {
 
         show(first)
         memory.opened(first)
-        if firstFile.isEmpty && settings.isOn("general.reopenFiles") {
-            memory.restore(first, in: documents)
-        } else {
-            // With a place in it, as the toolchain writes one: file:3:12.
-            let parts = firstFile.split(":")
-            let line = parts.count > 1 ? (try? Int.parse(parts[1])) : none
-            let column = parts.count > 2 ? (try? Int.parse(parts[2])) : none
-            if let wanted = line {
-                documents.open(parts[0])
-                reveal(TextPosition(line: wanted - 1, column: (column ?? 1) - 1))
-            } else {
-                documents.open(firstFile)
+        match StartFiles.of(named: firstFile, reopens: settings.isOn("general.reopenFiles")) {
+            case .Reopened => memory.restore(first, in: documents)
+            case .Named(let place) => {
+                documents.open(place.path)
+                if let line = place.line {
+                    reveal(TextPosition(line: line - 1, column: (place.column ?? 1) - 1))
+                }
             }
+            default => { }
         }
 
         // The effects the build made run once before the first frame.

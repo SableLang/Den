@@ -26,20 +26,24 @@ extension DenApp {
         }
 
         // What a breakpoint's line is in, from the open text or the disk.
-        var read: [String: String[]] = [:]
         debugger.breakpoints.lines = { path in
             if let open = app.documents?.items.first(where: { $0.path == path }) {
                 return open.buffer.lines
             }
 
-            if let kept = read[path] {
-                return kept
-            }
+            return app.breakpointLines.lines(of: path)
+        }
+    }
 
-            let text = (try? File.read(FilePath(path))) ?? ""
-            let lines = text.split(separator: '\n').map { String($0) }
-            read[path] = lines
-            return lines
+    // Files changed on the disk, or closed: what the breakpoints in them are
+    // in is worked out again.
+    fn forgetLines(_ changes: ProjectChange[]) {
+        let list = debugger.breakpoints
+        let wasKept = breakpointLines.forget(changes)
+        if wasKept || list.items.contains(where: { one in
+            changes.contains(where: { $0.path == one.path })
+        }) {
+            list.show()
         }
     }
 

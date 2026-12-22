@@ -13,6 +13,7 @@ extension DenApp {
         watcher?.stop()
         let started = ProjectWatcher(opened.root)
         watcher = started
+        breakpointLines.forgetAll()
         if let reason = started.failure {
             console.write("Changes made to \(opened.root) elsewhere are not seen until Den is come back to (\(reason))", kind: "warning")
         }
@@ -77,15 +78,15 @@ extension DenApp {
             repository.find()
         }
 
-        if rescan || changes.contains(where: { $0.path.hasSuffix("/package.sb") || $0.path.hasSuffix("/workspace.sb") || $0.path.hasSuffix("/sable.lock") }) {
+        if rescan || changes.contains(where: { ["package.sb", "workspace.sb", "sable.lock"].contains(WholePath.name($0.path)) }) {
             schemes.describe()
         }
 
-        if rescan || changes.contains(where: { $0.path.hasSuffix("/\(SchemeFile.path)") }) {
+        if rescan || changes.contains(where: { WholePath.slashed($0.path).hasSuffix("/\(SchemeFile.path)") }) {
             schemes.readShared()
         }
 
-        if changes.contains(where: { $0.path.hasSuffix("/sable-toolchain") }) {
+        if changes.contains(where: { WholePath.name($0.path) == "sable-toolchain" }) {
             toolchainChanged()
         }
 
@@ -100,6 +101,7 @@ extension DenApp {
         navigator.follow(changes)
         todos.follow(changes)
         language?.follow(changes)
+        forgetLines(changes)
     }
 
     // What the toolchain said of the project, shown: its name, and the

@@ -1,0 +1,36 @@
+module OpenPlaceTests
+
+// OpenPlace and StartFiles (Den.Workspace): what --open names, and what a
+// project is opened with as Den starts.
+
+import Den.Workspace
+import Sable.Testing
+
+fn said(_ typed: String) -> String {
+    let place = OpenPlace(typed)
+    return "\(place.path)|\(place.line ?? 0)|\(place.column ?? 0)"
+}
+
+@test
+fn aDriveIsNoPlace() {
+    expect(said("C:\\p\\src\\main.sb") == "C:\\p\\src\\main.sb|0|0")
+    expect(said("C:\\p\\src\\main.sb:8") == "C:\\p\\src\\main.sb|8|0")
+    expect(said("C:\\p\\src\\main.sb:8:3") == "C:\\p\\src\\main.sb|8|3")
+}
+
+@test
+fn aPlaceIsTakenFromTheEnd() {
+    expect(said("src/main.sb:4") == "src/main.sb|4|0" && said("/p/a:b.sb:4:2") == "/p/a:b.sb|4|2")
+    expect(said("/p/main.sb") == "/p/main.sb|0|0" && said("a.sb:x") == "a.sb:x|0|0" && said("a.sb:0") == "a.sb:0|0|0")
+}
+
+@test
+fn withNoFileNamedTheSettingSays() {
+    expect(StartFiles.of(named: "", reopens: true) == .Reopened)
+    expect(StartFiles.of(named: "", reopens: false) == .Nothing)
+}
+
+@test(arguments: [true, false])
+fn aFileNamedIsOpenedWhateverTheSetting(_ reopens: Bool) {
+    expect(StartFiles.of(named: "a.sb:3", reopens: reopens) == .Named(OpenPlace("a.sb:3")))
+}

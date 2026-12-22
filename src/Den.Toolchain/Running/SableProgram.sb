@@ -5,7 +5,9 @@ import Sable.IO
 /// Where the `sable` command is: `SABLE` where it is set, else the one the
 /// installer puts in `~/.sable/bin`, else `sable` on the path. Den started
 /// from the Dock or a file manager has no shell's path, which is why the
-/// installer's place is looked at.
+/// installer's place is looked at. On Windows the installer's `sable` is a
+/// script, which cannot be started as a program: the default toolchain's
+/// `sable.exe` is what it runs.
 public enum SableProgram {
     /// The command to run.
     public static fn path() -> String {
@@ -13,19 +15,26 @@ public enum SableProgram {
             return chosen
         }
 
-        if let home = HomeFolder.path {
-            #if os(windows)
-            let name = "sable.exe"
-            #else
-            let name = "sable"
-            #endif
-            let installed = FilePath(home).appending(".sable").appending("bin").appending(name)
-            if File.exists(installed) {
-                return "\(installed)"
-            }
+        return HomeFolder.path.flatMap { installed(in: FilePath($0), onWindows: ProgramFile.isWindows) } ?? "sable"
+    }
+
+    /// The one installed in a home folder's `.sable`; none where there is
+    /// none.
+    public static fn installed(in home: FilePath, onWindows: Bool) -> String? {
+        let folder = home.appending(".sable")
+        let name = ProgramFile.name("sable", onWindows: onWindows)
+        let program = folder.appending("bin").appending(name)
+        if File.exists(program) {
+            return "\(program)"
         }
 
-        return "sable"
+        guard onWindows, let text = try? File.read(folder.appending("default-toolchain")) else {
+            return none
+        }
+
+        let version = text.trimmed()
+        let toolchains = folder.appending("toolchains").appending(version).appending(name)
+        return !version.isEmpty && File.exists(toolchains) ? "\(toolchains)" : none
     }
 
     /// What is said where it could not be started.

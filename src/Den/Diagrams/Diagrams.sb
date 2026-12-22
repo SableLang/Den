@@ -31,16 +31,15 @@ final class Diagrams: ProjectPart {
     let standard: Signal<Bool> = Signal(false)
     let said: Signal<String> = Signal("")
 
-    var nodes: DiagramNode[] = []
-    var edges: (Int, Int)[] = []
+    var graph: DiagramGraph<DiagramNode> = DiagramGraph()
     var cycles: Int[] = []
 
     // The chart the page names (`diagramChart`), given its graph.
     var chart: Chart? = none
 
-    // What a task read, with the project it was for.
-    let read: ConcurrentQueue<(String, ModuleGraph)> = ConcurrentQueue()
-    var reading: Bool = false
+    // What a task read, and what it was asked for.
+    let read: ConcurrentQueue<ModuleGraph> = ConcurrentQueue()
+    var reading: ModuleReading = ModuleReading()
 
     // Asked for before the toolchain described the package: read once it has.
     var waiting: Bool = false
@@ -60,9 +59,9 @@ final class Diagrams: ProjectPart {
 
     fn show(_ opened: Project) {
         project = opened
-        nodes = []
-        edges = []
+        graph.begin([])
         cycles = []
+        reading.forget()
         if isOpen.peek() && kind.peek() == "modules" {
             modules()
         }
@@ -83,26 +82,24 @@ final class Diagrams: ProjectPart {
         kind.value = "modules"
         isOpen.value = true
         guard let tree = project.tree else {
-            nodes = []
-            edges = []
+            graph.begin([])
+            cycles = []
             waiting = true
             said.value = "Waiting for the toolchain to describe the package…"
             draw()
             return
         }
 
-        if reading {
+        waiting = false
+        said.value = "Reading the modules…"
+        let standard = self.standard.peek()
+        if !reading.ask("\(project.root)", standard: standard) {
             return
         }
 
-        waiting = false
-        reading = true
-        said.value = "Reading the modules…"
-        let root = "\(project.root)"
-        let standard = self.standard.peek()
         let read = self.read
         _ = Task.spawn {
-            read.enqueue((root, .read(tree, standard: standard)))
+            read.enqueue(.read(tree, standard: standard))
         }
     }
 
@@ -114,18 +111,26 @@ final class Diagrams: ProjectPart {
             modules()
         }
 
-        while let (root, graph) = read.dequeue() {
-            reading = false
-            if root != "\(project.root)" || kind.peek() != "modules" {
+        while let made = read.dequeue() {
+            let isWanted = reading.came()
+            if kind.peek() != "modules" {
                 continue
             }
 
-            nodes = graph.nodes.map { DiagramNode.of($0) }
-            edges = graph.edges
-            cycles = graph.cycles
-            let modules = graph.nodes.filter { $0.isModule }.count
+            // Another project, or the standard library turned, meanwhile.
+            if !isWanted {
+                if isOpen.peek() {
+                    modules()
+                }
+
+                continue
+            }
+
+            graph.begin(made.nodes.map { DiagramNode.of($0) }, edges: made.edges)
+            cycles = made.cycles
+            let modules = made.nodes.filter { $0.isModule }.count
             let cycled = cycles.isEmpty ? "" : " · \(cycles.count) imports in a cycle, marked"
-            said.value = "\(modules) modules, \(edges.count) imports\(cycled) · press a module to open it"
+            said.value = "\(modules) modules, \(graph.edges.count) imports\(cycled) · press a module to open it"
             draw()
         }
     }
@@ -141,51 +146,31 @@ final class Diagrams: ProjectPart {
     fn type(_ item: JsonValue) {
         kind.value = "type"
         isOpen.value = true
-        nodes = [.of(type: item)]
-        edges = []
+        graph.begin([.of(type: item)])
         cycles = []
-        said.value = "Asking for \(nodes[0].name)'s supertypes and subtypes…"
+        said.value = "Asking for \(graph.nodes[0].name)'s supertypes and subtypes…"
         draw()
         expand(0)
     }
 
     // A level more of a type: its supertypes above it, its subtypes below.
     fn expand(_ at: Int) {
-        guard at < nodes.count, !nodes[at].isOpened, let item = nodes[at].item else {
+        guard at < graph.nodes.count, !graph.nodes[at].isOpened, let item = graph.nodes[at].item else {
             return
         }
 
-        nodes[at].isOpened = true
+        graph.nodes[at].isOpened = true
+        let number = graph.number
         let diagrams = self
         neighbours?(item) { supers, subs in
-            for each in supers {
-                let node = diagrams.add(.of(type: each))
-                diagrams.link(node, at)
+            // The same type at the same place is the one there.
+            let same = { (a: DiagramNode, b: DiagramNode) in a.name == b.name && a.path == b.path && a.line == b.line }
+            if !diagrams.graph.join(above: supers.map { DiagramNode.of(type: $0) }, below: subs.map { DiagramNode.of(type: $0) }, to: at, of: number, same: same) {
+                return
             }
 
-            for each in subs {
-                let node = diagrams.add(.of(type: each))
-                diagrams.link(at, node)
-            }
-
-            diagrams.said.value = "\(diagrams.nodes.count) types · press a type for its next level, twice to open it"
+            diagrams.said.value = "\(diagrams.graph.nodes.count) types · press a type for its next level, twice to open it"
             diagrams.draw()
-        }
-    }
-
-    // A node, once: the same type at the same place is the one there.
-    fn add(_ node: DiagramNode) -> Int {
-        if let found = nodes.firstIndex(where: { $0.name == node.name && $0.path == node.path && $0.line == node.line }) {
-            return found
-        }
-
-        nodes.append(node)
-        return nodes.count - 1
-    }
-
-    fn link(_ from: Int, _ to: Int) {
-        if from != to && !edges.contains(where: { $0.0 == from && $0.1 == to }) {
-            edges.append((from, to))
         }
     }
 
@@ -194,7 +179,7 @@ final class Diagrams: ProjectPart {
     // A type opens a level more, and opens where it is on a second press;
     // a module opens where it is.
     fn press(_ at: Int) {
-        guard at >= 0 && at < nodes.count else {
+        guard at >= 0 && at < graph.nodes.count else {
             return
         }
 
@@ -202,7 +187,7 @@ final class Diagrams: ProjectPart {
         let again = at == pressed && (now - pressedAt).totalNanoseconds < 500_000_000
         pressed = at
         pressedAt = now
-        let node = nodes[at]
+        let node = graph.nodes[at]
         if node.kind == "type" && !again && !node.isOpened {
             expand(at)
             return
@@ -221,9 +206,11 @@ final class Diagrams: ProjectPart {
             return
         }
 
+        let nodes = graph.nodes
+        let edges = graph.edges
         let laid = LayeredLayout(nodes: nodes.count, edges: edges)
         var groups: String[] = []
-        let graph = ChartGraph()
+        let drawn = ChartGraph()
         for (at, node) in nodes.enumerated() {
             // A node in a cycle is a group of its own.
             let inCycle = cycles.contains(where: { edges[$0].0 == at || edges[$0].1 == at })
@@ -232,14 +219,14 @@ final class Diagrams: ProjectPart {
                 groups.append(group)
             }
 
-            graph.addNode(GraphNode(node.name, value: 10, category: groups.firstIndex(of: group) ?? 0, x: laid.x[at], y: laid.y[at] * 1.5))
+            drawn.addNode(GraphNode(node.name, value: 10, category: groups.firstIndex(of: group) ?? 0, x: laid.x[at], y: laid.y[at] * 1.5))
         }
 
         for (at, (from, to)) in edges.enumerated() {
-            graph.addLink(GraphLink(source: from, target: to, label: cycles.contains(at) ? "cycle" : none))
+            drawn.addLink(GraphLink(source: from, target: to, label: cycles.contains(at) ? "cycle" : none))
         }
 
-        let series = GraphSeriesOptions(kind: "graph", id: "diagram", graph: graph, layout: .Fixed, edge: EdgeStyle(curveness: 0, endArrow: true, arrowSize: 6), symbolSize: 10, label: DataLabelOptions(show: true, position: .Bottom))
+        let series = GraphSeriesOptions(kind: "graph", id: "diagram", graph: drawn, layout: .Fixed, edge: EdgeStyle(curveness: 0, endArrow: true, arrowSize: 6), symbolSize: 10, label: DataLabelOptions(show: true, position: .Bottom))
         shown.apply(ChartOptions(series: [series]), merge: .Replace(of: [.Series]))
     }
 
@@ -257,7 +244,7 @@ final class Diagrams: ProjectPart {
         let height = size.height > 0 ? size.height : 800
         let picture = ChartExport(width: width, height: height, scale: format == "png" ? 2 : 1)
         let bytes = format == "png" ? picture.png(shown) : picture.svg(shown).utf8Bytes()
-        let name = kind.peek() == "modules" ? "\(project.name) modules" : "\(nodes.first?.name ?? "type") diagram"
+        let name = kind.peek() == "modules" ? "\(project.name) modules" : "\(graph.nodes.first?.name ?? "type") diagram"
         saves?("\(name).\(format)", bytes)
     }
 

@@ -1,0 +1,45 @@
+module Den.Workspace
+
+/// A file to open, with a place in it where one was given, as `--open` takes
+/// it and the toolchain writes one: `src/main.sb:8:3`.
+@derive(Equatable, Debug)
+public struct OpenPlace: Sendable {
+    public var path: String
+
+    /// From 1; none where none was given.
+    public var line: Int? = none
+    public var column: Int? = none
+
+    /// Read from its end, as a drive has a `:` of its own.
+    ///
+    /// ```sable
+    /// assert(OpenPlace("C:\\p\\main.sb:8:3").path == "C:\\p\\main.sb" && OpenPlace("C:\\p\\main.sb:8:3").line == 8 && OpenPlace("C:\\p\\main.sb:8:3").column == 3)
+    /// assert(OpenPlace("a.sb:4").line == 4 && OpenPlace("a.sb:4").column == none && OpenPlace("C:\\p\\a.sb").path == "C:\\p\\a.sb")
+    /// ```
+    public init(_ typed: String) {
+        path = typed
+        guard let (before, last) = OpenPlace.cut(typed) else {
+            return
+        }
+
+        if let (file, first) = OpenPlace.cut(before) {
+            path = file
+            line = first
+            column = last
+        } else {
+            path = before
+            line = last
+        }
+    }
+
+    // What is before the last `:`, and the number after it, from 1.
+    static fn cut(_ text: String) -> (String, Int)? {
+        let parts = text.split(":")
+        guard parts.count > 1, let last = parts.last, let number = try? Int.parse(last), number > 0 else {
+            return none
+        }
+
+        let before = String(text.dropLast(last.count + 1))
+        return before.isEmpty ? none : (before, number)
+    }
+}

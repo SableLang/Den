@@ -1,0 +1,29 @@
+module Den.Workspace
+
+/// What a project is opened with as Den starts.
+@derive(Equatable, Debug)
+public union StartFiles: Sendable {
+    /// No file.
+    Nothing
+
+    /// Those that were open in it when Den last ended.
+    Reopened
+
+    /// The one Den was given.
+    Named(OpenPlace)
+
+    /// By the file given, empty for none, and whether the setting opens a
+    /// project's files again.
+    ///
+    /// ```sable
+    /// assert(StartFiles.of(named: "", reopens: false) == .Nothing && StartFiles.of(named: "", reopens: true) == .Reopened)
+    /// assert(StartFiles.of(named: "a.sb:2", reopens: true) == .Named(OpenPlace("a.sb:2")))
+    /// ```
+    public static fn of(named: String, reopens: Bool) -> StartFiles {
+        if !named.isEmpty {
+            return .Named(OpenPlace(named))
+        }
+
+        return reopens ? .Reopened : .Nothing
+    }
+}

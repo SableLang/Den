@@ -1,0 +1,33 @@
+module FileLinesTests
+
+// FileLines (Den.Workspace): the lines of files that are not open, kept
+// until they change.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+@test
+fn aFileThatChangedIsReadAgain() {
+    let folder = try! Temp.directory(startingWith: "den-lines-")
+    let path = folder.path.appending("a.sb")
+    try! File.write(path, "fn first() {\n}")
+    let files = FileLines()
+    expect(files.lines(of: "\(path)")[0] == "fn first() {")
+    try! File.write(path, "fn changed() {\n}")
+    expect(files.lines(of: "\(path)")[0] == "fn first() {")
+    expect(!files.forget([ProjectChange("\(folder.path.appending("b.sb"))", .Modified)]))
+    expect(files.forget([ProjectChange("\(path)", .Modified)]))
+    expect(files.lines(of: "\(path)")[0] == "fn changed() {")
+}
+
+@test
+fn aFolderReadAgainLetsGoOfItsFiles() {
+    let folder = try! Temp.directory(startingWith: "den-lines-")
+    let path = folder.path.appending("a.sb")
+    try! File.write(path, "one")
+    let files = FileLines()
+    _ = files.lines(of: "\(path)")
+    expect(files.forget([ProjectChange("\(folder.path)", .Rescan)]))
+    expect(files.lines(of: "/no/such/file.sb").isEmpty)
+}

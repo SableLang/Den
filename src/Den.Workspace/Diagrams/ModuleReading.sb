@@ -1,0 +1,46 @@
+module Den.Workspace
+
+/// The module graph being read, one at a time: what was asked for last, and
+/// so whether what comes is that or it is to be read again.
+///
+/// ```sable
+/// var reading = ModuleReading()
+/// assert(reading.ask("/p", standard: false) && !reading.ask("/p", standard: true))
+/// assert(!reading.came() && reading.ask("/p", standard: true) && reading.came())
+/// ```
+public struct ModuleReading: Sendable {
+    var asked: (String, Bool)? = none
+    var going: (String, Bool)? = none
+
+    public init() { }
+
+    /// Asks for a project's, with the standard library or not: whether it is
+    /// to be read now, not where another is still being read.
+    public mutating fn ask(_ root: String, standard: Bool) -> Bool {
+        asked = (root, standard)
+        if going != none {
+            return false
+        }
+
+        going = asked
+        return true
+    }
+
+    /// Nothing is wanted any more: another project was opened.
+    public mutating fn forget() {
+        asked = none
+    }
+
+    /// What was being read has come: whether it is what is wanted.
+    public mutating fn came() -> Bool {
+        defer {
+            going = none
+        }
+
+        guard let (root, standard) = asked, let (readRoot, readStandard) = going else {
+            return false
+        }
+
+        return root == readRoot && standard == readStandard
+    }
+}

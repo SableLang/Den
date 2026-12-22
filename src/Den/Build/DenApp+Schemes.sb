@@ -49,12 +49,19 @@ extension DenApp {
             let clear = isFirst
             isFirst = false
             #if os(windows)
-            let shell = ("cmd.exe", "/C")
+            var shell = ("cmd.exe", ["/C"])
+            do {
+                shell.1.append(try ShellStep.write(line, in: app.project.root))
+            } catch {
+                app.console.write("The step \(line) could not be written to be run: \(error)", kind: "error")
+                then(false)
+                return
+            }
             #else
-            let shell = ("/bin/sh", "-c")
+            let shell = ("/bin/sh", ["-c", line])
             #endif
             // Its scheme's settings; the file may be what it makes.
-            app.builder.start(program: shell.0, arguments: [shell.1, line], called: line, in: "\(app.project.root)", environment: app.settings(of: owner) ?? owner.settings(), step: line, clear: clear, then: then)
+            app.builder.start(program: shell.0, arguments: shell.1, called: line, in: "\(app.project.root)", environment: app.settings(of: owner) ?? owner.settings(), step: line, clear: clear, then: then)
         }
 
         run.build = { one, then in

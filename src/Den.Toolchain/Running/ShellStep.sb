@@ -1,0 +1,53 @@
+module Den.Toolchain
+
+import Sable.IO
+
+/// A scheme's Shell step on Windows, as a `.cmd` file that `cmd.exe` runs.
+///
+/// Workaround: `Command` quotes each argument as the C runtime reads it back,
+/// which `cmd.exe` does not, and has no way to pass a line as it is
+/// (Rikarin/Sable#1618); undone by #230.
+public enum ShellStep {
+    /// Writes a step's file in the project's `target`, and gives its path
+    /// from the project's folder, which has nothing in it to quote.
+    public static fn write(_ line: String, in root: FilePath) throws -> String {
+        // FNV-1a: a step of its own for each line.
+        var hash: U64 = 14695981039346656037
+        for byte in line.utf8 {
+            hash = (hash ^ U64(byte)) &* 1099511628211
+        }
+
+        let folder = root.appending("target").appending("den")
+        let name = "step-\(hash).cmd"
+        try Directory.create(folder, recursive: true)
+        try File.write(folder.appending(name), script(line))
+        return "target\\den\\\(name)"
+    }
+
+    /// The file's text. In a file a `%` that begins no variable's name is
+    /// written twice, as `%i` of a `for`, which at a prompt is written once.
+    ///
+    /// ```sable
+    /// assert(ShellStep.script("python -c \"print(1+1)\"") == "@echo off\r\nchcp 65001 >nul\r\npython -c \"print(1+1)\"\r\n")
+    /// assert(ShellStep.script("echo %PATH%").contains("echo %PATH%\r\n"))
+    /// assert(ShellStep.script("for %i in (a b) do echo %i").contains("for %%i in (a b) do echo %%i\r\n"))
+    /// ```
+    public static fn script(_ line: String) -> String {
+        let parts = line.split("%")
+        var made = String(parts[0])
+        var at = 1
+        while at < parts.count {
+            let name = String(parts[at])
+            // Between two of them, a word: a variable.
+            if at + 1 < parts.count && !name.isEmpty && !name.contains(" ") {
+                made += "%\(name)%\(String(parts[at + 1]))"
+                at += 2
+            } else {
+                made += "%%\(name)"
+                at += 1
+            }
+        }
+
+        return "@echo off\r\nchcp 65001 >nul\r\n\(made)\r\n"
+    }
+}
