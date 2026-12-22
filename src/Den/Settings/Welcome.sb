@@ -17,16 +17,18 @@ final class Welcome {
     // It is shown, and New Project in it; what is typed in its filter,
     // cleared as it is shown, and the row chosen, by its project's folder;
     // the projects opened before, as last read; whether it is shown when
-    // Den starts; and what `sable --version` said, or that there is no
-    // sable. The window (WelcomeWindow) works out what it shows from these.
+    // Den starts. The window (WelcomeWindow) works out what it shows from
+    // these.
     let isShown: Signal<Bool> = Signal(false)
     let isNew: Signal<Bool> = Signal(false)
     let query: Signal<String> = Signal("")
     let chosen: Signal<String> = Signal("")
     let recents: Signal<RecentRow[]> = Signal([])
     let startsHere: Signal<Bool> = Signal(false)
-    let sable: Signal<String> = Signal("")
-    let hasSable: Signal<Bool> = Signal(true)
+
+    // Whether there is a sable, and installing it: with none, there is
+    // nothing else to do here.
+    let setup: SableSetup = SableSetup()
 
     // The folder a new project goes in, and what makes it.
     let folder: Signal<String> = Signal("")
@@ -94,6 +96,7 @@ final class Welcome {
     // Once a frame.
     fn poll() {
         maker.poll()
+        setup.poll()
         while let (number, rows) = looked.dequeue() {
             if number == listing && rows != recents.peek() {
                 recents.value = rows
@@ -128,6 +131,8 @@ final class Welcome {
         scope.on("begin", taking: String.self) { id in welcome.begin(id) }
         scope.on("toggleStart", taking: Bool.self) { on in welcome.startHere(on) }
         scope.on("getSable") { welcome.getSable() }
+        scope.on("installSable") { welcome.setup.install() }
+        scope.on("cancelSable") { welcome.setup.cancel() }
         scope.on("chooseFolder") { welcome.chooseFolder() }
         scope.on("make", taking: ProjectWish.self) { wish in welcome.make(wish) }
         scope.on("back") { welcome.isNew.value = false }

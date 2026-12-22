@@ -1,7 +1,7 @@
 module SableProgramTests
 
-// SableProgram, ProgramFile and ShellStep (Den.Toolchain): the sable that is
-// installed, a program's file and a scheme's step, as Windows has them and
+// SableProgram, SableInstaller, ProgramFile and ShellStep (Den.Toolchain): the
+// sable that is installed, installing it, a program's file and a scheme's step, as Windows has them and
 // as the others do.
 
 import Den.Toolchain
@@ -31,6 +31,13 @@ fn oneThatIsNotThereIsNone() {
     let folder = home([(".sable/bin/sable", ""), (".sable/default-toolchain", "0.24.0")])
     expect(SableProgram.installed(in: folder.path, onWindows: true) == none)
     expect(SableProgram.installed(in: home([]).path, onWindows: false) == none)
+}
+
+@test
+fn theInstallerIsTakenWholeBeforeItIsRun() {
+    let unix = SableInstaller.command(onWindows: false).last ?? ""
+    expect(unix.hasPrefix("set -e;") && unix.contains("releases/latest/download/install.sh") && !unix.contains("install.sh' | sh"))
+    expect((SableInstaller.command(onWindows: true).last ?? "").contains("releases/latest/download/install.ps1"))
 }
 
 @test

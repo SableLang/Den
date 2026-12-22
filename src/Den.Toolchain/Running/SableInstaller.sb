@@ -1,0 +1,68 @@
+module Den.Toolchain
+
+/// Installing Sable where there is none: the release's own installer, which
+/// checks what it downloads and puts the latest release in `~/.sable`; and
+/// what it says, read.
+public enum SableInstaller {
+    /// Where a person reads of it, and of the other ways.
+    public static let page: String = "https://github.com/Rikarin/Sable"
+
+    static let download: String = "https://github.com/Rikarin/Sable/releases/latest/download"
+
+    /// The command that installs it. The script is taken whole before any of
+    /// it is run, so that a download cut short runs nothing.
+    ///
+    /// ```sable
+    /// assert(SableInstaller.command(onWindows: false).first == "sh" && SableInstaller.command(onWindows: true).first == "powershell")
+    /// ```
+    public static fn command(onWindows: Bool = ProgramFile.isWindows) -> String[] {
+        if onWindows {
+            return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "$ErrorActionPreference = 'Stop'; $script = Invoke-RestMethod -UseBasicParsing '\(download)/install.ps1'; Invoke-Expression $script"]
+        }
+
+        let script = "\(download)/install.sh"
+        return ["sh", "-c", "set -e; if command -v curl >/dev/null 2>&1; then script=$(curl -fsSL --proto '=https' --tlsv1.2 '\(script)'); else script=$(wget -q --https-only -O - '\(script)'); fi; printf '%s\\n' \"$script\" | sh"]
+    }
+
+    /// Why it failed, by its lines: its own error where it gave one, else
+    /// the last thing said.
+    ///
+    /// ```sable
+    /// assert(SableInstaller.problem(of: ["Downloading", "error: no SHA256SUMS", "At line:1"]) == "no SHA256SUMS")
+    /// assert(SableInstaller.problem(of: ["curl: (6) Could not resolve host", ""]) == "curl: (6) Could not resolve host")
+    /// assert(SableInstaller.problem(of: []) == "the installer failed, and did not say why")
+    /// ```
+    public static fn problem(of lines: String[]) -> String {
+        for line in lines {
+            let said = line.trimmed()
+            if said.hasPrefix("error: ") {
+                return String(said.dropFirst(7))
+            }
+        }
+
+        return lines.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? "the installer failed, and did not say why"
+    }
+
+    /// What is still missing for a program to be built, though Sable is
+    /// installed, with the command that puts it right; empty for nothing.
+    ///
+    /// ```sable
+    /// let said = ["Installed sable 0.24.0", "", "warning: there is no SDK here:", "    xcode-select --install", "", "note: there is no 'clang' here"]
+    /// assert(SableInstaller.warning(of: said) == "there is no SDK here: xcode-select --install")
+    /// assert(SableInstaller.warning(of: ["Installed sable 0.24.0"]).isEmpty)
+    /// ```
+    public static fn warning(of lines: String[]) -> String {
+        guard let at = lines.firstIndex(where: { $0.trimmed().hasPrefix("warning: ") }) else {
+            return ""
+        }
+
+        var said = String(lines[at].trimmed().dropFirst(9))
+        var next = at + 1
+        while next < lines.count && !lines[next].trimmed().isEmpty {
+            said += " \(lines[next].trimmed())"
+            next += 1
+        }
+
+        return said
+    }
+}

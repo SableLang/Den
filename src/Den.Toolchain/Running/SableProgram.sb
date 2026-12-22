@@ -3,7 +3,7 @@ module Den.Toolchain
 import Sable.IO
 
 /// Where the `sable` command is: `SABLE` where it is set, else the one the
-/// installer puts in `~/.sable/bin`, else `sable` on the path. Den started
+/// installer puts in `~/.sable/bin` (or in `SABLE_HOME`), else `sable` on the path. Den started
 /// from the Dock or a file manager has no shell's path, which is why the
 /// installer's place is looked at. On Windows the installer's `sable` is a
 /// script, which cannot be started as a program: the default toolchain's
@@ -11,17 +11,31 @@ import Sable.IO
 public enum SableProgram {
     /// The command to run.
     public static fn path() -> String {
-        if let chosen = Environment.variable("SABLE"), !chosen.isEmpty {
+        if let chosen = named {
             return chosen
+        }
+
+        if let moved = Environment.variable("SABLE_HOME"), !moved.isEmpty, let program = installed(under: FilePath(moved), onWindows: ProgramFile.isWindows) {
+            return program
         }
 
         return HomeFolder.path.flatMap { installed(in: FilePath($0), onWindows: ProgramFile.isWindows) } ?? "sable"
     }
 
+    /// The one `SABLE` names; none where it is not set.
+    public static var named: String? {
+        get {
+            let chosen = Environment.variable("SABLE") ?? ""
+            return chosen.isEmpty ? none : chosen
+        }
+    }
+
     /// The one installed in a home folder's `.sable`; none where there is
     /// none.
-    public static fn installed(in home: FilePath, onWindows: Bool) -> String? {
-        let folder = home.appending(".sable")
+    public static fn installed(in home: FilePath, onWindows: Bool) -> String? => installed(under: home.appending(".sable"), onWindows: onWindows)
+
+    /// The one in the folder the installer was given.
+    static fn installed(under folder: FilePath, onWindows: Bool) -> String? {
         let name = ProgramFile.name("sable", onWindows: onWindows)
         let program = folder.appending("bin").appending(name)
         if File.exists(program) {

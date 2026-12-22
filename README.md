@@ -52,6 +52,10 @@ the red button or ⇧⌘W comes back to it:
 - **Open…**, **Clone Repository…** and **New Scratch File**; or drop a folder
   on the window.
 - ⇧⌘1 shows it over an open project too, in a window of its own.
+- **No Sable on this computer?** The window says so, and **Install Sable** gets
+  the latest release and puts it in `~/.sable`. Until it is there, the ways to
+  open or make a project are off. If something else is still missing, such as
+  Apple's command line tools, the window says what to run.
 - Escape leaves it. With no project open, on a Mac Den stays in the Dock, whose
   icon brings the window back; elsewhere Den quits.
 

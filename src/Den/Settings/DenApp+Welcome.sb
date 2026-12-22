@@ -35,7 +35,7 @@ extension DenApp {
         welcome.chooseFolder = { app.chooseNewFolder() }
         welcome.make = { wish in app.makeProject(wish) }
         welcome.getSable = {
-            let page = "https://github.com/Rikarin/Sable"
+            let page = SableInstaller.page
             if !(app.application?.platform.openUrl(page) ?? false) {
                 app.console.write("The browser could not be opened: \(page)", kind: "warning")
             }
@@ -43,14 +43,20 @@ extension DenApp {
 
         welcome.startHere = { on in app.settings.set("general.startWith", on ? "welcome" : "last project") }
         welcome.startsHere.value = settings.value("general.startWith") == "welcome"
-        let home = HomeFolder.path ?? "/"
-        sable.run(["--version"], in: home) { succeeded, lines in
-            if succeeded, let said = lines.last(where: { !$0.trimmed().isEmpty }) {
-                welcome.sable.value = said.trimmed()
-            } else {
-                welcome.hasSable.value = false
+        welcome.setup.said = { line in app.console.write(line, kind: "tool") }
+        // Over the project Den started with, too: nothing of it can be built
+        // or read.
+        welcome.setup.missing = { app.showWelcome() }
+        welcome.setup.ready = {
+            // File ▸ Open Recent is on again, and a project that was open
+            // without it is read.
+            app.fillRecentMenu()
+            if app.hasProject {
+                app.toolchainChanged()
             }
         }
+
+        welcome.setup.check()
 
         // Escape, wherever the focus is; what is over the window has it first.
         EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root) { _, event in
@@ -66,6 +72,10 @@ extension DenApp {
             }
 
             event.handled = true
+            if welcome.setup.isMissing.peek() {
+                return
+            }
+
             let folder = Directory.exists(FilePath(dropped)) ? dropped : (FilePath(dropped).parent.map { "\($0)" } ?? dropped)
             app.openFromWelcome(folder)
         }
@@ -101,7 +111,7 @@ extension DenApp {
 
         let app = self
         for row in welcome.recents.peek() {
-            DenApp.item(in: menu, "\(row.name) — \(row.folder)") { app.welcome.go(app.welcome.recents.peek().first(where: { $0.path == row.path }) ?? row) }
+            DenApp.item(in: menu, "\(row.name) — \(row.folder)", enabled: canBegin) { app.welcome.go(app.welcome.recents.peek().first(where: { $0.path == row.path }) ?? row) }
         }
 
         if !menu.children.isEmpty {
@@ -194,6 +204,10 @@ extension DenApp {
     }
 
     // ---- Beginning ----------------------------------------------------------
+
+    // Whether a project can be opened or made: with none open and no sable,
+    // that is to be installed first.
+    var canBegin: Bool => hasProject || !welcome.setup.isMissing.peek()
 
     fn beginFromWelcome(_ id: String) {
         match id {

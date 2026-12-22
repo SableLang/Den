@@ -1,0 +1,101 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+
+// Whether there is a `sable` to run, and installing one where there is none
+// (`SableInstaller`), which the welcome window offers and shows
+// (WelcomeWindow).
+final class SableSetup {
+    // What `sable --version` said; that none could be run; and the command
+    // SABLE names, where it is that one.
+    let version: Signal<String> = Signal("")
+    let isMissing: Signal<Bool> = Signal(false)
+    let named: Signal<String> = Signal("")
+
+    // Whether it is being installed, why it could not be, and what is still
+    // missing once it is.
+    let isInstalling: Signal<Bool> = Signal(false)
+    let problem: Signal<String> = Signal("")
+    let warning: Signal<String> = Signal("")
+
+    // Told that there is none, as Den starts; once there is one where there
+    // was none; and what the installer
+    // said, a line each.
+    var missing: () -> Void = { }
+    var ready: () -> Void = { }
+    var said: (String) -> Void = { _ in }
+
+    let commands: Commands = Commands()
+
+    // Asks which it is, as Den starts.
+    fn check() {
+        ask([weak self] { _ in
+            if let setup = self, setup.isMissing.peek() {
+                setup.missing()
+            }
+        })
+    }
+
+    fn ask(_ then: @escaping (String) -> Void) {
+        commands.run(["sable", "--version"], in: HomeFolder.path ?? "/", then: [weak self] { succeeded, lines in
+            guard let setup = self else {
+                return
+            }
+
+            let last = lines.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
+            let wasMissing = setup.isMissing.peek()
+            setup.version.value = succeeded ? last : ""
+            setup.named.value = succeeded ? "" : (SableProgram.named ?? "")
+            setup.isMissing.value = !succeeded
+            then(last)
+            if succeeded && wasMissing {
+                setup.ready()
+            }
+        })
+    }
+
+    fn install() {
+        if isInstalling.peek() || !isMissing.peek() {
+            return
+        }
+
+        problem.value = ""
+        warning.value = ""
+        isInstalling.value = true
+        commands.run(SableInstaller.command(), in: HomeFolder.path ?? "/", output: false, then: [weak self] { succeeded, lines in
+            guard let setup = self else {
+                return
+            }
+
+            for line in lines where !line.trimmed().isEmpty {
+                setup.said(line)
+            }
+
+            if !succeeded {
+                setup.isInstalling.value = false
+                setup.problem.value = "Sable could not be installed: \(SableInstaller.problem(of: lines))"
+                return
+            }
+
+            setup.ask { last in
+                setup.isInstalling.value = false
+                if setup.isMissing.peek() {
+                    setup.problem.value = "Sable was installed, but could not be run: \(last)"
+                } else {
+                    setup.warning.value = SableInstaller.warning(of: lines)
+                }
+            }
+        })
+    }
+
+    // Stops it: nothing half installed is left, as it is moved in whole.
+    fn cancel() {
+        commands.stop()
+        isInstalling.value = false
+    }
+
+    fn poll() {
+        commands.poll()
+    }
+}
