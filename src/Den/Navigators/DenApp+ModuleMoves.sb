@@ -1,0 +1,73 @@
+module Den
+
+import Den.Workspace
+import Sable.IO
+
+// Sable files moved to another module's folder: their `module` lines offered
+// to follow, with what else then has to change.
+extension DenApp {
+    fn wireModuleMoves() {
+        let app = self
+        moduleMoves.found = { moved, plan in app.offerModule(plan, of: moved) }
+        fileActions.moved = { pairs in app.moved(pairs) }
+        fileActions.setModule = { path, old, new in app.setModule(of: path, from: old, to: new) }
+        fileActions.setPaths = { pairs, manifest in app.setPaths(pairs, in: manifest) }
+    }
+
+    fn offerModule(_ plan: ModuleMove, of moved: (String, String)[]) {
+        // Taken back, or moved on, while it was worked out.
+        if !fileActions.isLast(moved: moved) {
+            return
+        }
+
+        let app = self
+        let count = plan.paths.count
+        let name = count == 1 ? (FilePath(plan.paths[0]).fileName ?? "") : "\(count) Files"
+        let folder = FilePath(plan.paths[0]).parent?.fileName ?? ""
+        var message = "\(count == 1 ? "It says it is" : "They say they are") of module \(plan.left.joined(separator: ", ")), and the other files in \(folder) are of module \(plan.name)."
+        if !plan.needs.isEmpty {
+            let shown = plan.needs.prefix(6).map { "\(app.project.shortened($0.0)): \($0.1)" }
+            message += "\n\nThen also to change, by the names they use:\n\(shown.joined(separator: "\n"))"
+            if plan.needs.count > 6 {
+                message += "\nand \(plan.needs.count - 6) more, which the console will list"
+            }
+        }
+
+        confirm("Change \(name) to Module \(plan.name)?", message, "Change Module") { app.changeModule(plan, of: moved) }
+    }
+
+    fn changeModule(_ plan: ModuleMove, of moved: (String, String)[]) {
+        var changed: (String, String)[] = []
+        for path in plan.paths {
+            guard let text = textNow(path) else {
+                continue
+            }
+
+            let old = ModuleGraph.imports(in: text).0
+            if setModule(of: path, from: old, to: plan.name) {
+                changed.append((path, old))
+            }
+        }
+
+        if changed.isEmpty {
+            return
+        }
+
+        fileActions.keep(modules: changed, now: plan.name, moved: moved)
+        console.write("\(changed.map { FilePath($0.0).fileName ?? $0.0 }.joined(separator: ", ")): module \(plan.name) now. Undo in the project navigator takes this and the move back")
+        for (path, what) in plan.needs {
+            console.write("\(project.shortened(path)): \(what)", kind: "warning")
+        }
+    }
+
+    // Changes a file's `module` line, in its tab where it is open, saved
+    // where it had nothing unsaved; whether it did: not where the line says
+    // another than `old`.
+    fn setModule(of path: String, from old: String, to new: String) -> Bool {
+        guard let text = textNow(path), ModuleGraph.imports(in: text).0 == old, let after = ModuleMove.changed(text, to: new) else {
+            return false
+        }
+
+        return put(after, in: path)
+    }
+}

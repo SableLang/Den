@@ -1,0 +1,101 @@
+module Den
+
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// Files and folders moved or renamed that a package.sb or workspace.sb names
+// (`ManifestPath`): pointed at, and offered to follow.
+extension DenApp {
+    // After files are moved: the manifests first, then the files' modules,
+    // one question after the other.
+    fn moved(_ pairs: (String, String)[]) {
+        var naming: (String, ManifestPath[])[] = []
+        var looked: String[] = []
+        for (from, _) in pairs {
+            for path in ManifestPath.manifests(above: from, root: "\(project.root)", exists: { File.exists(FilePath($0)) }) where !looked.contains(path) {
+                looked.append(path)
+                if let text = textNow(path) {
+                    let found = ManifestPath.find(pairs, in: text, of: path)
+                    if !found.isEmpty {
+                        naming.append((path, found))
+                    }
+                }
+            }
+        }
+
+        let app = self
+        let next = { app.moduleMoves.look(at: pairs) }
+        guard let (first, found) = naming.first, let dialogs = self.dialogs else {
+            next()
+            return
+        }
+
+        var lines: String[] = []
+        var canChange = false
+        for (path, all) in naming {
+            for each in all {
+                canChange = canChange || !each.new.isEmpty
+                lines.append("\(project.shortened(path)), line \(each.line + 1): \(each.old)\(each.new.isEmpty ? ", now outside the package" : " is now \(each.new)")")
+            }
+        }
+
+        let shown = lines.count > 8 ? "\(lines.prefix(7).joined(separator: "\n"))\nand \(lines.count - 7) more" : lines.joined(separator: "\n")
+        var options = MessageBoxOptions()
+        options.title = "\(naming.map { FilePath($0.0).fileName ?? "" }.first ?? "") Names \(pairs.count == 1 ? (FilePath(pairs[0].0).fileName ?? "") : "Files You Moved")"
+        options.message = shown
+        options.buttons = canChange ? .YesNoCancel : .OkCancel
+        options.severity = .Warning
+        dialogs.message(options, yes: canChange ? "Update" : "Show", no: "Show") { answer in
+            if answer == .Yes {
+                app.follow(pairs, in: naming.map { $0.0 })
+            } else if answer == .No || answer == .Ok {
+                app.open(first, line: found[0].line + 1, column: found[0].column + 1)
+            }
+
+            next()
+        }
+    }
+
+    fn follow(_ pairs: (String, String)[], in manifests: String[]) {
+        var changed: String[] = []
+        for path in manifests {
+            if setPaths(pairs, in: path) {
+                changed.append(path)
+            }
+        }
+
+        if !changed.isEmpty {
+            fileActions.keep(manifests: changed, moved: pairs)
+            console.write("\(changed.map { project.shortened($0) }.joined(separator: ", ")) updated. Undo in the project navigator takes this and the move back")
+        }
+    }
+
+    // Changes a manifest's paths of files moved; whether it did.
+    fn setPaths(_ pairs: (String, String)[], in manifest: String) -> Bool {
+        guard let text = textNow(manifest) else {
+            return false
+        }
+
+        let after = ManifestPath.changed(text, ManifestPath.find(pairs, in: text, of: manifest))
+        return after != text && put(after, in: manifest)
+    }
+
+    // Puts a text in a file, in its tab where it is open, saved where it had
+    // nothing unsaved; whether it did.
+    fn put(_ text: String, in path: String) -> Bool {
+        if let open = opened(path) {
+            let wasSaved = !open.dirty.peek()
+            rewrite(open, text)
+            return !wasSaved || (documents?.write(open) ?? false)
+        }
+
+        do {
+            try File.write(FilePath(path), text)
+            return true
+        } catch {
+            console.write("\(path) could not be written: \(error)", kind: "error")
+            return false
+        }
+    }
+}

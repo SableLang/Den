@@ -208,6 +208,10 @@ extension DenApp {
         renaming.versions = [:]
         // The editor's Undo knows of the file it showed.
         let isShown = showing.map { record.paths.contains($0.path) } ?? false
+        if let moving = record.moved {
+            moved([(moving.from, moving.to)])
+        }
+
         console.write("\(plan.said). \(isShown ? "Undo takes it all back" : "Undo in the project navigator takes it all back")")
     }
 
@@ -250,8 +254,11 @@ extension DenApp {
             case .Gone     => renaming.record = none
             case .Undoing => {
                 renaming.record = none
+                let step = fileActions.steps.first(where: { $0.rename == record })
                 fileActions.steps = fileActions.steps.filter { $0.rename != record }
-                _ = takeBack(record)
+                if takeBack(record), let taken = step {
+                    fileActions.takeBackManifests(of: taken)
+                }
             }
         }
     }

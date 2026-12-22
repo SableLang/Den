@@ -1,0 +1,377 @@
+module Den.Workspace
+
+import Sable.Collections
+import Sable.IO
+
+/// Sable files moved to another module's folder: the module they are to say
+/// they are of, and what else has to change with that. The compiler goes by
+/// the `module` line alone, so a file that keeps its old one still builds,
+/// as a file of the module it left.
+///
+/// What else has to change is told from the files' text, by the names they
+/// declare and use, so it can name a file that uses another thing so called.
+///
+/// Workaround: the language server knows the names' uses and says nothing of
+/// a file moved (Rikarin/Sable#1430); undone by #174.
+///
+/// ```sable
+/// let files = [
+///     ("/p/src/A/Half.sb", "module A\n\nlet x = half(4)\n"),
+///     ("/p/src/A/Shape.sb", "module A\n\npublic struct Shape { }\n"),
+///     ("/p/src/B/Pair.sb", "module A\n\nfn half(_ x: Int) -> Int => x\nlet one = Shape()\n"),
+///     ("/p/src/B/Room.sb", "module B\n"),
+/// ]
+/// let made = ModuleMove.plan([("/p/src/A/Pair.sb", "/p/src/B/Pair.sb")], files: files)!
+/// assert(made.name == "B" && made.paths == ["/p/src/B/Pair.sb"] && made.left == ["A"])
+/// assert(made.needs.map { "\($0.0): \($0.1)" } == [
+///     "/p/src/B/Pair.sb: import A, for Shape",
+///     "/p/src/B/Pair.sb: make half public, as A uses it",
+///     "/p/src/A/Half.sb: import B, for half",
+/// ])
+/// ```
+public struct ModuleMove: Sendable {
+    /// The module of the folder they are in now.
+    public var name: String
+
+    /// The files that say they are of another, and the modules they say.
+    public var paths: String[] = []
+    public var left: String[] = []
+
+    /// What else has to change: a file, and what in it.
+    public var needs: (String, String)[] = []
+
+    init(_ name: String) {
+        self.name = name
+    }
+
+    /// What files moved (from, to) are to change, given every Sable file
+    /// of the project as it is after the move; none where nothing is: the
+    /// folder's other files are of the same module, or there are none to
+    /// say which it is.
+    public static fn plan(_ moved: (String, String)[], files: (String, String)[]) -> ModuleMove? {
+        let gone = moved.map { $0.1 }
+        guard let first = gone.first, let folder = FilePath(first).parent.map({ "\($0)" }) else {
+            return none
+        }
+
+        // What the folder's own files say, without the ones moved there.
+        var said: String[] = []
+        for (path, text) in files where !gone.contains(path) && FilePath(path).parent.map({ "\($0)" }) == folder {
+            let name = ModuleGraph.imports(in: text).0
+            if !name.isEmpty && !said.contains(name) {
+                said.append(name)
+            }
+        }
+
+        guard let name = said.first else {
+            return none
+        }
+
+        var made = ModuleMove(name)
+        for (path, text) in files where gone.contains(path) {
+            let old = ModuleGraph.imports(in: text).0
+            if old.isEmpty || said.contains(old) {
+                continue
+            }
+
+            made.paths.append(path)
+            if !made.left.contains(old) {
+                made.left.append(old)
+            }
+        }
+
+        if made.paths.isEmpty {
+            return none
+        }
+
+        for old in made.left {
+            made.need(from: old, files: files)
+        }
+
+        return made
+    }
+
+    // What has to change as some of a module's files leave it: the files
+    // that stay and use what they declare, and they, what stays.
+    mutating fn need(from old: String, files: (String, String)[]) {
+        let leaving = files.filter { paths.contains($0.0) && ModuleGraph.imports(in: $0.1).0 == old }
+        let others = files.filter { !paths.contains($0.0) }
+        let staying = others.filter { ModuleGraph.imports(in: $0.1).0 == old }
+
+        // What the ones leaving use of what stays.
+        let kept = staying.map { ($0.0, ModuleMove.declared(in: $0.1)) }
+        for (path, text) in leaving {
+            let used = ModuleMove.used(in: text)
+            var names: String[] = []
+            for (_, declared) in kept {
+                names.append(contentsOf: declared.filter { used.contains($0.0) }.map { $0.0 })
+            }
+
+            if !names.isEmpty && !ModuleGraph.imports(in: text).1.contains(old) {
+                need(path, "import \(old), for \(ModuleMove.list(names))")
+            }
+        }
+
+        let taken = leaving.map { ModuleMove.used(in: $0.1) }
+        for (path, declared) in kept {
+            let hidden = declared.filter { each in
+                !each.1 && taken.contains(where: { $0.contains(each.0) })
+            }.map { $0.0 }
+
+            if !hidden.isEmpty {
+                need(path, "make \(ModuleMove.list(hidden)) public, as \(name) uses \(hidden.count == 1 ? "it" : "them")")
+            }
+        }
+
+        // What is used of what leaves, by the module left and by those that
+        // import it. The module they go to sees all of it already.
+        let given = leaving.map { ($0.0, ModuleMove.declared(in: $0.1)) }
+        let names = given.flatMap { $0.1.map { $0.0 } }
+        var wanted: String[] = []
+        var asking: (String, String)[] = []
+        for (path, text) in others {
+            let (own, imports) = ModuleGraph.imports(in: text)
+            if own == name || (own != old && !imports.contains(old)) || !names.contains(where: { text.contains($0) }) {
+                continue
+            }
+
+            let used = ModuleMove.used(in: text)
+            let found = names.filter { used.contains($0) }
+            if found.isEmpty {
+                continue
+            }
+
+            if own == old {
+                wanted.append(contentsOf: found)
+            }
+
+            if !imports.contains(name) {
+                asking.append((path, "import \(name), for \(ModuleMove.list(found))"))
+            }
+        }
+
+        for (path, declared) in given {
+            let hidden = declared.filter { !$0.1 && wanted.contains($0.0) }.map { $0.0 }
+            if !hidden.isEmpty {
+                need(path, "make \(ModuleMove.list(hidden)) public, as \(old) uses \(hidden.count == 1 ? "it" : "them")")
+            }
+        }
+
+        for (path, what) in asking {
+            need(path, what)
+        }
+    }
+
+    mutating fn need(_ path: String, _ what: String) {
+        needs.append((path, what))
+    }
+
+    // Some names, each once: `Shape, half and 3 more`.
+    static fn list(_ names: String[]) -> String {
+        var once: String[] = []
+        for name in names where !once.contains(name) {
+            once.append(name)
+        }
+
+        return once.count <= 4 ? once.joined(separator: ", ") : "\(once[..<3].joined(separator: ", ")) and \(once.count - 3) more"
+    }
+
+    /// A file's text with its `module` line saying another module, the rest
+    /// as it was; none where it has no such line, or says it already.
+    ///
+    /// ```sable
+    /// assert(ModuleMove.changed("// A note\nmodule A // here\n\nlet a = 1\n", to: "B.C") == "// A note\nmodule B.C // here\n\nlet a = 1\n")
+    /// assert(ModuleMove.changed("module B\n", to: "B") == none && ModuleMove.changed("print(1)\n", to: "B") == none)
+    /// ```
+    public static fn changed(_ text: String, to name: String) -> String? {
+        var lines = text.split("\n").map { String($0) }
+        for index in 0..<lines.count {
+            let words = lines[index].trimmed().split(" ").filter { !$0.isEmpty }
+            if words.count < 2 || words[0] != "module" {
+                continue
+            }
+
+            if words[1] == name {
+                return none
+            }
+
+            let ending = lines[index].hasSuffix("\r") ? "\r" : ""
+            let rest = words[2...].map { " \($0)" }.joined(separator: "")
+            lines[index] = "module \(name)\(rest)\(ending)"
+            return lines.joined(separator: "\n")
+        }
+
+        return none
+    }
+
+    /// What a file declares that others can name, not what is inside a type,
+    /// nor private; and whether each is public.
+    ///
+    /// ```sable
+    /// let text = "module M\n\n@derive(Debug) public struct Shape<T> {\n    var size = 1\n}\nfn half() { }\nprivate let hidden = 1\nextension Int { }\nfn ==(a: M, b: M) { }\n"
+    /// assert(ModuleMove.declared(in: text) == [("Shape", true), ("half", false)])
+    /// ```
+    public static fn declared(in text: String) -> (String, Bool)[] {
+        var made: (String, Bool)[] = []
+        for line in text.lines() {
+            guard let first = line.first, first == '@' || first.isXidStart else {
+                continue
+            }
+
+            var rest = "\(line)"
+            while rest.hasPrefix("@") {
+                let characters = rest.map { $0 }
+                rest = String(rest.dropFirst(TypeFile.afterAttribute(characters, from: 0))).trimmed()
+            }
+
+            var isPublic = false
+            var words = rest.split(" ").filter { !$0.isEmpty }.map { String($0) }
+            while let word = words.first, ["public", "open", "internal", "final", "indirect", "async", "nonisolated"].contains(word) {
+                isPublic = isPublic || word == "public" || word == "open"
+                words.remove(at: 0)
+            }
+
+            if words.count < 2 || !["class", "struct", "enum", "union", "protocol", "actor", "typealias", "fn", "let", "var"].contains(words[0]) {
+                continue
+            }
+
+            // The name ends at what follows it: `Shape<T>`, `half(`.
+            var name = ""
+            for character in words[1] {
+                if !character.isXidContinue && character != '_' {
+                    break
+                }
+
+                name += "\(character)"
+            }
+
+            if TypeFile.isName(name) && name != "_" {
+                made.append((name, isPublic))
+            }
+        }
+
+        return made
+    }
+
+    /// The names a text uses, by themselves: no member after a point, no
+    /// argument's label, nothing in a comment or a string but for what a
+    /// string has in `\( )`; nor what it calls a parameter or a variable of
+    /// its own, which is what the name means there.
+    ///
+    /// ```sable
+    /// let used = ModuleMove.used(in: "let a = Shape(size: b.half) // gone\n/* out */ print(\"no \\(count) end\", '\"', c)")
+    /// assert(used.contains("Shape") && used.contains("b") && used.contains("count") && used.contains("c"))
+    /// assert(!ModuleMove.used(in: "fn twice(_ x: Int) -> Int => x * 2").contains("x"))
+    /// assert(!used.contains("size") && !used.contains("half") && !used.contains("gone") && !used.contains("out") && !used.contains("no") && !used.contains("end"))
+    /// ```
+    public static fn used(in text: String) -> Set<String> {
+        let characters = text.map { $0 }
+        let count = characters.count
+        var found = Set<String>()
+        var own = Set<String>()
+        var last = ""
+        // The strings around the place: the parentheses open in each `\( )`,
+        // and whether the string is of three quotes.
+        var open: (Int, Bool)[] = []
+        var isText = false
+        var isLong = false
+        var before = ' '
+        var at = 0
+        let has = { (place: Int, wanted: Char) in place < count && characters[place] == wanted }
+        while at < count {
+            let character = characters[at]
+            if isText {
+                if character == '\\' && has(at + 1, '(') {
+                    open.append((0, isLong))
+                    isText = false
+                    at += 2
+                } else if character == '\\' {
+                    at += 2
+                } else if character == '"' && (!isLong || (has(at + 1, '"') && has(at + 2, '"'))) {
+                    isText = false
+                    at += isLong ? 3 : 1
+                } else {
+                    // A string of one line ends with it.
+                    isText = isLong || character != '\n'
+                    at += 1
+                }
+
+                before = ' '
+                continue
+            }
+
+            if character == '/' && has(at + 1, '/') {
+                while at < count && characters[at] != '\n' {
+                    at += 1
+                }
+            } else if character == '/' && has(at + 1, '*') {
+                at += 2
+                while at < count && !(characters[at] == '*' && has(at + 1, '/')) {
+                    at += 1
+                }
+
+                at += 2
+            } else if character == '"' {
+                isText = true
+                isLong = has(at + 1, '"') && has(at + 2, '"')
+                at += isLong ? 3 : 1
+            } else if character == '\'' {
+                // A character: to the quote that ends it.
+                at += has(at + 1, '\\') ? 3 : 2
+                while at < count && characters[at] != '\'' && characters[at] != '\n' {
+                    at += 1
+                }
+
+                at += 1
+            } else if character.isXidStart || character == '_' {
+                var name = ""
+                while at < count && (characters[at].isXidContinue || characters[at] == '_') {
+                    name += "\(characters[at])"
+                    at += 1
+                }
+
+                if has(at, ':') || ["let", "var", "for"].contains(last) {
+                    own.insert(name)
+                } else if before != '.' {
+                    found.insert(name)
+                }
+
+                last = name
+                before = 'a'
+                continue
+            } else {
+                if let (depth, long) = open.last {
+                    if character == ')' && depth == 0 {
+                        open.removeLast()
+                        isText = true
+                        isLong = long
+                    } else if character == '(' || character == ')' {
+                        open[open.count - 1] = (depth + (character == '(' ? 1 : -1), long)
+                    }
+                }
+
+                at += 1
+            }
+
+            before = character
+        }
+
+        for name in own {
+            found.remove(name)
+        }
+
+        return found
+    }
+
+    /// The plan of files moved, the project's Sable files read from the disk.
+    public static fn read(_ moved: (String, String)[], root: FilePath) -> ModuleMove? {
+        var files: (String, String)[] = []
+        for file in Project.files(in: root) where file.path.hasSuffix(".sb") {
+            if let text = try? File.read(FilePath(file.path)) {
+                files.append((file.path, text))
+            }
+        }
+
+        return .plan(moved, files: files)
+    }
+}

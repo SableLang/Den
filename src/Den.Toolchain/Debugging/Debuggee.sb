@@ -22,6 +22,10 @@ public final class Debuggee {
     /// text edited since moves them here and not there.
     public var builtLines: [Int: Int] = [:]
 
+    /// The files and folders moved since it was started, from and to: it
+    /// knows them by where they were.
+    public var moved: (String, String)[] = []
+
     /// Where its debugger put each breakpoint.
     public var placements: [Int: DebugPlacement] = [:]
 
@@ -62,6 +66,37 @@ public final class Debuggee {
 
     /// Whether it is stopped and its stack is known, which comes after.
     public var isStopped: Bool => session.state == .Stopped && session.stop != none
+
+    // ---- Files moved -----------------------------------------------------------------
+
+    /// Where a file it names is now.
+    ///
+    /// ```sable
+    /// let program = Debuggee(name: "api", DebugLaunch(program: "/p/api", workingDirectory: "/p"), over: NoDebugger())
+    /// program.moved = [("/p/src/a.sb", "/p/src/b.sb"), ("/p/src", "/p/code")]
+    /// assert(program.now("/p/src/a.sb") == "/p/code/b.sb" && program.built("/p/code/b.sb") == "/p/src/a.sb")
+    /// assert(program.now("/p/srcs/a.sb") == "/p/srcs/a.sb" && program.built("/p/new.sb") == "/p/new.sb")
+    /// ```
+    public fn now(_ path: String) -> String {
+        var made = path
+        for (from, to) in moved {
+            made = Debuggee.follow(made, from, to)
+        }
+
+        return made
+    }
+
+    /// Where a file was when it was built, by where it is now.
+    public fn built(_ path: String) -> String {
+        var made = path
+        for (from, to) in moved.reversed() {
+            made = Debuggee.follow(made, to, from)
+        }
+
+        return made
+    }
+
+    static fn follow(_ path: String, _ from: String, _ to: String) -> String => path == from || path.hasPrefix("\(from)/") ? "\(to)\(String(path.dropFirst(from.count)))" : path
 
     // ---- Breakpoints -----------------------------------------------------------------
 

@@ -355,6 +355,42 @@ final class BreakpointList {
         }
     }
 
+    // Takes those of a file moved, or of what was in a folder moved, with it;
+    // one that was at the same line of a file it replaced goes.
+    fn follow(_ from: String, to: String) {
+        var moved: Breakpoint[] = []
+        for at in 0..<items.count {
+            let title = items[at].title
+            let key = "\(items[at].group)\n\(items[at].path)"
+            if !items[at].follow(from, to: to) {
+                continue
+            }
+
+            moved.append(items[at])
+            if items[at].title != title {
+                rename(title, to: items[at].title)
+            }
+
+            if let place = folded.firstIndex(of: key) {
+                folded[place] = "\(items[at].group)\n\(items[at].path)"
+            }
+        }
+
+        if moved.isEmpty {
+            return
+        }
+
+        let replaced = items.filter { each in
+            !each.path.isEmpty && !moved.contains(where: { $0.id == each.id }) && moved.contains(where: { $0.path == each.path && $0.line == each.line })
+        }
+
+        for each in replaced {
+            remove(each.id)
+        }
+
+        tell()
+    }
+
     // What waits for one is told of its new name.
     fn rename(_ title: String, to other: String) {
         var at = 0

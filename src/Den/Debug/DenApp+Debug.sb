@@ -366,8 +366,9 @@ extension DenApp {
 
         let place = TextPosition(line: frame.line - 1, column: 0)
         guard let library = frame.library else {
-            documents.open(frame.path)
-            if documents.active?.path == "\(FilePath(frame.path).absolute().lexicallyNormalized())" {
+            let path = debugger.now(frame.path)
+            documents.open(path)
+            if documents.active?.path == "\(FilePath(path).absolute().lexicallyNormalized())" {
                 reveal(place)
             }
 
@@ -402,7 +403,7 @@ extension DenApp {
                 return false
             }
 
-            return !shown.path.isEmpty && Debugger.source(shown.path) == Debugger.source(frame.path)
+            return !shown.path.isEmpty && Debugger.source(shown.path) == Debugger.source(debugger.now(frame.path))
         }
     }
 

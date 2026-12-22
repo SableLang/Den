@@ -135,9 +135,16 @@ with no more than that.
   starts with the right first lines and module. `a/b/c.sb` makes the folders.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
   Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
-  navigator undoes the last of these. Open tabs follow a rename or a move.
+  navigator undoes the last of these. Open tabs and breakpoints follow a
+  rename or a move.
   Renaming a file named after its type (`Shape.sb`) offers to rename the type
   too, wherever it is used: both are previewed, made and undone as one.
+  A Sable file moved to another module's folder offers to change its `module`
+  line, and says which imports and `public`s are then missing: those you add
+  yourself. ⌘Z takes the line and the move back together.
+  Moving or renaming a file or folder that `package.sb` or `workspace.sb`
+  names (a target's `path:`, the readme) shows you where, and offers to
+  update it; ⌘Z takes that back too.
 - **Find your way:** type a name to jump to it; Reveal in Project Navigator
   (⇧⌘J); the tree follows the file shown (Settings ▸ Navigators).
 - **At a glance:** git's letter by each changed file, what git ignores

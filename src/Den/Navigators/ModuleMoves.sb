@@ -1,0 +1,48 @@
+module Den
+
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// Works out what Sable files moved to another folder are to change
+// (`ModuleMove`): it reads the project's Sable files, so off the frame loop.
+final class ModuleMoves: ProjectPart {
+    var project: Project
+    let read: ConcurrentQueue<(String, (String, String)[], ModuleMove?)> = ConcurrentQueue()
+
+    // Given what was moved and what it is to change, where it is anything.
+    var found: (((String, String)[], ModuleMove) -> Void)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+    }
+
+    // Nothing to end: files being read are let finish.
+    fn close() { }
+
+    // Files moved, from and to.
+    fn look(at moved: (String, String)[]) {
+        let files = moved.filter { $0.1.hasSuffix(".sb") && FilePath($0.0).parent != FilePath($0.1).parent }
+        if files.isEmpty {
+            return
+        }
+
+        let root = project.root
+        let read = self.read
+        _ = Task.spawn {
+            read.enqueue(("\(root)", moved, .read(files, root: root)))
+        }
+    }
+
+    fn poll() {
+        while let (root, moved, made) = read.dequeue() {
+            if let plan = made, root == "\(project.root)" {
+                found?(moved, plan)
+            }
+        }
+    }
+}

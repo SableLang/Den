@@ -1,0 +1,154 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A path a `package.sb` or `workspace.sb` names, of a file or folder that
+/// was moved or renamed: a target's, the readme's, a generator's input, a
+/// member's. Found by the string alone, as each is written out there.
+///
+/// ```sable
+/// let text = "let manifest = Package {\n    name: \"p\",\n    targets: [.executable(\"p\", path: \"src/main.sb\")],\n    // \"src/main.sb\"\n}\n"
+/// let found = ManifestPath.find([("/w/p/src/main.sb", "/w/p/src/bin/p.sb")], in: text, of: "/w/p/package.sb")
+/// assert(found == [ManifestPath(line: 2, column: 38, old: "src/main.sb", new: "src/bin/p.sb")])
+/// assert(ManifestPath.changed(text, found).contains("path: \"src/bin/p.sb\")") && ManifestPath.changed(text, found).contains("// \"src/main.sb\""))
+/// ```
+@derive(Equatable, Debug)
+public struct ManifestPath: Sendable {
+    /// Where the path starts, inside its quotes, from 0.
+    public var line: Int
+    public var column: Int
+
+    /// What it says, and what it is to say; empty where the file went out
+    /// of the manifest's folder, so no path of it will do.
+    public var old: String
+    public var new: String
+
+    public init(line: Int, column: Int, old: String, new: String) {
+        self.line = line
+        self.column = column
+        self.old = old
+        self.new = new
+    }
+
+    /// The paths in a manifest's text of files or folders moved (from, to),
+    /// or of what is in a folder moved, in order. A word with neither `/`
+    /// nor `.` is a name in a `package.sb`, and a member in a `workspace.sb`.
+    ///
+    /// ```sable
+    /// let of = { (text: String, manifest: String) in ManifestPath.find([("/w/ui", "/w/views")], in: text, of: manifest).map { "\($0.old)>\($0.new)" } }
+    /// assert(of("[\"ui/\", \"ui/*.axml\", \"ui\", \"uix/\", \"src/ui/\"]", "/w/package.sb") == ["ui/>views/", "ui/*.axml>views/*.axml"])
+    /// assert(of("members: [\"ui\"]", "/w/workspace.sb") == ["ui>views"])
+    /// assert(ManifestPath.find([("/w/a.sb", "/b.sb")], in: "\"a.sb\"", of: "/w/package.sb")[0].new.isEmpty)
+    /// ```
+    public static fn find(_ moved: (String, String)[], in text: String, of manifest: String) -> ManifestPath[] {
+        guard let folder = FilePath(manifest).parent.map({ "\($0)/" }) else {
+            return []
+        }
+
+        let takesNames = manifest.hasSuffix("/workspace.sb")
+        var made: ManifestPath[] = []
+        var number = 0
+        for line in text.split("\n") {
+            for (column, said) in strings(in: String(line)) where takesNames || said.contains("/") || said.contains(".") {
+                for (from, to) in moved where from.hasPrefix(folder) {
+                    let old = String(from.dropFirst(folder.count))
+                    if said != old && !said.hasPrefix("\(old)/") {
+                        continue
+                    }
+
+                    let rest = String(said.dropFirst(old.count))
+                    let new = to.hasPrefix(folder) ? "\(String(to.dropFirst(folder.count)))\(rest)" : ""
+                    made.append(ManifestPath(line: number, column: column, old: said, new: new))
+                    break
+                }
+            }
+
+            number += 1
+        }
+
+        return made
+    }
+
+    /// The text with the paths found in it changed; one with no path that
+    /// will do is left.
+    public static fn changed(_ text: String, _ found: ManifestPath[]) -> String {
+        var lines = text.split("\n").map { String($0) }
+        // From the last, so that those before it stay where they are.
+        for each in found.reversed() where !each.new.isEmpty && each.line < lines.count {
+            let line = lines[each.line]
+            lines[each.line] = "\(String(line.prefix(each.column)))\(each.new)\(String(line.dropFirst(each.column + each.old.count)))"
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    /// The manifests that may name a file: each `package.sb` and
+    /// `workspace.sb` in the folders above it, up to the project's.
+    ///
+    /// ```sable
+    /// let there = ["/w/workspace.sb", "/w/app/package.sb"]
+    /// assert(ManifestPath.manifests(above: "/w/app/src/main.sb", root: "/w", exists: { there.contains($0) }) == ["/w/app/package.sb", "/w/workspace.sb"])
+    /// assert(ManifestPath.manifests(above: "/w/app", root: "/w", exists: { there.contains($0) }) == ["/w/workspace.sb"])
+    /// ```
+    public static fn manifests(above path: String, root: String, exists: (String) -> Bool) -> String[] {
+        var made: String[] = []
+        var folder = FilePath(path).parent.map { "\($0)" } ?? ""
+        while folder == root || folder.hasPrefix("\(root)/") {
+            for name in ["package.sb", "workspace.sb"] where exists("\(folder)/\(name)") {
+                made.append("\(folder)/\(name)")
+            }
+
+            guard let above = FilePath(folder).parent.map({ "\($0)" }), above != folder else {
+                break
+            }
+
+            folder = above
+        }
+
+        return made
+    }
+
+    // The strings in a line of code and where each starts, inside its
+    // quotes; not one with a value put in it (`\( )`), whose path is not
+    // written there.
+    static fn strings(in line: String) -> (Int, String)[] {
+        let characters = line.map { $0 }
+        var made: (Int, String)[] = []
+        var at = 0
+        while at < characters.count {
+            if characters[at] == '/' && at + 1 < characters.count && characters[at + 1] == '/' {
+                break
+            }
+
+            if characters[at] != '"' {
+                at += 1
+                continue
+            }
+
+            at += 1
+            let start = at
+            var said = ""
+            var isPlain = true
+            while at < characters.count && characters[at] != '"' {
+                if characters[at] == '\\' {
+                    isPlain = false
+                    at += 1
+                }
+
+                if at < characters.count {
+                    said += "\(characters[at])"
+                }
+
+                at += 1
+            }
+
+            if isPlain && at < characters.count && !said.isEmpty {
+                made.append((start, said))
+            }
+
+            at += 1
+        }
+
+        return made
+    }
+}

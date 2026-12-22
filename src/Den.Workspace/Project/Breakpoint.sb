@@ -65,6 +65,26 @@ public struct Breakpoint: Sendable {
     /// ```
     public var title: String => function.isEmpty ? "\(file):\(line)" : function
 
+    /// Takes that a file or folder was moved: whether it is in it, and so
+    /// goes with it.
+    ///
+    /// ```sable
+    /// var one = Breakpoint(1, path: "/p/src/main.sb", line: 12)
+    /// assert(one.follow("/p/src/main.sb", to: "/p/src/start.sb") && one.title == "start.sb:12")
+    /// assert(one.follow("/p/src", to: "/p/code") && one.path == "/p/code/start.sb")
+    /// assert(!one.follow("/p/co", to: "/p/x") && !one.follow("/p/src/main.sb", to: "/p/a.sb"))
+    /// var named = Breakpoint(2, function: "App.run")
+    /// assert(!named.follow("/p", to: "/q"))
+    /// ```
+    public mutating fn follow(_ from: String, to: String) -> Bool {
+        if path != from && !path.hasPrefix("\(from)/") {
+            return false
+        }
+
+        path = "\(to)\(String(path.dropFirst(from.count)))"
+        return true
+    }
+
     /// Whether it does other than stop each time.
     public var hasOptions: Bool => !condition.isEmpty || !hitCount.isEmpty || !message.isEmpty || isOnce || !after.isEmpty || !thread.isEmpty
 

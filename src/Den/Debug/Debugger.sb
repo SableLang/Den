@@ -387,11 +387,23 @@ final class Debugger: ProjectPart {
 
     // ---- Breakpoints -----------------------------------------------------------------
 
+    // A file or folder moved: the programs running know it by where it was.
+    fn follow(_ from: String, to: String) {
+        for each in programs {
+            each.debuggee.moved.append((from, to))
+        }
+
+        breakpoints.follow(from, to: to)
+    }
+
+    // Where the file of the program looked at is now.
+    fn now(_ path: String) -> String => current?.debuggee.now(path) ?? path
+
     // Those a program is to have now.
     fn wanted(of program: DebuggedProgram) -> DebugBreakpoint[] {
         var made: DebugBreakpoint[] = []
         for each in rules.given(breakpoints.items, areActive: breakpoints.areActive) {
-            var one = each.function.isEmpty ? DebugBreakpoint(each.id, path: Debugger.source(each.path), line: program.debuggee.builtLines[each.id] ?? each.line) : DebugBreakpoint(each.id, function: each.function)
+            var one = each.function.isEmpty ? DebugBreakpoint(each.id, path: Debugger.source(program.debuggee.built(each.path)), line: program.debuggee.builtLines[each.id] ?? each.line) : DebugBreakpoint(each.id, function: each.function)
             one.condition = each.condition
             one.hitCount = each.hitCount
             one.message = each.message

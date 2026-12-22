@@ -60,6 +60,14 @@ final class FileActions {
     var renamesType: ((String, String, @escaping () -> Void) -> Bool)? = none
     var undoRename: ((RenameRecord) -> Bool)? = none
 
+    // Told of files moved or renamed, from and to; and asked to change a
+    // file's `module` line, from one to another, and the paths of files moved
+    // in a manifest.
+    var moved: (((String, String)[]) -> Void)? = none
+    var setModule: ((String, String, String) -> Bool)? = none
+    var followed: ((String, String) -> Void)? = none
+    var setPaths: (((String, String)[], String) -> Bool)? = none
+
     init(navigator: ProjectNavigator, project: Project) {
         self.navigator = navigator
         self.project = project
@@ -246,11 +254,15 @@ final class FileActions {
     // Renames a file alone, and shows it in the tree.
     fn rename(_ old: String, to new: String) {
         let names = (FilePath(old).fileName ?? old, FilePath(new).fileName ?? new)
-        if move(old, to: new) {
+        let isMoved = move(old, to: new)
+        if isMoved {
             steps.append(FileStep(kind: "moved", pairs: [(old, new)], title: "Rename \(names.0) to \(names.1)"))
         }
 
         show(moved: old, to: new)
+        if isMoved {
+            moved?([(old, new)])
+        }
     }
 
     // The tree as a file moved left it, with the file chosen.
@@ -308,6 +320,7 @@ final class FileActions {
         }
 
         documents?.refresh()
+        followed?(from, to)
     }
 
     // ---- Deleting -------------------------------------------------------------
@@ -509,6 +522,9 @@ final class FileActions {
 
             navigator.sync(folders)
             navigator.reveal(finished[0].1)
+            if !copying {
+                moved?(finished)
+            }
         }
     }
 
@@ -553,6 +569,34 @@ final class FileActions {
         navigator.sync(folders)
     }
 
+    // Whether the last step is the move of these files.
+    fn isLast(moved pairs: (String, String)[]) -> Bool => steps.last.map { ["moved", "renamed"].contains($0.kind) && $0.pairs == pairs } ?? false
+
+    // That files moved had their `module` line changed, for Undo to take back
+    // with the move.
+    fn keep(modules: (String, String)[], now name: String, moved pairs: (String, String)[]) {
+        if isLast(moved: pairs) {
+            steps[steps.count - 1].modules = modules
+            steps[steps.count - 1].moduleNow = name
+        }
+    }
+
+    // That manifests' paths of files moved followed them.
+    fn keep(manifests: String[], moved pairs: (String, String)[]) {
+        if isLast(moved: pairs) {
+            steps[steps.count - 1].manifests = manifests
+        }
+    }
+
+    // The paths in the manifests as they were, the files being back.
+    fn takeBackManifests(of step: FileStep) {
+        for path in step.manifests {
+            if !(setPaths?(step.pairs.map { ($0.1, $0.0) }, path) ?? false) {
+                log?("\(FilePath(path).fileName ?? path) no longer names what was moved, so it stays", "warning")
+            }
+        }
+    }
+
     // ---- Undo ------------------------------------------------------------------
 
     // The last step taken back, where nothing else has touched what it did.
@@ -578,6 +622,12 @@ final class FileActions {
                 folders = made.map { FilePath($0).parent.map { "\($0)" } ?? "" }
             }
             case "moved" => {
+                for (path, old) in step.modules {
+                    if !(setModule?(path, step.moduleNow, old) ?? false) {
+                        log?("\(FilePath(path).fileName ?? path) no longer says module \(step.moduleNow), so its module line stays", "warning")
+                    }
+                }
+
                 for (from, to) in step.pairs.reversed() {
                     if !FileActions.exists(to) || FileActions.exists(from) {
                         log?("\(FilePath(to).fileName ?? to) has changed since, so it stays", "warning")
@@ -588,6 +638,8 @@ final class FileActions {
                     folders.append(FilePath(from).parent.map { "\($0)" } ?? "")
                     folders.append(FilePath(to).parent.map { "\($0)" } ?? "")
                 }
+
+                takeBackManifests(of: step)
             }
             case "trashed" => {
                 for item in step.trashed.reversed() {
@@ -605,6 +657,7 @@ final class FileActions {
                     return
                 }
 
+                takeBackManifests(of: step)
                 folders = step.pairs.map { FilePath($0.0).parent.map { "\($0)" } ?? "" }
             }
             case _ => { }

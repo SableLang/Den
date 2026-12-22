@@ -1,0 +1,35 @@
+module ManifestPathTests
+
+// ManifestPath (Den.Workspace): the paths a package.sb or workspace.sb names
+// of files moved or renamed.
+
+import Den.Workspace
+import Sable.Testing
+
+fn moved(_ from: String, _ to: String, _ text: String) -> String {
+    let found = ManifestPath.find([("/w/\(from)", "/w/\(to)")], in: text, of: "/w/package.sb")
+    return ManifestPath.changed(text, found)
+}
+
+@test
+fn eachUseOnALineIsChanged() {
+    expect(moved("src/a.sb", "src/longer.sb", "[\"src/a.sb\", \"src/b.sb\", \"src/a.sb\"]") == "[\"src/longer.sb\", \"src/b.sb\", \"src/longer.sb\"]")
+}
+
+@test(arguments: ["// path: \"src/a.sb\"", "\"src/\\(name)/src/a.sb\"", "\"src/a.sbx\"", "\"lib/src/a.sb\"", "src/a.sb", "\"src/a.sb", "\"https://x.org\" // \"src/a.sb\"", ""])
+fn whatDoesNotNameItIsLeft(_ line: String) {
+    expect(moved("src/a.sb", "src/b.sb", line) == line)
+}
+
+@test
+fn aFolderTakesWhatIsInIt() {
+    expect(moved("tests/data", "data", "tests: [\"tests/data/\", \"tests/data/*.bin\", \"tests/database/\"]\r\n") == "tests: [\"data/\", \"data/*.bin\", \"tests/database/\"]\r\n")
+}
+
+@test
+fn goneFromThePackageItIsOnlyFound() {
+    let text = "\"src/a.sb\""
+    let found = ManifestPath.find([("/w/app/src/a.sb", "/w/core/src/a.sb")], in: text, of: "/w/app/package.sb")
+    expect(found.count == 1 && found[0].new.isEmpty)
+    expect(ManifestPath.changed(text, found) == text)
+}
