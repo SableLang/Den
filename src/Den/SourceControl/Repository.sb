@@ -96,6 +96,11 @@ final class Repository: ProjectPart {
     // is origin: asked of the user.
     var chooseRemote: ((String[], @escaping (String) -> Void) -> Void)? = none
 
+    // How a pull brings two branches that both moved together, where neither
+    // the settings nor git's own say: asked of the user, as `GitSync.pull`
+    // takes it.
+    var choosePull: ((@escaping (String) -> Void) -> Void)? = none
+
     // As the settings say: how a pull is made, whether a fetch prunes, the
     // commits the history lists, and the minutes between the fetches it
     // makes by itself, where it does.
@@ -529,7 +534,7 @@ final class Repository: ProjectPart {
         }
 
         let store = self
-        run(["diff", "--cached", "-U0", "--no-color"]) { result in
+        repository.run(["diff", "--cached", "-U0", "--no-color"], quietly: true) { result in
             ask(result.succeeded ? result.output.split("\n").map { String($0) } : []) {
                 store.commit(text, thenPush: thenPush)
             }
@@ -596,10 +601,13 @@ final class Repository: ProjectPart {
         }
     }
 
-    fn pull(then: @escaping () -> Void = { }) {
-        run(GitSync.pull(pulls), doing: "Pulling…") { result in
+    fn pull(by way: String? = none, then: @escaping () -> Void = { }) {
+        let store = self
+        run(GitSync.pull(way ?? pulls), doing: "Pulling…") { result in
             if result.succeeded {
                 then()
+            } else if result.wantsWay {
+                store.choosePull?({ chosen in store.pull(by: chosen, then: then) })
             }
         }
     }

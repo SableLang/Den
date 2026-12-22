@@ -52,6 +52,18 @@ public struct GitCommit: Sendable {
 
     public var isMerge: Bool => parents.count > 1
 
+    /// What git is given to cherry-pick or revert it: a merge by what it
+    /// changed on the branch it was made on, which git wants said.
+    ///
+    /// ```sable
+    /// var commit = GitCommit(id: "a1")
+    /// commit.parents = ["b1"]
+    /// assert(commit.applying("revert") == ["revert", "--no-edit", "a1"])
+    /// commit.parents = ["b1", "c1"]
+    /// assert(commit.applying("cherry-pick") == ["cherry-pick", "--no-edit", "-m", "1", "a1"])
+    /// ```
+    public fn applying(_ how: String) -> String[] => isMerge ? [how, "--no-edit", "-m", "1", id] : [how, "--no-edit", id]
+
     /// What `log` is given to write what `read` reads.
     public static let format: String = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b"
 

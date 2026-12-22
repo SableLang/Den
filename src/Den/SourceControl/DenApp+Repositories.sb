@@ -10,6 +10,13 @@ import Sable.IO
 extension DenApp {
     fn registerRepositories() {
         let app = self
+        repository.choosePull = { then in
+            app.palette.toggle([
+                PaletteItem { title: "Merge", detail: "A merge commit joins your commits and the remote's", icon: "source-branch", run: { then("merge") } },
+                PaletteItem { title: "Rebase", detail: "Your commits are written again on top of the remote's", icon: "source-branch", run: { then("rebase") } },
+            ], placeholder: "Both sides have new commits")
+        }
+
         repository.chooseRemote = { names, then in
             app.palette.toggle(names.map { name in
                 PaletteItem { title: name, detail: "Push the new branch here, and follow it", icon: "upload", run: { then(name) } }

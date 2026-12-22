@@ -204,6 +204,19 @@ final class ChangeMarks {
         return none
     }
 
+    // The commit that last changed a line of the file shown, asked of git
+    // where it is not shown; none where git cannot say.
+    fn find(at line: Int, _ buffer: CodeBuffer, _ inside: String, in git: GitRepository, _ then: @escaping (GitBlame?) -> Void) {
+        if let known = commit(at: line), blamedVersion == buffer.version {
+            then(known)
+            return
+        }
+
+        git.run(["blame", "--porcelain", "-L", "\(line + 1),\(line + 1)", "--contents", "-", "--", inside], input: buffer.text, quietly: true) { result in
+            then(result.succeeded ? GitBlame.read(result.output).first : none)
+        }
+    }
+
     // The commit that last changed the caret's line, or a line's.
     fn commit(at line: Int) -> GitBlame? {
         if let one = blamed, one.line == line + 1 {

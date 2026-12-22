@@ -601,17 +601,20 @@ extension DenApp {
             return
         }
 
-        guard let blamed = changeMarks.commit(at: view.caret.line), !blamed.isUncommitted else {
-            console.write("The caret's line is not blamed yet, or not committed", kind: "warning")
-            return
-        }
+        let app = self
+        changeMarks.find(at: view.caret.line, view.buffer, inside, in: git) { found in
+            guard let blamed = found, !blamed.isUncommitted else {
+                app.console.write("The caret's line is not committed yet", kind: "warning")
+                return
+            }
 
-        if before {
-            compare(Comparison(title: "\(shown.name) — \(String(blamed.commit.prefix(8)))", relative: inside, original: blamed.previous.isEmpty ? "" : blamed.previous, modified: blamed.commit, originalPath: blamed.previousPath))
-        } else {
-            layout.show(navigator: "source")
-            repository.showHistory(of: "")
-            repository.choose(commit: blamed.commit)
+            if before {
+                app.compare(Comparison(title: "\(shown.name) — \(String(blamed.commit.prefix(8)))", relative: inside, original: blamed.previous.isEmpty ? "" : blamed.previous, modified: blamed.commit, originalPath: blamed.previousPath))
+            } else {
+                app.layout.show(navigator: "source")
+                app.repository.showHistory(of: "")
+                app.repository.choose(commit: blamed.commit)
+            }
         }
     }
 
@@ -623,7 +626,8 @@ extension DenApp {
             return
         }
 
-        repository.run([how, "--no-edit", id])
+        let commit = repository.history.peek().first(where: { $0.id == id }) ?? GitCommit(id: id)
+        repository.run(commit.applying(how))
     }
 
     // The branch moved to the commit chosen, with what each kind of reset

@@ -277,7 +277,9 @@ the console.
   branches, merge and rebase (said first what they do); stashes, each to look
   at file by file; tags, to push and delete too, here or on a remote;
   worktrees; remotes; submodules; cherry-pick, revert and reset. A merge or
-  rebase under way has Continue, Skip and Abort.
+  rebase under way has Continue, Skip and Abort. A pull that finds new commits
+  on both sides asks whether to merge or rebase; Settings ▸ Source Control ▸
+  Pull by answers for good.
 - **Undo Last Commit, Merge or Reset…** in the same menu moves the branch
   back to where it was before its last commit, amend, merge, pull, rebase,
   cherry-pick, revert or reset. Den says first which commits leave the

@@ -1,0 +1,51 @@
+module GitPullTests
+
+// What a pull says where both sides have new commits (GitResult.wantsWay),
+// from git itself, and that it goes on once it is told how.
+
+import Den.SourceControl
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+
+fn git(_ arguments: String[], in folder: FilePath) async -> GitResult {
+    var all = ["-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+    all.append(contentsOf: arguments)
+    let run = GitRun(all, in: "\(folder)")
+    while true {
+        if let result = run.result() {
+            return result
+        }
+
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+fn commit(_ name: String, in folder: FilePath) async {
+    try! File.write(folder.appending(name), "\(name)\n")
+    _ = await git(["add", "."], in: folder)
+    _ = await git(["commit", "-qm", name], in: folder)
+}
+
+@test
+async fn aPullOfTwoThatMovedAsksHow() {
+    let folder = try! Temp.directory(startingWith: "den-pull-")
+    let theirs = folder.path.appending("theirs")
+    let ours = folder.path.appending("ours")
+    _ = await git(["init", "-q", "theirs"], in: folder.path)
+    await commit("one", in: theirs)
+    _ = await git(["clone", "-q", "theirs", "ours"], in: folder.path)
+    await commit("two", in: theirs)
+    await commit("three", in: ours)
+    // A machine whose git is told how never asks.
+    let told = [await git(["config", "pull.rebase"], in: ours), await git(["config", "pull.ff"], in: ours)].contains(where: { $0.succeeded })
+    if told {
+        return
+    }
+
+    let refused = await git(["pull"], in: ours)
+    expect(refused.wantsWay, refused.errors)
+    expect(!refused.errors.contains("hint:"))
+    let merged = await git(GitSync.pull("merge"), in: ours)
+    expect(merged.succeeded, merged.errors)
+}

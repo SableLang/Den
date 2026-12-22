@@ -42,7 +42,7 @@ public final class GitRun {
                 let errors = Task.spawn { await GitRun.read(started.stderr, telling: watched ? steps : none) }
                 let output = (try? await started.stdout?.readAll()) ?? []
                 let said = String.fromUtf8Lossy(await errors.value)
-                let errorsSaid = GitRun.isMissing(said) ? GitRun.missing : (watched ? GitProgress.without(said) : said)
+                let errorsSaid = GitRun.isMissing(said) ? GitRun.missing : GitRun.withoutHints(watched ? GitProgress.without(said) : said)
                 let status = try? await started.wait()
                 done.enqueue(GitResult(arguments: arguments, succeeded: status?.success ?? false, output: .fromUtf8Lossy(output ?? []), errors: errorsSaid))
             }
@@ -91,6 +91,16 @@ public final class GitRun {
 
     /// What is said where git could not be started.
     public static let missing: String = "git was not found: install it (on a Mac, xcode-select --install; elsewhere, the system's package manager), then press Try Again in the Source Control navigator."
+
+    /// What git said without its hints, which are on what to type in a
+    /// terminal.
+    ///
+    /// ```sable
+    /// assert(GitRun.withoutHints("error: no\nhint: run git this\nhint:\nfatal: that\n") == "error: no\nfatal: that\n")
+    /// ```
+    public static fn withoutHints(_ errors: String) -> String {
+        return errors.contains("hint:") ? errors.split("\n").filter { !$0.hasPrefix("hint:") }.joined(separator: "\n") : errors
+    }
 
     /// Whether what was said is that git is not there: a Mac without the
     /// command line tools has a `git` that only says so.

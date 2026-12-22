@@ -38,4 +38,12 @@ public struct GitResult: Sendable {
     /// assert(GitResult(arguments: ["push"], succeeded: false, output: "", errors: " ! [rejected] main -> main (non-fast-forward)").wantsPull)
     /// ```
     public var wantsPull: Bool => !succeeded && (errors.contains("(fetch first)") || errors.contains("non-fast-forward"))
+
+    /// Whether a pull found commits on both sides, and git is not told how to
+    /// bring them together.
+    ///
+    /// ```sable
+    /// assert(GitResult(arguments: ["pull"], succeeded: false, output: "", errors: "fatal: Need to specify how to reconcile divergent branches.").wantsWay)
+    /// ```
+    public var wantsWay: Bool => !succeeded && errors.contains("Need to specify how to reconcile divergent branches")
 }
