@@ -6,7 +6,7 @@ module Den.Vim
 extension VimEngine {
     fn operate(_ op: String, _ reader: inout VimReader, count: Int?, register: String, from: VimPlace) -> VimRun {
         let second = reader.count()
-        let times = count == none && second == none ? none : (count ?? 1) * (second ?? 1)
+        let times = count == none && second == none ? none : VimReader.product(count ?? 1, second ?? 1)
         guard var key = reader.next() else {
             return .More
         }
@@ -86,11 +86,41 @@ extension VimEngine {
                     start = VimPlace(start.line, length(start.line))
                 }
 
-                range = VimRange(start, end)
+                range = settled(VimRange(start, end), op, inclusive: moved.inclusive)
             }
         }
 
         return apply(op, range, register: register, from: from)
+    }
+
+    // A motion's range over several lines, as Vim takes it: one that would
+    // end in a line's first column ends with the line before, and is whole
+    // lines where it starts at or before its line's first character
+    // (`:help exclusive-linewise`). A delete with nothing but blanks before
+    // and after it is of whole lines too (`:help d-special`).
+    fn settled(_ given: VimRange, _ op: String, inclusive: Bool) -> VimRange {
+        if given.start.line == given.end.line {
+            return given
+        }
+
+        var range = given
+        let startsLine = given.start.column <= firstNonBlankOrEnd(given.start.line)
+        if !inclusive && given.end.column == 0 {
+            let line = given.end.line - 1
+            range = VimRange(given.start, VimPlace(line, length(line)))
+            if startsLine {
+                return VimRange(VimPlace(given.start.line, 0), VimPlace(line, 0), lines: true)
+            }
+        }
+
+        if op == "d" && startsLine && range.start.line < range.end.line {
+            let rest = cells(range.end.line).dropFirst(range.end.column).toArray()
+            if !rest.contains(where: { !VimEngine.isBlank($0) }) {
+                return VimRange(VimPlace(range.start.line, 0), VimPlace(range.end.line, 0), lines: true)
+            }
+        }
+
+        return range
     }
 
     fn apply(_ op: String, _ range: VimRange, register: String, from: VimPlace) -> VimRun {

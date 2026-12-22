@@ -1,0 +1,18 @@
+module SourceReaderTests
+
+// SourceReader (Den.Workspace), through what reads with it: a quote or a
+// brace that is a character begins no string and opens nothing.
+
+import Den.Workspace
+import Sable.Testing
+
+@test(arguments: ["let q = '\"' // TODO: x", "let q = '{' // TODO: x", "let q = '\\'' // TODO: x", "let q = \"\\\"\" // TODO: x"])
+fn aNoteAfterACharacterIsFound(_ line: String) {
+    expect(TodoNote.find(in: line, path: "a.sb").map { $0.text } == ["x"])
+}
+
+@test(arguments: ["'\"'", "'{'", "'\\''"])
+fn aCharacterOpensNothing(_ character: String) {
+    expect(SnippetPlace.at(before: "fn b() {\n    let q = \(character)\n    ") == .Statement)
+    expect(SnippetPlace.at(before: "fn b() {\n    let q = \(character)\n}\n") == .Declaration)
+}

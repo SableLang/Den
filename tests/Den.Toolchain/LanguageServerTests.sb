@@ -1,0 +1,43 @@
+module LanguageServerTests
+
+// LanguageServer (Den.Toolchain) with a program that is not there: it has
+// ended at once, keeps nothing and answers what it is asked with none.
+
+import Den.Toolchain
+import Sable.Serialize.Json
+import Sable.Testing
+
+fn gone() -> LanguageServer => LanguageServer(in: ".", program: "/no/such/sable")
+
+@test
+fn whatWasAskedBeforeTheEndIsAnsweredWithNone() {
+    let server = gone()
+    var answers = 0
+    var refusal = ""
+    var ends = 0
+    server.ended = { _ in ends += 1 }
+    server.request("a", .Null) { answer in answers += answer == none ? 1 : 100 }
+    server.request("b", .Null, refused: { refusal = $0 }) { _ in }
+    server.poll()
+    expect(!server.isRunning && ends == 1 && answers == 1 && !refusal.isEmpty)
+}
+
+@test
+fn whatIsAskedAfterIsAnsweredAtTheNextPoll() {
+    let server = gone()
+    server.poll()
+    var answers = 0
+    server.notify("told", .Null)
+    server.request("a", .Null) { answer in answers += answer == none ? 1 : 100 }
+    expect(answers == 0)
+    server.poll()
+    server.poll()
+    expect(answers == 1)
+}
+
+@test
+fn itIsTheSableTheRestOfDenRuns() {
+    let server = LanguageServer(in: ".", arguments: ["--version"])
+    expect(server.program == SableProgram.path())
+    server.stop()
+}

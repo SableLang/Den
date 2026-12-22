@@ -1,13 +1,17 @@
 module Den.Workspace
 
 /// The words of a line as a shell takes it apart: at spaces, but for those
-/// in quotes or after a backslash. Nothing else a shell does is done.
+/// in quotes or after a backslash. In double quotes a backslash is kept,
+/// but before a `$`, a backquote, a `"` or another. Nothing else a shell
+/// does is done.
 public enum ShellWords {
     /// The words of a line.
     ///
     /// ```sable
     /// assert(ShellWords.split("-v --name 'a b' \"c \\\" d\" e\\ f ''") == ["-v", "--name", "a b", "c \" d", "e f", ""])
     /// assert(ShellWords.split("  ").isEmpty)
+    /// assert(ShellWords.split("\"\\d+\"") == ["\\d+"])
+    /// assert(ShellWords.split("\"C:\\Users\\me\"") == ["C:\\Users\\me"])
     /// ```
     public static fn split(_ line: String) -> String[] {
         var words: String[] = []
@@ -17,6 +21,10 @@ public enum ShellWords {
         var quote: Char? = none
         for character in line {
             if isEscaped {
+                if quote == '"' && character != '$' && character != '`' && character != '"' && character != '\\' {
+                    word += "\\"
+                }
+
                 word += "\(character)"
                 isEscaped = false
             } else if character == '\\' && quote != '\'' {

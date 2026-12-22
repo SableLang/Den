@@ -90,16 +90,14 @@ public final class ProjectWatcher {
     /// assert(ProjectWatcher.wants(FilePath("/src/den/.git/worktrees/fix/HEAD"), in: FilePath("/src/den/.git/worktrees/fix"), git: true))
     /// assert(!ProjectWatcher.wants(FilePath("/src/den/.git/objects/ab/cd"), in: FilePath("/src/den/.git"), git: true))
     /// assert(ProjectWatcher.wants(FilePath("/p/libs/anbu/.git/HEAD"), in: FilePath("/p")) && !ProjectWatcher.wants(FilePath("/p/libs/anbu/.git/objects/ab"), in: FilePath("/p")))
+    /// assert(!ProjectWatcher.wants(FilePath("C:\\p\\target\\x.o"), in: FilePath("C:\\p")) && ProjectWatcher.wants(FilePath("C:\\p\\HEAD"), in: FilePath("C:\\p"), git: true))
     /// assert(ProjectWatcher.wants(FilePath("/p/.den/schemes.json"), in: FilePath("/p")) && !ProjectWatcher.wants(FilePath("/p/.den/settings"), in: FilePath("/p")))
     /// ```
     public static fn wants(_ path: FilePath, in root: FilePath, git: Bool = false) -> Bool {
-        let whole = "\(path)"
-        let folder = "\(root)/"
-        if !whole.hasPrefix(folder) {
+        guard let inside = WholePath.inside("\(path)", of: "\(root)") else {
             return !git
         }
 
-        let inside = String(whole.dropFirst(folder.count))
         if git {
             return ProjectWatcher.isGitState(inside)
         }

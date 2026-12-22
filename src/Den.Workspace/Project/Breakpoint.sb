@@ -54,7 +54,7 @@ public struct Breakpoint: Sendable {
     }
 
     /// The file's name.
-    public var file: String => path.split("/").last ?? path
+    public var file: String => WholePath.name(path)
 
     /// What it is said to be, and named by in another's `after`.
     ///
@@ -77,11 +77,11 @@ public struct Breakpoint: Sendable {
     /// assert(!named.follow("/p", to: "/q"))
     /// ```
     public mutating fn follow(_ from: String, to: String) -> Bool {
-        if path != from && !path.hasPrefix("\(from)/") {
+        guard let now = WholePath.moved(path, from: from, to: to) else {
             return false
         }
 
-        path = "\(to)\(String(path.dropFirst(from.count)))"
+        path = now
         return true
     }
 

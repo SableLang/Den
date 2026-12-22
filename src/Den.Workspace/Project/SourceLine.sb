@@ -8,22 +8,15 @@ public enum SourceLine {
     /// ```sable
     /// assert(SourceLine.calls(in: "total += add(i, point.sum(i)) // gone(1)") == ["add", "sum"])
     /// assert(SourceLine.calls(in: "if (a) { while (b) { } }").isEmpty)
+    /// assert(SourceLine.calls(in: "f('\"') + g(1)") == ["f", "g"])
     /// ```
     public static fn calls(in line: String) -> String[] {
         var found: String[] = []
         var word = ""
-        var isQuoted = false
-        var before = ' '
-        for character in line {
-            if character == '"' && before != '\\' {
-                isQuoted = !isQuoted
-            }
-
-            if character == '/' && before == '/' && !isQuoted {
-                break
-            }
-
-            if isQuoted {
+        var reader = SourceReader()
+        let kinds = reader.read(line)
+        for (at, character) in line.toArray().enumerated() {
+            if kinds[at] != .Code {
                 word = ""
             } else if isName(character) {
                 word += "\(character)"
@@ -34,8 +27,6 @@ public enum SourceLine {
 
                 word = ""
             }
-
-            before = character
         }
 
         return found

@@ -16,6 +16,7 @@ public enum IconInsertion {
     /// assert(IconInsertion.text("bug", inMarkup: true, before: "<row/>\n@code {\n    let a = ") == "\"bug\"")
     /// assert(IconInsertion.text("bug", inMarkup: false, before: "Icon(named: ") == "\"bug\"")
     /// assert(IconInsertion.text("bug", inMarkup: false, before: "Icon(named: \"") == "bug")
+    /// assert(IconInsertion.text("bug", inMarkup: false, before: "f('\"', ") == "\"bug\"")
     /// ```
     public static fn text(_ name: String, inMarkup: Bool, before: String) -> String {
         if inMarkup && !before.lines().contains(where: { $0.hasPrefix("@code") }) {
@@ -35,16 +36,12 @@ public enum IconInsertion {
             return inQuotes ? name : "name=\"\(name)\""
         }
 
-        var inString = false
-        var escaped = false
-        for each in before.lines().last ?? "" {
-            if each == '"' && !escaped {
-                inString = !inString
-            }
-
-            escaped = each == '\\' && !escaped
+        var reader = SourceReader()
+        for line in before.lines() {
+            _ = reader.read(line)
         }
 
-        return inString && !before.hasSuffix("\n") ? name : "\"\(name)\""
+        let inString = reader.isInText || (reader.endsInString && !before.hasSuffix("\n"))
+        return inString ? name : "\"\(name)\""
     }
 }

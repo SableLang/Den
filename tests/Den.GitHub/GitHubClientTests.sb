@@ -1,0 +1,32 @@
+module GitHubClientTests
+
+// GitHubClient (Den.GitHub) over a made up GitHub: the answers it keeps.
+
+import Den.GitHub
+import Sable.Net.Http
+import Sable.Testing
+
+@test
+async fn whatIsKeptHasALimit() {
+    let fake = FakeHttpHandler()
+    for number in 0..<20 {
+        fake.respond(.ok, headers: HttpHeaders([HttpField("ETag", "\"v\(number)\"")]), text: "0123456789", to: .get, url: "/\(number)")
+    }
+
+    fake.respond(.ok, headers: HttpHeaders([HttpField("ETag", "\"v\"")]), text: "0123456789", to: .get, url: "/19")
+    fake.respond(.ok, headers: HttpHeaders([HttpField("ETag", "\"v\"")]), text: "0123456789", to: .get, url: "/0")
+    let client = GitHubClient(token: none, through: fake, keeping: 55)
+    for number in 0..<20 {
+        client.get("https://api.github.com/\(number)") { _ in }
+        await client.wait()
+        expect(client.held <= 55)
+    }
+
+    // The last is still known by its ETag, the first let go of.
+    client.get("https://api.github.com/19") { _ in }
+    await client.wait()
+    client.get("https://api.github.com/0") { _ in }
+    await client.wait()
+    let sent = fake.requests
+    expect(client.held == 50 && sent[20].headers["If-None-Match"] == "\"v19\"" && sent[21].headers["If-None-Match"] == none)
+}

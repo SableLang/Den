@@ -59,7 +59,7 @@ final class Fuzzing: ProjectPart {
     var folder: FilePath => project.root.appending("target").appending("fuzz")
 
     // A path `sable fuzz` wrote, whole.
-    fn whole(_ file: String) -> String => file.hasPrefix("/") ? file : "\(project.root)/\(file)"
+    fn whole(_ file: String) -> String => WholePath.isAbsolute(file) ? file : "\(project.root)/\(file)"
 
     // ---- Listing ------------------------------------------------------------------
 
@@ -183,7 +183,7 @@ final class Fuzzing: ProjectPart {
             options.append(input)
         }
 
-        run(options, called: input.isEmpty ? "Replay" : "Replay \(input.split("/").last ?? "")")
+        run(options, called: input.isEmpty ? "Replay" : "Replay \(WholePath.name(input))")
     }
 
     fn minimise(_ failure: FuzzFailure) {

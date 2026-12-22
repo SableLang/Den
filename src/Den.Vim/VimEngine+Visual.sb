@@ -125,7 +125,13 @@ extension VimEngine {
 
             if !moved.failed {
                 head = clamp(moved.place)
-                if !moved.keepsColumn && key != "$" {
+                // `$` takes the line's end as well, and `j` and `k` after it
+                // the end of the line they go to.
+                if key == "$" || key == "<End>" || (moved.keepsColumn && want == .max) {
+                    head = VimPlace(head.line, length(head.line))
+                }
+
+                if !moved.keepsColumn && key != "$" && key != "<End>" {
                     want = head.column
                 }
 
@@ -165,11 +171,15 @@ extension VimEngine {
         let ops = ["d": "d", "x": "d", "<Del>": "d", "y": "y", "c": "c", "s": "c", ">": ">", "<": "<", "=": "=", "~": "g~", "g~": "g~", "u": "gu", "gu": "gu", "U": "gU", "gU": "gU", "gc": "gc"]
         let lineOps = ["X": "d", "D": "d", "Y": "y", "C": "c", "S": "c", "R": "c"]
         if let op = ops[key] ?? lineOps[key] {
-            let taken = lineOps[key] != none ? VimRange(VimPlace(range.start.line, 0), VimPlace(range.end.line - (range.lines || range.end.column > 0 || range.end.line == range.start.line ? 0 : 1), 0), lines: true) : range
+            // These act on lines, and a line whose first column is where the
+            // selection ends is not one of them.
+            let isOfLines = lineOps[key] != none || [">", "<", "=", "gc"].contains(op)
+            let taken = isOfLines ? VimRange(VimPlace(range.start.line, 0), VimPlace(range.end.line - (range.lines || range.end.column > 0 || range.end.line == range.start.line ? 0 : 1), 0), lines: true) : range
             endVisual(at: taken.start)
             // `>` and `<` take a count: so many levels.
-            for _ in 0..<(op == ">" || op == "<" ? (count ?? 1) : 1) {
-                _ = apply(op, taken, register: register, from: taken.start)
+            let levels = op == ">" || op == "<" ? (count ?? 1) : 1
+            for _ in 0..<(levels > 100 ? 100 : levels) {
+                _ = apply(op, taken, register: register, from: range.start)
             }
 
             return .Done

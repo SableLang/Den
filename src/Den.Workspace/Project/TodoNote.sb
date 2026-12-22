@@ -13,6 +13,8 @@ import Sable.IO
 /// assert(found[1].word == "FIXME" && found[1].text == "the order" && found[1].line == 3)
 /// assert(found[2].word == "MARK" && found[2].text == "Drawing")
 /// assert(found[0].found.text == "TODO: name it")
+/// assert(TodoNote.find(in: " * TODO: x    ", path: "a.sb")[0].column == 4)
+/// assert(TodoNote.find(in: "let q = '\"' // TODO: x", path: "a.sb").count == 1)
 /// ```
 ///
 /// Found in a folder's files, as the navigator finds them:
@@ -138,35 +140,17 @@ public struct TodoNote: Sendable {
     // Where a line's comment starts, outside its strings: `//` or `/*`, or
     // a line that goes on a block comment (`*`).
     static fn commentStart(_ line: String) -> Int? {
-        let characters = line.toArray()
         let trimmed = line.trimmed()
         if trimmed.hasPrefix("*") && !trimmed.hasPrefix("*/") {
-            return characters.count - trimmed.count
+            return line.toArray().firstIndex(of: '*')
         }
 
-        var inString = false
-        var escaped = false
-        var at = 0
-        while at < characters.count {
-            let character = characters[at]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if character == '\\' {
-                    escaped = true
-                } else if character == '"' {
-                    inString = false
-                }
-            } else if character == '"' {
-                inString = true
-            } else if character == '/' && at + 1 < characters.count && (characters[at + 1] == '/' || characters[at + 1] == '*') {
-                return at
-            }
-
-            at += 1
+        if !line.contains("//") && !line.contains("/*") {
+            return none
         }
 
-        return none
+        var reader = SourceReader()
+        return reader.read(line).firstIndex(of: .Comment)
     }
 
     /// The notes in the text files under a folder, in the project

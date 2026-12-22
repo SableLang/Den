@@ -31,6 +31,26 @@ public struct GitChange: Sendable {
     public var isStaged: Bool => !isUntracked && !isIgnored && !isConflicted && staged != "."
     public var isUnstaged: Bool => !isUntracked && !isIgnored && !isConflicted && unstaged != "."
 
+    /// The files to name to git to take it out of the index: a rename's old
+    /// name too, which is else left there as deleted.
+    ///
+    /// ```sable
+    /// var renamed = GitChange(path: "b", staged: "R", unstaged: ".")
+    /// renamed.from = "a"
+    /// assert(renamed.stagedPaths == ["b", "a"] && GitChange(path: "b", staged: "M", unstaged: ".").stagedPaths == ["b"])
+    /// ```
+    public var stagedPaths: String[] => staged == "R" && !from.isEmpty ? [path, from] : [path]
+
+    /// Whether a path is one git says it ignores, or in it: a folder is said
+    /// with a `/` at its end, and only a folder has others in it.
+    ///
+    /// ```sable
+    /// assert(GitChange.isIgnored("/p/.env", by: "/p/.env") && !GitChange.isIgnored("/p/.env.example", by: "/p/.env"))
+    /// assert(GitChange.isIgnored("/p/target", by: "/p/target/") && GitChange.isIgnored("/p/target/a.o", by: "/p/target/"))
+    /// assert(!GitChange.isIgnored("/p/targets", by: "/p/target/"))
+    /// ```
+    public static fn isIgnored(_ path: String, by said: String) -> Bool => path == said || (said.hasSuffix("/") && "\(path)/".hasPrefix(said))
+
     /// A class named after a letter, as a stylesheet can name it: `M`
     /// "modified", `?` "untracked", `!` "conflicted", …
     ///

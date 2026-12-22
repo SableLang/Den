@@ -36,9 +36,9 @@ final class Scratches: ProjectPart {
         self.console = console
     }
 
-    static var folder: String => "\(Environment.variable("HOME") ?? Environment.variable("USERPROFILE") ?? "/")/.den/scratches"
+    static var folder: String => "\(HomeFolder.path ?? "/")/.den/scratches"
 
-    static fn isScratch(_ path: String) -> Bool => path.hasPrefix("\(Scratches.folder)/") && path.hasSuffix(".sb")
+    static fn isScratch(_ path: String) -> Bool => WholePath.isBelow(path, Scratches.folder) && path.hasSuffix(".sb")
 
     // The scratch files kept, by name.
     static fn all() -> String[] {
@@ -95,7 +95,7 @@ final class Scratches: ProjectPart {
 
         session = started
         self.started = .now()
-        console.write(package ? "Running \(path.split("/").last ?? path) in sable repl, with \(project.name)'s modules" : "Running \(path.split("/").last ?? path) in sable repl, with the standard library only", kind: "tool")
+        console.write(package ? "Running \(WholePath.name(path)) in sable repl, with \(project.name)'s modules" : "Running \(WholePath.name(path)) in sable repl, with the standard library only", kind: "tool")
         for each in entries {
             started.send(each.text, tag: each.last + 1)
         }

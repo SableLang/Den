@@ -5,6 +5,7 @@ import Anbu.Reactive
 import Den.GitHub
 import Den.SourceControl
 import Den.Toolchain
+import Den.Workspace
 import Sable.Crypto
 import Sable.IO
 import Sable.Serialize.Json
@@ -90,7 +91,6 @@ final class GitHub {
     var defaultBranch: String = ""
 
     var asked: Instant = .now()
-    var asking: Int = 0
     var wasRunning: Bool = false
     var readingRemotes: Bool = false
 
@@ -164,7 +164,7 @@ final class GitHub {
 
         let running = CheckState.all(runs.peek().map { $0.state }) == .Running || pull.peek()?.checks == .Running
         let wait: Duration = running ? .seconds(15) : .seconds(120)
-        if asking == 0 && Instant.now() - asked >= wait {
+        if !client.isBusy && Instant.now() - asked >= wait {
             refresh()
         }
     }
@@ -253,6 +253,10 @@ final class GitHub {
     static let store: SecretStore = SecretStore(service: "Den GitHub")
 
     fn use(_ given: String?, from: String) {
+        // The one before is let go of with what it was asked: whether
+        // anything is under way is the client's to say, and only the one in
+        // use is polled, so no answer to it comes, or is waited for.
+        client.close()
         client = GitHubClient(token: given)
         signedIn.value = client.isSignedIn
         login = ""
@@ -328,9 +332,7 @@ final class GitHub {
 
         let github = self
         if client.isSignedIn && !branch.peek().isEmpty {
-            asking += 1
             client.graphql(to.graphql, query: PullRequest.query, variables: [("owner", to.owner), ("name", to.name), ("branch", branch.peek())]) { answer in
-                github.asking -= 1
                 if answer.isSuccess {
                     github.pull.value = PullRequest.read(answer.text, headOwner: from.owner)
                 }
@@ -347,9 +349,7 @@ final class GitHub {
         var gathered: WorkflowRun[] = []
         var left = places.count
         for place in places {
-            asking += 1
             client.get("\(place.api)\(place.path("actions/runs?head_sha=\(commit.peek())&per_page=30"))") { answer in
-                github.asking -= 1
                 left -= 1
                 if answer.isSuccess {
                     gathered.append(contentsOf: WorkflowRun.read(answer.text))
@@ -377,9 +377,7 @@ final class GitHub {
                 continue
             }
 
-            asking += 1
             client.get("\(place.api)\(place.path("actions/runs/\(run.id)/jobs?per_page=100"))") { answer in
-                github.asking -= 1
                 if answer.isSuccess {
                     var all = github.jobs.peek().filter { $0.run != run.id }
                     all.append(contentsOf: WorkflowJob.read(answer.text))
@@ -714,11 +712,11 @@ final class GitHub {
     // The page of a file at the commit checked out, at its lines: none where
     // it is not in the repository or there is no remote on GitHub.
     fn link(to path: String, lines: ClosedRange<Int>) -> String? {
-        guard let remote = head ?? base, !commit.peek().isEmpty, path.hasPrefix("\(root)/") else {
+        guard let remote = head ?? base, !commit.peek().isEmpty, let inside = WholePath.inside(path, of: root) else {
             return none
         }
 
-        return remote.link(to: String(path.dropFirst(root.count + 1)), at: commit.peek(), lines: lines)
+        return remote.link(to: inside, at: commit.peek(), lines: lines)
     }
 
     // As Den quits: the requests still waiting are let go.

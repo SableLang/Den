@@ -3,13 +3,15 @@ module Den.GitHub
 import Sable.Concurrency
 import Sable.Net
 import Sable.Net.Http
+import Sable.Text
 import Sable.Time
 
 /// Asks GitHub's API, beside the caller, which polls it (`poll`) and never
 /// waits: each request is sent in a task, and what it is answered is given
 /// to its `then` on the next poll. A GET is sent with the ETag of its last
 /// answer, so that one not changed (304) is the last one again and does not
-/// count against the hour's requests.
+/// count against the hour's requests. What is kept for that has a limit,
+/// `keeping`, the answers not asked for the longest let go of first.
 ///
 /// The token goes in the requests' `Authorization` field and nowhere else:
 /// not into an answer or its failure, and not to another host a redirect
@@ -42,14 +44,28 @@ public final class GitHubClient {
     var waiting: [Int: (GitHubAnswer) -> Void] = [:]
     var waitingUrls: [Int: String] = [:]
     var next: Int = 0
+
+    // Each address's last answer: its ETag and text. `kept` has the
+    // addresses, the one used last at the end, and `held` how many bytes the
+    // answers have.
     var tags: [String: (String, String)] = [:]
+    var kept: String[] = []
+    let limit: Int
+
+    /// How many bytes the answers kept have.
+    public private(set) var held: Int = 0
+
+    // The text each request was sent with the ETag of: a 304 is that one,
+    // though it has been let go of since.
+    var expected: [Int: String] = [:]
 
     /// The requests left this hour, as GitHub last said; none before it has.
     public private(set) var remaining: Int? = none
 
     /// A client sending the token, or none for a public repository's reading
     /// (60 requests an hour).
-    public init(token: String?, through pipeline: any HttpHandler = HttpClientHandler()) {
+    public init(token: String?, through pipeline: any HttpHandler = HttpClientHandler(), keeping limit: Int = 32 * 1024 * 1024) {
+        self.limit = limit
         self.token = token
         connections = pipeline as? HttpClientHandler
         http = HttpClient(pipeline, timeout: .seconds(30))
@@ -98,8 +114,9 @@ public final class GitHubClient {
         }
 
         let tagged = method == .get ? tags[url] : none
-        if let (tag, _) = tagged {
+        if let (tag, text) = tagged {
             headers.set("If-None-Match", tag)
+            expected[id] = text
         }
 
         let http = self.http
@@ -142,6 +159,8 @@ public final class GitHubClient {
 
             let url = waitingUrls[id] ?? ""
             waitingUrls[id] = none
+            let before = expected[id]
+            expected[id] = none
             guard let then = waiting[id] else {
                 continue
             }
@@ -149,18 +168,49 @@ public final class GitHubClient {
             waiting[id] = none
 
             var answer = given
-            if answer.status == 304, let (_, text) = tags[url] {
+            if answer.status == 304, let text = before {
                 answer.status = 200
                 answer.text = text
                 answer.unchanged = true
+                if tags[url] != none {
+                    kept.removeAll(where: { $0 == url })
+                    kept.append(url)
+                }
             } else if answer.isSuccess && !etag.isEmpty && !url.isEmpty {
-                tags[url] = (etag, answer.text)
+                keep(answer.text, etag, of: url)
             }
 
             then(answer)
         }
 
         return any
+    }
+
+    // An answer kept in place of the address's last, and as many of the
+    // others let go of, the longest unused first, as it takes to fit; one
+    // larger than the limit is not kept.
+    fn keep(_ text: String, _ tag: String, of url: String) {
+        forget(url)
+        let size = text.utf8Bytes().count
+        if size > limit {
+            return
+        }
+
+        while held + size > limit, let oldest = kept.first {
+            forget(oldest)
+        }
+
+        tags[url] = (tag, text)
+        kept.append(url)
+        held += size
+    }
+
+    fn forget(_ url: String) {
+        if let (_, text) = tags[url] {
+            held -= text.utf8Bytes().count
+            tags[url] = none
+            kept.removeAll(where: { $0 == url })
+        }
     }
 
     /// Polls until nothing is waiting: for tests, never on the frame loop.

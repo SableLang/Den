@@ -4,7 +4,8 @@ module Den.Notebook
 /// `sable` command reads; its text Sable with its cells marked by comments,
 /// so that git compares it as code. `// %%` begins a cell of Sable,
 /// `// %% [markdown]` one of Markdown written as comments; the lines above
-/// the first marker are a cell of their own. Its program calls
+/// the first marker are a cell of their own. What follows a marker, such as
+/// a title, is kept. Its program calls
 /// SableLang/Notebook's `NotebookSession`.
 ///
 /// ```sable
@@ -59,6 +60,7 @@ public enum NotebookFile {
 
                 current = NotebookCell(number: made.count)
                 current.marker = at
+                current.heading = line
                 current.isMarkdown = isMarkdownMarker(line)
                 current.first = at + 1
                 current.last = at
@@ -88,8 +90,11 @@ public enum NotebookFile {
 
         if markdown {
             lines = lines.map { line in
-                let trimmed = line.trimmed()
-                return trimmed.hasPrefix("// ") ? String(trimmed.dropFirst(3)) : (trimmed.hasPrefix("//") ? String(trimmed.dropFirst(2)) : line)
+                // Its `// ` alone goes: two spaces at a line's end are a
+                // line break.
+                let start = line.toArray().firstIndex(where: { !$0.isWhitespace }) ?? 0
+                let said = String(line.dropFirst(start))
+                return said.hasPrefix("// ") ? String(said.dropFirst(3)) : (said.hasPrefix("//") ? String(said.dropFirst(2)) : line)
             }
         }
 
@@ -105,7 +110,8 @@ public enum NotebookFile {
         for cell in cells {
             let marked = index > 0 || cell.hasMarker || cell.isMarkdown
             if marked {
-                lines.append(cell.isMarkdown ? "// %% [markdown]" : "// %%")
+                let isWritten = !cell.heading.isEmpty && isMarkdownMarker(cell.heading) == cell.isMarkdown
+                lines.append(isWritten ? cell.heading : (cell.isMarkdown ? "// %% [markdown]" : "// %%"))
             }
 
             for line in cell.text.lines() {

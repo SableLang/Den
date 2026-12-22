@@ -35,26 +35,12 @@ public enum TypeFile {
     /// assert(TypeFile.declaration(of: "Shape", in: "extension Shape { }\n") == none)
     /// ```
     public static fn declaration(of name: String, in text: String) -> (Int, Int)? {
-        var isComment = false
-        var isText = false
+        var reader = SourceReader()
         var number = -1
         for line in text.lines() {
             number += 1
-            let wasInside = isComment || isText
-            if !isText && !line.hasPrefix("//") {
-                if line.contains("/*") {
-                    isComment = true
-                }
-
-                if line.contains("*/") {
-                    isComment = false
-                }
-            }
-
-            if !isComment && line.split("\"\"\"").count % 2 == 0 {
-                isText = !isText
-            }
-
+            let wasInside = reader.isOpen
+            _ = reader.read(line)
             if !wasInside, let column = column(of: name, in: line) {
                 return (number, column)
             }

@@ -28,7 +28,7 @@ extension VimEngine {
 
     fn endInsert() {
         // A count types it again.
-        var left = insertCount - 1
+        var left = (insertCount > 10000 ? 10000 : insertCount) - 1
         while left > 0 && !typed.isEmpty {
             type(typed)
             left -= 1
@@ -140,8 +140,25 @@ extension VimEngine {
         if let times = count {
             var made = keys.prefix(start).toArray()
             made.append(contentsOf: VimEngine.keys("\(times)"))
-            made.append(contentsOf: keys.dropFirst(end).toArray())
+            // The operator, whose own count (`2` in `d2w`) goes too.
+            var after = end
+            if after < keys.count && ["d", "c", ">", "<", "="].contains(keys[after]) {
+                after += 1
+            } else if after + 1 < keys.count && keys[after] == "g" && ["~", "u", "U", "c"].contains(keys[after + 1]) {
+                after += 2
+            }
+
+            made.append(contentsOf: keys[end..<after].toArray())
+            if after > end {
+                var rest = VimReader(keys.dropFirst(after).toArray())
+                _ = rest.count()
+                after += rest.at
+            }
+
+            made.append(contentsOf: keys.dropFirst(after).toArray())
             keys = made
+            // The next `.` has this count, as in Vim.
+            shared.change = keys
         }
 
         isRepeating = true

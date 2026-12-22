@@ -1,5 +1,7 @@
 module Den.Toolchain
 
+import Den.Workspace
+
 /// What `sable fmt` is asked and what is done with its answers: which files
 /// it may touch, the text it gave for a file being edited, and the files
 /// `sable fmt --check` names.
@@ -15,12 +17,11 @@ public struct Formatting {
     /// assert(!Formatting.formats("/p/README.md", in: "/p"))
     /// ```
     public static fn formats(_ path: String, in root: String) -> Bool {
-        let folder = root.hasSuffix("/") ? root : "\(root)/"
-        if !path.hasSuffix(".sb") || !path.hasPrefix(folder) {
+        guard path.hasSuffix(".sb"), let inside = WholePath.inside(path, of: root) else {
             return false
         }
 
-        let parts = String(path.dropFirst(folder.count)).split("/")
+        let parts = inside.split("/")
         if parts.isEmpty || parts[0] == "target" {
             return false
         }

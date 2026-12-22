@@ -57,6 +57,10 @@ final class Schemes: ProjectPart {
         close()
         project = opened
         settings = ProjectSettings()
+        // What was read is the project before's: its file may have the very
+        // same text.
+        sharedText = ""
+        isSharedBroken = false
         if let file = kept, let text = try? File.read(file) {
             settings = .read(text)
         }
@@ -72,21 +76,25 @@ final class Schemes: ProjectPart {
     // the user's of the same name is hidden by it.
     fn readShared() {
         let file = project.root.appending(SchemeFile.path)
-        let text = (try? File.read(file)) ?? ""
+        let given = try? File.read(file)
+        let text = given ?? ""
         if text == sharedText && !text.isEmpty {
             return
         }
 
         sharedText = text
-        isSharedBroken = false
+        isSharedBroken = given == none && File.exists(file)
         var shared: Scheme[] = []
         if !text.isEmpty {
             if let found = SchemeFile.read(text) {
                 shared = found
             } else {
                 isSharedBroken = true
-                console.write("\(file) could not be read, so the project's shared schemes are not there; it is left as it is until it is put right", kind: "error")
             }
+        }
+
+        if isSharedBroken {
+            console.write("\(file) could not be read, so the project's shared schemes are not there; it is left as it is until it is put right", kind: "error")
         }
 
         for at in 0..<shared.count {

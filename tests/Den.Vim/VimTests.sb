@@ -295,6 +295,84 @@ fn exCommandsChangeTheText(_ before: String, _ keys: String, _ wanted: String) {
     expect(after(before, keys) == wanted, "\(keys) on \(before): \(after(before, keys))")
 }
 
+// Where a motion ends, by what Vim 9 does with the same keys.
+@test(arguments: [
+    ("a~|b", "dj", "a~|b"),
+    ("|a", "dj", "|a"),
+    ("|a~b", "dk", "|a~b"),
+    ("|a~b~c~d~e", "d2k", "|a~b~c~d~e"),
+    ("a~|b", "d2j", "a~|b"),
+    ("a~|b~c", "d5j", "|a"),
+    ("|a~b", "d-", "|a~b"),
+    ("a~|b", "d+", "a~|b"),
+    ("|a~b", ">k", "|a~b"),
+    ("a~|b", "gUj", "a~|b"),
+    ("|a~b c d", "d2w", "|c d"),
+    ("a~|b~c~d~e", "d3w", "a~|e"),
+    ("a~|b~c", "dw", "a~|~c"),
+    ("|a~~b", "dw", "|~~b"),
+    ("|a~~b", "d2w", "|b"),
+    ("|~b", "dw", "|b"),
+    ("one tw|o~b~~c", "d}", "one t|w~~c"),
+    ("|a~b~~c", "d}", "|~c"),
+    ("one tw|o~b~~c", "y}P", "one tw|o~bo~b~~c"),
+    ("|a~b~~c", "y}P", "|a~b~a~b~~c"),
+    ("a~b~|c~d~e", ">2b", "    |a~    b~c~d~e"),
+    ("one tw|o~b~~c", ">}", "    |one two~    b~~c"),
+    ("a~|b", "db", "|b"),
+])
+fn operatorsStopWhereVimDoes(_ before: String, _ keys: String, _ wanted: String) {
+    let made = after(before.replacing("~", with: "\n"), keys).replacing("\n", with: "~")
+    expect(made == wanted, "\(keys) on \(before): \(made)")
+}
+
+@test(arguments: [
+    ("f(a|)", "di(", "f(|)"),
+    ("{a|}", "di{", "{|}"),
+    ("(a (b)|)", "di(", "(|)"),
+    ("[a|]", "da[", "|"),
+    ("((a)(b|))", "2di(", "(|)"),
+    ("x = \"a\\\\\" + \"|b\"", "di\"", "x = \"a\\\\\" + \"|\""),
+    ("x = \"a\\\"|b\"", "di\"", "x = \"|\""),
+    ("|a b c d e f g h", "d2w3.", "|f g h"),
+    ("|a b c d e f g h i j k l", "2d2w3.", "|h i j k l"),
+    ("|a b c d e f g h i j k l", "d2w3..", "|i j k l"),
+    ("a~b~c~|d~e", "v$d", "a~b~c~|e"),
+    ("a~|b~c", "v$yp", "a~b|b~~c"),
+    ("a~|b~c", "v$cX<Esc>", "a~|Xc"),
+    ("|a~b~c", "v$jd", "|c"),
+    ("|ab~b~c", "v$>", "    |ab~b~c"),
+])
+fn objectsRepeatsAndLineEnds(_ before: String, _ keys: String, _ wanted: String) {
+    let made = after(before.replacing("~", with: "\n"), keys).replacing("\n", with: "~")
+    expect(made == wanted, "\(keys) on \(before): \(made)")
+}
+
+// The lines a replacement adds are not searched again, and those after them
+// in the range are.
+@test(arguments: [
+    ("|a,b~c,d~e,f", ":%s/,/\\n/g<CR>", "a~b~c~d~e~|f"),
+    ("|a,b,x~c,d~e,f", ":1,2s/,/\\n/<CR>", "a~b,x~c~|d~e,f"),
+    ("|a,b,x~c,d~e,f", ":1,2s/,/\\n/g<CR>", "a~b~x~c~|d~e,f"),
+])
+fn substitutionsMayAddLines(_ before: String, _ keys: String, _ wanted: String) {
+    let made = after(before.replacing("~", with: "\n"), keys).replacing("\n", with: "~")
+    expect(made == wanted, "\(keys) on \(before): \(made)")
+}
+
+@test(arguments: [
+    ("a b~|c d~e", "9223372036854775807j", "a b~c d~|e"),
+    ("a b~|c d~e", "9223372036854775807dd", "|a b"),
+    ("a b~|c d~e", "2d9223372036854775807j", "|a b"),
+    ("a b~|c d~e", "9223372036854775807%", "a b~c d~|e"),
+    ("a b~|c d~e", ":$+9223372036854775807<CR>", "a b~c d~|e"),
+    ("a b~|c d~e", "99999999999999999999w", "a b~c d~|e"),
+])
+fn aVeryLargeCountIsHeldToALimit(_ before: String, _ keys: String, _ wanted: String) {
+    let made = after(before.replacing("~", with: "\n"), keys).replacing("\n", with: "~")
+    expect(made == wanted, "\(keys) on \(before): \(made)")
+}
+
 @test
 fn aReadOnlyFileIsMovedThroughButNotChanged() {
     let lines = Lines("|one two")

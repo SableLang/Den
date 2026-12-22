@@ -6,6 +6,7 @@ module Den.SourceControl
 /// ```sable
 /// let remotes = GitRemote.read("origin\t/src/den.git (fetch)\norigin\t/src/den.git (push)\n")
 /// assert(remotes.count == 1 && remotes[0].url == "/src/den.git")
+/// assert(GitRemote.read("origin\t/src/den.git (fetch) [blob:none]\n")[0].url == "/src/den.git")
 /// ```
 @derive(Equatable, Debug)
 public struct GitRemote: Sendable {
@@ -32,8 +33,10 @@ public struct GitRemote: Sendable {
 
             let name = String(parts[0])
             let rest = String(parts[1])
-            let isPush = rest.hasSuffix(" (push)")
-            let url = rest.hasSuffix(" (push)") || rest.hasSuffix(" (fetch)") ? String(rest[..<rest.lastIndex(of: " ")!]) : rest
+            // A partial clone's filter follows ` (fetch)`.
+            let fetched = GitRemote.before(" (fetch)", in: rest)
+            let isPush = fetched == none
+            let url = fetched ?? GitRemote.before(" (push)", in: rest) ?? rest
             var at = found.firstIndex(where: { $0.name == name })
             if at == none {
                 found.append(GitRemote(name: name))
@@ -48,6 +51,12 @@ public struct GitRemote: Sendable {
         }
 
         return found
+    }
+
+    // What comes before the last of a mark; none where it is not there.
+    static fn before(_ mark: String, in rest: String) -> String? {
+        let parts = rest.split(mark)
+        return parts.count > 1 ? parts.dropLast(1).toArray().joined(separator: mark) : none
     }
 
     /// Whether a name can be a remote's: git refuses spaces, and names

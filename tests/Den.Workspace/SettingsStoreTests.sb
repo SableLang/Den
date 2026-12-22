@@ -78,3 +78,21 @@ fn aFolderThatCannotBeWrittenLosesNothing() {
     try! File.setPermissions(path.parent!, FilePermissions(mode: 0o755))
     _ = folder
 }
+
+@test
+fn aFileThatCannotBeReadIsLeftAsItIs() {
+    let (folder, path) = place()
+    try! Directory.create(path.parent!, recursive: true)
+    // Bytes that are no text.
+    let bytes: U8[] = [101, 255, 254, 10]
+    try! File.writeBytes(path, bytes)
+    let store = SettingsStore(path)
+    expect(store.set("editor.fontSize", "15")?.contains("could not be read") ?? false)
+    expect(try! File.readBytes(path) == bytes)
+    // Put right, it is read and kept again.
+    try! File.write(path, "editor.tabSize = 2\n")
+    expect(store.set("editor.fontSize", "15") == none)
+    let read = SettingsStore(path).file
+    expect(read.value("editor.fontSize") == "15" && read.value("editor.tabSize") == "2")
+    _ = folder
+}

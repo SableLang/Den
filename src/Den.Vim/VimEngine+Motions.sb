@@ -263,21 +263,25 @@ extension VimEngine {
                 made.place = toLine(from.line + times)
                 made.lines = true
                 made.keepsColumn = true
+                made.failed = from.line >= lastLine
             }
             case "k", "<Up>", "<C-p>", "gk" => {
                 made.place = toLine(from.line - times)
                 made.lines = true
                 made.keepsColumn = true
+                made.failed = from.line <= 0
             }
             case "+", "<CR>" => {
                 let line = from.line + times > lastLine ? lastLine : from.line + times
                 made.place = VimPlace(line, firstNonBlank(line))
                 made.lines = true
+                made.failed = from.line >= lastLine
             }
             case "-" => {
                 let line = from.line - times < 0 ? 0 : from.line - times
                 made.place = VimPlace(line, firstNonBlank(line))
                 made.lines = true
+                made.failed = from.line <= 0
             }
             case "_" => {
                 let line = from.line + times - 1 > lastLine ? lastLine : from.line + times - 1
@@ -311,14 +315,23 @@ extension VimEngine {
             }
             case "w", "W" => {
                 var place = from
-                for _ in 0..<times {
-                    place = wordStart(after: place, big: key == "W")
-                }
+                var left = times
+                while left > 0 {
+                    let next = wordStart(after: place, big: key == "W")
+                    if next == place {
+                        break
+                    }
 
-                // An operator's `w` stops at the line's end (`dw` on a
-                // line's last word keeps the line), and `cw` is `ce`.
-                if operating && place.line > from.line {
-                    place = VimPlace(from.line, length(from.line))
+                    // The last word an operator's `w` goes over ends at its
+                    // line's end (`dw` on a line's last word keeps the line);
+                    // an empty line is a word with its end.
+                    if operating && left == 1 && next.line > place.line {
+                        place = isEmpty(place.line) ? VimPlace(place.line + 1, 0) : VimPlace(place.line, length(place.line))
+                        break
+                    }
+
+                    place = next
+                    left -= 1
                 }
 
                 made.place = place
@@ -326,7 +339,12 @@ extension VimEngine {
             case "e", "E" => {
                 var place = from
                 for _ in 0..<times {
-                    place = wordEnd(after: place, big: key == "E")
+                    let next = wordEnd(after: place, big: key == "E")
+                    if next == place {
+                        break
+                    }
+
+                    place = next
                 }
 
                 made.place = place
@@ -335,7 +353,12 @@ extension VimEngine {
             case "b", "B" => {
                 var place = from
                 for _ in 0..<times {
-                    place = wordStart(before: place, big: key == "B")
+                    let next = wordStart(before: place, big: key == "B")
+                    if next == place {
+                        break
+                    }
+
+                    place = next
                 }
 
                 made.place = place
@@ -343,7 +366,12 @@ extension VimEngine {
             case "ge", "gE" => {
                 var place = from
                 for _ in 0..<times {
-                    place = wordEnd(before: place, big: key == "gE")
+                    let next = wordEnd(before: place, big: key == "gE")
+                    if next == place {
+                        break
+                    }
+
+                    place = next
                 }
 
                 made.place = place
@@ -352,7 +380,12 @@ extension VimEngine {
             case "}", "{" => {
                 var place = from
                 for _ in 0..<times {
-                    place = paragraph(from: place, forward: key == "}")
+                    let next = paragraph(from: place, forward: key == "}")
+                    if next == place {
+                        break
+                    }
+
+                    place = next
                 }
 
                 made.place = place
@@ -439,7 +472,7 @@ extension VimEngine {
 
                 let forward = key == "N" || key == "#" ? !shared.searchesForward : shared.searchesForward
                 var place = from
-                for _ in 0..<times {
+                for _ in 0..<(times > 10000 ? 10000 : times) {
                     guard let found = search(shared.search, from: place, forward: key == "*" ? true : (key == "#" ? false : forward)) else {
                         message = "Not found: \(VimEngine.shown(shared.search))"
                         made.failed = true

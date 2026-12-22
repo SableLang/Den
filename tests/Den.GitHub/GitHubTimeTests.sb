@@ -1,0 +1,18 @@
+module GitHubTimeTests
+
+// GitHubTime (Den.GitHub): a time as GitHub writes it, and one that is
+// none.
+
+import Den.GitHub
+import Sable.Testing
+
+@test(arguments: ["99999999999999999-01-01T00:00:00Z", "9223372036854775807-01-01T00:00:00Z", "2026-13-01T00:00:00Z", "2026-00-01T00:00:00Z", "2026-01-32T00:00:00Z", "2026-01-01T24:00:00Z", "2026-01-01T00:60:00Z", "-1-01-01T00:00:00Z"])
+fn whatIsOutOfRangeIsNoTime(_ written: String) {
+    expect(GitHubTime.seconds(written) == none)
+}
+
+@test
+fn aLogWithSuchALineIsRead() {
+    let log = JobLog("99999999999999999-01-01T00:00:00Z one\n2026-12-18T10:00:00.1Z two\n")
+    expect(log.lines.count == 2 && log.lines[1].text == "two")
+}

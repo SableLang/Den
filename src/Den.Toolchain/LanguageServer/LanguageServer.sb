@@ -8,7 +8,9 @@ import Sable.Serialize.Json
 /// it answers and tells. Tasks of its own write to it and read from it;
 /// everything it says is heard inside `poll`, on the caller's thread.
 ///
-/// What is asked before it has said it is ready waits until it has.
+/// What is asked before it has said it is ready waits until it has. Once it
+/// has ended nothing is kept for it, and what is asked is answered with
+/// none, or refused, at the next `poll`.
 public final class LanguageServer {
     let events: ConcurrentQueue<ServerEvent> = ConcurrentQueue()
     let outgoing: Channel<String> = Channel()
@@ -19,6 +21,13 @@ public final class LanguageServer {
     var refusals: [Int: (String) -> Void] = [:]
     var waiting: String[] = []
     var asked: Int = 0
+
+    // What the greeting was asked as: its answer begins the session, so its
+    // end does not answer it.
+    var greeting: Int = 0
+
+    /// The command it was started as.
+    public let program: String
 
     /// What it said it can do, once it is ready; none before.
     public private(set) var capabilities: JsonValue? = none
@@ -33,10 +42,12 @@ public final class LanguageServer {
     /// Told when it has ended without being stopped, and why where it said.
     public var ended: ((String) -> Void)? = none
 
-    /// Starts it on a folder, with `program` as the `sable` command. Files
+    /// Starts it on a folder, with `program` as the `sable` command: the one
+    /// the rest of Den runs, which need not be on the path. Files
     /// in `scratches`, a folder outside every package, are read with the
     /// folder's package's modules, as `sable repl` there reads them.
-    public init(in folder: String, scratches: String = "", program: String = "sable", arguments: String[] = ["lsp"]) {
+    public init(in folder: String, scratches: String = "", program: String = SableProgram.path(), arguments: String[] = ["lsp"]) {
+        self.program = program
         let events = self.events
         let outgoing = self.outgoing
         let command = Command(program).arguments(arguments).workingDirectory(folder).stdin(.Piped).stdout(.Piped).stderr(.Piped)
@@ -105,11 +116,36 @@ public final class LanguageServer {
                 case .Ended(let reason) => {
                     let wasRunning = isRunning
                     isRunning = false
-                    pending = [:]
+                    waiting = []
+                    pending[greeting] = none
+                    answerNone()
                     if let tell = ended, wasRunning {
                         tell(reason)
                     }
                 }
+            }
+        }
+
+        if !isRunning {
+            answerNone()
+        }
+    }
+
+    // Tells whoever still waits that no answer comes: it has ended.
+    fn answerNone() {
+        if pending.isEmpty {
+            return
+        }
+
+        let left = pending
+        let told = refusals
+        pending = [:]
+        refusals = [:]
+        for id in left.map({ $0.0 }).sorted() {
+            if let tell = told[id] {
+                tell("the language server has ended")
+            } else if let answer = left[id] {
+                answer(none)
             }
         }
     }
@@ -118,6 +154,8 @@ public final class LanguageServer {
     public fn stop() {
         isRunning = false
         pending = [:]
+        refusals = [:]
+        waiting = []
         child?.kill(tree: true)
     }
 
@@ -135,6 +173,7 @@ public final class LanguageServer {
             member("codeAction", object([member("codeActionLiteralSupport", object([member("codeActionKind", object([member("valueSet", array([text("quickfix"), text("refactor"), text("source")]))]))]))])),
         ])
         asked += 1
+        greeting = asked
         pending[asked] = [weak self] (answer) => { self?.begin(answer) }
         queue(object([
             member("jsonrpc", text("2.0")),
@@ -170,6 +209,10 @@ public final class LanguageServer {
     }
 
     fn send(_ members: Member[]) {
+        if !isRunning {
+            return
+        }
+
         var all = [member("jsonrpc", text("2.0"))]
         all.append(contentsOf: members)
         if capabilities == none {

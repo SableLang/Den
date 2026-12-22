@@ -9,13 +9,22 @@ import Sable.Text
 /// assert(FileUri.of("/a b/é.sb") == "file:///a%20b/%C3%A9.sb")
 /// assert(FileUri.path("file:///a%20b/%C3%A9.sb") == "/a b/é.sb")
 /// assert(FileUri.path("untitled:1") == none)
+/// // A path of Windows: its drive as it is, its parts apart by slashes.
+/// assert(FileUri.of("C:\\p q\\é.sb") == "file:///C:/p%20q/%C3%A9.sb")
+/// assert(FileUri.path("file:///C:/p%20q/%C3%A9.sb") == "C:\\p q\\é.sb" && FileUri.path("file:///c%3A/a.sb") == "c:\\a.sb")
+/// assert(FileUri.of("\\\\server\\p\\a.sb") == "file://server/p/a.sb" && FileUri.path("file://server/p/a.sb") == "\\\\server\\p\\a.sb")
 /// ```
 public enum FileUri {
     /// The URI of an absolute path.
     public static fn of(_ path: String) -> String {
-        var uri = path.hasPrefix("/") ? "file://" : "file:///"
-        for byte in path.utf8Bytes() {
-            let plain = (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 45 && byte <= 57) || byte == 95 || byte == 126 || byte == 43
+        let isShare = path.hasPrefix("\\\\")
+        let isWindows = isShare || isDrive(path)
+        let named = isWindows ? (isShare ? String(path.dropFirst(2)) : path).replacing("\\", with: "/") : path
+        var uri = named.hasPrefix("/") || isShare ? "file://" : "file:///"
+        for (at, byte) in named.utf8Bytes().enumerated() {
+            // The colon after a drive's letter stays.
+            let isColon = isWindows && !isShare && at == 1
+            let plain = isColon || (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 45 && byte <= 57) || byte == 95 || byte == 126 || byte == 43
             uri += plain ? .fromUtf8Lossy([byte]) : "%\(digit(byte >> 4))\(digit(byte & 15))"
         }
 
@@ -41,7 +50,25 @@ public enum FileUri {
             }
         }
 
-        return .fromUtf8Lossy(decoded)
+        let path = String.fromUtf8Lossy(decoded)
+        if path.hasPrefix("/") {
+            let rest = String(path.dropFirst(1))
+            return isDrive(rest) ? rest.replacing("/", with: "\\") : path
+        }
+
+        // Another computer's, but for this one's name for itself.
+        let own = "localhost/"
+        return path.hasPrefix(own) ? String(path.dropFirst(own.count - 1)) : "\\\\\(path.replacing("/", with: "\\"))"
+    }
+
+    // Whether a path begins with a drive of Windows: `C:\` or `C:/`.
+    static fn isDrive(_ path: String) -> Bool {
+        let bytes = path.utf8Bytes()
+        guard bytes.count >= 3 && bytes[1] == 58 && (bytes[2] == 92 || bytes[2] == 47) else {
+            return false
+        }
+
+        return (bytes[0] >= 65 && bytes[0] <= 90) || (bytes[0] >= 97 && bytes[0] <= 122)
     }
 
     static fn digit(_ value: U8) -> String => .fromUtf8Lossy([value < 10 ? 48 + value : 55 + value])

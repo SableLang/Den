@@ -93,7 +93,7 @@ final class Notebooks: ProjectPart {
         started = false
         asked = [:]
         number += 1
-        let name = path.split("/").last.map { String($0) } ?? path
+        let name = WholePath.name(path)
         let imports = NotebookFile.imports(text)
         if !imports.contains("Notebook") {
             said.value = "A notebook imports Notebook, whose show and plot put what a cell gives here."
@@ -117,12 +117,12 @@ final class Notebooks: ProjectPart {
         changed()
     }
 
-    static var home: String => Environment.variable("HOME") ?? Environment.variable("USERPROFILE") ?? "/"
+    static var home: String => HomeFolder.path ?? "/"
 
     // The folder of the package a file is in: the nearest above it with a
     // package.sb.
     static fn package(of path: String) -> String? {
-        var parts = path.split("/").map { String($0) }
+        var parts = WholePath.slashed(path).split("/").map { String($0) }
         while parts.count > 1 {
             parts.removeLast()
             let folder = parts.joined(separator: "/")
@@ -145,7 +145,7 @@ final class Notebooks: ProjectPart {
             return
         }
 
-        running = ToolchainRun(program: SableProgram.path(), arguments: ["run", "--message-format", "json"], called: path.split("/").last.map { String($0) } ?? path, in: folder, environment: ["DEN_NOTEBOOK=1"])
+        running = ToolchainRun(program: SableProgram.path(), arguments: ["run", "--message-format", "json"], called: WholePath.name(path), in: folder, environment: ["DEN_NOTEBOOK=1"])
         said.value = last.map { "Building, to run through cell \($0 + 1)…" } ?? "Building…"
         changed()
         changed()

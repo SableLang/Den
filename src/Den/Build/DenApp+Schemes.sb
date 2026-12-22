@@ -11,7 +11,7 @@ extension DenApp {
     // Builds the scheme's program, then runs it, or debugs it, with its
     // arguments, its environment and its folder; for Profile Memory with its
     // objects kept, for the heap.
-    fn runScheme(debugging: Bool = false, keepingObjects: Bool = false) {
+    fn runScheme(debugging: Bool = false, keepingObjects: Bool = false, to place: (String, Int)? = none) {
         if !savedToRun() {
             return
         }
@@ -24,7 +24,7 @@ extension DenApp {
 
         let app = self
         if project.tree == none && schemes.isAsking {
-            schemes.waiting.append({ app.runScheme(debugging: debugging, keepingObjects: keepingObjects) })
+            schemes.waiting.append({ app.runScheme(debugging: debugging, keepingObjects: keepingObjects, to: place) })
             return
         }
 
@@ -101,8 +101,17 @@ extension DenApp {
             beginDebugging()
         }
 
+        // The line to run to is a breakpoint for this run alone: gone with
+        // it, also where a step or the build failed and nothing was started.
+        if let (path, line) = place {
+            debugger.breakpoints.addPassing(path, line)
+        }
+
         schemeRun = run
-        run.run(scheme) { _ in app.schemeRun = none }
+        run.run(scheme) { _ in
+            app.schemeRun = none
+            app.debugger.breakpoints.dropPassing()
+        }
     }
 
     // What a scheme's program is given beside Den's environment, its `.env`

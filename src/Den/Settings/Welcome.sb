@@ -3,6 +3,7 @@ module Den
 import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.SourceControl
+import Den.Toolchain
 import Den.Workspace
 import Sable.IO
 
@@ -30,7 +31,7 @@ final class Welcome {
     // The list read again from what is remembered: names at once, branches
     // read from each repository's HEAD.
     fn show(_ projects: RecentProject[]) {
-        let home = Environment.variable("HOME") ?? ""
+        let home = HomeFolder.path ?? ""
         recents.value = projects.map { recent in
             let missing = !Directory.exists(FilePath(recent.path))
             return RecentRow(recent, home: home, branch: missing ? "" : GitHead.branch(in: recent.path), isMissing: missing)

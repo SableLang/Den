@@ -184,7 +184,7 @@ extension VimEngine {
                     at += 1
                 }
 
-                line = ((try? Int.parse(digits)) ?? 1) - 1
+                line = VimReader.held(digits) - 1
             }
         }
 
@@ -197,7 +197,7 @@ extension VimEngine {
                 at += 1
             }
 
-            line = (line ?? text.caret.line) + sign * (digits.isEmpty ? 1 : ((try? Int.parse(digits)) ?? 1))
+            line = (line ?? text.caret.line) + sign * (digits.isEmpty ? 1 : VimReader.held(digits))
         }
 
         return line
@@ -359,7 +359,8 @@ extension VimEngine {
         var lastChanged = -1
         text.beginChange()
         var line = low
-        while line <= high {
+        var end = high
+        while line <= end {
             let cells = self.cells(line)
             var column = 0
             var written = ""
@@ -380,6 +381,10 @@ extension VimEngine {
                 written += cells.dropFirst(column).toArray().joined(separator: "")
                 text.replace(from: VimPlace(line, 0), to: VimPlace(line, cells.count), with: written)
                 lines += 1
+                // The lines written are passed over, and move the rest down.
+                let added = VimEngine.lines(of: written).count - 1
+                line += added
+                end += added
                 lastChanged = line
             }
 

@@ -49,7 +49,7 @@ public struct ProjectSettings: Sendable {
     ///
     /// ```sable
     /// assert(ProjectSettings.fileName(for: "/a/den") != ProjectSettings.fileName(for: "/b/den"))
-    /// assert(ProjectSettings.fileName(for: "/a/den").hasPrefix("den-"))
+    /// assert(ProjectSettings.fileName(for: "/a/den").hasPrefix("den-") && ProjectSettings.fileName(for: "C:\\a\\den").hasPrefix("den-"))
     /// ```
     public static fn fileName(for root: String) -> String {
         // FNV-1a, which is the same in every run.
@@ -58,7 +58,7 @@ public struct ProjectSettings: Sendable {
             hash = (hash ^ U64(byte)) &* 1099511628211
         }
 
-        return "\(root.split("/").last ?? "")-\(hash).json"
+        return "\(WholePath.name(root))-\(hash).json"
     }
 
     /// The schemes there are to be for a project's programs: those kept, and

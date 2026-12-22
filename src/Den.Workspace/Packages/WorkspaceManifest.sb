@@ -22,6 +22,9 @@ module Den.Workspace
 /// assert(manifest.removing("core")!.text.contains("members: [\"packages/*\"],"))
 /// assert(WorkspaceManifest("let x = 1").members == [] && WorkspaceManifest("let x = 1").adding("a") == none)
 /// assert(WorkspaceManifest(WorkspaceManifest.made(members: ["."])).members == ["."])
+///
+/// let noted = WorkspaceManifest("let workspace = Workspace {\n    // members: [\"old\"],\n    members: [\"core\", \"app\"],\n}\n")
+/// assert(noted.members == ["core", "app"] && noted.adding("new")!.text.contains("// members: [\"old\"],"))
 /// ```
 @derive(Equatable, Debug)
 public struct WorkspaceManifest: Sendable {
@@ -103,6 +106,7 @@ public struct WorkspaceManifest: Sendable {
     var list: MemberList? {
         get {
             let all = characters
+            let kinds = SourceReader.kinds(of: text)
             let key = ['m', 'e', 'm', 'b', 'e', 'r', 's']
             var at = 0
             while at + key.count <= all.count {
@@ -115,8 +119,8 @@ public struct WorkspaceManifest: Sendable {
                 }
 
                 let before = at == 0 ? ' ' : all[at - 1]
-                if isKey && !before.isLetter && before != '_' && before != '"' {
-                    if let found = WorkspaceManifest.list(in: all, after: at + key.count) {
+                if isKey && kinds[at] == .Code && !before.isLetter && before != '_' && before != '"' {
+                    if let found = WorkspaceManifest.list(in: all, kinds, after: at + key.count) {
                         var line = at
                         while line > 0 && all[line - 1] != '\n' {
                             line -= 1
@@ -143,7 +147,7 @@ public struct WorkspaceManifest: Sendable {
     }
 
     // `: [ "a", "b" ]` from a place, the brackets found and the strings read.
-    static fn list(in all: Char[], after start: Int) -> MemberList? {
+    static fn list(in all: Char[], _ kinds: SourceKind[], after start: Int) -> MemberList? {
         var at = start
         while at < all.count && (all[at] == ' ' || all[at] == '\t') {
             at += 1
@@ -165,9 +169,14 @@ public struct WorkspaceManifest: Sendable {
         var found = MemberList()
         found.open = at
         at += 1
-        while at < all.count && all[at] != ']' {
+        while at < all.count && (all[at] != ']' || kinds[at] == .Comment) {
             if all[at] == '\n' {
                 found.isMultiline = true
+            }
+
+            if kinds[at] == .Comment {
+                at += 1
+                continue
             }
 
             if all[at] == '"' {
@@ -183,14 +192,6 @@ public struct WorkspaceManifest: Sendable {
                 }
 
                 found.members.append(word)
-            } else if all[at] == '/' && at + 1 < all.count && all[at + 1] == '/' {
-                // A comment, to the line's end.
-                while at < all.count && all[at] != '\n' {
-                    at += 1
-                }
-
-                found.isMultiline = true
-                continue
             }
 
             at += 1

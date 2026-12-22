@@ -1,0 +1,102 @@
+module Den.Workspace
+
+/// What a path says of where it is, for both ways one is written: with `/`,
+/// and as Windows does, from a drive (`C:\p`) or a share (`\\host\share`),
+/// where `\` parts it as `/` does and capitals are not told apart.
+/// Elsewhere a `\` is a letter of a name like any other.
+public enum WholePath {
+    /// Whether it is written as Windows does, from its top.
+    ///
+    /// ```sable
+    /// assert(WholePath.isWindows("C:\\p") && WholePath.isWindows("c:/p") && WholePath.isWindows("\\\\host\\share"))
+    /// assert(!WholePath.isWindows("/p/C:\\x") && !WholePath.isWindows("src/a.sb") && !WholePath.isWindows("C:"))
+    /// ```
+    public static fn isWindows(_ path: String) -> Bool {
+        if path.hasPrefix("\\\\") {
+            return true
+        }
+
+        let start = path.prefix(3).map { $0 }
+        return start.count == 3 && start[1] == ':' && (start[2] == '\\' || start[2] == '/') && start[0].isLetter
+    }
+
+    /// Whether it says where it is by itself, from the top.
+    ///
+    /// ```sable
+    /// assert(WholePath.isAbsolute("/p") && WholePath.isAbsolute("C:\\p") && !WholePath.isAbsolute("src/a.sb"))
+    /// ```
+    public static fn isAbsolute(_ path: String) -> Bool => path.hasPrefix("/") || isWindows(path)
+
+    /// The path with `/` between its parts.
+    ///
+    /// ```sable
+    /// assert(WholePath.slashed("C:\\p\\src") == "C:/p/src" && WholePath.slashed("/p/a\\b") == "/p/a\\b")
+    /// ```
+    public static fn slashed(_ path: String) -> String {
+        #if os(windows)
+        return path.replacing("\\", with: "/")
+        #else
+        return isWindows(path) ? path.replacing("\\", with: "/") : path
+        #endif
+    }
+
+    /// Its last part.
+    ///
+    /// ```sable
+    /// assert(WholePath.name("C:\\p\\den") == "den" && WholePath.name("/p/den/") == "den" && WholePath.name("den") == "den")
+    /// ```
+    public static fn name(_ path: String) -> String => slashed(path).split("/", omittingEmpty: true).last.map { String($0) } ?? path
+
+    /// What it is from a folder it is in, with `/` between its parts; none
+    /// where it is not in it, or is the folder itself.
+    ///
+    /// ```sable
+    /// assert(WholePath.inside("/p/src/a.sb", of: "/p") == "src/a.sb" && WholePath.inside("/p", of: "/p") == none)
+    /// assert(WholePath.inside("C:\\p\\src\\a.sb", of: "C:\\p") == "src/a.sb" && WholePath.inside("c:/p/a.sb", of: "C:\\p") == "a.sb")
+    /// assert(WholePath.inside("C:\\pa\\a.sb", of: "C:\\p") == none && WholePath.inside("/pa", of: "/p") == none)
+    /// ```
+    public static fn inside(_ path: String, of folder: String) -> String? {
+        if folder.isEmpty {
+            return none
+        }
+
+        let whole = slashed(path)
+        let above = slashed(folder)
+        let start = above.hasSuffix("/") ? above : "\(above)/"
+        let isIn = isWindows(folder) ? whole.lowercased().hasPrefix(start.lowercased()) : whole.hasPrefix(start)
+        return isIn && whole.count > start.count ? String(whole.dropFirst(start.count)) : none
+    }
+
+    /// Whether it is in a folder, at any depth.
+    public static fn isBelow(_ path: String, _ folder: String) -> Bool => inside(path, of: folder) != none
+
+    /// Whether it is a folder's or in it.
+    ///
+    /// ```sable
+    /// assert(WholePath.isInside("/w/a", "/w") && WholePath.isInside("/w", "/w") && !WholePath.isInside("/wa", "/w"))
+    /// assert(WholePath.isInside("C:\\w\\a", "C:\\w") && WholePath.isInside("C:/w", "C:\\w"))
+    /// ```
+    public static fn isInside(_ path: String, _ folder: String) -> Bool {
+        if path == folder || isBelow(path, folder) {
+            return true
+        }
+
+        return isWindows(folder) && slashed(path).lowercased() == slashed(folder).lowercased()
+    }
+
+    /// Where it is once a file or a folder has moved: none where it is
+    /// neither that nor in it.
+    ///
+    /// ```sable
+    /// assert(WholePath.moved("/p/src/a.sb", from: "/p/src", to: "/p/code") == "/p/code/a.sb" && WholePath.moved("/p/a", from: "/p/a", to: "/q") == "/q")
+    /// assert(WholePath.moved("C:\\p\\src\\a.sb", from: "C:\\p\\src", to: "C:\\p\\code") == "C:\\p\\code\\a.sb")
+    /// assert(WholePath.moved("/p/srcs/a.sb", from: "/p/src", to: "/p/code") == none)
+    /// ```
+    public static fn moved(_ path: String, from: String, to: String) -> String? {
+        guard isInside(path, from) else {
+            return none
+        }
+
+        return "\(to)\(String(path.dropFirst(from.count)))"
+    }
+}

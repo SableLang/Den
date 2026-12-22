@@ -1,5 +1,7 @@
 module Den.Toolchain
 
+import Den.Workspace
+
 /// The lines and the ways out of branches a group of files has, and how
 /// many of them the tests ran: a folder's in the coverage report, or all.
 ///
@@ -77,7 +79,7 @@ public struct CoverageTotal: Sendable {
     public static fn byMember(_ files: FileCoverage[], members: String[]) -> CoverageTotal[] {
         var made: CoverageTotal[] = []
         for member in members.sorted() {
-            let inside = files.filter { $0.path.hasPrefix("\(member)/") }
+            let inside = files.filter { WholePath.isBelow($0.path, member) }
             if !inside.isEmpty {
                 made.append(.of(member, inside))
             }
@@ -87,7 +89,7 @@ public struct CoverageTotal: Sendable {
     }
 
     public static fn folder(of path: String) -> String {
-        let parts = path.split("/")
+        let parts = WholePath.slashed(path).split("/")
         return parts.count > 1 ? parts[0..<(parts.count - 1)].toArray().joined(separator: "/") : "."
     }
 }

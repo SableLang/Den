@@ -1,6 +1,7 @@
 module Den.Workspace
 
 import Sable.IO
+import Sable.Text
 
 /// A settings file on the disk, the user's `~/.den/settings` or a project's
 /// `.den/settings`: read at the start and again when it changes, and
@@ -12,8 +13,9 @@ import Sable.IO
 /// - A file that is read-only, or in a folder that cannot be written, is
 ///   left as it is: the change is in force for this run all the same, and
 ///   `set` says why it was not kept.
-/// - A file that cannot be read, or names settings of a newer Den, is kept
-///   as it is (`SettingsFile`).
+/// - A file that is there and cannot be read is left as it is too, and
+///   `set` says why; one that names settings of a newer Den keeps them
+///   (`SettingsFile`).
 public final class SettingsStore {
     public let path: FilePath
     public private(set) var file: SettingsFile
@@ -21,13 +23,18 @@ public final class SettingsStore {
     // The text last read or written: what the disk is expected to hold.
     var known: String
 
+    // Why the file could not be read the last time, where it is there.
+    var unread: String?
+
     /// Whether a value given as the default is kept: a project's is.
     public let keepsDefaults: Bool
 
     public init(_ path: FilePath, keepsDefaults: Bool = false) {
         self.path = path
         self.keepsDefaults = keepsDefaults
-        known = (try? File.read(path)) ?? ""
+        let (text, why) = SettingsStore.read(path)
+        known = text ?? ""
+        unread = why
         file = SettingsFile(known, keepsDefaults: keepsDefaults)
     }
 
@@ -48,10 +55,22 @@ public final class SettingsStore {
         return next.text == known ? none : write(next.text)
     }
 
+    // The file's text, and why there is none: a file that is not there is
+    // neither. One that is no UTF-8 is not read, as what is not would be
+    // lost when it is written.
+    static fn read(_ path: FilePath) -> (String?, String?) {
+        do {
+            return (try .fromUtf8(try File.readBytes(path)), none)
+        } catch {
+            return (none, File.exists(path) || Directory.exists(path) ? "\(error)" : none)
+        }
+    }
+
     // The file as the disk has it now, for another Den's changes to be kept.
     fn latest() -> SettingsFile {
-        let disk = (try? File.read(path)) ?? known
-        if disk != known {
+        let (text, why) = SettingsStore.read(path)
+        unread = why
+        if let disk = text, disk != known {
             known = disk
             return SettingsFile(disk, keepsDefaults: keepsDefaults)
         }
@@ -61,8 +80,10 @@ public final class SettingsStore {
 
     /// Reads the file again where it changed since; whether it had.
     public fn reload() -> Bool {
-        let disk = (try? File.read(path)) ?? ""
-        if disk == known {
+        let (text, why) = SettingsStore.read(path)
+        unread = why
+        let disk = text ?? ""
+        if why != none || disk == known {
             return false
         }
 
@@ -83,6 +104,10 @@ public final class SettingsStore {
     // Whole or not at all: to a file beside it, then put in its place; a
     // read-only one is not replaced.
     fn write(_ text: String) -> String? {
+        if let why = unread {
+            return "\(path) could not be read, and is left as it is: \(why)"
+        }
+
         let between = FilePath("\(path).writing")
         do {
             if File.exists(path) && (try File.metadata(path)).permissions.isReadOnly {

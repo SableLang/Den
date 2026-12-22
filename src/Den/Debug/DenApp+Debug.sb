@@ -67,11 +67,11 @@ extension DenApp {
         debugging("stepIntoInstruction", "Step Into an Instruction", "Ctrl+Meta+F7", when: isStopped) { debugger.stepInstruction(.Into) }
         debugging("runToCursor", "Continue to Current Line", "Ctrl+Meta+C", when: { app.canBreak && (debugger.isStopped || isIdle()) }) {
             if let (path, line) = app.caretLine {
-                debugger.breakpoints.addPassing(path, line)
                 if debugger.isStopped {
+                    debugger.breakpoints.addPassing(path, line)
                     debugger.session?.resume()
                 } else {
-                    app.runScheme(debugging: true)
+                    app.runScheme(debugging: true, to: (path, line))
                 }
             }
         }
@@ -187,7 +187,7 @@ extension DenApp {
                 }
 
                 let path = String(line.trimmed().dropFirst(words[0].count)).trimmed()
-                let name = path.split("/").last ?? path
+                let name = WholePath.name(path)
                 items.append(PaletteItem { title: name, detail: "\(id)  \(path)", icon: "console", run: {
                     app.beginDebugging()
                     app.debugger.attach(to: id, called: name)
@@ -393,7 +393,7 @@ extension DenApp {
                 return
             }
 
-            documents.show(generated: text, called: library.split("/").last ?? library, at: frame.path)
+            documents.show(generated: text, called: WholePath.name(library), at: frame.path)
             app.reveal(place)
         }
     }

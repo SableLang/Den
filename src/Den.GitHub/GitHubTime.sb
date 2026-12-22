@@ -8,6 +8,7 @@ module Den.GitHub
 /// assert(GitHubTime.seconds("2026-12-18T14:28:08Z")! - GitHubTime.seconds("2026-12-18T14:26:00Z")! == 128)
 /// assert(GitHubTime.seconds("2024-03-01T00:00:00Z")! - GitHubTime.seconds("2024-02-28T00:00:00Z")! == 2 * 86400)
 /// assert(GitHubTime.seconds("") == none)
+/// assert(GitHubTime.seconds("99999999999999999-01-01T00:00:00Z") == none && GitHubTime.seconds("2026-13-01T00:00:00Z") == none)
 /// assert(GitHubTime.length(128) == "2m 8s" && GitHubTime.length(9) == "9s" && GitHubTime.length(3720) == "1h 2m")
 /// ```
 public enum GitHubTime {
@@ -28,7 +29,13 @@ public enum GitHubTime {
         }
 
         let time = clock.split(":").map { (try? Int.parse(String($0))) ?? -1 }
-        guard date.count == 3, time.count == 3, !date.contains(-1), !time.contains(-1) else {
+        guard date.count == 3, time.count == 3, !date.contains(where: { $0 < 0 }), !time.contains(where: { $0 < 0 }) else {
+            return none
+        }
+
+        // What a job prints may only look like a time: one that cannot be is
+        // none, and no number is too large to reckon with.
+        guard date[0] <= 9999, date[1] >= 1, date[1] <= 12, date[2] >= 1, date[2] <= 31, time[0] <= 23, time[1] <= 59, time[2] <= 60 else {
             return none
         }
 

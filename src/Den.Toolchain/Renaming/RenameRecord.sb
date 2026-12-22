@@ -53,6 +53,35 @@ public struct RenameRecord: Sendable {
         return undone == 0 ? .Standing : (undone == paths.count && moved == none ? .Gone : .Undoing)
     }
 
+    /// What is left of it where some files could not be put back, to be
+    /// undone again; none where all was. `isMovedBack` is whether the file it
+    /// moved has its old path again, under which it is then named.
+    ///
+    /// ```sable
+    /// var record = RenameRecord()
+    /// record.add("/p/New.sb", before: "a", after: "b")
+    /// record.add("/p/c.sb", before: "a()", after: "b()")
+    /// record.moved = RenameMove(from: "/p/Old.sb", to: "/p/New.sb")
+    /// assert(record.rest([], isMovedBack: true) == none)
+    /// let rest = record.rest(["/p/New.sb"], isMovedBack: true)!
+    /// assert(rest.paths == ["/p/Old.sb"] && rest.afters == ["b"] && rest.moved == none)
+    /// assert(record.rest([], isMovedBack: false)!.moved == record.moved)
+    /// ```
+    public fn rest(_ failed: String[], isMovedBack: Bool) -> RenameRecord? {
+        var made = RenameRecord()
+        for index in 0..<paths.count where failed.contains(paths[index]) {
+            var path = paths[index]
+            if let moving = moved, isMovedBack, moving.to == path {
+                path = moving.from
+            }
+
+            made.add(path, before: befores[index], after: afters[index])
+        }
+
+        made.moved = isMovedBack ? none : moved
+        return made.paths.isEmpty && made.moved == none ? none : made
+    }
+
     /// The files still renamed, each with the text to put back.
     public fn left(now: (String) -> String?) -> (String, String)[] {
         var made: (String, String)[] = []

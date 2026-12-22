@@ -156,7 +156,7 @@ final class Benchmarks: ProjectPart {
     // A file's path as `sable bench` names it: from the member's folder.
     fn inside(_ path: String) -> String {
         let base = self.base
-        return path.hasPrefix("\(base)/") ? String(path.dropFirst(base.count + 1)) : project.shortened(path)
+        return WholePath.inside(path, of: base) ?? project.shortened(path)
     }
 
     // The benchmark declared at a line of a file, or above it.
@@ -245,7 +245,7 @@ final class Benchmarks: ProjectPart {
     }
 
     // A path `sable bench` wrote, whole.
-    fn whole(_ file: String) -> String => file.hasPrefix("/") ? file : "\(base)/\(file)"
+    fn whole(_ file: String) -> String => WholePath.isAbsolute(file) ? file : "\(base)/\(file)"
 
     // ---- What was compiled --------------------------------------------------------
 

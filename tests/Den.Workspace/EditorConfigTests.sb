@@ -93,3 +93,29 @@ fn savingAndTheRulerAreDens() {
 fn unsetAndWhatWillNotDoAreLeftOut() {
     expect(EditorConfig.settings(["indent_style": "unset", "indent_size": "huge", "max_line_length": "off", "charset": "utf-8", "insert_final_newline": "maybe"]).isEmpty)
 }
+
+@test
+fn aByteOrderMarkIsPassedOver() {
+    expect(EditorConfig("\u{FEFF}root = true\n").isRoot)
+    expect(EditorConfig("\u{FEFF}[*]\nindent_size = 2\n").properties(for: "a.sb")["indent_size"] == "2")
+}
+
+@test
+fn aGlobTriesNoPlaceTwice() {
+    let stars = EditorConfigGlob("*a*a*a*a*a*a*a*a*b").tried(on: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    expect(!stars.0 && stars.1 < 2_000)
+    var braces = ""
+    for _ in 0..<16 {
+        braces += "{a,b}"
+    }
+
+    let written = EditorConfigGlob(braces).tried(on: "aaaaaaaaaaaaaaac")
+    expect(!written.0 && written.1 < 2_000)
+}
+
+@test
+fn theFilesOverAFileOfADriveOrAShareAreRead() {
+    let read = { (path: String) in path == "C:/p/.editorconfig" || path == "//host/share/.editorconfig" ? "[src/*.sb]\nindent_size = 3\n" : none }
+    expect(EditorConfig.properties(for: "C:\\p\\src\\a.sb", read: read)["indent_size"] == "3")
+    expect(EditorConfig.properties(for: "\\\\host\\share\\src\\a.sb", read: read)["indent_size"] == "3")
+}

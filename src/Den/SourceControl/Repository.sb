@@ -139,7 +139,7 @@ final class Repository: ProjectPart {
     fn owning(_ path: String) -> GitRepository? {
         var best: GitRepository? = none
         for each in repositories {
-            if each.exists && path.hasPrefix("\(each.root)/") && each.root.count > (best?.root.count ?? -1) {
+            if each.exists && WholePath.isBelow(path, each.root) && each.root.count > (best?.root.count ?? -1) {
                 best = each
             }
         }
@@ -182,11 +182,11 @@ final class Repository: ProjectPart {
     // A repository's name as the navigator says it: its folder from the
     // project's, or the project's own.
     fn name(of each: GitRepository) -> String {
-        if each === main || !each.folder.hasPrefix("\(folder)/") {
+        guard each !== main, let inside = WholePath.inside(each.folder, of: folder) else {
             return FilePath(each.root.isEmpty ? each.folder : each.root).fileName ?? each.folder
         }
 
-        return String(each.folder.dropFirst(folder.count + 1))
+        return inside
     }
 
     fn show(_ made: GitRepository) {
@@ -349,7 +349,12 @@ final class Repository: ProjectPart {
             return
         }
 
-        let paths = row.kind == "section" ? repository.status.changes.filter { $0.isStaged }.map { $0.path } : [row.relative]
+        let files = repository.status.changes.filter { $0.isStaged && (row.kind == "section" || $0.path == row.relative) }
+        var paths: String[] = []
+        for file in files {
+            paths.append(contentsOf: file.stagedPaths)
+        }
+
         if paths.isEmpty {
             return
         }

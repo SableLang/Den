@@ -104,7 +104,7 @@ final class ProjectNavigator: ProjectPart {
         }
 
         for entry in Project.entries(of: project.root, hidden: options.hidden, compact: options.compact) {
-            if !entry.isFolder || !folders.contains(where: { $0 == entry.path || $0.hasPrefix("\(entry.path)/") }) {
+            if !entry.isFolder || !folders.contains(where: { WholePath.isInside($0, entry.path) }) {
                 listed.append(entry)
             }
         }
@@ -201,7 +201,7 @@ final class ProjectNavigator: ProjectPart {
 
         member(row, file)
         badge(row, path)
-        let isIgnored = ignored.contains(where: { path == $0 || "\(path)/" == $0 || path.hasPrefix($0) })
+        let isIgnored = ignored.contains(where: { GitChange.isIgnored(path, by: $0) })
         if isIgnored {
             row.addClass("git-ignored")
         } else {
@@ -306,7 +306,7 @@ final class ProjectNavigator: ProjectPart {
         let root = "\(project.root)"
         for issue in issues where issue.severity == .Error || issue.severity == .Warning {
             var at = path(issue)
-            guard at.hasPrefix("\(root)/") else {
+            guard WholePath.isBelow(at, root) else {
                 continue
             }
 
@@ -441,7 +441,7 @@ final class ProjectNavigator: ProjectPart {
 
     fn relist(_ node: FileNode, after changes: ProjectChange[]) {
         let path = node.entry.path
-        if changes.contains(where: { $0.folder == path || ($0.kind == .Rescan && ($0.path == path || path.hasPrefix("\($0.path)/"))) }) {
+        if changes.contains(where: { $0.folder == path || ($0.kind == .Rescan && WholePath.isInside(path, $0.path)) }) {
             node.relist()
         }
 
@@ -467,7 +467,7 @@ final class ProjectNavigator: ProjectPart {
                         return node
                     }
 
-                    if node.entry.isFolder && path.hasPrefix("\(node.entry.path)/") {
+                    if node.entry.isFolder && WholePath.isBelow(path, node.entry.path) {
                         next = node
                     }
                 }
@@ -615,7 +615,7 @@ final class ProjectNavigator: ProjectPart {
                         return
                     }
 
-                    if node.entry.isFolder && path.hasPrefix("\(node.entry.path)/") {
+                    if node.entry.isFolder && WholePath.isBelow(path, node.entry.path) {
                         next = node
                     }
                 }

@@ -28,12 +28,12 @@ public struct FileTransfer {
         var plan = FileTransfer()
         for source in sources {
             // Inside another one given: it goes with that one.
-            if sources.contains(where: { $0 != source && source.hasPrefix("\($0)/") }) {
+            if sources.contains(where: { $0 != source && WholePath.isBelow(source, $0) }) {
                 continue
             }
 
             let name = FilePath(source).fileName ?? source
-            if folder == source || folder.hasPrefix("\(source)/") {
+            if WholePath.isInside(folder, source) {
                 plan.refused.append("\(name) cannot go into itself")
                 continue
             }

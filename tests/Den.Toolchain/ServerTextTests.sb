@@ -1,0 +1,32 @@
+module ServerTextTests
+
+// ServerFrames and FileUri (Den.Toolchain): the messages of a language
+// server or a debugger, and the addresses files have in them.
+
+import Den.Toolchain
+import Sable.Testing
+import Sable.Text
+
+@test(arguments: ["-1", "-9223372036854775808", "x", ""])
+fn aLengthThatIsNoneIsAWrongHeader(_ length: String) {
+    var frames = ServerFrames()
+    frames.feed("Content-Length: \(length)\r\n\r\n".utf8Bytes())
+    _ = frames.next()
+    frames.feed(ServerFrames.framed("[]").utf8Bytes())
+    var last = ""
+    while let said = frames.next() {
+        last = said
+    }
+
+    expect(last == "[]")
+}
+
+@test(arguments: ["/p/a.sb", "/p q/é.sb", "C:\\p\\a.sb", "C:\\p q\\é.sb", "\\\\host\\p q\\é.sb"])
+fn aFilesAddressGivesItBack(_ path: String) {
+    expect(FileUri.path(FileUri.of(path)) == path)
+}
+
+@test
+fn aDrivesAddressHasThreeSlashes() {
+    expect(FileUri.of("C:\\p\\a.sb") == "file:///C:/p/a.sb")
+}

@@ -2,6 +2,7 @@ module Den
 
 import Den.GitHub
 import Den.Toolchain
+import Den.Workspace
 
 // GitHub in the window: signing in and out, the Checks window, Create Pull
 // Request, and links to the code on GitHub at the commit checked out.
@@ -36,9 +37,8 @@ extension DenApp {
         github.git = { repository.git }
         github.push = { then in repository.push(then: then) }
         github.failed = { found in
-            let root = "\(app.project.root)/"
             app.issues.checked(found.map { issue in
-                let file = issue.file.hasPrefix(root) ? String(issue.file.dropFirst(root.count)) : issue.file
+                let file = app.project.shortened(issue.file)
                 return Issue(issue.severity, code: issue.code, message: issue.message, file: file, line: issue.line, column: issue.column)
             })
 

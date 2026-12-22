@@ -1,5 +1,7 @@
 module Den.Toolchain
 
+import Den.Workspace
+
 /// A row of the tests navigator: a member of a workspace, a module of tests,
 /// a test, a case of a test with arguments, or a benchmark, with how it last
 /// went.
@@ -99,7 +101,7 @@ public struct TestRow: Sendable {
             made.append(contentsOf: TestRow.suites(shownCases, results: results, current: current, depth: 0))
         } else {
             for (name, folder) in members {
-                let inMember = shownCases.filter { $0.file.hasPrefix("\(folder)/") }
+                let inMember = shownCases.filter { WholePath.isBelow($0.file, folder) }
                 if inMember.isEmpty {
                     continue
                 }

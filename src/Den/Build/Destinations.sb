@@ -100,13 +100,17 @@ final class Destinations: ProjectPart {
 
     // What of `Destination.needs` is where `sable` looks for it.
     static fn files() -> String[] {
-        let home = Environment.variable("HOME") ?? ""
+        let home = HomeFolder.path
         var have: String[] = []
-        if Directory.exists(FilePath("\(home)/.sable/sysroots/x86_64-pc-windows-msvc")) {
+        if let folder = home, Directory.exists(FilePath("\(folder)/.sable/sysroots/x86_64-pc-windows-msvc")) {
             have.append("windows")
         }
 
-        var wasi = ["\(home)/.sable/sysroots/wasm32-wasi", "/opt/wasi-sdk/share/wasi-sysroot", "/opt/homebrew/share/wasi-sysroot", "/usr/local/share/wasi-sysroot", "/usr/share/wasi-sysroot"]
+        var wasi = ["/opt/wasi-sdk/share/wasi-sysroot", "/opt/homebrew/share/wasi-sysroot", "/usr/local/share/wasi-sysroot", "/usr/share/wasi-sysroot"]
+        if let folder = home {
+            wasi.append("\(folder)/.sable/sysroots/wasm32-wasi")
+        }
+
         if let sysroot = Environment.variable("WASI_SYSROOT"), !sysroot.isEmpty {
             wasi.append(sysroot)
         }
@@ -132,7 +136,10 @@ final class Destinations: ProjectPart {
             }
         }
 
-        ndks.append(contentsOf: ["\(home)/Library/Android/sdk/ndk", "\(home)/Android/Sdk/ndk"])
+        if let folder = home {
+            ndks.append(contentsOf: ["\(folder)/Library/Android/sdk/ndk", "\(folder)/Android/Sdk/ndk"])
+        }
+
         if ndks.contains(where: { Directory.exists(FilePath($0)) }) {
             have.append("ndk")
         }

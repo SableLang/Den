@@ -1,0 +1,29 @@
+module Den.Toolchain
+
+import Sable.IO
+
+/// The user's home folder, where Den and the installer keep what is the
+/// user's (`~/.den`, `~/.sable`): `HOME`, or `USERPROFILE`, which is what
+/// Windows sets.
+public enum HomeFolder {
+    /// Its path; none where neither is set, and nothing is then kept in it,
+    /// rather than in whatever folder Den was started from.
+    public static var path: String? => HomeFolder.path(of: { Environment.variable($0) })
+
+    /// Its path, by what each variable holds.
+    ///
+    /// ```sable
+    /// assert(HomeFolder.path(of: { ["HOME": "/Users/me", "USERPROFILE": "C:\\me"][$0] }) == "/Users/me")
+    /// assert(HomeFolder.path(of: { ["HOME": "", "USERPROFILE": "C:\\me"][$0] }) == "C:\\me")
+    /// assert(HomeFolder.path(of: { _ in none }) == none)
+    /// ```
+    public static fn path(of variable: (String) -> String?) -> String? {
+        for name in ["HOME", "USERPROFILE"] {
+            if let given = variable(name), !given.isEmpty {
+                return given
+            }
+        }
+
+        return none
+    }
+}

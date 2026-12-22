@@ -43,30 +43,21 @@ public enum SnippetPlace: Sendable {
     /// assert(SnippetPlace.at(before: "struct A {\n    fn b() {\n        ") == .Statement)
     /// assert(SnippetPlace.at(before: "fn b() {\n    let s = \"{\" // }\n    ") == .Statement)
     /// assert(SnippetPlace.at(before: "fn b() {\n}\n") == .Declaration)
+    /// assert(SnippetPlace.at(before: "fn b() {\n    let q = '{'\n}\n") == .Declaration)
     /// assert(SnippetPlace.at(before: "@code {\n    ") == .Declaration)
     /// ```
     public static fn at(before text: String) -> SnippetPlace {
         // The line each open brace is on, the last innermost.
         var openers: String[] = []
+        var reader = SourceReader()
         for line in text.lines() {
-            var inString = false
-            var previous = ""
-            for each in line.toArray().map({ String([$0]) }) {
-                if inString {
-                    if each == "\"" && previous != "\\" {
-                        inString = false
-                    }
-                } else if each == "/" && previous == "/" {
-                    break
-                } else if each == "\"" {
-                    inString = true
-                } else if each == "{" {
+            let kinds = reader.read(line)
+            for (at, each) in line.toArray().enumerated() where kinds[at] == .Code {
+                if each == '{' {
                     openers.append(line)
-                } else if each == "}" && !openers.isEmpty {
+                } else if each == '}' && !openers.isEmpty {
                     openers.removeLast()
                 }
-
-                previous = previous == "\\" && each == "\\" ? "" : each
             }
         }
 

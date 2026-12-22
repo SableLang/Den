@@ -135,8 +135,8 @@ with no more than that.
   starts with the right first lines and module. `a/b/c.sb` makes the folders.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
   Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
-  navigator undoes the last of these. Open tabs and breakpoints follow a
-  rename or a move.
+  navigator undoes the last of these, and puts back a file that was replaced.
+  Open tabs and breakpoints follow a rename or a move.
   Renaming a file named after its type (`Shape.sb`) offers to rename the type
   too, wherever it is used: both are previewed, made and undone as one.
   A Sable file moved to another module's folder offers to change its `module`

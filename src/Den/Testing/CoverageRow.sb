@@ -1,6 +1,7 @@
 module Den
 
 import Den.Toolchain
+import Den.Workspace
 
 // A row of the coverage report: all, a folder, or a file in it, with its
 // lines and branches, and where a file's first line not run is.
@@ -26,7 +27,7 @@ struct CoverageRow {
 
     static fn of(_ file: FileCoverage, path: String, isStale: Bool) -> CoverageRow {
         let all = file.ran.count + file.missed.count
-        let name = file.path.split("/").last ?? file.path
+        let name = WholePath.name(file.path)
         return CoverageRow(kind: "file", title: name, detail: isStale ? "changed since" : "", percent: file.percent, lines: "\(file.ran.count)/\(all)", branches: file.branchWays == 0 ? "" : "\(file.branchesTaken)/\(file.branchWays)", missing: file.missed.isEmpty ? "" : "\(file.missed.count) not run", path: path, line: file.missed.first ?? 1, isStale: isStale)
     }
 }

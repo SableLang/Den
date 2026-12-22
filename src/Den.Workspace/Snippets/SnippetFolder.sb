@@ -40,7 +40,7 @@ public struct SnippetFolder: Sendable {
     /// file named after it, which takes the place of one of that name; the
     /// path it is at, or why it could not be written (`saved` false).
     public fn write(_ snippet: Snippet) -> (saved: Bool, said: String) {
-        let file = snippet.path.isEmpty || !snippet.path.hasPrefix("\(path)/") ? path.appending(SnippetFile.name(of: snippet)) : FilePath(snippet.path)
+        let file = snippet.path.isEmpty || !WholePath.isBelow(snippet.path, "\(path)") ? path.appending(SnippetFile.name(of: snippet)) : FilePath(snippet.path)
         do {
             if !Directory.exists(path) {
                 try Directory.create(path, recursive: true)

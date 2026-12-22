@@ -7,6 +7,7 @@ module Den.SourceControl
 /// ```sable
 /// let modules = GitSubmodule.read("-6a2c00bb vendor/zlib\n")
 /// assert(modules[0].path == "vendor/zlib" && modules[0].state == .NotInitialised)
+/// assert(GitSubmodule.read(" 93fa2f68 my libs/z lib (heads/master)\n")[0].path == "my libs/z lib")
 /// ```
 @derive(Equatable, Debug)
 public struct GitSubmodule: Sendable {
@@ -35,19 +36,23 @@ public struct GitSubmodule: Sendable {
             }
 
             let mark = String(line.prefix(1))
-            let rest = String(line.dropFirst(1))
-            let words = rest.split(" ", maxSplits: 2)
-            if words.count < 2 {
+            guard let (commit, rest) = String(line.dropFirst(1)).splitOnce(" "), !commit.isEmpty && !rest.isEmpty else {
                 continue
             }
 
-            var made = GitSubmodule(path: String(words[1]))
-            made.commit = String(words[0].prefix(7))
-            if words.count > 2 {
-                let tail = String(words[2])
-                made.described = tail.hasPrefix("(") && tail.hasSuffix(")") ? String(tail.dropFirst(1).dropLast(1)) : tail
+            // The path may hold spaces; what `git describe` says after it is
+            // the last ` (…)`, which only one checked out has.
+            var path = String(rest)
+            var described = ""
+            let parts = path.split(" (")
+            if (mark == " " || mark == "+") && parts.count > 1 && path.hasSuffix(")") {
+                described = String(parts[parts.count - 1].dropLast(1))
+                path = String(path.dropLast(described.count + 3))
             }
 
+            var made = GitSubmodule(path: path)
+            made.commit = String(commit.prefix(7))
+            made.described = described
             made.state = mark == "-" ? .NotInitialised : (mark == "+" ? .Moved : (mark == "U" ? .Conflicted : .Current))
             found.append(made)
         }

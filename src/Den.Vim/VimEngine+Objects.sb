@@ -75,11 +75,14 @@ extension VimEngine {
         let all = cells(from.line)
         var marks: Int[] = []
         var at = 0
+        var isEscaped = false
         while at < all.count {
-            if all[at] == mark && (at == 0 || all[at - 1] != "\\") {
+            if all[at] == mark && !isEscaped {
                 marks.append(at)
             }
 
+            // A backslash that is escaped itself escapes nothing.
+            isEscaped = all[at] == "\\" && !isEscaped
             at += 1
         }
 
@@ -126,18 +129,16 @@ extension VimEngine {
         return VimRange(VimPlace(from.line, open), VimPlace(from.line, end))
     }
 
-    // The bracket opening the pair the caret is in, the count-th out.
-    fn opening(_ open: String, _ close: String, from: VimPlace) -> VimPlace? {
+    // The bracket opening the pair a place is in, either bracket being in its
+    // own pair; with `beside`, a closing one there is another pair's, passed
+    // over.
+    fn opening(_ open: String, _ close: String, from: VimPlace, beside: Bool = false) -> VimPlace? {
         if at(from) == open {
             return from
         }
 
-        var depth = 0
+        var depth = beside && at(from) == close ? 1 : 0
         var place = from
-        if at(from) == close {
-            depth = -1
-        }
-
         while let back = step(place, forward: false) {
             place = back
             let here = at(place)
@@ -162,7 +163,7 @@ extension VimEngine {
 
         var left = count - 1
         while left > 0 {
-            guard let back = step(start, forward: false), let outer = opening(open, close, from: back) else {
+            guard let back = step(start, forward: false), let outer = opening(open, close, from: back, beside: true) else {
                 return none
             }
 

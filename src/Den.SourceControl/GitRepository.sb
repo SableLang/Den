@@ -1,5 +1,6 @@
 module Den.SourceControl
 
+import Den.Workspace
 import Sable.IO
 
 /// The repository a project is in, as git says it, kept as it is: asked
@@ -66,7 +67,7 @@ public final class GitRepository {
     public static fn outside(_ folders: String[], of folder: String) -> String[] {
         var found: String[] = []
         for each in folders {
-            if !each.isEmpty && !each.hasPrefix("\(folder)/") && !found.contains(each) {
+            if !each.isEmpty && !WholePath.isBelow(each, folder) && !found.contains(each) {
                 found.append(each)
             }
         }
@@ -255,13 +256,7 @@ public final class GitRepository {
 
     /// A file's path from the repository's root, as git names it; none where
     /// it is not in it.
-    public fn relative(_ path: String) -> String? {
-        if root.isEmpty || !path.hasPrefix("\(root)/") {
-            return none
-        }
-
-        return String(path.dropFirst(root.count + 1))
-    }
+    public fn relative(_ path: String) -> String? => WholePath.inside(path, of: root)
 
     /// A path git names, made whole.
     public fn whole(_ path: String) -> String => "\(root)/\(path)"

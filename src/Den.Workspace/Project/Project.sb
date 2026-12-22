@@ -71,7 +71,7 @@ public final class Project {
         while let above = parent {
             let file = above.appending("workspace.sb")
             if File.exists(file), let text = try? File.read(file) {
-                let inside = String("\(folder)".dropFirst("\(above)/".count))
+                let inside = WholePath.inside("\(folder)", of: "\(above)") ?? ""
                 return WorkspaceManifest(text).lists(inside) ? above : none
             }
 
@@ -171,16 +171,6 @@ public final class Project {
         }
     }
 
-    /// Whether a path is a folder's or in it.
-    ///
-    /// ```sable
-    /// assert(Project.isInside("/w/a", "/w") && Project.isInside("/w", "/w") && !Project.isInside("/wa", "/w"))
-    /// ```
-    public static fn isInside(_ path: String, _ folder: String) -> Bool => path == folder || path.hasPrefix("\(folder)/")
-
     /// A path as it is shown: from the project's folder, where it is in it.
-    public fn shortened(_ path: String) -> String {
-        let folder = "\(root)/"
-        return path.hasPrefix(folder) ? String(path.dropFirst(folder.count)) : path
-    }
+    public fn shortened(_ path: String) -> String => WholePath.inside(path, of: "\(root)") ?? path
 }

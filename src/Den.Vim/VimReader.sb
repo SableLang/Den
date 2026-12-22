@@ -29,6 +29,25 @@ struct VimReader {
             at += 1
         }
 
-        return digits.isEmpty ? none : (try? Int.parse(digits))
+        return digits.isEmpty ? none : VimReader.held(digits)
+    }
+
+    // The largest number taken, as in Vim: what is typed beyond it is it,
+    // so that adding to a count or to a line never overflows.
+    static var most: Int => 99999999
+
+    // Digits as a number, held to the largest.
+    static fn held(_ digits: String) -> Int {
+        guard let number = try? Int.parse(digits) else {
+            return VimReader.most
+        }
+
+        return number > VimReader.most ? VimReader.most : number
+    }
+
+    // Two counts, one before an operator and one after, as one.
+    static fn product(_ one: Int, _ other: Int) -> Int {
+        let made = one * other
+        return made > VimReader.most ? VimReader.most : made
     }
 }

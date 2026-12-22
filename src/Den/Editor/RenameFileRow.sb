@@ -1,6 +1,7 @@
 module Den
 
 import Den.Toolchain
+import Den.Workspace
 
 // A file of a rename as its preview shows it: its name and folder, how many
 // places, whether it is renamed in, and its lines before and after.
@@ -15,7 +16,7 @@ struct RenameFileRow {
 
     init(_ index: Int, _ file: RenameFile, prose: Bool, root: String) {
         self.index = index
-        let path = file.path.hasPrefix(root + "/") ? String(file.path.dropFirst(root.count + 1)) : file.path
+        let path = WholePath.slashed(WholePath.inside(file.path, of: root) ?? file.path)
         let parts = path.split("/").map { String($0) }
         name = parts.last ?? path
         folder = parts.count > 1 ? parts.prefix(parts.count - 1).joined(separator: "/") : ""

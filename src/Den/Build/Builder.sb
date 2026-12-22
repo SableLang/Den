@@ -50,7 +50,7 @@ final class Builder: ProjectPart {
     var step: String = ""
     var started: Instant = .now()
     var stopped: Bool = false
-    var written: (String, String)[] = []
+    var written: RunLines = RunLines()
     var count: Int = 0
 
     // The tests of the run that passed and failed, for the activity view.
@@ -181,7 +181,9 @@ final class Builder: ProjectPart {
 
     fn finishTogether(_ succeeded: Bool) {
         for each in programs.items.peek() {
-            written.append(contentsOf: each.written.map { ("\(each.name) | \($0.0)", $0.1) })
+            for (text, kind) in each.written.all {
+                written.append("\(each.name) | \(text)", kind)
+            }
         }
 
         close("Run", succeeded)
@@ -194,7 +196,7 @@ final class Builder: ProjectPart {
                 console.clear()
             }
 
-            written = []
+            written = RunLines()
             programs.clear()
         }
 
@@ -245,7 +247,7 @@ final class Builder: ProjectPart {
     // A line for the console and for the report.
     fn write(_ text: String, _ kind: String) {
         console.write(text, kind: kind)
-        written.append((text, kind))
+        written.append(text, kind)
     }
 
     // Takes what has come from the run; once a frame.
@@ -300,7 +302,7 @@ final class Builder: ProjectPart {
                 fraction.value = progress.fraction
                 isCounted.value = progress.total > 0
             }
-            case .Made(let path, let kind) => written.append(("Made the \(kind) \(path)", "tool"))
+            case .Made(let path, let kind) => written.append("Made the \(kind) \(path)", "tool")
             case .Found(let issue) => {
                 issues.add(issue)
                 write("\(issue.place): \(issue.severity.className): \(issue.message)", issue.severity.className)
@@ -362,8 +364,9 @@ final class Builder: ProjectPart {
         write("\(name) \(outcome.name.lowercased()) after \(seconds) s", stopped ? "warning" : (succeeded ? "tool" : "error"))
         count += 1
         var all = reports.peek()
-        let timings = timed ? BuildTiming.read(written.map { $0.0 }) : []
-        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: written, number: count, timings: timings, tests: ran }, at: 0)
+        let lines = written.all
+        let timings = timed ? BuildTiming.read(lines.map { $0.0 }) : []
+        all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: lines, number: count, timings: timings, tests: ran }, at: 0)
         while all.count > kept {
             all.removeLast()
         }

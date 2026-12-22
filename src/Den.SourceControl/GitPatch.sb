@@ -10,6 +10,9 @@ module Den.SourceControl
 /// assert(patch == "--- a/f.txt\n+++ b/f.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n")
 /// let added = GitPatch.of(path: "f.txt", before: ["a"], after: ["a", "b"], start: 1, end: 1, newStart: 1, newEnd: 2)
 /// assert(added == "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,2 @@\n a\n+b\n")
+/// // A last line without its newline is said to be one.
+/// let last = GitPatch.of(path: "f.txt", before: ["a", "b"], after: ["a", "B"], start: 1, end: 2, newStart: 1, newEnd: 2, isEnded: false, isNewEnded: false)
+/// assert(last == "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n")
 /// assert(GitPatch.lines("a\nb\n") == ["a", "b"] && GitPatch.lines("a\nb") == ["a", "b"] && GitPatch.lines("").isEmpty)
 /// ```
 public enum GitPatch {
@@ -25,30 +28,53 @@ public enum GitPatch {
         return all
     }
 
-    public static fn of(path: String, before: String[:], after: String[:], start wanted: Int, end wantedEnd: Int, newStart wantedNew: Int, newEnd wantedNewEnd: Int) -> String {
+    /// Whether a text's last line has its newline, as a text of no lines does.
+    public static fn ends(_ text: String) -> Bool => text.isEmpty || text.hasSuffix("\n")
+
+    // What a patch says after a last line without a newline.
+    static let unended: String = "\n\\ No newline at end of file"
+
+    /// `isEnded` and `isNewEnded` are whether each text's last line has its
+    /// newline (`ends`): one without is another line than the same one with.
+    public static fn of(path: String, before: String[:], after: String[:], start wanted: Int, end wantedEnd: Int, newStart wantedNew: Int, newEnd wantedNewEnd: Int, isEnded: Bool = true, isNewEnded: Bool = true) -> String {
         // A diff of texts counts the line after the last newline, which a
         // patch does not.
-        let start = wanted < before.count ? wanted : before.count
+        var start = wanted < before.count ? wanted : before.count
         let end = wantedEnd < before.count ? wantedEnd : before.count
-        let newStart = wantedNew < after.count ? wantedNew : after.count
+        var newStart = wantedNew < after.count ? wantedNew : after.count
         let newEnd = wantedNewEnd < after.count ? wantedNewEnd : after.count
+
+        // At both texts' ends, a line added after one without a newline gives
+        // that one its newline, and a line taken from after one that is left
+        // without takes it: the line before changes too.
+        if end == before.count && newEnd == after.count && start > 0 && newStart > 0 {
+            let adds = start == end && !isEnded && (newStart < newEnd || isNewEnded)
+            let takes = newStart == newEnd && !isNewEnded && (start < end || isEnded)
+            if adds || takes {
+                start -= 1
+                newStart -= 1
+            }
+        }
+
         let from = start - GitPatch.context < 0 ? 0 : start - GitPatch.context
         let to = end + GitPatch.context > before.count ? before.count : end + GitPatch.context
+        let old = { (at: Int) in "\(before[at])\(at == before.count - 1 && !isEnded ? GitPatch.unended : "")" }
+        let new = { (at: Int) in "\(after[at])\(at == after.count - 1 && !isNewEnded ? GitPatch.unended : "")" }
         var lines: String[] = []
         for at in from..<start {
-            lines.append(" \(before[at])")
+            lines.append(" \(old(at))")
         }
 
         for at in start..<end {
-            lines.append("-\(before[at])")
+            lines.append("-\(old(at))")
         }
 
         for at in newStart..<newEnd {
-            lines.append("+\(after[at])")
+            lines.append("+\(new(at))")
         }
 
         for at in end..<to {
-            lines.append(" \(before[at])")
+            lines.append(" \(old(at))")
         }
 
         let oldCount = to - from

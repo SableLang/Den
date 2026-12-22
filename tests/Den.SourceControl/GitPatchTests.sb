@@ -1,0 +1,61 @@
+module GitPatchTests
+
+// GitPatch (Den.SourceControl), given to git itself: what is staged of a
+// file whose last line has no newline, before, after or both.
+
+import Den.SourceControl
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+fn git(_ arguments: String[], in folder: FilePath, input: String? = none) async -> GitResult {
+    var all = ["-c", "core.autocrlf=false"]
+    all.append(contentsOf: arguments)
+    let run = GitRun(all, in: "\(folder)", input: input)
+    while true {
+        if let result = run.result() {
+            return result
+        }
+
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+// The index's text once the lines from `start` on that differ are staged,
+// `ends` how many lines at both ends are the same.
+fn staged(_ before: String, _ after: String, start: Int, ends: Int) async -> String {
+    let folder = try! Temp.directory(startingWith: "den-patch-")
+    _ = await git(["init", "-q"], in: folder.path)
+    try! File.write(folder.path.appending("f.txt"), before)
+    _ = await git(["add", "f.txt"], in: folder.path)
+    let old = GitPatch.lines(before)
+    let new = GitPatch.lines(after)
+    let patch = GitPatch.of(path: "f.txt", before: old, after: new, start: start, end: old.count - ends, newStart: start, newEnd: new.count - ends, isEnded: GitPatch.ends(before), isNewEnded: GitPatch.ends(after))
+    let applied = await git(["apply", "--cached", "-"], in: folder.path, input: patch)
+    return applied.succeeded ? await git(["show", ":f.txt"], in: folder.path).output : "refused: \(applied.errors)\n\(patch)"
+}
+
+@test
+async fn theLastLineChanged() {
+    expect(await staged("a\nb\nc", "a\nb\nC", start: 2, ends: 0) == "a\nb\nC")
+}
+
+@test
+async fn aLineNearTheLastChanged() {
+    expect(await staged("a\nb\nc", "a\nB\nc", start: 1, ends: 1) == "a\nB\nc")
+}
+
+@test
+async fn aNewlineAdded() {
+    expect(await staged("a\nb", "a\nB\n", start: 1, ends: 0) == "a\nB\n")
+    expect(await staged("a\nb", "a\nb\n", start: 2, ends: 0) == "a\nb\n")
+    expect(await staged("a\nb", "a\nb\nc\n", start: 2, ends: 0) == "a\nb\nc\n")
+}
+
+@test
+async fn aNewlineTakenAway() {
+    expect(await staged("a\nb\n", "a\nB", start: 1, ends: 0) == "a\nB")
+    expect(await staged("a\nb\n", "a\nb", start: 2, ends: 0) == "a\nb")
+    expect(await staged("a\nb\nc\n", "a\nb", start: 2, ends: 0) == "a\nb")
+}

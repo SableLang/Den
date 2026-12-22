@@ -76,3 +76,8 @@ fn theTemplateHasMarkdownAndCode() {
     let cells = NotebookFile.cells(NotebookFile.template)
     expect(cells.contains(where: { $0.isMarkdown }) && cells.filter { !$0.isMarkdown }.count >= 3)
 }
+
+@test(arguments: ["import Notebook\n\n// %% the sums {\"a\": 1}\nlet a = 1\n", "// %% [markdown] a title\n// # Sales\n//   indented\n// a break  \n//\n// after\n// %%\nshow(1)\n"])
+fn whatIsReadIsWrittenBackAsItWas(_ text: String) {
+    expect(NotebookFile.text(of: NotebookFile.cells(text)) == text)
+}

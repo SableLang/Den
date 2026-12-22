@@ -2,6 +2,7 @@ module Den
 
 import Anbu
 import Anbu.Controls
+import Den.Toolchain
 import Den.Workspace
 import Platform
 import Platform.Ui
@@ -34,7 +35,7 @@ extension DenApp {
         welcome.begin = { id in app.commands.execute(id) }
         welcome.startHere = { on in app.settings.set("general.startWith", on ? "welcome" : "last project") }
         welcome.startsHere.value = settings.value("general.startWith") == "welcome"
-        let home = Environment.variable("HOME") ?? "/"
+        let home = HomeFolder.path ?? "/"
         sable.run(["--version"], in: home) { succeeded, lines in
             if succeeded, let said = lines.last(where: { !$0.trimmed().isEmpty }) {
                 welcome.sable.value = said.trimmed()

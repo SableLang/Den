@@ -180,9 +180,7 @@ extension DenApp {
                 }
             } else {
                 do {
-                    let between = FilePath("\(path).renaming")
-                    try File.write(between, after)
-                    try File.rename(from: between, to: FilePath(path), overwrite: true)
+                    try writeWhole(after, in: path)
                 } catch {
                     console.write("\(path) could not be written: \(error); the files before it are renamed, Undo takes them back", kind: "error")
                     break
@@ -213,6 +211,18 @@ extension DenApp {
         }
 
         console.write("\(plan.said). \(isShown ? "Undo takes it all back" : "Undo in the project navigator takes it all back")")
+    }
+
+    // Writes a file whole or not at all.
+    fn writeWhole(_ text: String, in path: String) throws {
+        let between = FilePath("\(path).renaming")
+        do {
+            try File.write(between, text)
+            try File.rename(from: between, to: FilePath(path), overwrite: true)
+        } catch {
+            _ = try? File.remove(between)
+            throw error
+        }
     }
 
     // Puts a text in an open file, not saved: by the editor where it shows
@@ -264,7 +274,8 @@ extension DenApp {
     }
 
     // Takes a rename back in every file it is still in, and moves its file
-    // back; whether it did: not where a file has been edited since.
+    // back; whether it did: not where a file has been edited since. What
+    // could not be written is said, and is a step of the navigator's to undo.
     fn takeBack(_ record: RenameRecord) -> Bool {
         let now = { (path: String) in self.textNow(path) }
         if record.state(now: now) == .Gone {
@@ -280,11 +291,27 @@ extension DenApp {
             renaming.record = none
         }
 
+        var failed: String[] = []
         for (path, before) in record.left(now: now) {
             if let open = opened(path) {
                 rewrite(open, before)
+                continue
+            }
+
+            var why = ""
+            if isReadOnly(path) {
+                why = "it is read-only"
             } else {
-                _ = try? File.write(FilePath(path), before)
+                do {
+                    try writeWhole(before, in: path)
+                } catch {
+                    why = "\(error)"
+                }
+            }
+
+            if !why.isEmpty {
+                failed.append(path)
+                console.write("\(project.shortened(path)) could not be written, and keeps the new name: \(why)", kind: "error")
             }
         }
 
@@ -296,11 +323,21 @@ extension DenApp {
             }
         }
 
-        if let moving = record.moved, fileActions.move(moving.to, to: moving.from) {
-            fileActions.show(moved: moving.to, to: moving.from)
+        var isMovedBack = true
+        if let moving = record.moved {
+            isMovedBack = fileActions.move(moving.to, to: moving.from)
+            if isMovedBack {
+                fileActions.show(moved: moving.to, to: moving.from)
+            }
         }
 
-        console.write("The rename is undone in \(record.paths.count) \(record.paths.count == 1 ? "file" : "files")")
+        let undone = record.paths.count - failed.count
+        console.write("The rename is undone in \(undone) \(undone == 1 ? "file" : "files")")
+        if let rest = record.rest(failed, isMovedBack: isMovedBack) {
+            fileActions.steps.append(FileStep(kind: "renamed", pairs: rest.moved.map { [($0.from, $0.to)] } ?? [], title: "the rest of the rename", rename: rest))
+            console.write("Undo in the project navigator undoes the rest, once it can be written", kind: "warning")
+        }
+
         return true
     }
 

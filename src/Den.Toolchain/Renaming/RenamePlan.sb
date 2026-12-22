@@ -1,5 +1,7 @@
 module Den.Toolchain
 
+import Den.Workspace
+
 /// A rename worked out before anything is edited: every file it touches,
 /// read as it is now, and what stops it. It is made whole or not at all:
 /// where `problems` is not empty, nothing is to be edited.
@@ -58,7 +60,7 @@ public struct RenamePlan: Sendable {
         }
 
         for path in paths {
-            let name = path.split("/").last.map { String($0) } ?? path
+            let name = WholePath.name(path)
             guard let text = read(path) else {
                 plan.problems.append("\(name) cannot be read")
                 continue

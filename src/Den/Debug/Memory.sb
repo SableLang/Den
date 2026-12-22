@@ -48,6 +48,19 @@ final class Memory: ProjectPart {
 
     fn show(_ opened: Project) {
         folder = "\(opened.root)"
+        forget()
+        marked.value = []
+        isMarked.value = false
+    }
+
+    // Nothing of the program before, but for a heap marked to compare with;
+    // what was asked of it is not heard.
+    fn forget() {
+        chores.stop()
+        counters.value = DiagCounters()
+        heap.value = []
+        retainers.value = []
+        tasks.value = ""
     }
 
     fn close() {
@@ -67,6 +80,8 @@ final class Memory: ProjectPart {
         if first != resolvedFrom {
             resolvedFrom = first
             process = first
+            forget()
+            note.value = ""
         }
 
         guard isOpen.peek(), !chores.isBusy, let id = process, Instant.now() - measured >= Duration.seconds(1) else {

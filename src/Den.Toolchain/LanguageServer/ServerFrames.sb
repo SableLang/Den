@@ -11,6 +11,9 @@ import Sable.Text
 /// assert(frames.next() == "{}" && frames.next() == none)
 /// frames.feed("ngth: 4\r\n\r\nnull".utf8Bytes())
 /// assert(frames.next() == "null")
+/// // A length that cannot be is passed over.
+/// frames.feed("Content-Length: -5\r\n\r\nContent-Length: 2\r\n\r\n[]".utf8Bytes())
+/// assert(frames.next() == "" && frames.next() == "[]")
 /// assert(ServerFrames.framed("é") == "Content-Length: 2\r\n\r\né")
 /// ```
 public struct ServerFrames: Sendable {
@@ -60,7 +63,8 @@ public struct ServerFrames: Sendable {
         for line in header.split("\r\n") {
             let parts = line.split(":")
             if parts.count == 2 && parts[0].lowercased() == "content-length" {
-                return (try? Int.parse(parts[1].trimmed())) ?? 0
+                let count = (try? Int.parse(parts[1].trimmed())) ?? 0
+                return count < 0 ? 0 : count
             }
         }
 

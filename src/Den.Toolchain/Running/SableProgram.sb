@@ -13,8 +13,13 @@ public enum SableProgram {
             return chosen
         }
 
-        if let home = Environment.variable("HOME") {
-            let installed = FilePath(home).appending(".sable").appending("bin").appending("sable")
+        if let home = HomeFolder.path {
+            #if os(windows)
+            let name = "sable.exe"
+            #else
+            let name = "sable"
+            #endif
+            let installed = FilePath(home).appending(".sable").appending("bin").appending(name)
             if File.exists(installed) {
                 return "\(installed)"
             }

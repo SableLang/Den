@@ -36,3 +36,10 @@ fn anUpdateInitialisesAndGoesIntoTheirsToo() {
     expect(GitSubmodule.updating("libs/anbu") == ["submodule", "update", "--init", "--recursive", "--", "libs/anbu"])
     expect(GitSubmodule.updating() == ["submodule", "update", "--init", "--recursive"])
 }
+
+@test
+fn aPathWithSpacesIsReadWhole() {
+    let modules = GitSubmodule.read(" 7211377aa my libs/z lib (v1.2)\n-6a2c00bb my libs/other one\n")
+    expect(modules.map { $0.path } == ["my libs/z lib", "my libs/other one"])
+    expect(modules[0].described == "v1.2" && modules[1].described.isEmpty)
+}

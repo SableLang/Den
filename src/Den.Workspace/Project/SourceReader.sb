@@ -1,0 +1,263 @@
+module Den.Workspace
+
+/// Which of a Sable text's characters are code, strings or comments, read a
+/// line at a time: `"…"` with what is interpolated in it, `"""` over lines,
+/// `#"…"#`, `'c'`, `//`, and `/* */`, one inside another. What reads source
+/// without the compiler asks it, so that a brace or a quote in a string, a
+/// character or a comment is taken for nothing else.
+///
+/// ```sable
+/// var reader = SourceReader()
+/// let kinds = reader.read("f('\"') // \"")
+/// assert(kinds[0] == .Code && kinds[3] == .Text && kinds[5] == .Code && kinds[7] == .Comment)
+/// _ = reader.read("let glob = \"src/*.sb\" /* a note")
+/// assert(reader.isInComment)
+/// assert(reader.read("*/ x") == [.Comment, .Comment, .Code, .Code])
+/// _ = reader.read("let t = \"\"\"")
+/// assert(reader.isInText && reader.read("{") == [.Text])
+/// ```
+public struct SourceReader: Sendable {
+    /// Whether a `"""` text goes on after the lines read.
+    public private(set) var isInText: Bool = false
+
+    /// Whether the last line read ended inside a `"…"` with no end: where
+    /// the line is cut at the caret, the caret is in a string.
+    public private(set) var endsInString: Bool = false
+
+    // The block comments open, one inside another, and how many `#` the
+    // `"""` text open began with.
+    var comments: Int = 0
+    var hashes: Int = 0
+
+    public init() { }
+
+    /// Whether a block comment goes on after the lines read.
+    public var isInComment: Bool => comments > 0
+
+    /// Whether a text or a block comment goes on after the lines read.
+    public var isOpen: Bool => isInText || isInComment
+
+    /// What each character of the next line is, without its end.
+    public mutating fn read(_ line: String) -> SourceKind[] {
+        let all = line.toArray()
+        var kinds: SourceKind[] = []
+        endsInString = false
+        var at = 0
+        while at < all.count {
+            var kind = SourceKind.Code
+            var end = at + 1
+            if isInText {
+                kind = .Text
+                end = textEnd(all, from: at)
+            } else if isInComment || SourceReader.has("/*", in: all, at: at) {
+                kind = .Comment
+                end = commentEnd(all, from: at)
+            } else if SourceReader.has("//", in: all, at: at) {
+                kind = .Comment
+                end = all.count
+            } else if let marks = SourceReader.quote(in: all, at: at) {
+                kind = .Text
+                if SourceReader.has("\"\"\"", in: all, at: at + marks) {
+                    isInText = true
+                    hashes = marks
+                    end = textEnd(all, from: at + marks + 3)
+                } else if let close = SourceReader.stringEnd(all, from: at + marks + 1, hashes: marks) {
+                    end = close
+                } else {
+                    endsInString = true
+                    end = all.count
+                }
+            } else if let close = SourceReader.characterEnd(all, from: at) {
+                kind = .Text
+                end = close
+            }
+
+            while kinds.count < end {
+                kinds.append(kind)
+            }
+
+            at = end
+        }
+
+        return kinds
+    }
+
+    /// What each character of a whole text is, its lines' ends code.
+    ///
+    /// ```sable
+    /// assert(SourceReader.kinds(of: "a\n//b\nc") == [.Code, .Code, .Comment, .Comment, .Comment, .Code, .Code])
+    /// ```
+    public static fn kinds(of text: String) -> SourceKind[] {
+        var reader = SourceReader()
+        var made: SourceKind[] = []
+        for line in text.split("\n") {
+            if !made.isEmpty || reader.hasRead {
+                made.append(.Code)
+            }
+
+            made.append(contentsOf: reader.read(String(line)))
+            reader.hasRead = true
+        }
+
+        return made
+    }
+
+    // Whether `kinds(of:)` is past the first line.
+    var hasRead: Bool = false
+
+    // ---- Where each ends, just past its last character --------------------------------
+
+    static fn has(_ wanted: String, in all: Char[], at: Int) -> Bool {
+        var place = at
+        for character in wanted {
+            if place >= all.count || all[place] != character {
+                return false
+            }
+
+            place += 1
+        }
+
+        return true
+    }
+
+    // How many `#` are before the `"` of a string that starts at a place;
+    // none where none does.
+    static fn quote(in all: Char[], at: Int) -> Int? {
+        var place = at
+        while place < all.count && all[place] == '#' {
+            place += 1
+        }
+
+        return place < all.count && all[place] == '"' ? place - at : none
+    }
+
+    // Whether so many `#` are at a place.
+    static fn marks(_ count: Int, in all: Char[], at: Int) -> Bool {
+        var place = at
+        while place < at + count {
+            if place >= all.count || all[place] != '#' {
+                return false
+            }
+
+            place += 1
+        }
+
+        return true
+    }
+
+    mutating fn commentEnd(_ all: Char[], from: Int) -> Int {
+        var at = from
+        while at < all.count {
+            if SourceReader.has("/*", in: all, at: at) {
+                comments += 1
+                at += 2
+            } else if SourceReader.has("*/", in: all, at: at) {
+                comments -= 1
+                at += 2
+                if comments == 0 {
+                    return at
+                }
+            } else {
+                at += 1
+            }
+        }
+
+        return all.count
+    }
+
+    mutating fn textEnd(_ all: Char[], from: Int) -> Int {
+        var at = from
+        while at < all.count {
+            if all[at] == '\\' && hashes == 0 {
+                at += 2
+            } else if SourceReader.has("\"\"\"", in: all, at: at) && SourceReader.marks(hashes, in: all, at: at + 3) {
+                isInText = false
+                return at + 3 + hashes
+            } else {
+                at += 1
+            }
+        }
+
+        return all.count
+    }
+
+    // From after a string's first `"`; none where the line ends before it.
+    static fn stringEnd(_ all: Char[], from: Int, hashes: Int) -> Int? {
+        var at = from
+        while at < all.count {
+            if all[at] == '\\' && hashes == 0 {
+                if at + 1 < all.count && all[at + 1] == '(' {
+                    guard let end = interpolationEnd(all, from: at + 2) else {
+                        return none
+                    }
+
+                    at = end
+                } else {
+                    at += 2
+                }
+            } else if all[at] == '"' && marks(hashes, in: all, at: at + 1) {
+                return at + 1 + hashes
+            } else {
+                at += 1
+            }
+        }
+
+        return none
+    }
+
+    // From after `\(`: past its `)`, over the strings in it.
+    static fn interpolationEnd(_ all: Char[], from: Int) -> Int? {
+        var depth = 1
+        var at = from
+        while at < all.count {
+            if let marks = quote(in: all, at: at) {
+                guard let end = stringEnd(all, from: at + marks + 1, hashes: marks) else {
+                    return none
+                }
+
+                at = end
+                continue
+            }
+
+            if let end = characterEnd(all, from: at) {
+                at = end
+                continue
+            }
+
+            if all[at] == '(' {
+                depth += 1
+            } else if all[at] == ')' {
+                depth -= 1
+            }
+
+            at += 1
+            if depth == 0 {
+                return at
+            }
+        }
+
+        return none
+    }
+
+    // `'c'`, `'\n'`, `'\u{7F}'`; none for an apostrophe with no such end.
+    static fn characterEnd(_ all: Char[], from: Int) -> Int? {
+        if all[from] != '\'' || from + 2 >= all.count {
+            return none
+        }
+
+        if all[from + 1] != '\\' {
+            return all[from + 2] == '\'' ? from + 3 : none
+        }
+
+        var at = from + 3
+        while at < all.count && at <= from + 12 {
+            if all[at] == '\'' {
+                return at + 1
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+}

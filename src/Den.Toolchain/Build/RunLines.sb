@@ -1,0 +1,76 @@
+module Den.Toolchain
+
+/// The lines of a run, kept for its report, each with its kind: as many as
+/// a limit, however long the program runs. Past it the first few, the errors
+/// and the last lines are kept, and a line says where others were left out.
+///
+/// ```sable
+/// var lines = RunLines(keeping: 100)
+/// lines.append("$ sable run", "tool")
+/// lines.append("it went wrong", "error")
+/// for number in 1...1000 {
+///     lines.append("\(number)", "output")
+/// }
+///
+/// let all = lines.all
+/// assert(all.count < 160 && all[0].0 == "$ sable run" && all[1].0 == "it went wrong")
+/// assert(all[all.count - 1].0 == "1000" && all.contains(where: { $0.0.hasSuffix("lines left out …") }))
+/// ```
+public struct RunLines: Sendable {
+    // How many of the first lines stay, whatever they are.
+    static let first: Int = 10
+
+    let limit: Int
+    var kept: (Int, String, String)[] = []
+
+    /// How many there were, those left out too.
+    public private(set) var count: Int = 0
+
+    public init(keeping limit: Int = 10_000) {
+        self.limit = limit
+    }
+
+    public mutating fn append(_ text: String, _ kind: String) {
+        kept.append((count, text, kind))
+        count += 1
+        // Not at each line past the limit: each time takes as long as there
+        // are lines.
+        if kept.count >= limit + limit / 2 {
+            thin()
+        }
+    }
+
+    // Half the limit is the last lines; the other half, of those before,
+    // the first ones and errors.
+    mutating fn thin() {
+        let half = limit / 2
+        let last = kept.count - half
+        var made: (Int, String, String)[] = []
+        for at in 0..<last {
+            if made.count < half && (kept[at].0 < RunLines.first || kept[at].2 == "error") {
+                made.append(kept[at])
+            }
+        }
+
+        made.append(contentsOf: kept[last...])
+        kept = made
+    }
+
+    /// The lines there are, with one where some were left out.
+    public var all: (String, String)[] {
+        get {
+            var made: (String, String)[] = []
+            var next = 0
+            for (number, text, kind) in kept {
+                if number > next {
+                    made.append(("… \(number - next) lines left out …", "warning"))
+                }
+
+                made.append((text, kind))
+                next = number + 1
+            }
+
+            return made
+        }
+    }
+}

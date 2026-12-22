@@ -9,19 +9,22 @@ public enum FileNaming {
     /// Why a name will not do in a folder, or none where it will. `renaming`
     /// is the file's own name, which a change of case alone may keep; a name
     /// may hold folders (`a/b/c.sb`), which are made with it. `exists` says
-    /// what is on the disk.
+    /// what is on the disk, and `lists` whether its folder has it by exactly
+    /// that name: a disk that does not tell case apart says of a change of
+    /// case alone that it is there, which is the file itself.
     ///
     /// ```sable
     /// let taken = (path: String) => path == "/p/src/main.sb" || path == "/p/src"
     /// assert(FileNaming.problem("", in: "/p", exists: taken) == "A name is needed")
     /// assert(FileNaming.problem("main.sb", in: "/p/src", exists: taken) == "main.sb is in src already")
     /// assert(FileNaming.problem("Main.sb", in: "/p/src", renaming: "main.sb", exists: taken) == none)
+    /// assert(FileNaming.problem("Main.sb", in: "/p/src", renaming: "main.sb", exists: { _ in true }, lists: { _ in true }) == "Main.sb is in src already")
     /// assert(FileNaming.problem("a:b", in: "/p", exists: taken) == "A name cannot hold :")
     /// assert(FileNaming.problem("new/one.sb", in: "/p/src", exists: taken) == none)
     /// assert(FileNaming.problem("a//b", in: "/p", exists: taken) == "A folder in the name is empty")
     /// assert(FileNaming.problem("..", in: "/p", exists: taken) == "A name cannot be . or ..")
     /// ```
-    public static fn problem(_ name: String, in folder: String, renaming: String = "", exists: (String) -> Bool) -> String? {
+    public static fn problem(_ name: String, in folder: String, renaming: String = "", exists: (String) -> Bool, lists: (String) -> Bool = { _ in false }) -> String? {
         let typed = name.trimmed()
         if typed.isEmpty {
             return "A name is needed"
@@ -50,12 +53,13 @@ public enum FileNaming {
             return "A name is 255 bytes at most"
         }
 
-        if !renaming.isEmpty && name.lowercased() == renaming.lowercased() {
+        if name == renaming {
             return none
         }
 
         let whole = "\(folder)/\(name)"
-        if exists(whole) {
+        let isCase = !renaming.isEmpty && name.lowercased() == renaming.lowercased()
+        if isCase ? lists(whole) : exists(whole) {
             return "\(name) is in \(FilePath(folder).fileName ?? folder) already"
         }
 
@@ -86,12 +90,11 @@ public enum FileNaming {
         // spelled under the root (a link, /tmp and /private/tmp), those after
         // its last `src`, or else its own name alone: never the folders
         // above the project.
-        let below = root.hasSuffix("/") ? root : "\(root)/"
         var parts: String[] = []
-        if folder != root && folder != below {
-            let all = folder.split("/").filter { !$0.isEmpty }
-            if folder.hasPrefix(below) {
-                parts = String(folder.dropFirst(below.count)).split("/").filter { !$0.isEmpty }
+        if folder != root && folder != "\(root)/" {
+            let all = WholePath.slashed(folder).split("/").filter { !$0.isEmpty }
+            if let inside = WholePath.inside(folder, of: root) {
+                parts = inside.split("/").filter { !$0.isEmpty }
             } else if let last = all.lastIndex(of: "src") {
                 parts = all[last...].toArray()
             } else if let name = all.last {

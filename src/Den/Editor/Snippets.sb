@@ -3,6 +3,7 @@ module Den
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
 import Anbu.Reactive
+import Den.Toolchain
 import Den.Workspace
 import Sable.IO
 
@@ -12,7 +13,8 @@ import Sable.IO
 // fields are this one's, as New Snippet from the editor's selection fills
 // them too. Read at the start, as a project opens and as the window opens.
 final class Snippets {
-    var user: SnippetFolder
+    // None where there is no home folder to keep them in.
+    var user: SnippetFolder?
     var project: SnippetFolder? = none
     let library: Signal<SnippetLibrary> = Signal(SnippetLibrary())
     let problems: Signal<String[]> = Signal([])
@@ -49,8 +51,7 @@ final class Snippets {
     var log: ((String, String) -> Void)? = none
 
     init() {
-        let home = Environment.variable("HOME") ?? ""
-        user = SnippetFolder(FilePath(home).appending(".den/snippets"), source: .User)
+        user = HomeFolder.path.map { SnippetFolder(FilePath($0).appending(".den/snippets"), source: .User) }
         let snippets = self
         services.completionTriggerCharacters = "\(LanguageSupport.wordCharacters)@"
         services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.offered(in: buffer, at: query.position))) }
@@ -65,7 +66,7 @@ final class Snippets {
     }
 
     fn read() {
-        let (mine, mineProblems) = user.read()
+        let (mine, mineProblems) = user?.read() ?? ([], [])
         let (ours, ourProblems) = project?.read() ?? ([], [])
         library.value = SnippetLibrary(user: mine, project: ours)
         var all = mineProblems
@@ -245,6 +246,7 @@ final class Snippets {
         }
 
         guard let folder = snippet.source == .Project ? project : user else {
+            said.value = "There is no home folder to keep it in: neither HOME nor USERPROFILE is set."
             return
         }
 

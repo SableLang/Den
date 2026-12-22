@@ -8,6 +8,8 @@ import Sable.IO
 /// let found = TextSearch.matches(of: "main", in: "module Den\n\nfn Main() { }", path: "a.sb")
 /// assert(found.count == 1 && found[0].line == 3 && found[0].column == 4)
 /// assert(found[0].text == "fn Main() { }")
+/// // A letter that lower case makes longer is still one.
+/// assert(TextSearch.matches(of: "main", in: "\u{130}\u{130} main", path: "a")[0].column == 4)
 /// ```
 public enum TextSearch {
     /// How many matches a search stops at.
@@ -28,11 +30,28 @@ public enum TextSearch {
         for line in text.lines() {
             number += 1
             if let (before, _) = line.lowercased().splitOnce(wanted) {
-                found.append(TextMatch(path: path, line: number, column: before.count + 1, text: line.trimmed()))
+                found.append(TextMatch(path: path, line: number, column: place(of: before.count, in: line) + 1, text: line.trimmed()))
             }
         }
 
         return found
+    }
+
+    // Where in a line as written a place in its lower case is: the two
+    // differ after a letter with a longer lower case.
+    static fn place(of lowered: Int, in line: String) -> Int {
+        var passed = 0
+        var at = 0
+        for character in line {
+            passed += String([character]).lowercased().count
+            if passed > lowered {
+                break
+            }
+
+            at += 1
+        }
+
+        return at
     }
 
     /// The matches in every text file of a project, in the navigator's
@@ -44,7 +63,7 @@ public enum TextSearch {
         }
 
         for file in project.files() {
-            if !folder.isEmpty && !file.path.hasPrefix("\(folder)/") {
+            if !folder.isEmpty && !WholePath.isBelow(file.path, folder) {
                 continue
             }
 

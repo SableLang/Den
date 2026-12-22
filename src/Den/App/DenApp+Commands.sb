@@ -314,7 +314,7 @@ extension DenApp {
         }
 
         for path in Scratches.all() {
-            let name = path.split("/").last ?? path
+            let name = WholePath.name(path)
             items.append(PaletteItem { title: FileType.shown(name), detail: "Scratch File", icon: FileType.of(path).icon, run: { app.documents?.open(path) } })
         }
 
@@ -330,10 +330,10 @@ extension DenApp {
     // found by Open Quickly.
     fn openRecent() {
         let app = self
-        let home = Environment.variable("HOME") ?? ""
+        let home = HomeFolder.path ?? ""
         var items: PaletteItem[] = []
         for recent in memory.others(than: project) {
-            let shown = !home.isEmpty && recent.path.hasPrefix("\(home)/") ? "~\(String(recent.path.dropFirst(home.count)))" : recent.path
+            let shown = WholePath.moved(recent.path, from: home, to: "~") ?? recent.path
             items.append(PaletteItem { title: recent.name, detail: shown, icon: "package-variant-closed", run: { app.switchTo(Project(recent.path)) } })
         }
 

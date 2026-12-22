@@ -1,0 +1,40 @@
+module RunLinesTests
+
+// RunLines (Den.Toolchain): a run's lines kept for its report, of very many
+// as many as a limit.
+
+import Den.Toolchain
+import Sable.Testing
+
+@test
+fn aFewAreKeptAsTheyAre() {
+    var lines = RunLines(keeping: 100)
+    for number in 0..<100 {
+        lines.append("\(number)", "output")
+    }
+
+    expect(lines.all.count == 100 && lines.count == 100 && lines.all[99].0 == "99")
+}
+
+@test
+fn ofVeryManyTheErrorsAndTheLastAreKept() {
+    var lines = RunLines(keeping: 100)
+    for number in 0..<10_000 {
+        lines.append("\(number)", number == 5_000 ? "error" : "output")
+        expect(lines.all.count < 200)
+    }
+
+    let all = lines.all
+    expect(lines.count == 10_000 && all[0].0 == "0" && all[all.count - 1].0 == "9999")
+    expect(all.contains(where: { $0.0 == "5000" && $0.1 == "error" }) && all.contains(where: { $0.0.contains("lines left out") }))
+}
+
+@test
+fn errorsAloneAreHeldToTheLimitToo() {
+    var lines = RunLines(keeping: 100)
+    for number in 0..<10_000 {
+        lines.append("\(number)", "error")
+    }
+
+    expect(lines.all.count < 200 && lines.all[0].0 == "0")
+}

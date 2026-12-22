@@ -1,0 +1,34 @@
+module GitChangeTests
+
+// GitChange (Den.SourceControl): the names a change is unstaged by, and
+// what an ignored entry covers.
+
+import Den.SourceControl
+import Sable.Testing
+
+fn change(_ staged: String, from: String) -> GitChange {
+    var made = GitChange(path: "b.sb", staged: staged, unstaged: ".")
+    made.from = from
+    return made
+}
+
+@test
+fn aRenameIsUnstagedByBothItsNames() {
+    expect(change("R", from: "a.sb").stagedPaths == ["b.sb", "a.sb"])
+}
+
+@test
+fn aCopyLeavesWhatItWasCopiedFrom() {
+    expect(change("C", from: "a.sb").stagedPaths == ["b.sb"] && change("M", from: "").stagedPaths == ["b.sb"])
+}
+
+@test
+fn anIgnoredFileCoversNoOther() {
+    expect(GitChange.isIgnored("/p/.env", by: "/p/.env") && !GitChange.isIgnored("/p/.env.example", by: "/p/.env"))
+}
+
+@test
+fn anIgnoredFolderCoversWhatIsInIt() {
+    expect(GitChange.isIgnored("/p/out", by: "/p/out/") && GitChange.isIgnored("/p/out/a/b", by: "/p/out/"))
+    expect(!GitChange.isIgnored("/p/output", by: "/p/out/"))
+}

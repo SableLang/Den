@@ -1,5 +1,6 @@
 module Den.SourceControl
 
+import Den.Workspace
 import Sable.IO
 
 /// The branch a folder's repository is on, read from its `.git/HEAD` and not
@@ -23,7 +24,7 @@ public enum GitHead {
             }
 
             let named = String(said.dropFirst(7)).trimmed()
-            git = named.hasPrefix("/") ? FilePath(named) : FilePath(folder).appending(named)
+            git = WholePath.isAbsolute(named) ? FilePath(named) : FilePath(folder).appending(named)
         }
 
         guard let head = try? File.read(git.appending("HEAD")) else {

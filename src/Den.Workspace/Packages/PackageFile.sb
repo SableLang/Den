@@ -20,11 +20,12 @@ public struct PackageFile: Sendable {
 
     /// What a path is of; none where it is no package's.
     public static fn of(_ path: String) -> PackageFile? {
-        let parts = path.split("/", omittingEmpty: true)
+        let whole = WholePath.slashed(path)
+        let parts = whole.split("/", omittingEmpty: true)
         var at = 0
         while at < parts.count {
             // …/.sable/cache/git/checkouts/<name>-<hash>/<revision>/…
-            if parts[at] == "checkouts" && at + 3 < parts.count && path.contains("/.sable/") {
+            if parts[at] == "checkouts" && at + 3 < parts.count && whole.contains("/.sable/") {
                 var name = parts[at + 1].split("-")
                 if name.count > 1 {
                     name.remove(at: name.count - 1)
