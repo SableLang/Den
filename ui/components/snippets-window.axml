@@ -19,7 +19,8 @@
      the project's, with a search, Enter putting the one chosen (or the first
      found) in the editor; the one chosen on the right. Den's own are shown
      as they are, and Make Yours copies one to change; the user's and the
-     project's are changed in place. The fields are the parent's (`bind:`),
+     project's are changed in place. A file's template is one whose place is
+     a new file. The fields are the parent's (`bind:`),
      as New Snippet from the editor's selection fills them too; its text is the
      code editor the parent puts in the slot, as a component cannot reach one
      of its own (SableLang/Anbu#626). -->
@@ -48,7 +49,7 @@
     }
     @if (isEditable) {
         <snippet-field><snippet-label>Name</snippet-label><TextBox class="grow" bind:value="@name"/></snippet-field>
-        <snippet-field><snippet-label>Shortcut</snippet-label><TextBox class="w-48" bind:value="@shortcut"/>
+        <snippet-field><snippet-label>@shortcutLabel</snippet-label><TextBox class="w-48" bind:value="@shortcut"/>
             <Select class="w-32" value="@language" on:chosen="@chooseLanguage">
                 <Option value="sable" label="Sable"/>
                 <Option value="axml" label="Markup"/>
@@ -58,6 +59,7 @@
                 <Option value="anywhere" label="Anywhere"/>
                 <Option value="statement" label="A statement"/>
                 <Option value="declaration" label="A declaration"/>
+                <Option value="file" label="A new file"/>
             </Select>
         </snippet-field>
         <snippet-field><snippet-label>Summary</snippet-label><TextBox class="grow" bind:value="@summary"/></snippet-field>
@@ -72,7 +74,7 @@
         </snippets-actions>
     }
     @if (isEditable) {
-        <snippets-note class="text-[11px] text-muted">Its text: ${1:name} a placeholder Tab goes to, the same number again a copy of it, $0 where the caret ends.</snippets-note>
+        <snippets-note class="text-[11px] text-muted">Its text: ${1:name} a placeholder Tab goes to, the same number again a copy of it, $0 where the caret ends. Filled in as it goes in: @(names).</snippets-note>
         @if (hasProject) {
             <snippet-field><snippet-label>Kept</snippet-label>
                 <SegmentedControl value="@keepsIn" on:chosen="@chooseKeeping">
@@ -89,7 +91,7 @@
             <tool-space class="grow"/>
             <Button label="Save" on:click="@save"/>
             @if (isKept) {
-                <Button label="Insert" variant="Primary" on:click="@putChosen"/>
+                <Button label="@putLabel" variant="Primary" on:click="@putChosen"/>
             }
         </snippets-actions>
     }
@@ -116,6 +118,12 @@
     }
 
     var note: String => snippets.said.value
+
+    // A file's template has an extension where a snippet has a shortcut, and
+    // makes a file.
+    var shortcutLabel: String => place == "file" ? "Extension" : "Shortcut"
+    var putLabel: String => current?.place == .File ? "New File" : "Insert"
+    var names: String => SnippetVariables.all.map { "$\($0.name) \($0.said)" }.joined(separator: ", ")
 
     var rows: (any Any)[] => Rows.boxed(Snippets.found(library.all, snippets.query.value).map { SnippetRow($0, isChosen: Snippets.id(of: $0) == chosenId) })
 

@@ -106,6 +106,14 @@ seconds; the bar under the editor says so.
   one in, and makes, changes and deletes your own. Editor ▸ New Snippet from
   Selection starts one from code you selected. Yours are kept in
   `~/.den/snippets`, a project's in `.den/snippets` to share by committing.
+  A snippet can name what is filled in as it goes in: `$SELECTION`,
+  `$CLIPBOARD`, `$TM_FILENAME_BASE`, `$MODULE`, `$TYPE` (the type at the
+  caret), `$CURRENT_YEAR` and others, which the library lists. Editor ▸ Insert
+  Snippet picks one by name.
+- **Surround With:** select some code, then Editor ▸ Surround With… (or the
+  editor's menu) to put it inside an `if`, `if let`, `for`, `while`, `do` /
+  `catch`, `defer` or a closure, or in markup an `@if`, an `@for` or an
+  element. Your own snippets that hold `$SELECTION` are listed too.
 - **Symbols:** View ▸ Symbols shows about 7,200 icons an Anbu program can
   draw by name. Search by name or tag, click one to look at it, and
   double-click it or press Enter to put it in at the caret: as an `<Icon>` in
@@ -133,6 +141,11 @@ with no more than that.
 - **Make files** with ⌘N, or New File ▸ a kind in the navigator's menu (Sable
   File, Type, Test, Anbu Markup, Component, Stylesheet, Markdown): the file
   starts with the right first lines and module. `a/b/c.sb` makes the folders.
+  Your own **file templates** follow Den's kinds there: File ▸ New Template
+  from This File makes one of the file shown, with its module and its name
+  left to be filled in, and View ▸ Snippets changes and deletes them. A file
+  made from one opens with its placeholders to Tab through. They are kept in
+  `~/.den/templates`, a project's in `.den/templates`.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
   Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
   navigator undoes the last of these, and puts back a file that was replaced.
@@ -312,7 +325,10 @@ Vim's keys and the rest are each person's own. With a project open, the
 Settings window switches between **You** and **This Project**, and says where
 a setting in force for the file shown comes from.
 
-Both files are plain text, read again when you change them by hand. Key
+Both files are plain text, read again when you change them by hand.
+
+Settings ▸ Key Bindings changes a command's keys, and chooses whose keys they
+start from: Xcode's, Rider's or VS Code's. Your own stay over them. Key
 bindings are in `~/.den/keys.yaml`; with a slip in it, the console says where,
 and Den leaves the file alone until you put it right.
 
@@ -322,9 +338,9 @@ and Den leaves the file alone until you put it right.
 |---|---|
 | `~/.den/settings`, `~/.den/keys.yaml` | your settings and key bindings |
 | `~/.den/recents.json` | the projects you opened, with their open files and folders |
-| `~/.den/snippets/` | your snippets, one file each |
+| `~/.den/snippets/`, `~/.den/templates/` | your snippets and file templates, one file each |
 | `~/.den/scratches/` | scratch files |
-| `.den/settings`, `.den/snippets/` in a project | the project's settings and snippets, to commit |
+| `.den/settings`, `.den/snippets/`, `.den/templates/` in a project | the project's settings, snippets and file templates, to commit |
 | `target/den/`, `target/notebook/` in a project | the REPL's history and the notebooks' packages |
 
 ## Command line
@@ -364,11 +380,8 @@ Each has an issue with what it will take.
   you pick; a module's imports are read from its files, so one under a
   feature that is off still shows.
 - **Snippets:** dragging one into the editor
-  ([#156](https://github.com/SableLang/Den/issues/156)); Surround With
-  ([#157](https://github.com/SableLang/Den/issues/157)), postfix templates
-  ([#158](https://github.com/SableLang/Den/issues/158)), variables
-  ([#159](https://github.com/SableLang/Den/issues/159)) and your own file
-  templates ([#160](https://github.com/SableLang/Den/issues/160)).
+  ([#156](https://github.com/SableLang/Den/issues/156)) and postfix templates
+  ([#158](https://github.com/SableLang/Den/issues/158)).
 - **Files:** dragging several files, drops from outside Den, and Finder's
   clipboard ([#75](https://github.com/SableLang/Den/issues/75)); Open in
   Terminal.
@@ -396,7 +409,6 @@ Each has an issue with what it will take.
   ([#25](https://github.com/SableLang/Den/issues/25)); themes
   ([#146](https://github.com/SableLang/Den/issues/146)), import from VS Code
   ([#147](https://github.com/SableLang/Den/issues/147)),
-  key binding presets ([#149](https://github.com/SableLang/Den/issues/149)),
   line endings and encoding
   ([#150](https://github.com/SableLang/Den/issues/150)), and a language's
   settings in the window ([#151](https://github.com/SableLang/Den/issues/151)).

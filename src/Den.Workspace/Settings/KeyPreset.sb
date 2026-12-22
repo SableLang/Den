@@ -1,0 +1,158 @@
+module Den.Workspace
+
+/// The keys of another editor, for the commands Den has that it binds: what
+/// Settings ▸ Key Bindings chooses, over Den's own keys (Xcode's) and under
+/// the user's. A command is named by its id, one of the code editor's own
+/// with `editor.` before it; a chord is written as key bindings are kept,
+/// `Ctrl` for Command on a Mac and `Meta` for Control there; an empty one
+/// takes a command's key away, where the editor named uses it for another.
+///
+/// ```sable
+/// let rider = KeyPreset.named("Rider")!
+/// assert(rider.bindings(onMac: true).contains(where: { $0.id == "run" && $0.chord == "Meta+R" }))
+/// assert(rider.bindings(onMac: false).contains(where: { $0.id == "run" && $0.chord == "Shift+F10" }))
+/// assert(KeyPreset.named("Xcode")!.bindings(onMac: true).isEmpty && KeyPreset.named("Emacs") == none)
+/// ```
+public struct KeyPreset: Sendable {
+    public let name: String
+
+    /// Its bindings everywhere, and those that differ on a Mac and elsewhere.
+    public let shared: (id: String, chord: String)[]
+    public let mac: (id: String, chord: String)[]
+    public let others: (id: String, chord: String)[]
+
+    init(_ name: String, shared: (id: String, chord: String)[] = [], mac: (id: String, chord: String)[] = [], others: (id: String, chord: String)[] = []) {
+        self.name = name
+        self.shared = shared
+        self.mac = mac
+        self.others = others
+    }
+
+    /// Its bindings on a platform.
+    public fn bindings(onMac: Bool) -> (id: String, chord: String)[] {
+        var made = shared
+        made.append(contentsOf: onMac ? mac : others)
+        return made
+    }
+
+    /// Den's own keys, which are Xcode's.
+    public static let den: String = "Xcode"
+
+    /// Each, Den's own first.
+    public static let all: KeyPreset[] = [KeyPreset(den), rider, code]
+
+    public static fn named(_ name: String) -> KeyPreset? => all.first(where: { $0.name == name })
+
+    static let rider: KeyPreset = KeyPreset("Rider", shared: [
+        (id: "quickActions", chord: "Ctrl+Shift+A"),
+        (id: "findInProject", chord: "Ctrl+Shift+F"),
+        (id: "goToSymbol", chord: "Ctrl+F12"),
+        (id: "jumpToImplementation", chord: "Ctrl+Alt+B"),
+        (id: "nextIssue", chord: "F2"),
+        (id: "quickFix", chord: "Alt+Enter"),
+        (id: "reveal", chord: "Alt+F1"),
+        (id: "surroundWith", chord: "Ctrl+Alt+T"),
+        (id: "insertSnippet", chord: "Ctrl+J"),
+        (id: "build", chord: "Ctrl+F9"),
+        (id: "stop", chord: "Ctrl+F2"),
+        (id: "stepOver", chord: "F8"),
+        (id: "stepInto", chord: "F7"),
+        (id: "stepOut", chord: "Shift+F8"),
+        (id: "stepIntoCall", chord: "Shift+F7"),
+        (id: "runToCursor", chord: "Alt+F9"),
+        (id: "toggleBreakpoint", chord: "Ctrl+F8"),
+        (id: "commit", chord: "Ctrl+K"),
+        (id: "push", chord: "Ctrl+Shift+K"),
+        (id: "pull", chord: "Ctrl+T"),
+        (id: "fold", chord: "Ctrl+Minus"),
+        (id: "unfold", chord: "Ctrl+Equals"),
+        (id: "foldAll", chord: "Ctrl+Shift+Minus"),
+        (id: "unfoldAll", chord: "Ctrl+Shift+Equals"),
+        (id: "editor.rename", chord: "Shift+F6"),
+        (id: "editor.replace", chord: "Ctrl+R"),
+        (id: "editor.go-to-definition", chord: "Ctrl+B"),
+        (id: "editor.go-to-references", chord: "Alt+F7"),
+        (id: "editor.format-document", chord: "Ctrl+Alt+L"),
+        (id: "editor.duplicate-selection", chord: "Ctrl+D"),
+        (id: "editor.move-lines-up", chord: "Alt+Shift+Up"),
+        (id: "editor.move-lines-down", chord: "Alt+Shift+Down"),
+        (id: "editor.show-signature-help", chord: "Ctrl+P"),
+        // Theirs is Push's here.
+        (id: "editor.delete-lines", chord: ""),
+    ], mac: [
+        (id: "openQuickly", chord: "Ctrl+Shift+O"),
+        (id: "run", chord: "Meta+R"),
+        (id: "debug", chord: "Meta+D"),
+        (id: "testCaret", chord: "Shift+Meta+R"),
+        (id: "continue", chord: "Ctrl+Alt+R"),
+        (id: "back", chord: "Ctrl+LeftBracket"),
+        (id: "forward", chord: "Ctrl+RightBracket"),
+        (id: "toggleNavigator", chord: "Ctrl+Number1"),
+        (id: "findCallers", chord: "Alt+Meta+H"),
+        (id: "typeDiagram", chord: "Meta+H"),
+        (id: "editor.indent-lines", chord: ""),
+        (id: "editor.outdent-lines", chord: ""),
+        (id: "editor.toggle-block-comment", chord: "Ctrl+Alt+Slash"),
+        (id: "editor.add-next-occurrence", chord: "Meta+G"),
+        (id: "editor.select-all-occurrences", chord: "Ctrl+Meta+G"),
+        (id: "editor.join-lines", chord: "Shift+Meta+J"),
+        (id: "editor.expand-selection", chord: "Alt+Up"),
+        (id: "editor.shrink-selection", chord: "Alt+Down"),
+    ], others: [
+        (id: "openQuickly", chord: "Ctrl+Shift+N"),
+        (id: "settings", chord: "Ctrl+Alt+S"),
+        (id: "run", chord: "Shift+F10"),
+        (id: "debug", chord: "Shift+F9"),
+        (id: "testCaret", chord: "Ctrl+Shift+F10"),
+        (id: "continue", chord: "F9"),
+        (id: "back", chord: "Ctrl+Alt+Left"),
+        (id: "forward", chord: "Ctrl+Alt+Right"),
+        (id: "findCallers", chord: "Ctrl+Alt+H"),
+        (id: "typeDiagram", chord: "Ctrl+H"),
+        (id: "closeEditor", chord: "Ctrl+F4"),
+        (id: "closeProject", chord: ""),
+        (id: "editor.toggle-block-comment", chord: "Ctrl+Shift+Slash"),
+        (id: "editor.add-next-occurrence", chord: "Alt+J"),
+        (id: "editor.select-all-occurrences", chord: "Ctrl+Alt+Shift+J"),
+        (id: "editor.join-lines", chord: "Ctrl+Shift+J"),
+        (id: "editor.expand-selection", chord: "Ctrl+W"),
+        (id: "editor.shrink-selection", chord: "Ctrl+Shift+W"),
+    ])
+
+    // Most of the code editor's own keys are VS Code's already.
+    static let code: KeyPreset = KeyPreset("VS Code", shared: [
+        (id: "openQuickly", chord: "Ctrl+P"),
+        (id: "quickActions", chord: "Ctrl+Shift+P"),
+        (id: "findInProject", chord: "Ctrl+Shift+F"),
+        (id: "goToSymbol", chord: "Ctrl+Shift+O"),
+        (id: "settings", chord: "Ctrl+Comma"),
+        (id: "toggleNavigator", chord: "Ctrl+B"),
+        (id: "toggleDebugArea", chord: "Ctrl+J"),
+        (id: "build", chord: "Ctrl+Shift+B"),
+        (id: "debug", chord: "F5"),
+        (id: "run", chord: "Ctrl+F5"),
+        (id: "stop", chord: "Shift+F5"),
+        (id: "restart", chord: "Ctrl+Shift+F5"),
+        (id: "toggleBreakpoint", chord: "F9"),
+        (id: "stepOver", chord: "F10"),
+        (id: "stepInto", chord: "F11"),
+        (id: "stepOut", chord: "Shift+F11"),
+        (id: "nextIssue", chord: "F8"),
+        (id: "jumpToImplementation", chord: "Ctrl+F12"),
+        (id: "quickFix", chord: "Ctrl+Period"),
+    ], mac: [
+        (id: "openRecent", chord: "Meta+R"),
+        (id: "back", chord: "Meta+Minus"),
+        (id: "forward", chord: "Shift+Meta+Minus"),
+        (id: "commit", chord: "Shift+Meta+G"),
+        (id: "fold", chord: "Ctrl+Alt+LeftBracket"),
+        (id: "unfold", chord: "Ctrl+Alt+RightBracket"),
+    ], others: [
+        (id: "openRecent", chord: "Ctrl+R"),
+        (id: "commit", chord: "Ctrl+Shift+G"),
+        (id: "nextEditor", chord: "Ctrl+PageDown"),
+        (id: "previousEditor", chord: "Ctrl+PageUp"),
+        (id: "fold", chord: "Ctrl+Shift+LeftBracket"),
+        (id: "unfold", chord: "Ctrl+Shift+RightBracket"),
+    ])
+}

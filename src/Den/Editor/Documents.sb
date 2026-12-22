@@ -301,6 +301,20 @@ final class Documents {
     // What a file's text becomes as it is saved, by the settings.
     var tidy: ((String, String) -> String)? = none
 
+    // Writes a file as it is, not tidied: one just made from a template, whose
+    // placeholders are where the caret still goes.
+    fn keep(_ document: OpenDocument) {
+        let text = document.buffer.text
+        do {
+            try File.write(FilePath(document.path), text)
+            document.onDisk = text
+            document.dirty.value = false
+            refresh()
+        } catch {
+            console.write("Could not save \(document.path): \(error)", kind: "error")
+        }
+    }
+
     fn write(_ document: OpenDocument) -> Bool {
         do {
             var text = document.buffer.text

@@ -1,0 +1,71 @@
+module SnippetVariablesTests
+
+// SnippetVariables, SurroundRegion and SurroundForms (Den.Workspace): what a
+// snippet's names are filled in with, and code put inside a form.
+
+import Den.Workspace
+import Sable.Testing
+
+fn values() -> SnippetVariables {
+    return SnippetVariables(fileName: "shape-row.axml", unit: "Shapes.Draw", type: "ShapeRow", clipboard: "a\r\n  b $c }", year: 2026, month: 3, day: 9)
+}
+
+@test
+fn eachNameThereIsIsFilledIn() {
+    for each in SnippetVariables.all {
+        expect(values().value(of: each.name) != none, "\(each.name) is not known")
+        expect(!each.said.isEmpty)
+    }
+
+    expect(values().fill("$TM_FILENAME $TM_FILENAME_BASE $MODULE $TYPE") == "shape-row.axml shape-row Shapes.Draw ShapeRow")
+    expect(values().fill("$CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE") == "2026-03-09")
+}
+
+@test
+fn placeholdersAndOtherNamesStay() {
+    let text = "fn ${1:name}($2) { $TM_LINE_NUMBER ${1|a,b|} $0 }"
+    expect(values().fill(text) == text)
+    expect(values().fill("\\$MODULE and $") == "\\$MODULE and $")
+    expect(values().fill("${MODULE/a/b/}") == "${MODULE/a/b/}")
+}
+
+@test
+fn aNameInAPlaceholderIsFilledIn() {
+    expect(values().fill("struct ${1:$TYPE}Tests") == "struct ${1:ShapeRow}Tests")
+    expect(values().fill("struct ${1:${TM_FILENAME_BASE}} { }") == "struct ${1:shape-row} { }")
+}
+
+@test
+fn aDefaultIsForWhatThereIsNone() {
+    expect(SnippetVariables().fill("${TYPE:${1:Name}} ${SELECTION:a ${MODULE:b} c}.") == "${1:Name} a b c.")
+    expect(values().fill("${TYPE:Name}") == "ShapeRow")
+}
+
+@test
+fn theClipboardIsTextWhateverIsInIt() {
+    expect(values().fill("\t$CLIPBOARD") == "\ta\n\t  b \\$c \\}")
+}
+
+@test
+fn aSelectionIsPutInOneLevelIn() {
+    var given = SnippetVariables(selection: "        if a {\n            b()\n\n        }")
+    expect(given.fill("while x {\n\t$SELECTION\n}") == "while x {\n\tif a {\n\t\tb()\n\n\t\\}\n}")
+    given.selection = "\tif a {\n\t\tb()\n\t}"
+    expect(given.fill("while x {\n\t$SELECTION\n}") == "while x {\n\tif a {\n\t\tb()\n\t\\}\n}")
+}
+
+@test
+fn theLinesOfASelectionAreTakenWhole() {
+    let lines = ["{", "      a", "", "    b  ", "", "}"]
+    let taken = SurroundRegion.of(lines, from: (1, 7), to: (5, 0), form: "x\n")
+    expect(taken == SurroundRegion(startLine: 1, startColumn: 4, endLine: 3, endColumn: 5, text: "      a\n\n    b"))
+}
+
+@test
+fn everyFormHoldsTheSelectionAndAPlaceForTheCaret() {
+    for form in SurroundForms.dens {
+        expect(SnippetVariables.names(in: form.body) == ["SELECTION"] && form.body.contains("$0"), form.name)
+        let made = SnippetVariables(selection: "work()").fill(form.body)
+        expect(made.contains("\n\twork()\n") && !made.contains("SELECTION"), form.name)
+    }
+}

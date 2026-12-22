@@ -1,0 +1,97 @@
+module Den.Workspace
+
+/// What of a text Surround With takes and puts a form in the place of, by
+/// lines and columns from 0: where the form is of several lines, the
+/// selection's lines whole, from their indentation to their last character;
+/// where it is of one, the selection as it is.
+///
+/// ```sable
+/// let lines = ["fn a() {", "    b()", "    c()", "}"]
+/// let taken = SurroundRegion.of(lines, from: (1, 6), to: (3, 0), form: "if $1 {\n\t$SELECTION\n}")!
+/// assert(taken == SurroundRegion(startLine: 1, startColumn: 4, endLine: 2, endColumn: 7, text: "    b()\n    c()"))
+/// assert(SurroundRegion.of(lines, from: (1, 4), to: (1, 5), form: "f($SELECTION)")!.text == "b")
+/// assert(SurroundRegion.of(["", "  "], from: (0, 0), to: (1, 2), form: "{\n}") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct SurroundRegion: Sendable {
+    public var startLine: Int
+    public var startColumn: Int
+    public var endLine: Int
+    public var endColumn: Int
+
+    /// What is in it, with the first line's indentation.
+    public var text: String
+
+    public init(startLine: Int, startColumn: Int, endLine: Int, endColumn: Int, text: String) {
+        self.startLine = startLine
+        self.startColumn = startColumn
+        self.endLine = endLine
+        self.endColumn = endColumn
+        self.text = text
+    }
+
+    /// That of a selection, for a form; none where nothing but blanks is
+    /// selected.
+    public static fn of(_ lines: String[], from start: (Int, Int), to end: (Int, Int), form: String) -> SurroundRegion? {
+        var first = start.0
+        var last = end.0
+        if first < 0 || last >= lines.count || first > last {
+            return none
+        }
+
+        if first == last && !form.contains("\n") {
+            let line = lines[first].toArray()
+            let from = start.1 < line.count ? start.1 : line.count
+            let to = end.1 < line.count ? end.1 : line.count
+            let text = from < to ? String(line[from..<to].toArray()) : ""
+            return text.trimmed().isEmpty ? none : SurroundRegion(startLine: first, startColumn: from, endLine: last, endColumn: to, text: text)
+        }
+
+        // A selection to a line's start does not have the line.
+        if last > first && end.1 == 0 {
+            last -= 1
+        }
+
+        while first <= last && lines[first].trimmed().isEmpty {
+            first += 1
+        }
+
+        while last > first && lines[last].trimmed().isEmpty {
+            last -= 1
+        }
+
+        if first > last {
+            return none
+        }
+
+        // From the least indented of them: the form is as far in as that.
+        var column = Int.max
+        for line in lines[first...last] where !line.trimmed().isEmpty {
+            let indent = SurroundRegion.indent(of: line)
+            column = indent < column ? indent : column
+        }
+
+        var bottom = lines[last].toArray()
+        while let blank = bottom.last, blank == ' ' || blank == '\t' {
+            bottom.removeLast()
+        }
+
+        var taken = lines[first...last].toArray()
+        taken[taken.count - 1] = String(bottom)
+        return SurroundRegion(startLine: first, startColumn: column, endLine: last, endColumn: bottom.count, text: taken.joined(separator: "\n"))
+    }
+
+    // How many blanks a line begins with.
+    static fn indent(of line: String) -> Int {
+        var count = 0
+        for each in line.toArray() {
+            if each != ' ' && each != '\t' {
+                break
+            }
+
+            count += 1
+        }
+
+        return count
+    }
+}

@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Input
+import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
 import Platform
@@ -20,7 +21,9 @@ extension DenApp {
         renaming.apply = { plan in app.make(plan) }
         language?.renames = { buffer, query, reply in app.rename(buffer, query, reply) }
         // Before the field and the editor: ⌘↩ in the field asks for the
-        // preview, and Escape while the server works stops it.
+        // preview. Escape in the field is the field's, whose question is
+        // then cancelled (`watchRename`); with none open, as a file's rename
+        // is worked out, it stops the server here.
         EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
             let args = event.args
             if args.phase != .Down {
@@ -29,28 +32,30 @@ extension DenApp {
 
             if (args.key == .Enter || args.key == .KeypadEnter) && (args.modifiers.contains(.Control) || args.modifiers.contains(.Meta)) && app.editor?.renameInput != none {
                 app.renaming.previewAsked = true
-            } else if args.key == .Escape && app.stopRenaming() {
+            } else if args.key == .Escape && app.editor?.renameInput == none && app.stopRenaming() {
                 event.handled = true
             }
         }
     }
 
-    // The field's Enter, or ⌘↩: the server asked, the editor answered with
-    // nothing at once, as Den makes the edits itself.
+    // The field's Enter, or ⌘↩: the server asked. The field stays open,
+    // saying so, until it is told why not or that there is nothing for the
+    // editor to do, as Den makes the edits itself.
     fn rename(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeTextEdit[]>) {
-        reply.answer([])
         guard let support = language, let document = support.document(of: buffer), let running = support.server else {
+            refuse("the language server is not running", reply)
             return
         }
 
         let oldName = support.word(at: query.position, in: buffer)
         let newName = query.text.trimmed()
         if newName == oldName {
+            reply.answer([])
             return
         }
 
         if !TypeFile.isName(newName) {
-            refuse("'\(newName)' is not a name", typed: newName)
+            refuse("'\(newName)' is not a name", reply)
             return
         }
 
@@ -58,7 +63,14 @@ extension DenApp {
         let app = self
         renaming.previewAsked = false
         support.tell(document)
-        ask(running, document.path, support.place(query.position, in: buffer), from: oldName, to: newName, previewing: previewing) { why in app.refuse(why, typed: newName) }
+        ask(running, document.path, support.place(query.position, in: buffer), from: oldName, to: newName, previewing: previewing, accepted: { () in
+            // Closed before the text is edited: an answer about a text since
+            // edited is dropped, and would leave the field open.
+            reply.answer([])
+            EffectScheduler.shared.flush()
+        }) { why in app.refuse(why, reply) }
+
+        renaming.reply = reply
     }
 
     // Renaming a file named after its type offers to rename the type too,
@@ -86,7 +98,7 @@ extension DenApp {
                     app.language?.tell(open)
                 }
 
-                app.ask(running, old, place, from: oldName, to: newName, moving: RenameMove(from: old, to: new), previewing: false) { why in
+                app.ask(running, old, place, from: oldName, to: newName, moving: RenameMove(from: old, to: new), previewing: false, accepted: { () in }) { why in
                     app.console.write("Not renamed: \(why)", kind: "warning")
                     app.confirm("\(oldName) Cannot Be Renamed to \(newName)", why, "Rename the File Only", alone)
                 }
@@ -97,9 +109,9 @@ extension DenApp {
     }
 
     // Asks the server for a rename of what is at a place of a file, and
-    // shows or makes what it answers; `moving` is the file's own rename,
-    // where the type's follows it.
-    fn ask(_ running: LanguageServer, _ path: String, _ place: ServerPlace, from oldName: String, to newName: String, moving: RenameMove? = none, previewing: Bool, refused: @escaping (String) -> Void) {
+    // shows or makes what it answers, `accepted` first; `moving` is the
+    // file's own rename, where the type's follows it.
+    fn ask(_ running: LanguageServer, _ path: String, _ place: ServerPlace, from oldName: String, to newName: String, moving: RenameMove? = none, previewing: Bool, accepted: @escaping () -> Void, refused: @escaping (String) -> Void) {
         // What is open as it was asked: a file typed in meanwhile stops it.
         var versions: [String: Int] = [:]
         for each in documents?.items ?? [] {
@@ -123,19 +135,14 @@ extension DenApp {
 
             app.renaming.question = none
             app.builder.say("Ready", "", "idle")
-            app.answered(answer, from: oldName, to: newName, moving: moving, versions: versions, previewing: previewing, refused: refused)
+            app.answered(answer, from: oldName, to: newName, moving: moving, versions: versions, previewing: previewing, accepted: accepted, refused: refused)
         }
     }
 
-    fn answered(_ answer: JsonValue?, from oldName: String, to newName: String, moving: RenameMove?, versions: [String: Int], previewing: Bool, refused: (String) -> Void) {
+    fn answered(_ answer: JsonValue?, from oldName: String, to newName: String, moving: RenameMove?, versions: [String: Int], previewing: Bool, accepted: () -> Void, refused: (String) -> Void) {
         let edits = ServerEdit.all(inWorkspaceEdit: answer ?? .Null)
         if edits.isEmpty {
-            if moving != none {
-                refused("the server found no uses of \(oldName)")
-            } else {
-                console.write("Nothing was renamed: the server found no uses of \(oldName)", kind: "warning")
-            }
-
+            refused("the server found no uses of \(oldName)")
             return
         }
 
@@ -151,6 +158,7 @@ extension DenApp {
             return
         }
 
+        accepted()
         if previewing || (settings.isOn("editor.renamePreview") && (plan.files.count > 1 || plan.hasProse || plan.moving != none)) {
             renaming.root = "\(project.root)"
             renaming.show(plan)
@@ -226,9 +234,17 @@ extension DenApp {
         open.dirty.value = text != kept
     }
 
-    // Once a frame: the rename last made, undone in one of its files by the
+    // Once a frame: the server is stopped where Escape closed the field that
+    // asked it, and the rename last made, undone in one of its files by the
     // editor's Undo, is undone in all of them.
     fn watchRename() {
+        if let reply = renaming.reply, reply.isCancelled || reply.hasAnswered {
+            renaming.reply = none
+            if !reply.hasAnswered {
+                _ = stopRenaming()
+            }
+        }
+
         guard let record = renaming.record else {
             return
         }
@@ -343,37 +359,11 @@ extension DenApp {
         return true
     }
 
-    // What the server or Den refuses, said at the field, which is opened
-    // again with what was typed (workaround SableLang/Den#136, for SableLang/Anbu#616: Anbu's closes as it
-    // asks), and in the console.
-    fn refuse(_ why: String, typed: String) {
+    // What the server or Den refuses, said under the field, which stays open
+    // with what was typed, and in the console.
+    fn refuse(_ why: String, _ reply: CodeReply<CodeTextEdit[]>) {
         console.write("Not renamed: \(why)", kind: "warning")
-        renaming.refusal = (typed, why)
-        if let view = editor {
-            view.execute(CodeEditorCommands.rename)
-        }
-    }
-
-    // Once a frame: the field opened again given what was typed and why it
-    // was refused; the reason gone with the field.
-    fn showRefusal() {
-        guard let view = editor else {
-            return
-        }
-
-        if let (typed, why) = renaming.refusal, let field = view.renameInput {
-            renaming.refusal = none
-            field.value = typed
-            field.selectAll()
-            let said = Element("rename-refusal")
-            said.text = why
-            let widget = CodeContentWidget(said, at: view.caret, above: true)
-            view.addWidget(widget)
-            renaming.refusalWidget = widget
-        } else if view.renameInput == none, let widget = renaming.refusalWidget {
-            view.removeWidget(widget)
-            renaming.refusalWidget = none
-        }
+        reply.fail(RenameRefusal(why: why))
     }
 
     // ---- Files ------------------------------------------------------------------

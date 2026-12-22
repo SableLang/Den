@@ -435,34 +435,10 @@ extension DenApp {
     // A press on a line's number or its glyph puts a breakpoint there or
     // turns it on and off, and with the second button shows its menu; a
     // press on a test's mark runs the test. The fold arrow is the editor's.
-    // Whether a press is on the fold arrow of a line that folds.
-    static fn onFoldArrow(_ view: CodeEditor, line: Int, x: F32) -> Bool {
-        var looking: Element[] = [view]
-        while let element = looking.popLast() {
-            if let row = element as? CodeGutterRow, row.index == line {
-                let arrow = row.fold.bounds
-                return !row.hasClass("unfoldable") && arrow.width > 0 && x >= arrow.x - 1 && x < arrow.x + arrow.width + 1
-            }
-
-            looking.append(contentsOf: element.children)
-        }
-
-        return false
-    }
-
     fn breakByPress(in view: CodeEditor) {
         let app = self
         EventRouter.addHandler(CodeGutterPressedEvent.self, on: view) { _, event in
             let args = event.args
-            // Workaround (SableLang/Den#137, for SableLang/Anbu#617): Anbu
-            // takes the arrow for the glyph Den draws right of it, so the
-            // arrow is looked for here, and folds.
-            if args.phase == .Down && args.button == .Primary && args.part != .Fold && DenApp.onFoldArrow(view, line: args.line, x: args.x) {
-                view.toggleFold(args.line)
-                event.handled = true
-                return
-            }
-
             // In the disassembly a click beside an instruction stops at it.
             if args.phase == .Down && args.part != .Fold && args.button == .Primary, let shown = app.showing, shown.isDisassembly {
                 if args.line < shown.instructions.count {

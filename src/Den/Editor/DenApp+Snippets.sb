@@ -1,32 +1,181 @@
 module Den
 
-// Snippets: the library (⇧⌘L), a new one from the editor's selection, and
-// the snippets offered in the completion list. The snippets are Snippets'.
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Workspace
+import Sable.IO
+import Sable.Time
+
+// Snippets: the library (⇧⌘L), a new one from the editor's selection, those
+// offered in the completion list, code put inside a form (Surround With),
+// and new files from templates. The snippets are Snippets'; what is filled in
+// and what a form goes around are worked out in Den.Workspace.
 extension DenApp {
     fn registerSnippets() {
         let app = self
-        command("snippetLibrary", "Snippets", "View", "Ctrl+Shift+L") { app.snippets.open() }
+        let canType = { app.editor.map { !$0.isReadOnly } ?? false }
+        command("snippetLibrary", "Snippets", "View", "Ctrl+Shift+L") {
+            app.keepSelection()
+            app.snippets.open()
+        }
+
         command("newSnippet", "New Snippet from Selection…", "Editor") { app.makeSnippet() }
+        command("insertSnippet", "Insert Snippet…", "Editor", when: canType) { app.chooseSnippet() }
+        command("surroundWith", "Surround With…", "Editor", when: { canType() && !(app.editor?.selectedText.isEmpty ?? true) }) { app.surround() }
+        command("newTemplate", "New Template from This File…", "File", when: { app.showing.map { $0.comparison == none && $0.memory == none } ?? false }) { app.makeTemplate() }
     }
 
     fn wireSnippets() {
         let app = self
         snippets.log = { text, kind in app.console.write(text, kind: kind) }
-        snippets.insert = { text in
-            if let view = app.editor {
-                view.insertSnippet(text)
-                view.document?.focus(view)
-            }
+        snippets.insert = { text in app.putIn(text) }
+        snippets.values = { names in app.snippetValues(names) }
+        snippets.makeFile = { template in
+            app.layout.show(navigator: "project")
+            app.fileActions.make(template: template)
         }
 
+        fileActions.fill = { template, path, unit in app.fill(template, in: path, unit: unit) }
         language?.moreCompletions = { buffer, position in app.snippets.offered(in: buffer, at: position) }
         for problem in snippets.problems.peek() {
             console.write("Snippets: \(problem)", kind: "warning")
         }
     }
 
+    // What is selected in the editor, kept for what is put in from a list or
+    // a window: the editor's selection goes as another field takes the focus.
+    fn keepSelection() {
+        snippetPlace = editor?.selection
+    }
+
     // The selection, or else the window with nothing in it, as a new one.
     fn makeSnippet() {
+        keepSelection()
         snippets.make(from: editor?.selectedText ?? "")
+    }
+
+    // The file shown as a new file template: its module and what it is named
+    // after left to be filled in.
+    fn makeTemplate() {
+        keepSelection()
+        guard let shown = showing else {
+            return
+        }
+
+        let name = shown.path.isEmpty ? shown.name : (FilePath(shown.path).fileName ?? shown.name)
+        let stem = String(name.prefix(FileNaming.stemLength(name)))
+        let suffix = name.count > stem.count ? String(name.dropFirst(stem.count + 1)) : ""
+        snippets.make(template: FileTemplate.body(of: shown.buffer.text, stem: stem, width: editor?.tabSize ?? 4), extension: suffix)
+    }
+
+    // What the names of a snippet's text are here and now. The clipboard is
+    // read, and the text looked through, only for one that names it.
+    fn snippetValues(_ names: String[]) -> SnippetVariables {
+        let now = LocalDateTime.now()
+        var made = SnippetVariables(year: now.year, month: now.month, day: now.day, width: editor?.tabSize ?? 4)
+        if names.contains("CLIPBOARD") {
+            made.clipboard = application?.document.clipboard?.read() ?? ""
+        }
+
+        guard let shown = showing, let view = editor else {
+            return made
+        }
+
+        made.fileName = shown.path.isEmpty ? shown.name : (FilePath(shown.path).fileName ?? shown.name)
+        if names.contains("MODULE") {
+            let folder = FilePath(shown.path).parent.map { "\($0)" } ?? "\(project.root)"
+            made.unit = FileNaming.moduleLine(shown.buffer.text) ?? FileNaming.module(of: folder, root: "\(project.root)")
+        }
+
+        if names.contains("TYPE") {
+            let caret = view.caret
+            var before = ""
+            for index in 0..<caret.line {
+                before += "\(shown.buffer.lines[index])\n"
+            }
+
+            before += String("\(shown.buffer.lines[caret.line])".prefix(caret.column))
+            made.type = EnclosingType.name(before: before)
+        }
+
+        return made
+    }
+
+    // Puts a snippet in at the caret, or in the place of the selection: one
+    // that holds the selection takes its lines whole where it has lines of
+    // its own. One step of undo.
+    fn putIn(_ body: String) {
+        guard let view = editor, let shown = showing, !view.isReadOnly else {
+            return
+        }
+
+        view.document?.focus(view)
+        if let kept = snippetPlace {
+            snippetPlace = none
+            view.move(to: kept.start)
+            view.move(to: kept.end, extending: true)
+        }
+
+        let names = SnippetVariables.names(in: body)
+        var values = names.isEmpty ? SnippetVariables() : snippetValues(names)
+        if names.contains("SELECTION") {
+            let selection = view.selection
+            let lines = shown.buffer.lines.map { "\($0)" }
+            if let taken = SurroundRegion.of(lines, from: (selection.start.line, selection.start.column), to: (selection.end.line, selection.end.column), form: body) {
+                values.selection = taken.text
+                view.move(to: TextPosition(line: taken.startLine, column: taken.startColumn))
+                view.move(to: TextPosition(line: taken.endLine, column: taken.endColumn), extending: true)
+            }
+        }
+
+        view.insertSnippet(values.fill(body))
+    }
+
+    // Insert Snippet: those for the file shown, by name.
+    fn chooseSnippet() {
+        let app = self
+        keepSelection()
+        palette.toggle(snippets.shown.map { snippet in
+            PaletteItem { title: snippet.name, detail: snippet.shortcut, icon: "creation", run: { app.putIn(snippet.body) } }
+        }, placeholder: "Insert a snippet")
+    }
+
+    // Surround With: what the lines selected can go inside, as the part of
+    // the file they are in is written.
+    fn surround() {
+        guard let view = editor, let shown = showing, !view.selectedText.isEmpty else {
+            return
+        }
+
+        var wanted = snippets.shownLanguage
+        if wanted == "axml" && CommentStyle.markup(shown.buffer.lines.map { "\($0)" }, at: view.selection.start.line).opener == "//" {
+            wanted = "sable"
+        }
+
+        let app = self
+        let forms = SurroundForms.offered(language: wanted, from: snippets.library.peek().all)
+        if forms.isEmpty {
+            console.write("There is nothing to surround code with in this kind of file: a snippet of yours that holds $SELECTION would be listed", kind: "warning")
+            return
+        }
+
+        keepSelection()
+        palette.toggle(forms.map { form in
+            PaletteItem { title: form.name, detail: form.summary, icon: "creation", run: { app.putIn(form.body) } }
+        }, placeholder: "Surround the selection with")
+    }
+
+    // A file just made from a template and opened: the template's text, with
+    // its placeholders to Tab through, and the file saved with it.
+    fn fill(_ template: Snippet, in path: String, unit: String) {
+        guard let view = editor, let shown = showing, shown.path == path else {
+            return
+        }
+
+        var values = snippetValues(SnippetVariables.names(in: template.body))
+        values.unit = unit
+        view.document?.focus(view)
+        view.insertSnippet(FileTemplate.text(template, values))
+        documents?.keep(shown)
     }
 }

@@ -1,0 +1,68 @@
+module Den.Workspace
+
+/// The type a place in a Sable text is in, read from the text before it;
+/// in markup, outside its `@code`'s types, the component.
+///
+/// ```sable
+/// assert(EnclosingType.name(before: "public final class Shape: Base {\n    fn area() {\n        ") == "Shape")
+/// assert(EnclosingType.name(before: "struct A {\n}\nextension B.C {\n    ") == "B.C")
+/// assert(EnclosingType.name(before: "struct A {\n}\n") == "" && EnclosingType.name(before: "// struct A {\n") == "")
+/// assert(EnclosingType.name(before: "@component ShapeRow\n@code {\n    ") == "ShapeRow")
+/// ```
+public enum EnclosingType {
+    /// Its name; empty for a place in none.
+    public static fn name(before text: String) -> String {
+        // For each brace open, the type its line declares, or empty.
+        var open: String[] = []
+        var component = ""
+        var reader = SourceReader()
+        for line in text.lines() {
+            let kinds = reader.read(line)
+            var code = ""
+            for (at, each) in line.toArray().enumerated() {
+                code += kinds[at] == .Code ? "\(each)" : " "
+            }
+
+            if code.hasPrefix("@component ") {
+                component = String(code.dropFirst(11)).trimmed()
+            }
+
+            // Each brace's own words: those since the brace before it.
+            var words = ""
+            for each in code.toArray() {
+                if each == '{' {
+                    open.append(EnclosingType.declared(words))
+                    words = ""
+                } else if each == '}' {
+                    open.popLast()
+                    words = ""
+                } else {
+                    words += "\(each)"
+                }
+            }
+        }
+
+        return open.last(where: { !$0.isEmpty }) ?? component
+    }
+
+    // The type some words declare; empty for none.
+    static fn declared(_ words: String) -> String {
+        let all = words.split(" ").map { String($0) }.filter { !$0.isEmpty }
+        for (at, word) in all.enumerated() {
+            if ["struct", "class", "enum", "union", "protocol", "extension"].contains(word) && at + 1 < all.count {
+                var name = ""
+                for each in all[at + 1].toArray() {
+                    if !each.isLetter && !each.isAsciiDigit && each != '_' && each != '.' {
+                        break
+                    }
+
+                    name += "\(each)"
+                }
+
+                return name
+            }
+        }
+
+        return ""
+    }
+}

@@ -31,10 +31,12 @@ final class FileActions {
     let canPaste: Signal<Bool> = Signal(false)
     let canCompare: Signal<Bool> = Signal(false)
 
-    // A new file or folder waiting for its name: its row, what it is to be,
-    // and whether its field has been seen open.
+    // A new file or folder waiting for its name: its row, what it is to be
+    // (a kind of Den's, or of a template; neither for a folder), and whether
+    // its field has been seen open.
     var naming: FileNode? = none
     var namingKind: NewFileKind? = none
+    var namingTemplate: Snippet? = none
     var namingFolder: String = ""
     var namingSeen: Bool = false
 
@@ -54,6 +56,10 @@ final class FileActions {
     var told: ((String) -> Void)? = none
     var clipboard: (() -> Anbu.Clipboard?)? = none
     var findIn: ((String) -> Void)? = none
+
+    // Puts a template's text in a file made for it and opened, given its
+    // path and its module.
+    var fill: ((Snippet, String, String) -> Void)? = none
 
     // Asked before a file is renamed, given its path, the new one, and what
     // renames it alone: whether the rename is taken over, to rename the type
@@ -124,7 +130,7 @@ final class FileActions {
 
     // A row to type the new name in, in the folder selected or beside the
     // file: Enter makes it, Escape leaves nothing.
-    fn make(_ kind: NewFileKind?) {
+    fn make(_ kind: NewFileKind? = none, template: Snippet? = none) {
         guard let view = navigator.tree else {
             return
         }
@@ -140,16 +146,26 @@ final class FileActions {
             parent.list()
         }
 
-        let made = FileNode(ProjectEntry(name: "", path: "\(folder)/", kind: kind == none ? .Folder : .Other))
+        let made = FileNode(ProjectEntry(name: "", path: "\(folder)/", kind: kind == none && template == none ? .Folder : .Other))
         parent.insert(made, at: 0)
         naming = made
         namingKind = kind
+        namingTemplate = template
         namingFolder = folder
         namingSeen = false
         view.refresh()
         view.select(made)
         view.document?.focus(view)
         view.beginRename(made)
+    }
+
+    // A name typed for a new one, with its extension.
+    fn whole(_ typed: String) -> String {
+        if let template = namingTemplate {
+            return NewFileKind.named(typed, extension: template.shortcut)
+        }
+
+        return namingKind?.named(typed) ?? typed
     }
 
     fn cancelNaming() {
@@ -167,9 +183,11 @@ final class FileActions {
     fn named(_ node: FileNode, _ text: String) {
         let folder = namingFolder
         let kind = namingKind
+        let template = namingTemplate
+        let isFile = kind != none || template != none
         naming = none
         node.parent?.remove(node)
-        let name = kind?.named(text) ?? text
+        let name = whole(text)
         if let problem = FileNaming.problem(name, in: folder, exists: FileWork.exists) {
             log?("\(problem): nothing was made", "warning")
             navigator.tree?.refresh()
@@ -177,16 +195,17 @@ final class FileActions {
         }
 
         let path = WholePath.joined(folder, name)
+        var unit = ""
         do {
-            if let made = kind {
+            if isFile {
                 let parent = FilePath(path).parent ?? FilePath(folder)
                 if !Directory.exists(parent) {
                     try Directory.create(parent, recursive: true)
                 }
 
                 let stem = FilePath(path).stem ?? name
-                let unit = made == .Test && !folder.contains("/src") ? "\(project.name)Tests" : FileNaming.module(of: "\(parent)", root: "\(project.root)")
-                try File.write(FilePath(path), made.text(name: stem, in: unit))
+                unit = kind == .Test && !folder.contains("/src") ? "\(project.name)Tests" : FileNaming.module(of: "\(parent)", root: "\(project.root)")
+                try File.write(FilePath(path), kind?.text(name: stem, in: unit) ?? "")
             } else {
                 try Directory.create(FilePath(path), recursive: true)
             }
@@ -196,11 +215,15 @@ final class FileActions {
             return
         }
 
-        work.steps.append(FileStep(kind: .Made, pairs: [(path, path)], title: "New \(kind?.title ?? "Folder") \(name)"))
+        work.steps.append(FileStep(kind: .Made, pairs: [(path, path)], title: "New \(template?.name ?? kind?.title ?? "Folder") \(name)"))
         navigator.sync([folder, "\(FilePath(path).parent ?? FilePath(folder))"])
         navigator.reveal(path)
-        if kind != none {
+        if isFile {
             documents?.open(path)
+        }
+
+        if let of = template {
+            fill?(of, path, unit)
         }
     }
 
@@ -521,7 +544,7 @@ final class FileActions {
 
         let typed = field.value
         let folder = file === naming ? namingFolder : (FilePath(file.entry.path).parent.map { "\($0)" } ?? "")
-        let name = file === naming ? (namingKind?.named(typed) ?? typed) : FileNaming.renamed(typed, from: file.entry.name)
+        let name = file === naming ? whole(typed) : FileNaming.renamed(typed, from: file.entry.name)
         let problem = typed.isEmpty && file === naming ? none : FileNaming.problem(name, in: folder, renaming: file === naming ? "" : file.entry.name, exists: FileWork.exists, lists: FileWork.lists)
         let said = problem ?? ""
         if hint.peek() != said {

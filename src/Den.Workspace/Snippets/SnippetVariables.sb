@@ -1,0 +1,229 @@
+module Den.Workspace
+
+/// What a snippet's text may name with a `$`, as VS Code's and Rider's do,
+/// and what each is as the snippet is put in: the file, the module and the
+/// type it goes in, the day, the selection and the clipboard. All of it is
+/// given; nothing is read here.
+///
+/// ```sable
+/// var values = SnippetVariables(fileName: "Circle.sb", unit: "Shapes", year: 2026)
+/// assert(values.fill("// $TM_FILENAME_BASE, ${CURRENT_YEAR}\nmodule $MODULE") == "// Circle, 2026\nmodule Shapes")
+/// assert(values.fill("extension ${TYPE:Name} { $1 }") == "extension Name { $1 }")
+/// values.selection = "if a {\n    b()\n}"
+/// assert(values.fill("do {\n\t$SELECTION\n}") == "do {\n\tif a {\n\t\tb()\n\t\\}\n}")
+/// ```
+@derive(Equatable, Debug)
+public struct SnippetVariables: Sendable {
+    /// The file's name, with its extension.
+    public var fileName: String
+
+    /// The module the file is of.
+    public var unit: String
+
+    /// The type the caret is in; empty for none.
+    public var type: String
+    public var selection: String
+    public var clipboard: String
+    public var year: Int
+    public var month: Int
+    public var day: Int
+
+    /// How many spaces one level of indentation is, in the selection and the
+    /// clipboard.
+    public var width: Int
+
+    public init(fileName: String = "", unit: String = "", type: String = "", selection: String = "", clipboard: String = "", year: Int = 0, month: Int = 0, day: Int = 0, width: Int = 4) {
+        self.fileName = fileName
+        self.unit = unit
+        self.type = type
+        self.selection = selection
+        self.clipboard = clipboard
+        self.year = year
+        self.month = month
+        self.day = day
+        self.width = width
+    }
+
+    /// Each there is, and what it is.
+    public static let all: (name: String, said: String)[] = [
+        (name: "SELECTION", said: "the code selected"),
+        (name: "CLIPBOARD", said: "the clipboard"),
+        (name: "TM_FILENAME", said: "the file's name"),
+        (name: "TM_FILENAME_BASE", said: "it without its extension"),
+        (name: "MODULE", said: "the file's module"),
+        (name: "TYPE", said: "the type at the caret"),
+        (name: "CURRENT_YEAR", said: "the year"),
+        (name: "CURRENT_MONTH", said: "the month, 01 to 12"),
+        (name: "CURRENT_DATE", said: "the day of the month, 01 to 31"),
+    ]
+
+    /// What one is, by its name; none for a name that is none of them.
+    public fn value(of name: String) -> String? {
+        return match name {
+            case "SELECTION", "TM_SELECTED_TEXT" => selection
+            case "CLIPBOARD"                     => clipboard.replacing("\r\n", with: "\n")
+            case "TM_FILENAME"                   => fileName
+            case "TM_FILENAME_BASE"              => String(fileName.prefix(FileNaming.stemLength(fileName)))
+            case "MODULE"                        => unit
+            case "TYPE"                          => type
+            case "CURRENT_YEAR"                  => "\(year)"
+            case "CURRENT_MONTH"                 => SnippetVariables.padded(month)
+            case "CURRENT_DATE"                  => SnippetVariables.padded(day)
+            case _                               => none
+        }
+    }
+
+    /// Those a snippet's text names, each once.
+    ///
+    /// ```sable
+    /// assert(SnippetVariables.names(in: "a(${SELECTION}, ${1:$MODULE}) \\$TYPE $OTHER $MODULE") == ["SELECTION", "MODULE"])
+    /// ```
+    public static fn names(in text: String) -> String[] {
+        let all = text.toArray()
+        var found: String[] = []
+        var at = 0
+        while at < all.count {
+            if all[at] == '\\' {
+                at += 2
+                continue
+            }
+
+            guard let (word, end, _) = SnippetVariables.variable(all, at) else {
+                at += 1
+                continue
+            }
+
+            let name = word == "TM_SELECTED_TEXT" ? "SELECTION" : word
+            if !found.contains(name) && SnippetVariables.all.contains(where: { $0.name == name }) {
+                found.append(name)
+            }
+
+            at = end
+        }
+
+        return found
+    }
+
+    /// A snippet's text with those it names filled in; one with nothing to
+    /// be is its default (`${TYPE:Name}`), and what is filled in is text and
+    /// no more, whatever `$` it holds. Text of several lines keeps its shape:
+    /// its lines go under the line it is put on. The placeholders and the
+    /// names that are none of these stay as they are.
+    public fn fill(_ text: String) -> String => String(fill(text.toArray()))
+
+    fn fill(_ all: Char[]) -> Char[] {
+        var made: Char[] = []
+        var at = 0
+        while at < all.count {
+            if all[at] == '\\' && at + 1 < all.count {
+                made.append(all[at])
+                made.append(all[at + 1])
+                at += 2
+                continue
+            }
+
+            guard let (name, end, isBraced) = SnippetVariables.variable(all, at), let known = value(of: name) else {
+                made.append(all[at])
+                at += 1
+                continue
+            }
+
+            if !isBraced {
+                made.append(contentsOf: placed(known, after: made))
+                at = end
+                continue
+            }
+
+            // `${NAME}` or `${NAME:default}`; anything else in the braces is
+            // left to the editor.
+            guard end < all.count, all[end] == '}' || all[end] == ':', let close = SnippetVariables.close(all, from: end) else {
+                made.append(all[at])
+                at += 1
+                continue
+            }
+
+            if known.isEmpty && all[end] == ':' {
+                made.append(contentsOf: fill(all[(end + 1)..<close].toArray()))
+            } else {
+                made.append(contentsOf: placed(known, after: made))
+            }
+
+            at = close + 1
+        }
+
+        return made
+    }
+
+    // A value as a snippet's text says it: its shared indentation off, a tab
+    // a level, the lines after the first as far in as the one it is put on.
+    fn placed(_ value: String, after made: Char[]) -> Char[] {
+        let text = Snippet.text(ofSelection: value, width: width)
+        if !text.contains("\n") {
+            return text.toArray()
+        }
+
+        var margin = ""
+        let line = String(made).split("\n", omittingEmpty: false).last.map { String($0) } ?? ""
+        for each in line.toArray() {
+            if each != ' ' && each != '\t' {
+                break
+            }
+
+            margin += "\(each)"
+        }
+
+        let lines = text.split("\n", omittingEmpty: false).map { String($0) }
+        var placed = lines[0]
+        for next in lines.dropFirst(1) {
+            placed += next.isEmpty ? "\n" : "\n\(margin)\(next)"
+        }
+
+        return placed.toArray()
+    }
+
+    // The name a `$` at a place begins, where what is after it starts, and
+    // whether it is in braces; none where it begins none.
+    static fn variable(_ all: Char[], _ at: Int) -> (String, Int, Bool)? {
+        if all[at] != '$' {
+            return none
+        }
+
+        let isBraced = at + 1 < all.count && all[at + 1] == '{'
+        let start = at + (isBraced ? 2 : 1)
+        var end = start
+        while end < all.count && (all[end].isAsciiLetter || all[end] == '_' || (end > start && all[end].isAsciiDigit)) {
+            end += 1
+        }
+
+        return end > start ? (String(all[start..<end].toArray()), end, isBraced) : none
+    }
+
+    // Where the `}` that closes a variable's braces is.
+    static fn close(_ all: Char[], from: Int) -> Int? {
+        var depth = 0
+        var at = from
+        while at < all.count {
+            if all[at] == '\\' {
+                at += 2
+                continue
+            }
+
+            if all[at] == '$' && at + 1 < all.count && all[at + 1] == '{' {
+                depth += 1
+                at += 1
+            } else if all[at] == '}' {
+                if depth == 0 {
+                    return at
+                }
+
+                depth -= 1
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+
+    static fn padded(_ number: Int) -> String => number < 10 ? "0\(number)" : "\(number)"
+}

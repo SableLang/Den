@@ -9,13 +9,18 @@ module Den.Workspace
 /// let read = SnippetFile.read(text, source: .User)!
 /// assert(read.name == "Guard" && read.shortcut == "guard" && read.place == .Statement && read.body == "guard ${1:condition} else {\n\treturn$0\n}")
 /// assert(SnippetFile.write(read) == text)
+/// let kept = "name: Model\nextension: sb\nlanguage: sable\nplace: file\n---\nmodule $MODULE\n"
+/// let template = SnippetFile.read(kept, source: .Project)!
+/// assert(template.place == .File && template.shortcut == "sb" && SnippetFile.write(template) == kept)
+/// assert(SnippetFile.name(of: template) == "Model.template")
 /// ```
 public enum SnippetFile {
-    /// The extension a snippet's file has.
+    /// The extension a snippet's file has, and a file template's.
     public static let suffix = ".snippet"
+    public static let templateSuffix = ".template"
 
     /// A snippet from its file's text; none where it has no `---`, no
-    /// shortcut, or a place that is no place.
+    /// shortcut (for a template, no name), or a place that is no place.
     public static fn read(_ text: String, source: SnippetSource) -> Snippet? {
         let lines = text.split("\n", omittingEmpty: false).map { String($0) }
         guard let rule = lines.firstIndex(where: { $0.trimmed() == "---" }) else {
@@ -34,7 +39,19 @@ public enum SnippetFile {
             body = String(body.dropLast(1))
         }
 
-        guard let shortcut = fields["shortcut"], !shortcut.isEmpty, let place = SnippetPlace.named(fields["place"] ?? "") else {
+        guard let place = SnippetPlace.named(fields["place"] ?? "") else {
+            return none
+        }
+
+        if place == .File {
+            guard let name = fields["name"], !name.isEmpty else {
+                return none
+            }
+
+            return Snippet(name: name, shortcut: fields["extension"] ?? "", language: fields["language"] ?? "", place: .File, summary: fields["summary"] ?? "", body: body, source: source)
+        }
+
+        guard let shortcut = fields["shortcut"], !shortcut.isEmpty else {
             return none
         }
 
@@ -43,7 +60,7 @@ public enum SnippetFile {
 
     /// A snippet's file's text.
     public static fn write(_ snippet: Snippet) -> String {
-        var made = "name: \(snippet.name)\nshortcut: \(snippet.shortcut)\n"
+        var made = "name: \(snippet.name)\n\(snippet.place == .File ? "extension" : "shortcut"): \(snippet.shortcut)\n"
         if !snippet.language.isEmpty {
             made += "language: \(snippet.language)\n"
         }
@@ -56,7 +73,8 @@ public enum SnippetFile {
         return "\(made)---\n\(snippet.body)\n"
     }
 
-    /// The name of its file: its language and shortcut, of the characters
+    /// The name of its file: its language and shortcut, or a template's
+    /// name, of the characters
     /// a file's name takes everywhere.
     ///
     /// ```sable
@@ -64,13 +82,14 @@ public enum SnippetFile {
     /// assert(SnippetFile.name(of: Snippet(name: "G", shortcut: "a/b c", body: "")) == "a-b-c.snippet")
     /// ```
     public static fn name(of snippet: Snippet) -> String {
-        let named = snippet.language.isEmpty ? snippet.shortcut : "\(snippet.language)-\(snippet.shortcut)"
+        let isTemplate = snippet.place == .File
+        let named = isTemplate ? snippet.name : (snippet.language.isEmpty ? snippet.shortcut : "\(snippet.language)-\(snippet.shortcut)")
         var made = ""
         for each in named.toArray().map({ String([$0]) }) {
             let fits = (each >= "a" && each <= "z") || (each >= "A" && each <= "Z") || (each >= "0" && each <= "9") || each == "-" || each == "_" || each == "."
             made += fits ? each : "-"
         }
 
-        return "\(made)\(suffix)"
+        return "\(made)\(isTemplate ? templateSuffix : suffix)"
     }
 }

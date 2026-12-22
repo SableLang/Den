@@ -4,7 +4,9 @@ module Den.Workspace
 /// for it, the language it is for (by the name a settings file's sections
 /// give it; empty for any) and the place, and its text, in the language
 /// server's snippet syntax: `${1:name}` a placeholder Tab goes to, `$0`
-/// where the caret ends, a tab one level of indentation.
+/// where the caret ends, a tab one level of indentation, `$MODULE` and the
+/// like filled in as it is put in (`SnippetVariables`). One whose place is
+/// a new file is a file's template (`FileTemplate`).
 ///
 /// ```sable
 /// let guarded = Snippet(name: "Guard", shortcut: "guard", language: "sable", place: .Statement, body: "guard ${1:condition} else {\n\treturn$0\n}")
@@ -37,7 +39,7 @@ public struct Snippet: Sendable {
 
     /// What tells it from another: one of the same key over it is put in
     /// its place.
-    public var key: String => "\(language)/\(shortcut)"
+    public var key: String => place == .File ? "file/\(name.lowercased())" : "\(language)/\(shortcut)"
 
     /// Whether it is offered in a file of a language, at a kind of place.
     public fn applies(language wanted: String, place at: SnippetPlace) -> Bool {
@@ -45,14 +47,15 @@ public struct Snippet: Sendable {
     }
 
     /// A selection as a snippet's text: the indentation all its lines
-    /// share taken off, each `width` spaces of what is left a tab, and `$`,
+    /// share taken off, each `width` spaces of what is left a tab (a tab in
+    /// it `width` spaces to begin with), and `$`,
     /// `}` and `\\` kept as they are by a backslash.
     ///
     /// ```sable
     /// assert(Snippet.text(ofSelection: "    if a {\n        b(\"$x\")\n    }") == "if a {\n\tb(\"\\$x\")\n\\}")
     /// ```
     public static fn text(ofSelection selection: String, width: Int = 4) -> String {
-        let lines = selection.split("\n", omittingEmpty: false).map { String($0) }
+        let lines = selection.split("\n", omittingEmpty: false).map { Snippet.spaced(String($0), width: width) }
         var shared = Int.max
         for line in lines where !line.trimmed().isEmpty {
             shared = Snippet.leading(line) < shared ? Snippet.leading(line) : shared
@@ -101,6 +104,22 @@ public struct Snippet: Sendable {
             let tabs = spaces / width
             return Snippet.many("\t", tabs) + chars.dropFirst(tabs * width).joined(separator: "")
         }.joined(separator: "\n")
+    }
+
+    // A line with the tabs it begins with as spaces.
+    static fn spaced(_ line: String, width: Int) -> String {
+        var count = 0
+        var column = 0
+        for each in line.toArray() {
+            if each != ' ' && each != '\t' {
+                break
+            }
+
+            count += 1
+            column += each == '\t' ? width - column % width : 1
+        }
+
+        return column == count ? line : Snippet.many(" ", column) + String(line.dropFirst(count))
     }
 
     // A text so many times over.

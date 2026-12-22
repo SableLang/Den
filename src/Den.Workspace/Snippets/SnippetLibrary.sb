@@ -9,6 +9,8 @@ module Den.Workspace
 /// assert(library.all.filter { $0.shortcut == "guard" && $0.language == "sable" }.map { $0.name } == ["My guard"])
 /// assert(library.offered(language: "Sable", place: .Statement).contains(where: { $0.shortcut == "for" }))
 /// assert(!library.offered(language: "Sable", place: .Declaration).contains(where: { $0.shortcut == "guard" }))
+/// let model = Snippet(name: "Model", shortcut: "sb", place: .File, body: "module $MODULE", source: .Project)
+/// assert(SnippetLibrary(user: [mine], project: [model]).templates == [model] && !SnippetLibrary(project: [model]).offered(language: "Sable", place: .Declaration).contains(model))
 /// assert(library.offered(language: "AXML", place: .Declaration).contains(where: { $0.shortcut == "@code" }))
 /// ```
 @derive(Equatable, Debug)
@@ -42,6 +44,9 @@ public struct SnippetLibrary: Sendable {
 
     /// Those a file of a language offers at a kind of place.
     public fn offered(language: String, place: SnippetPlace) -> Snippet[] => all.filter { $0.applies(language: language, place: place) }
+
+    /// The file templates, the user's and the project's, by their names.
+    public var templates: Snippet[] => all.filter { $0.place == .File }
 
     /// Den's own, for Sable and for Anbu's markup.
     public static let dens: Snippet[] = [

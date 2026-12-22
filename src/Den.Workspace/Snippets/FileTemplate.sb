@@ -1,0 +1,62 @@
+module Den.Workspace
+
+/// A file template: a snippet whose place is a new file (`SnippetPlace.File`),
+/// its shortcut the extension the name typed is given. New File lists them
+/// after Den's kinds; they are kept as snippets are, in `~/.den/templates`
+/// and a project's `.den/templates`.
+public enum FileTemplate {
+    /// A file's text as a template's: the module it is of, and the type or
+    /// tag it is named after, are left to be filled in, and all else is as
+    /// it is. `stem` is the file's name without its extension.
+    ///
+    /// ```sable
+    /// let text = "module Shapes\n\nstruct Circle {\n    let Circles = 1\n}\n"
+    /// assert(FileTemplate.body(of: text, stem: "Circle") == "module $MODULE\n\nstruct $TM_FILENAME_BASE {\n\tlet Circles = 1\n\\}")
+    /// assert(FileTemplate.body(of: "fn main() { }", stem: "main") == "fn main() { \\}")
+    /// ```
+    public static fn body(of text: String, stem: String, width: Int = 4) -> String {
+        let escaped = Snippet.text(ofSelection: text.hasSuffix("\n") ? String(text.dropLast(1)) : text, width: width)
+        // `main` or `util` is a word of its own in a file; `Circle` and
+        // `shape-row` are what the file is named after.
+        let isNamed = stem.contains("-") || (stem.toArray().first?.isUppercase ?? false)
+        var seesModule = false
+        return escaped.split("\n", omittingEmpty: false).map { each in
+            let line = String(each)
+            if !seesModule && line.hasPrefix("module ") {
+                seesModule = true
+                return "module $MODULE"
+            }
+
+            return isNamed ? FileTemplate.replacing(stem, in: line) : line
+        }.joined(separator: "\n")
+    }
+
+    /// The template's text as a new file has it, filled in: ending with a
+    /// line's end, as a file does.
+    public static fn text(_ template: Snippet, _ values: SnippetVariables) -> String {
+        let filled = values.fill(template.body)
+        return filled.isEmpty || filled.hasSuffix("\n") ? filled : "\(filled)\n"
+    }
+
+    // A word of a line put by the file's name, where it stands alone.
+    static fn replacing(_ word: String, in line: String) -> String {
+        let all = line.toArray()
+        let wanted = word.toArray()
+        var made = ""
+        var at = 0
+        while at < all.count {
+            let end = at + wanted.count
+            if end <= all.count && all[at..<end].toArray() == wanted && !(at > 0 && FileTemplate.isWord(all[at - 1])) && !(end < all.count && FileTemplate.isWord(all[end])) {
+                made += "$TM_FILENAME_BASE"
+                at = end
+            } else {
+                made += "\(all[at])"
+                at += 1
+            }
+        }
+
+        return made
+    }
+
+    static fn isWord(_ each: Char) -> Bool => each.isLetter || each.isAsciiDigit || each == '_'
+}

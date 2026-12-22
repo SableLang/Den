@@ -1,0 +1,98 @@
+module KeyPresetTests
+
+// KeyPreset (Den.Workspace): that what each preset says is a chord, and that
+// no chord of one is two commands'. The code editor hears a key before the
+// application does, so the commands of both are in one place.
+
+import Den.Workspace
+import Sable.Testing
+
+let named: String[] = ["Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equals", "LeftBracket", "RightBracket", "Backslash", "Semicolon", "Apostrophe", "Grave", "Comma", "Period", "Slash", "Insert", "Home", "PageUp", "Delete", "End", "PageDown", "Right", "Left", "Down", "Up"]
+
+fn isKey(_ word: String) -> Bool {
+    if named.contains(word) {
+        return true
+    }
+
+    if word.count == 1 {
+        return word >= "A" && word <= "Z"
+    }
+
+    if word.hasPrefix("Number") {
+        return word.count == 7 && (try? Int.parse(String(word.dropFirst(6)))) != none
+    }
+
+    if word.hasPrefix("F"), let number = try? Int.parse(String(word.dropFirst(1))) {
+        return number >= 1 && number <= 24
+    }
+
+    return false
+}
+
+// Written as `KeyChord.save` writes it: each modifier once, in its order, and
+// a key.
+fn isChord(_ text: String) -> Bool {
+    let order = ["Ctrl", "Alt", "Shift", "Meta"]
+    var next = 0
+    let words = text.split("+").map { String($0) }
+    guard let key = words.last, isKey(key) else {
+        return false
+    }
+
+    for word in words.dropLast(1) {
+        while next < order.count && order[next] != word {
+            next += 1
+        }
+
+        if next == order.count {
+            return false
+        }
+
+        next += 1
+    }
+
+    // A key alone is typed, unless it is a function key; Enter with Option
+    // is Den's to hear.
+    return words.contains("Ctrl") || words.contains("Meta") || (key.hasPrefix("F") && key.count > 1) || words.contains("Alt")
+}
+
+@test
+fn aChordIsToldFromWhatIsNone() {
+    expect(isChord("Ctrl+Shift+F5") && isChord("F8") && isChord("Alt+Enter"))
+    expect(!isChord("Shift+Ctrl+A") && !isChord("Cmd+A") && !isChord("Ctrl+Foo") && !isChord("A") && !isChord("Ctrl+"))
+}
+
+@test
+fn everyPresetsChordsAreChords() {
+    for preset in KeyPreset.all {
+        for onMac in [true, false] {
+            for each in preset.bindings(onMac: onMac) where !each.chord.isEmpty {
+                expect(isChord(each.chord), "\(preset.name): \(each.id) is \(each.chord)")
+            }
+        }
+    }
+}
+
+@test
+fn noPresetGivesAChordOrACommandTwice() {
+    for preset in KeyPreset.all {
+        for onMac in [true, false] {
+            var holders: [String: String] = [:]
+            var ids: String[] = []
+            for each in preset.bindings(onMac: onMac) {
+                expect(!ids.contains(each.id), "\(preset.name) binds \(each.id) twice")
+                ids.append(each.id)
+                if !each.chord.isEmpty {
+                    expect(holders[each.chord] == none, "\(preset.name): \(each.chord) is \(each.id) and \(holders[each.chord] ?? "")")
+                    holders[each.chord] = each.id
+                }
+            }
+        }
+    }
+}
+
+@test
+fn densOwnComesFirstAndChangesNothing() {
+    expect(KeyPreset.all.map { $0.name } == ["Xcode", "Rider", "VS Code"])
+    expect(KeyPreset.all[0].name == KeyPreset.den && KeyPreset.all[0].bindings(onMac: true).isEmpty && KeyPreset.all[0].bindings(onMac: false).isEmpty)
+}

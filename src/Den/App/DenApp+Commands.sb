@@ -48,7 +48,7 @@ extension DenApp {
             }
         }
 
-        shownChords[id] = CodeEditorCommands.keys.chord(for: named)
+        editorIds[id] = named
         shownEditing.append(named)
     }
 
@@ -64,7 +64,7 @@ extension DenApp {
     }
 
     // The chord a command is run by, as its own or the editor's key map says.
-    fn chord(for id: String) -> KeyChord => (shownChords[id] ?? keys.chord(for: id)).forPlatform(.current)
+    fn chord(for id: String) -> KeyChord => (editorIds[id].map { CodeEditorCommands.keys.chord(for: $0) } ?? shownChords[id] ?? keys.chord(for: id)).forPlatform(.current)
 
     // It as this platform writes it, or empty for a command with none.
     fn shortcut(of id: String) -> String => ShortcutText.of(chord(for: id), symbols: EditingKeymap.current == .MacOs)
@@ -451,8 +451,14 @@ extension DenApp {
             }
 
             if !editor.selectedText.isEmpty {
+                if !editor.isReadOnly {
+                    DenApp.item(in: menu, "Surround With…") { app.surround() }
+                }
+
                 DenApp.item(in: menu, "New Snippet from Selection…") { app.makeSnippet() }
             }
+
+            DenApp.item(in: menu, "New Template from This File…") { app.makeTemplate() }
 
             let item = MenuItem(label: "Quick Actions…")
             EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in app.quickActions() }

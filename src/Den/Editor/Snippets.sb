@@ -8,7 +8,8 @@ import Den.Workspace
 import Sable.IO
 
 // The snippets: Den's own, the user's in ~/.den/snippets and the project's in
-// its .den/snippets, offered as a word is typed and in the library window
+// its .den/snippets, and the file templates in the `templates` beside each,
+// which New File lists; offered as a word is typed and in the library window
 // (⇧⌘L), where one is put in, made, changed and taken away. The window's
 // fields are this one's, as New Snippet from the editor's selection fills
 // them too. Read at the start, as a project opens and as the window opens.
@@ -16,6 +17,8 @@ final class Snippets {
     // None where there is no home folder to keep them in.
     var user: SnippetFolder?
     var project: SnippetFolder? = none
+    var userTemplates: SnippetFolder?
+    var projectTemplates: SnippetFolder? = none
     let library: Signal<SnippetLibrary> = Signal(SnippetLibrary())
     let problems: Signal<String[]> = Signal([])
 
@@ -46,12 +49,16 @@ final class Snippets {
     // The language of the file shown, by its section's name (sable, axml).
     var shownLanguage = ""
 
-    // Puts a snippet's text in the editor, at the caret.
+    // Puts a snippet's text in the editor, at the caret; makes a file from a
+    // template; and says what those a text names are now.
     var insert: ((String) -> Void)? = none
+    var makeFile: ((Snippet) -> Void)? = none
+    var values: ((String[]) -> SnippetVariables)? = none
     var log: ((String, String) -> Void)? = none
 
     init() {
         user = HomeFolder.path.map { SnippetFolder(FilePath($0).appending(".den/snippets"), source: .User) }
+        userTemplates = HomeFolder.path.map { SnippetFolder(FilePath($0).appending(".den/templates"), source: .User) }
         let snippets = self
         services.completionTriggerCharacters = "\(LanguageSupport.wordCharacters)@"
         services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.offered(in: buffer, at: query.position))) }
@@ -62,15 +69,25 @@ final class Snippets {
 
     fn use(project folder: String) {
         project = folder.isEmpty ? none : SnippetFolder(FilePath(folder).appending(".den/snippets"), source: .Project)
+        projectTemplates = folder.isEmpty ? none : SnippetFolder(FilePath(folder).appending(".den/templates"), source: .Project)
         read()
     }
 
     fn read() {
-        let (mine, mineProblems) = user?.read() ?? ([], [])
-        let (ours, ourProblems) = project?.read() ?? ([], [])
-        library.value = SnippetLibrary(user: mine, project: ours)
-        var all = mineProblems
-        all.append(contentsOf: ourProblems)
+        var layers: Snippet[][] = []
+        var all: String[] = []
+        for folders in [[user, userTemplates], [project, projectTemplates]] {
+            var found: Snippet[] = []
+            for folder in folders {
+                let (kept, wrong) = folder?.read() ?? ([], [])
+                found.append(contentsOf: kept)
+                all.append(contentsOf: wrong)
+            }
+
+            layers.append(found)
+        }
+
+        library.value = SnippetLibrary(user: layers[0], project: layers[1])
         if all != problems.peek() {
             for problem in all {
                 log?("Snippets: \(problem)", "warning")
@@ -78,7 +95,6 @@ final class Snippets {
         }
 
         problems.value = all
-        offer()
     }
 
     // A file's language as snippets name it: its settings section's.
@@ -86,15 +102,17 @@ final class Snippets {
 
     fn offers(_ language: String) -> Bool {
         let wanted = Snippets.language(of: language)
-        return library.peek().all.contains(where: { $0.language.isEmpty || $0.language == wanted })
+        return library.peek().all.contains(where: { $0.place != .File && ($0.language.isEmpty || $0.language == wanted) })
     }
 
-    // Insert Snippet's list, for the file shown, on both services.
-    fn offer(on others: CodeLanguageServices? = none) {
-        let shown = library.peek().all.filter { $0.language.isEmpty || $0.language == shownLanguage }
-        let items = shown.map { CompletionItem($0.name, kind: .Snippet, detail: $0.shortcut, insertText: $0.body, isSnippet: true) }
-        services.snippets = items
-        others?.snippets = items
+    // Those for the file shown, a file's templates not among them: Insert
+    // Snippet's list.
+    var shown: Snippet[] => library.peek().all.filter { $0.place != .File && ($0.language.isEmpty || $0.language == shownLanguage) }
+
+    // A snippet's text with what it names filled in, for the editor.
+    fn filled(_ body: String) -> String {
+        let names = SnippetVariables.names(in: body)
+        return names.isEmpty ? body : (values?(names) ?? SnippetVariables()).fill(body)
     }
 
     // ---- Completion -------------------------------------------------------------------------
@@ -136,7 +154,7 @@ final class Snippets {
             let bare = snippet.shortcut.hasPrefix("@") ? String(snippet.shortcut.dropFirst(1)) : snippet.shortcut
             let text = typedAt && snippet.body.hasPrefix("@") ? String(snippet.body.dropFirst(1)) : snippet.body
             let shown = "```\(snippet.language)\n\(snippet.plain)\n```"
-            made.append(CompletionItem(snippet.shortcut, kind: .Snippet, labelDetail: " \(snippet.name)", detail: snippet.name, documentation: CodeMarkup(markdown: snippet.summary.isEmpty ? shown : "\(snippet.summary)\n\n\(shown)"), sortText: "~\(bare)", filterText: bare, insertText: text, isSnippet: true))
+            made.append(CompletionItem(snippet.shortcut, kind: .Snippet, labelDetail: " \(snippet.name)", detail: snippet.name, documentation: CodeMarkup(markdown: snippet.summary.isEmpty ? shown : "\(snippet.summary)\n\n\(shown)"), sortText: "~\(bare)", filterText: bare, insertText: filled(text), isSnippet: true))
         }
 
         return made
@@ -221,6 +239,14 @@ final class Snippets {
         isOpen.value = true
     }
 
+    // A new file template, of a file's text.
+    fn make(template text: String, extension suffix: String) {
+        chosen.value = ""
+        fill(Snippet(name: "", shortcut: suffix, language: shownLanguage, place: .File, body: text))
+        said.value = "Give it a name, then Save: New File has it then."
+        isOpen.value = true
+    }
+
     // The snippet the fields say, as it is to be kept.
     var written: Snippet {
         get {
@@ -240,12 +266,13 @@ final class Snippets {
 
     fn save() {
         let snippet = written
-        if snippet.shortcut.isEmpty || snippet.body.trimmed().isEmpty {
-            said.value = "A snippet needs a shortcut and its text."
+        let isTemplate = snippet.place == .File
+        if (isTemplate ? snippet.name : snippet.shortcut).isEmpty || snippet.body.trimmed().isEmpty {
+            said.value = isTemplate ? "A file template needs a name and its text." : "A snippet needs a shortcut and its text."
             return
         }
 
-        guard let folder = snippet.source == .Project ? project : user else {
+        guard let folder = folder(of: snippet) else {
             said.value = "There is no home folder to keep it in: neither HOME nor USERPROFILE is set."
             return
         }
@@ -256,9 +283,20 @@ final class Snippets {
             return
         }
 
+        // One made a template, or a snippet of one, goes from where it was.
+        if let was = chosenSnippet, was.path == snippet.path && !was.path.isEmpty && (was.place == .File) != isTemplate {
+            _ = self.folder(of: was)?.remove(was)
+        }
+
         read()
         chosen.value = Snippets.id(of: snippet)
         said.value = "Kept in \(path)."
+    }
+
+    // Where one is kept, by whose it is and whether it is a file's template.
+    fn folder(of snippet: Snippet) -> SnippetFolder? {
+        let isOurs = snippet.source == .Project
+        return snippet.place == .File ? (isOurs ? projectTemplates : userTemplates) : (isOurs ? project : user)
     }
 
     fn remove() {
@@ -266,8 +304,7 @@ final class Snippets {
             return
         }
 
-        let folder = snippet.source == .Project ? project : user
-        if let problem = folder?.remove(snippet) {
+        if let problem = folder(of: snippet)?.remove(snippet) {
             said.value = problem
             return
         }
@@ -280,15 +317,23 @@ final class Snippets {
         }
     }
 
-    // Puts the chosen one in the editor, or the first the search finds.
+    // Puts the chosen one in the editor, or the first the search finds; of a
+    // file's template, makes the file.
     fn put(_ id: String = "") {
         let wanted = id.isEmpty ? chosen.peek() : id
         guard let snippet = library.peek().all.first(where: { Snippets.id(of: $0) == wanted }) ?? Snippets.found(library.peek().all, query.peek()).first else {
             return
         }
 
+        // The window closes now, not at the next frame: it gives the focus
+        // back as it does, which would end the naming of the new file.
         isOpen.value = false
-        insert?(snippet.body)
+        EffectScheduler.shared.flush()
+        if snippet.place == .File {
+            makeFile?(snippet)
+        } else {
+            insert?(snippet.body)
+        }
     }
 
     // Those a search finds: by name, shortcut, summary or language.

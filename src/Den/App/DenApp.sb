@@ -185,6 +185,12 @@ public final class DenApp {
     var showing: OpenDocument? = none
     var shownChords: [String: KeyChord] = [:]
 
+    // What was selected as a snippet was asked for (`keepSelection`).
+    var snippetPlace: TextRange? = none
+
+    // The code editor's own name for each command that is one of its own.
+    var editorIds: [String: String] = [:]
+
     // The editor's commands that are Den's too, under names of its own.
     var shownEditing: String[] = []
     var closing: Bool = false
@@ -811,7 +817,7 @@ public final class DenApp {
 
         if let tree = scope.element(named: "tree") as? TreeView {
             navigator.attach(tree)
-            wireTree(tree, menu: scope.element(named: "projectMenu") as? ContextMenu)
+            wireTree(tree, menu: scope.element(named: "projectMenu") as? ContextMenu, newFile: scope.element(named: "newFileMenu") as? Menu)
         }
 
         // The console's view is the debug area's (ConsoleArea), named in
@@ -952,10 +958,8 @@ public final class DenApp {
 
         snippets.shownLanguage = Snippets.language(of: shown.language.name)
         if let support = language, support.isRunning && support.serves(shown) {
-            snippets.offer(on: support.services)
             view.languageServices = support.services
         } else {
-            snippets.offer()
             view.languageServices = snippets.offers(shown.language.name) ? snippets.services : none
         }
     }
@@ -1233,7 +1237,6 @@ public final class DenApp {
         settings.poll()
         saveAfterPause()
         watchRename()
-        showRefusal()
         fileActions.poll()
         canvas.follow(documents?.items ?? [])
         for part in parts {

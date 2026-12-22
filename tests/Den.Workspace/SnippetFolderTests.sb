@@ -59,3 +59,35 @@ fn aSnippetRemovedIsGone() {
     snippet.path = kept.write(snippet).said
     expect(kept.remove(snippet) == none && kept.read().0.isEmpty)
 }
+
+@test
+fn aTemplateIsKeptUnderItsNameAndReadBack() {
+    let (_, kept) = folder()
+    var template = Snippet(name: "View Model", shortcut: "sb", language: "sable", place: .File, body: "module $MODULE\n\nfinal class $TM_FILENAME_BASE {\n\t$0\n}", source: .User)
+    template.path = kept.write(template).said
+    expect(template.path.hasSuffix("View-Model.template"))
+    let (found, problems) = kept.read()
+    expect(found == [template] && problems.isEmpty)
+    template.name = "Model"
+    expect(kept.write(template).said.hasSuffix("Model.template"))
+    expect(kept.read().0.map { $0.name } == ["Model"])
+}
+
+@test
+fn aTemplateIsNeverOfferedAsASnippet() {
+    let template = Snippet(name: "Any", shortcut: "sb", place: .File, body: "x", source: .User)
+    for place in [SnippetPlace.Anywhere, .Statement, .Declaration] {
+        expect(!template.applies(language: "sable", place: place))
+    }
+
+    expect(SnippetLibrary(user: [template]).templates == [template])
+}
+
+@test
+fn aTemplatesTextIsFilledInForTheNameTyped() {
+    let body = FileTemplate.body(of: "module Shapes\n\nstruct Circle {\n    let of = \"$1\"\n}\n", stem: "Circle")
+    let template = Snippet(name: "Shape", shortcut: "sb", place: .File, body: body)
+    let made = FileTemplate.text(template, SnippetVariables(fileName: "Square.sb", unit: "Forms"))
+    expect(made == "module Forms\n\nstruct Square {\n\tlet of = \"\\$1\"\n\\}\n")
+    expect(NewFileKind.named("Square", extension: "sb") == "Square.sb" && NewFileKind.named("a.md", extension: "sb") == "a.md")
+}

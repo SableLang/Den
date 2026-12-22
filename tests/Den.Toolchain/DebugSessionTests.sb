@@ -106,6 +106,24 @@ fn anAnswerThatComesAfterTheProgramWentOnIsDropped() {
 }
 
 @test
+fn whatAFrameHadIsGoneAsTheProgramGoesOnOrSteps() {
+    for steps in [false, true] {
+        let (session, wire) = launched()
+        session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+        wire.answer("stackTrace", frames)
+        wire.answer("scopes", "{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":1}]}")
+        expect(session.scopes.count == 1 && session.frame != none)
+        if steps {
+            session.step(.Over)
+        } else {
+            session.resume()
+        }
+
+        expect(session.scopes.isEmpty && session.frames.isEmpty && session.frame == none)
+    }
+}
+
+@test
 fn aTrapStopsAtTheProgramsOwnLine() {
     let (session, wire) = launched()
     var why: DebugStop? = none

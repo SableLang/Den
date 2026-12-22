@@ -361,8 +361,10 @@ extension DenApp {
 
     var keysFile: KeysFile? => HomeFolder.path.map { KeysFile(FilePath($0).appending(".den/keys.yaml")) }
 
-    // The user's bindings, read at the start and written as one changes.
+    // The user's bindings, and the preset they are over (KeyPreset), read at
+    // the start and written as one changes.
     fn readKeys() {
+        keys.presetSource = { name in DenApp.preset(name, ofEditor: false) }
         if let file = keysFile {
             let (text, problem) = file.read()
             if let given = text {
@@ -374,10 +376,40 @@ extension DenApp {
             }
         }
 
+        // Den's own keys are a preset too, which changes none.
+        if keys.preset == none {
+            keys.use(named: KeyPreset.den)
+        }
+
+        useEditorKeys()
         let app = self
         keys.observe { map in
             app.writeKeys(map)
+            app.useEditorKeys()
             app.writeShortcuts()
+        }
+    }
+
+    // A preset's keys for Den's commands, or for the code editor's own, which
+    // it has a map of its own for.
+    static fn preset(_ name: String, ofEditor: Bool) -> KeyMapPreset? {
+        guard let preset = KeyPreset.named(name) else {
+            return none
+        }
+
+        var bindings: (String, KeyChord)[] = []
+        for (id, chord) in preset.bindings(onMac: EditingKeymap.current == .MacOs) where id.hasPrefix("editor.") == ofEditor {
+            bindings.append((id, KeyChord.parse(chord) ?? .unbound))
+        }
+
+        return KeyMapPreset(name, bindings: bindings)
+    }
+
+    // The preset chosen, in the code editor's own keys.
+    fn useEditorKeys() {
+        let name = keys.presetName
+        if CodeEditorCommands.keys.presetName != name {
+            CodeEditorCommands.keys.use(DenApp.preset(name, ofEditor: true))
         }
     }
 
@@ -392,6 +424,7 @@ extension DenApp {
     }
 
     fn wireKeyBindings(_ view: KeyBindingsView) {
+        view.presetNames = KeyPreset.all.map { $0.name }
         view.show(commands, keys)
     }
 }

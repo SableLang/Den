@@ -1,0 +1,39 @@
+module Den.Workspace
+
+/// What code selected can go inside (Surround With): Den's forms, and the
+/// user's and the project's snippets that hold `$SELECTION`.
+///
+/// ```sable
+/// assert(SurroundForms.offered(language: "sable").map { $0.name } == ["if", "if let", "for", "while", "do / catch", "defer", "Closure"])
+/// let mine = Snippet(name: "Timed", shortcut: "timed", language: "sable", body: "timed {\n\t$SELECTION\n}", source: .User)
+/// let other = Snippet(name: "Log", shortcut: "log", language: "sable", body: "log($1)", source: .User)
+/// assert(SurroundForms.offered(language: "axml", from: [mine, other]).map { $0.name } == ["@if", "@for", "Element"])
+/// assert(SurroundForms.offered(language: "Sable", from: [mine, other]).last!.name == "Timed")
+/// ```
+public enum SurroundForms {
+    /// Those for a file of a language: Den's, then the snippets among those
+    /// given.
+    public static fn offered(language: String, from snippets: Snippet[] = []) -> Snippet[] {
+        let wanted = language.lowercased()
+        var made = dens.filter { $0.language == wanted }
+        made.append(contentsOf: snippets.filter { each in
+            each.source != .Den && each.place != .File && (each.language.isEmpty || each.language == wanted) && SnippetVariables.names(in: each.body).contains("SELECTION")
+        })
+
+        return made
+    }
+
+    /// Den's own, for Sable and for Anbu's markup.
+    public static let dens: Snippet[] = [
+        Snippet(name: "if", shortcut: "if", language: "sable", place: .Statement, summary: "Done where a condition holds", body: "if ${1:condition} {\n\t$SELECTION\n}$0"),
+        Snippet(name: "if let", shortcut: "iflet", language: "sable", place: .Statement, summary: "Done with what an optional holds", body: "if let ${1:name} = ${2:optional} {\n\t$SELECTION\n}$0"),
+        Snippet(name: "for", shortcut: "for", language: "sable", place: .Statement, summary: "Done for each of a sequence", body: "for ${1:item} in ${2:items} {\n\t$SELECTION\n}$0"),
+        Snippet(name: "while", shortcut: "while", language: "sable", place: .Statement, summary: "Done again while a condition holds", body: "while ${1:condition} {\n\t$SELECTION\n}$0"),
+        Snippet(name: "do / catch", shortcut: "do", language: "sable", place: .Statement, summary: "What it throws, caught", body: "do {\n\t$SELECTION\n} catch {\n\t$0\n}"),
+        Snippet(name: "defer", shortcut: "defer", language: "sable", place: .Statement, summary: "Done as the scope is left", body: "defer {\n\t$SELECTION\n}$0"),
+        Snippet(name: "Closure", shortcut: "closure", language: "sable", place: .Statement, summary: "Kept, to be called", body: "let ${1:work} = { () in\n\t$SELECTION\n}$0"),
+        Snippet(name: "@if", shortcut: "@if", language: "axml", summary: "Shown while a name is true", body: "@if (${1:isShown}) {\n\t$SELECTION\n}$0"),
+        Snippet(name: "@for", shortcut: "@for", language: "axml", summary: "Shown for each of a list", body: "@for (var ${1:row} in ${2:rows}) {\n\t$SELECTION\n}$0"),
+        Snippet(name: "Element", shortcut: "element", language: "axml", summary: "Inside an element", body: "<${1:box}>\n\t$SELECTION\n</$1>$0"),
+    ]
+}

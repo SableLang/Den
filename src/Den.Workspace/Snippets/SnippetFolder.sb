@@ -3,7 +3,8 @@ module Den.Workspace
 import Sable.IO
 
 /// A folder of snippets' files: the user's `~/.den/snippets`, or a
-/// project's `.den/snippets`, shared by committing it.
+/// project's `.den/snippets`, shared by committing it; or of file
+/// templates', `templates` beside each.
 public struct SnippetFolder: Sendable {
     public let path: FilePath
     public let source: SnippetSource
@@ -22,10 +23,10 @@ public struct SnippetFolder: Sendable {
 
         var found: Snippet[] = []
         var problems: String[] = []
-        for name in names.sorted() where name.hasSuffix(SnippetFile.suffix) {
+        for name in names.sorted() where name.hasSuffix(SnippetFile.suffix) || name.hasSuffix(SnippetFile.templateSuffix) {
             let file = path.appending(name)
             guard let text = try? File.read(file), var snippet = SnippetFile.read(text, source: source) else {
-                problems.append("\(file) is no snippet: it needs a shortcut, a place that is anywhere, statement or declaration, and a line of --- before its text")
+                problems.append(name.hasSuffix(SnippetFile.templateSuffix) ? "\(file) is no file template: it needs a name, the place file, and a line of --- before its text" : "\(file) is no snippet: it needs a shortcut, a place that is anywhere, statement or declaration, and a line of --- before its text")
                 continue
             }
 

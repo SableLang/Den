@@ -56,6 +56,29 @@ extension DenApp {
         command("collapseAll", "Collapse All", "Navigate") { actions.collapseAll() }
     }
 
+    // New File's menu, Den's kinds in it: the user's templates and the
+    // project's after them, as they are now. Made here, as an item of a
+    // menu cannot say in markup which of a list it is.
+    fn listTemplates(in menu: Menu) {
+        for child in menu.children where child.hasClass("template") {
+            menu.remove(child)
+        }
+
+        let actions = self.fileActions
+        let templates = snippets.library.peek().templates
+        if !templates.isEmpty {
+            let line = Separator()
+            line.addClass("template")
+            menu.append(line)
+        }
+
+        for template in templates {
+            let item = MenuItem(label: template.name, classes: ["template"])
+            EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in actions.make(template: template) }
+            menu.append(item)
+        }
+    }
+
     // What the actions ask of the window.
     fn wireFiles() {
         let app = self
@@ -95,12 +118,18 @@ extension DenApp {
     // before the tree's own: F2, and Enter on a Mac, rename; Delete puts in
     // the trash; the editing keys act on files. Duplicate has no key: it
     // is the menu's alone, so that ⌘D in the editor stays the editor's.
-    fn wireTree(_ tree: TreeView, menu: ContextMenu?) {
+    fn wireTree(_ tree: TreeView, menu: ContextMenu?, newFile: Menu?) {
         let app = self
         let actions = self.fileActions
         let isMac = EditingKeymap.current == .MacOs
         tree.contextMenu = menu
-        tree.contextMenuOpening = { _, _, _ in actions.restate() }
+        tree.contextMenuOpening = { _, _, _ in
+            actions.restate()
+            if let kinds = newFile {
+                app.listTemplates(in: kinds)
+            }
+        }
+
         tree.renameSelection = { node in
             guard let file = node as? FileNode, file.text == file.entry.name else {
                 return none
