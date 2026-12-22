@@ -1,0 +1,50 @@
+module RequestWriterTests
+
+// A request changed in a `.http` file's text (RequestWriter).
+
+import Den.Http
+import Sable.Testing
+
+let text = "@host = http://h\n\n### A\nPOST {{host}}/a?x=1&y=a+b\n# kept\nX-One: 1\nauthorization: Bearer {{t}}\n// kept too\nX-Two: 2\n\n{\n\n  \"a\": 1\n}\n\n> {% client.log(1) %}\n\n### B\n{{host}}/b\n### C\nGET {{host}}/c"
+
+fn change(_ index: Int, _ edit: RequestEdit) -> String {
+    let (made, why) = RequestWriter.text(text, changing: index, by: edit)
+    return made ?? why
+}
+
+@test
+fn onlyWhatIsChangedChanges() {
+    expect(change(0, .Method(name: "put")) == text.replacing("POST ", with: "PUT "))
+    expect(change(0, .Address(text: "{{host}}/z")) == text.replacing("/a?x", with: "/z?x"))
+    expect(change(0, .Address(text: "http://i/z?q=1")) == text.replacing("{{host}}/a?x=1&y=a+b", with: "http://i/z?q=1"))
+    expect(change(0, .Parameter(index: 0, name: "x", value: "é 2")) == text.replacing("x=1&", with: "x=%C3%A9%202&"))
+    expect(change(0, .Parameter(index: 1, name: "z", value: "a b")) == text.replacing("y=a+b", with: "z=a+b"))
+    expect(change(0, .Parameter(index: 0, name: "", value: "")) == text.replacing("x=1&", with: ""))
+    expect(change(0, .Field(index: 2, name: "X-Two", value: "3")) == text.replacing("X-Two: 2", with: "X-Two: 3"))
+    expect(change(0, .Field(index: 3, name: "X-New", value: "")) == text.replacing("X-Two: 2\n", with: "X-Two: 2\nX-New:\n"))
+    expect(change(0, .Field(index: 0, name: "", value: "")) == text.replacing("X-One: 1\n", with: ""))
+    expect(change(0, .Field(index: 3, name: "", value: "")) == text)
+    expect(change(0, .Authorization(value: "Basic a:b")) == text.replacing("Bearer {{t}}", with: "Basic a:b"))
+    expect(change(0, .Authorization(value: "")) == text.replacing("authorization: Bearer {{t}}\n", with: ""))
+}
+
+@test
+fn aBodyIsPutInTakenOutAndChanged() {
+    expect(change(0, .Body(text: "b\n\nc\n\n")) == text.replacing("{\n\n  \"a\": 1\n}", with: "b\n\nc"))
+    expect(change(0, .Body(text: " \n")) == text.replacing("\n{\n\n  \"a\": 1\n}\n", with: ""))
+    // Without an empty line after it, and at the end of a file without one.
+    expect(change(1, .Body(text: "b")) == text.replacing("/b\n### C", with: "/b\n\nb\n\n### C"))
+    expect(change(2, .Body(text: "b")) == text + "\n\nb\n")
+    expect(change(1, .Field(index: 0, name: "A", value: "1")) == text.replacing("/b\n", with: "/b\nA: 1\n"))
+}
+
+@test
+fn whatWouldBeReadAsSomethingElseIsRefused() {
+    let edits: RequestEdit[] = [.Body(text: "a\n### D\nGET http://evil/"), .Body(text: "< ./file"), .Body(text: "> x"), .Field(index: 0, name: "X", value: "1\nY: 2"), .Field(index: 0, name: "a b\n\nc", value: ""), .Field(index: 0, name: "#X", value: "1"), .Address(text: ""), .Address(text: "http://h/\nX: 1"), .Method(name: "GET /x\nA:"), .Method(name: "")]
+    for edit in edits {
+        let (made, why) = RequestWriter.text(text, changing: 0, by: edit)
+        expect(made == none && why.hasPrefix("Not changed"), "\(edit)")
+    }
+
+    expect(RequestWriter.text(text, changing: 3, by: .Body(text: "")).0 == none)
+}

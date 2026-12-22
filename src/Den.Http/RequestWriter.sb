@@ -1,0 +1,141 @@
+module Den.Http
+
+/// Changes a request in a `.http` file's text, and nothing else in it:
+/// comments, the other requests and what is not changed stay as they are.
+public enum RequestWriter {
+    /// The text with a request, by its index in the file, changed; or none,
+    /// and why, where the change would make something else of the file.
+    ///
+    /// ```sable
+    /// let text = "### A\n# a comment\nPOST http://h/a\n  ?x=1 HTTP/1.1\n# another\nAccept: */*\n\nold\n\n### B\nGET http://h/b\n"
+    /// let (added, _) = RequestWriter.text(text, changing: 0, by: .Parameter(index: 1, name: "y", value: "2"))
+    /// assert(added == "### A\n# a comment\nPOST http://h/a?x=1&y=2 HTTP/1.1\n# another\nAccept: */*\n\nold\n\n### B\nGET http://h/b\n")
+    /// let (bodied, _) = RequestWriter.text(text, changing: 1, by: .Body(text: "new"))
+    /// assert(bodied!.hasSuffix("\n### B\nGET http://h/b\n\nnew\n"))
+    /// assert(RequestWriter.text(text, changing: 0, by: .Body(text: "a\n### C\nGET http://h/c")).0 == none)
+    /// ```
+    public static fn text(_ text: String, changing index: Int, by edit: RequestEdit) -> (String?, String) {
+        let before = RequestFile(text).requests
+        guard index >= 0 && index < before.count else {
+            return (none, "The request is no longer there")
+        }
+
+        let old = before[index]
+        var wanted = old
+        var lines: String[] = []
+        for each in text.split("\n") {
+            lines.append(String(each))
+        }
+
+        match edit {
+            case .Method(let name) => {
+                wanted.method = name.trimmed().uppercased()
+                begin(wanted, &lines)
+            }
+            case .Address(let said) => {
+                if said.trimmed().isEmpty {
+                    return (none, "Not changed: a request needs an address")
+                }
+
+                // With parameters of its own, as one pasted has, they are it.
+                var address = RequestAddress(old.url)
+                address.base = said.trimmed()
+                wanted.url = said.contains("?") ? said.trimmed() : address.written
+                begin(wanted, &lines)
+            }
+            case .Parameter(let at, let name, let value) => {
+                var address = RequestAddress(old.url)
+                address.set(at, name.trimmed(), value)
+                wanted.url = address.written
+                begin(wanted, &lines)
+            }
+            case .Field(let at, let name, let value) => {
+                if at < 0 || at > old.fields.count {
+                    return (none, "The header field is no longer there")
+                }
+
+                put(at, name.trimmed(), value.trimmed(), &wanted, &lines)
+            }
+            case .Authorization(let value) => {
+                let at = old.fields.firstIndex(where: { $0.name.lowercased() == "authorization" })
+                put(at ?? old.fields.count, value.isEmpty ? "" : (at.map { old.fields[$0].name } ?? "Authorization"), value.trimmed(), &wanted, &lines)
+            }
+            case .Body(let said) => {
+                var made: String[] = []
+                for each in said.replacing("\r\n", with: "\n").split("\n") {
+                    made.append(String(each))
+                }
+
+                while let last = made.last, last.trimmed().isEmpty {
+                    made.removeLast()
+                }
+
+                wanted.body = made.joined(separator: "\n")
+                if old.bodyStart >= 0 {
+                    // Its empty line goes with it.
+                    let start = made.isEmpty ? old.headEnd + 1 : old.bodyStart
+                    cut(start, old.bodyEnd, &lines)
+                    lines.insert(contentsOf: made, at: start)
+                } else if !made.isEmpty {
+                    made.insert("", at: 0)
+                    let next = old.headEnd + 1
+                    if next >= lines.count {
+                        made.append("")
+                    } else if !lines[next].trimmed().isEmpty {
+                        made.append("")
+                    }
+
+                    lines.insert(contentsOf: made, at: next)
+                }
+            }
+        }
+
+        // Read again: the one changed is as it was meant, and the others are
+        // as they were.
+        let changed = lines.joined(separator: "\n")
+        let after = RequestFile(changed).requests
+        guard after.count == before.count else {
+            return (none, "Not changed: a .http file would read it as another request")
+        }
+
+        for at in 0..<after.count {
+            if !same(after[at], at == index ? wanted : before[at]) {
+                return (none, "Not changed: a .http file cannot have it as it is written here")
+            }
+        }
+
+        return (changed, "")
+    }
+
+    // The line, or lines, with the method and the address, as one.
+    static fn begin(_ entry: RequestEntry, _ lines: inout String[]) {
+        cut(entry.line, entry.addressEnd, &lines)
+        lines.insert("\(entry.method) \(entry.url)\(entry.version)", at: entry.line)
+    }
+
+    static fn cut(_ first: Int, _ last: Int, _ lines: inout String[]) {
+        for _ in first...last {
+            lines.remove(at: first)
+        }
+    }
+
+    static fn put(_ index: Int, _ name: String, _ value: String, _ entry: inout RequestEntry, _ lines: inout String[]) {
+        let written = "\(name): \(value)".trimmedEnd()
+        if index < entry.fields.count {
+            if name.isEmpty {
+                lines.remove(at: entry.fieldLines[index])
+                entry.fields.remove(at: index)
+            } else {
+                lines[entry.fieldLines[index]] = written
+                entry.fields[index] = RequestVariable(name, value)
+            }
+        } else if !name.isEmpty {
+            lines.insert(written, at: (entry.fieldLines.last ?? entry.addressEnd) + 1)
+            entry.fields.append(RequestVariable(name, value))
+        }
+    }
+
+    static fn same(_ a: RequestEntry, _ b: RequestEntry) -> Bool {
+        return a.name == b.name && a.method == b.method && a.url == b.url && a.fields == b.fields && a.body == b.body && a.followsRedirects == b.followsRedirects && a.problems.map { $0.text } == b.problems.map { $0.text }
+    }
+}

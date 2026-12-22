@@ -1,0 +1,219 @@
+@component RequestForm
+@tag request-form
+@param requests: Requests
+@event sent
+<!-- The request the caret is in as a form (Requests.current): its method and
+     address, parameters, authorization, header fields and body. The file's
+     text is the only copy: what is typed here is written into it, as Enter
+     is pressed or a field is left, and what is typed there is shown here. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    form-rows { @apply flex flex-col gap-1.5 px-3 pt-3 pb-4; }
+    form-line { @apply flex items-center shrink-0 gap-2; }
+    form-title { @apply shrink-0 pt-2 text-[11px] font-semibold text-muted; }
+    form-hint { @apply shrink-0 text-[11px] text-muted; }
+    form-warning { @apply shrink-0 text-[11px]; color: var(--warning); }
+    form-empty { @apply p-4 text-muted; }
+</style>
+@if (hasRequest) {
+    <ScrollView class="grow min-h-0">
+        <form-rows>
+            <form-line>
+                <Select class="w-28 shrink-0" value="@method" on:chosen="@chooseMethod">
+                    @for (var each in methods) {
+                        <Option value="@each" label="@each"/>
+                    }
+                </Select>
+                <TextBox class="grow min-w-0" value="@address" change:value="@typeAddress" placeholder="{{host}}/path" on:submit="@keepAddress" on:blur="@keepAddress"/>
+                <Button label="Send" variant="Primary" on:click="@send"/>
+            </form-line>
+            <form-title>Parameters</form-title>
+            @for (var part in parameters) {
+                <RequestPartRow key="@(part.id)" part="@part" on:changed="@changePart"/>
+            }
+            <form-title>Authorization</form-title>
+            <form-line>
+                <Select class="w-28 shrink-0" value="@kind" on:chosen="@chooseKind">
+                    <Option value="none" label="None"/>
+                    <Option value="basic" label="Basic"/>
+                    <Option value="bearer" label="Bearer"/>
+                    <Option value="other" label="Other"/>
+                </Select>
+                @if (hasUser) {
+                    <TextBox class="grow min-w-0" value="@user" change:value="@typeUser" placeholder="User" on:submit="@keepAuthorization" on:blur="@keepAuthorization"/>
+                }
+                @if (hasSecret) {
+                    <TextBox class="grow min-w-0" value="@secret" change:value="@typeSecret" placeholder="@secretPlaceholder" on:submit="@keepAuthorization" on:blur="@keepAuthorization"/>
+                }
+            </form-line>
+            @if (isExposed) {
+                <form-warning>This is in the file itself, for everyone who has it. Write a name such as @example here, and its value in the private variables.</form-warning>
+            }
+            <form-title>Header Fields</form-title>
+            @for (var part in fields) {
+                <RequestPartRow key="@(part.id)" part="@part" on:changed="@changePart"/>
+            }
+            <form-title>Body</form-title>
+            <TextArea class="w-full h-[180px] font-mono" value="@body" change:value="@typeBody" placeholder="No body" on:blur="@keepBody"/>
+        </form-rows>
+    </ScrollView>
+} else {
+    <form-empty>Put the caret in a request to see it here as a form.</form-empty>
+}
+
+@code {
+    // What is typed and not yet written into the file, and in which request.
+    var typedIn = -1
+    var typedAddress: String? = none
+    var typedUser: String? = none
+    var typedSecret: String? = none
+    var typedBody: String? = none
+
+    var index: Int => requests.current.value
+    var entry: RequestEntry? {
+        get {
+            let all = requests.file.value.requests
+            return index >= 0 && index < all.count ? all[index] : none
+        }
+    }
+
+    var hasRequest: Bool => entry != none
+    var method: String => entry?.method ?? "GET"
+    var methods: (any Any)[] {
+        get {
+            var all = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+            if !all.contains(method) {
+                all.append(method)
+            }
+
+            return Rows.boxed(all)
+        }
+    }
+
+    var isTyping: Bool => typedIn == index
+    var address: String => (isTyping ? typedAddress : none) ?? RequestAddress(entry?.url ?? "").base
+    var body: String => (isTyping ? typedBody : none) ?? (entry?.body ?? "")
+
+    var authorization: RequestAuthorization => RequestAuthorization(entry?.fields.first(where: { $0.name.lowercased() == "authorization" })?.value ?? "")
+    var kind: String => authorization.kind
+    var hasUser: Bool => kind == "basic"
+    var hasSecret: Bool => kind != "none"
+    var user: String => (isTyping ? typedUser : none) ?? authorization.user
+    var secret: String => (isTyping ? typedSecret : none) ?? authorization.secret
+    var secretPlaceholder: String => kind == "basic" ? "Password" : (kind == "bearer" ? "Token" : "Value")
+    var isExposed: Bool => authorization.isExposed
+    var example: String => kind == "basic" ? "{{password}}" : "{{token}}"
+
+    var parameters: RequestPart[] {
+        get {
+            return parts("parameter", RequestAddress(entry?.url ?? "").parameters.enumerated().map { ($0.0, $0.1) })
+        }
+    }
+
+    // All but the one that has a place of its own.
+    var fields: RequestPart[] {
+        get {
+            return parts("field", (entry?.fields ?? []).enumerated().filter { $0.1.name.lowercased() != "authorization" }.map { ($0.0, $0.1) })
+        }
+    }
+
+    fn parts(_ kind: String, _ given: (Int, RequestVariable)[]) -> RequestPart[] {
+        var made: RequestPart[] = []
+        for (at, each) in given {
+            made.append(RequestPart(request: index, index: at, kind: kind, name: each.name, value: each.value))
+        }
+
+        let next = kind == "field" ? (entry?.fields.count ?? 0) : given.count
+        made.append(RequestPart(request: index, index: next, kind: kind, name: "", value: ""))
+        return made
+    }
+
+    fn changePart(_ part: RequestPart) {
+        requests.edit(part.request, part.kind == "field" ? .Field(index: part.index, name: part.name, value: part.value) : .Parameter(index: part.index, name: part.name, value: part.value))
+    }
+
+    fn chooseMethod(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if event.args.value != method {
+            requests.edit(index, .Method(name: event.args.value))
+        }
+    }
+
+    fn chooseKind(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if event.args.value != kind {
+            typedUser = none
+            typedSecret = none
+            requests.edit(index, .Authorization(value: RequestAuthorization.first(event.args.value)))
+        }
+    }
+
+    // What was typed for another request is not this one's.
+    fn begin() {
+        if typedIn != index {
+            typedIn = index
+            typedAddress = none
+            typedUser = none
+            typedSecret = none
+            typedBody = none
+        }
+    }
+
+    fn typeAddress(_ typed: String) {
+        begin()
+        typedAddress = typed
+    }
+
+    fn typeUser(_ typed: String) {
+        begin()
+        typedUser = typed
+    }
+
+    fn typeSecret(_ typed: String) {
+        begin()
+        typedSecret = typed
+    }
+
+    fn typeBody(_ typed: String) {
+        begin()
+        typedBody = typed
+    }
+
+    fn keepAddress() {
+        guard let typed = typedAddress, let shown = entry else {
+            return
+        }
+
+        // What is refused stays, to be put right.
+        if isTyping && (typed == RequestAddress(shown.url).base || requests.edit(index, .Address(text: typed))) {
+            typedAddress = none
+        }
+    }
+
+    fn keepAuthorization() {
+        var made = authorization
+        if !isTyping || (typedUser == none && typedSecret == none) {
+            return
+        }
+
+        made.user = user
+        made.secret = secret
+        if made == authorization || requests.edit(index, .Authorization(value: made.written)) {
+            typedUser = none
+            typedSecret = none
+        }
+    }
+
+    fn keepBody() {
+        guard let typed = typedBody, let shown = entry else {
+            return
+        }
+
+        // Of another request, it was refused there and waits for the caret.
+        if isTyping && (typed == shown.body || requests.edit(index, .Body(text: typed))) {
+            typedBody = none
+        }
+    }
+
+    fn send() {
+        sent()
+    }
+}

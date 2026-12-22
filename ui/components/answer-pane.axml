@@ -4,13 +4,14 @@
 @event environmentAsked
 @event stopped
 @event saved
+@event sent
 <!-- Beside a .http file (Requests): the environment its requests are sent
-     in, and the last one's answer: its status, time and size, then its body,
-     header fields or those before it. The text itself is the answerEditor
+     in, the one at the caret as a form (RequestForm), and the last one's
+     answer: its status, time and size, then its body, header fields or those
+     before it. The text itself is the answerEditor
      under this (ui/editor.axml). -->
 <style>
     :host { @apply flex flex-col shrink-0 min-w-0 text-[12px] bg-side; }
-    :host(.filling) { @apply grow min-h-0; }
     answer-bar { @apply flex items-center shrink-0 gap-2 px-3 h-[30px] border-b border-line; }
     answer-status { @apply min-w-0 truncate font-semibold; }
     answer-status.good { color: var(--den-ok); }
@@ -43,16 +44,20 @@
 @if (hasNote) {
     <answer-note>@note</answer-note>
 }
-@if (hasParts) {
-    <answer-bar>
-        <answer-part class="@bodyClass" on:click="@showBody">Body</answer-part>
+<answer-bar>
+    <answer-part class="@formClass" on:click="@showForm">Request</answer-part>
+    <answer-part class="@bodyClass" on:click="@showBody">Answer</answer-part>
+    @if (hasParts) {
         <answer-part class="@fieldsClass" on:click="@showFields">Header Fields</answer-part>
         <answer-part class="@historyClass" on:click="@showHistory">History</answer-part>
         <answer-gap/>
         @if (canSave) {
             <answer-choice on:click="@save" use:help="Save the whole body as it came">Save As…</answer-choice>
         }
-    </answer-bar>
+    }
+</answer-bar>
+@if (showsForm) {
+    <RequestForm requests="@requests" on:sent="@send"/>
 }
 @if (hasHelp) {
     <answer-help>@help</answer-help>
@@ -123,9 +128,26 @@
     }
 
     var uncheckedSaid: String => "Certificates are not checked in \(environment): anyone between here and the server can read and change what is sent"
-    var note: String => isSending ? "" : (record?.answer.note ?? "")
+    var showsForm: Bool => part == "form"
+
+    // Over the form, why the request was not sent or the file not changed.
+    var note: String {
+        get {
+            if isSending {
+                return ""
+            }
+
+            if showsForm {
+                return requests.unwritten.value.isEmpty ? (refusal == "Stopped" ? "" : refusal) : requests.unwritten.value
+            }
+
+            return record?.answer.note ?? ""
+        }
+    }
+
     var hasNote: Bool => !note.isEmpty
     var hasParts: Bool => !isSending && record != none
+    var formClass: String => showsForm ? "chosen" : ""
     var bodyClass: String => part == "body" ? "chosen" : ""
     var fieldsClass: String => part == "fields" ? "chosen" : ""
     var historyClass: String => part == "history" ? "chosen" : ""
@@ -136,7 +158,7 @@
 
     var help: String {
         get {
-            if isSending || refusal == "Stopped" {
+            if showsForm || isSending || refusal == "Stopped" {
                 return ""
             }
 
@@ -170,6 +192,14 @@
 
             return Rows.boxed(requests.history.of(shown.file, shown.title))
         }
+    }
+
+    fn showForm() {
+        requests.part.value = "form"
+    }
+
+    fn send() {
+        sent()
     }
 
     fn showBody() {

@@ -22,6 +22,10 @@ extension DenApp {
             }
         }
 
+        command("requestForm", "Edit Request as a Form", "Editor", when: shows) {
+            app.requests.part.value = app.requests.part.peek() == "form" ? "body" : "form"
+        }
+
         command("stopRequest", "Stop Request", "Editor", when: { app.requests.sender.isBusy }) { app.requests.stop() }
         command("requestEnvironment", "Choose Request Environment…", "Editor", when: shows) { app.chooseEnvironment() }
         command("saveAnswer", "Save Answer As…", "Editor", when: { app.requests.answers[app.requests.path] != none }) { app.saveAnswer() }
@@ -34,13 +38,14 @@ extension DenApp {
             return (try? document.images.add(encoded: bytes, named: name)) != none
         }
 
+        requests.write = { text in app.writeRequests(text) }
         requests.stale = { () in app.marksStale = true }
         requests.usedPrivate = { folder in app.offerIgnoring(in: folder) }
     }
 
     // Once a frame.
     fn followRequests() {
-        requests.follow(showing)
+        requests.follow(showing, at: caret.peek().line)
         let changes = requests.changes.peek()
         let part = requests.part.peek()
         if changes == answerSeen && part == answerPart {
@@ -54,6 +59,15 @@ extension DenApp {
             view.buffer = CodeBuffer(text)
             view.isReadOnly = true
         }
+    }
+
+    // The file's text changed by the form, as one edit that can be undone.
+    fn writeRequests(_ text: String) -> Bool {
+        guard let view = editor, let shown = showing, shown.path == requests.path, let (range, changed) = shown.difference(to: text) else {
+            return false
+        }
+
+        return view.applyEdits([CodeTextEdit(range: range, text: changed)])
     }
 
     // The request the caret is in, for the jump bar; empty in another file.

@@ -336,6 +336,10 @@ Authorization: Bearer {{token}}
   indented, pictures drawn), its header fields, and the last five answers under
   History. Save As… saves the body, up to 32 MB of it.
 - **Go between requests** by the last step of the jump bar.
+- **A form in place of the text:** press Request over the answer for the request
+  the caret is in: its method and address, parameters, authorization, header
+  fields and body. What you change is written into the file as you press Enter or
+  leave a field, and undone in the editor as any edit is.
 - **Your service's own endpoints:** Editor ▸ Add Request for an Endpoint… lists
   them from its OpenAPI 3 description, and writes the request for the one you
   choose, with a body to fill in. The description is a file of the project's
@@ -476,9 +480,9 @@ Each has an issue with what it will take.
 - **Source Control:** what is left for several repositories
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).
-- **HTTP requests** ([#232](https://github.com/SableLang/Den/issues/232)): a
-  form in place of the text, bodies read from files, `{{$uuid}}` and its like,
-  and descriptions in Swagger 2. Scripts, WebSocket and gRPC are not planned.
+- **HTTP requests** ([#234](https://github.com/SableLang/Den/issues/234)): bodies
+  read from files, `{{$uuid}}` and its like, and descriptions in Swagger 2.
+  Scripts, WebSocket and gRPC are not planned.
 - **Notebooks:** completion and errors in a cell, as the language server does
   not read `.sbnb` files; a run reuses nothing from the one before; pictures
   other than SVG, and export.

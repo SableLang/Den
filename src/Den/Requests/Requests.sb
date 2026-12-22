@@ -20,10 +20,18 @@ final class Requests: ProjectPart {
     // The file shown, and the version of its text that was read.
     var path: String = ""
     var version: Int = -1
+    var source: String = ""
     let file: Signal<RequestFile> = Signal(RequestFile(""))
 
     // Whether the pane is there: while a `.http` file is shown.
     let isShown: Signal<Bool> = Signal(false)
+
+    // The request the caret is in, by its index, which the form shows; -1
+    // for none. Why the form's last change was not made, or empty; and what
+    // puts a changed text in the editor.
+    let current: Signal<Int> = Signal(-1)
+    let unwritten: Signal<String> = Signal("")
+    var write: (String) -> Bool = { _ in false }
 
     // The environments of the file shown, read as it is shown, chosen for
     // and sent; and the one chosen.
@@ -37,7 +45,8 @@ final class Requests: ProjectPart {
     let sending: Signal<String> = Signal("")
     var sendingFrom: String = ""
 
-    // What is shown of an answer: "body", "fields" or "history"; why a
+    // What is shown of an answer: "body", "fields" or "history", or "form",
+    // the request itself; why a
     // request was not sent; and a count that changes with any of it.
     let part: Signal<String> = Signal("body")
     let refusal: Signal<String> = Signal("")
@@ -81,8 +90,8 @@ final class Requests: ProjectPart {
         endpoints.poll()
     }
 
-    // Once a frame, with the file shown, or none.
-    fn follow(_ document: OpenDocument?) {
+    // Once a frame, with the file shown, or none, and the caret's line.
+    fn follow(_ document: OpenDocument?, at line: Int) {
         guard let shown = document, shown.isText && RequestFile.isOne(shown.path) else {
             if isShown.peek() {
                 isShown.value = false
@@ -108,9 +117,44 @@ final class Requests: ProjectPart {
 
         if version != shown.buffer.version {
             version = shown.buffer.version
-            file.value = RequestFile(shown.buffer.text)
+            source = shown.buffer.text
+            file.value = RequestFile(source)
             stale()
         }
+
+        let index = file.peek().requests.lastIndex(where: { $0.start <= line }) ?? -1
+        if current.peek() != index {
+            current.value = index
+            unwritten.value = ""
+        }
+    }
+
+    // Changes a part of a request in the file's text, as its form does. The
+    // text is read again at once: the next change may be this frame's.
+    // Whether it was made; why not is in the console too, as the caret may
+    // be in another request by then.
+    @discardable
+    fn edit(_ index: Int, _ change: RequestEdit) -> Bool {
+        let (text, why) = RequestWriter.text(source, changing: index, by: change)
+        unwritten.value = why
+        guard let made = text else {
+            console.write(why, kind: "error")
+            return false
+        }
+
+        if made == source {
+            return true
+        }
+
+        if !write(made) {
+            return false
+        }
+
+        source = made
+        file.value = RequestFile(made)
+        refusal.value = ""
+        stale()
+        return true
     }
 
     // The nearest folder of the file's, up to the project's, that has an
@@ -202,7 +246,7 @@ final class Requests: ProjectPart {
         // As the file has it: no value of a variable is in the console.
         let took = answer.failure.isEmpty ? " in \(answer.took)" : ""
         console.write(sent.secrets.hidden("\(sent.written): \(answer.said)\(took)"), kind: answer.failure.isEmpty ? "" : "error")
-        if part.peek() == "history" {
+        if part.peek() != "fields" {
             part.value = "body"
         }
 

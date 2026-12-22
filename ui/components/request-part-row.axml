@@ -1,0 +1,57 @@
+@component RequestPartRow
+@tag request-part-row
+@param part: RequestPart
+@event changed: RequestPart
+<!-- A parameter or a header field in a request's form: its name and value,
+     given as Enter is pressed or the field is left; one emptied of its name
+     is taken out. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2; }
+    part-gap { @apply shrink-0 w-[22px]; }
+</style>
+<TextBox class="w-[36%] shrink-0" value="@name" change:value="@typeName" placeholder="@namePlaceholder" on:submit="@keep" on:blur="@keep"/>
+<TextBox class="grow min-w-0" value="@value" change:value="@typeValue" placeholder="Value" on:submit="@keep" on:blur="@keep"/>
+@if (isNew) {
+    <part-gap/>
+} else {
+    <tool-button class="small" on:click="@remove" use:help="Remove"><Icon name="trash-can-outline"/></tool-button>
+}
+
+@code {
+    var typedName: String? = none
+    var typedValue: String? = none
+
+    var name: String => typedName ?? part.name
+    var value: String => typedValue ?? part.value
+    var isNew: Bool => part.isNew
+    var namePlaceholder: String => part.kind == "field" ? "Add a field" : "Add a parameter"
+
+    fn typeName(_ typed: String) {
+        typedName = typed
+    }
+
+    fn typeValue(_ typed: String) {
+        typedValue = typed
+    }
+
+    fn keep() {
+        let name = self.name
+        let value = self.value
+        // A value typed first waits for its name.
+        if name.isEmpty && part.isNew {
+            return
+        }
+
+        typedName = none
+        typedValue = none
+        if name != part.name || value != part.value {
+            changed(RequestPart(request: part.request, index: part.index, kind: part.kind, name: name, value: value))
+        }
+    }
+
+    fn remove() {
+        typedName = none
+        typedValue = none
+        changed(RequestPart(request: part.request, index: part.index, kind: part.kind, name: "", value: ""))
+    }
+}

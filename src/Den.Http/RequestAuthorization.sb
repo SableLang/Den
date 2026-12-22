@@ -1,0 +1,64 @@
+module Den.Http
+
+/// An Authorization field's value in the parts a form has.
+///
+/// ```sable
+/// let basic = RequestAuthorization("basic me {{password}}")
+/// assert(basic.kind == "basic" && basic.user == "me" && basic.secret == "{{password}}" && basic.written == "Basic me:{{password}}")
+/// assert(RequestAuthorization("Bearer {{token}}").secret == "{{token}}" && RequestAuthorization("").kind == "none")
+/// assert(RequestAuthorization("Basic bWU6cHc=").kind == "other" && RequestAuthorization("Digest x").written == "Digest x")
+/// assert(basic.isExposed == false && RequestAuthorization("Bearer abc").isExposed)
+/// ```
+@derive(Equatable, Debug)
+public struct RequestAuthorization: Sendable {
+    /// "none", "basic", "bearer" or "other".
+    public var kind: String = "none"
+    public var user: String = ""
+
+    /// The password, the token, or the whole of another kind.
+    public var secret: String = ""
+
+    public init(_ value: String) {
+        let text = value.trimmed()
+        if text.isEmpty {
+            return
+        }
+
+        kind = "other"
+        secret = text
+        let (scheme, rest) = text.splitOnce(" ").map { (String($0.0).lowercased(), String($0.1).trimmed()) } ?? (text.lowercased(), "")
+        if scheme == "bearer" {
+            kind = "bearer"
+            secret = rest
+        } else if scheme == "basic", let (name, password) = rest.splitOnce(":") ?? rest.splitOnce(" ") {
+            kind = "basic"
+            user = String(name)
+            secret = String(password).trimmed()
+        }
+    }
+
+    /// What a kind begins with: names, for the private file to have the
+    /// values of.
+    public static fn first(_ kind: String) -> String {
+        return match kind {
+            case "basic"  => "Basic {{user}}:{{password}}"
+            case "bearer" => "Bearer {{token}}"
+            case "other"  => "{{authorization}}"
+            case _        => ""
+        }
+    }
+
+    public var written: String {
+        get {
+            return match kind {
+                case "basic"  => "Basic \(user):\(secret)"
+                case "bearer" => "Bearer \(secret)"
+                case "other"  => secret
+                case _        => ""
+            }
+        }
+    }
+
+    /// Whether the secret itself is in the file, not a name for it.
+    public var isExposed: Bool => !secret.isEmpty && !secret.contains("{{")
+}

@@ -97,24 +97,40 @@ public struct RequestFile: Sendable {
                         variables.append(made)
                     } else if !bare.isEmpty {
                         entry.line = at
+                        entry.addressEnd = at
+                        entry.headEnd = at
                         RequestFile.begin(bare, at: at, in: &entry)
                         part = .Fields
                     }
                 }
                 case .Fields => {
+                    if !bare.isEmpty {
+                        entry.headEnd = at
+                    }
+
                     if bare.isEmpty {
                         part = .Body
                     } else if bare.hasPrefix("#") || bare.hasPrefix("//") {
                         RequestFile.note(String(bare.dropFirst(bare.hasPrefix("//") ? 2 : 1)).trimmed(), at: at, in: &entry)
                     } else if entry.fields.isEmpty && line.count > line.trimmedStart().count && (bare.hasPrefix("?") || bare.hasPrefix("&") || bare.hasPrefix("/")) {
-                        entry.url += bare
+                        RequestFile.goOn(bare, at: at, in: &entry)
                     } else if let (name, value) = RequestFile.halves(bare, at: ':') {
                         entry.fields.append(RequestVariable(name, value))
+                        entry.fieldLines.append(at)
                     } else {
                         entry.problems.append(RequestProblem(line: at, text: "This is no header field: a name, a colon and a value; an empty line comes before the body", stops: true))
                     }
                 }
-                case .Body => body.append(line)
+                case .Body => {
+                    body.append(line)
+                    if entry.bodyStart < 0 {
+                        entry.bodyStart = at
+                    }
+
+                    if !bare.isEmpty {
+                        entry.bodyEnd = at
+                    }
+                }
             }
 
             at += 1
@@ -152,6 +168,10 @@ public struct RequestFile: Sendable {
         }
 
         made.body = lines.joined(separator: "\n")
+        if made.bodyEnd < 0 {
+            made.bodyStart = -1
+        }
+
         requests.append(made)
     }
 
@@ -162,6 +182,7 @@ public struct RequestFile: Sendable {
         for version in [" HTTP/1.0", " HTTP/1.1", " HTTP/2", " HTTP/2.0", " HTTP/3"] {
             if said.hasSuffix(version) {
                 said = String(said.dropLast(version.count)).trimmed()
+                entry.version = version
                 break
             }
         }
@@ -174,6 +195,17 @@ public struct RequestFile: Sendable {
 
         if ["GRAPHQL", "GRPC", "WEBSOCKET", "RSOCKET"].contains(entry.method) {
             entry.problems.append(RequestProblem(line: place, text: "Den sends no \(entry.method) requests", stops: true))
+        }
+    }
+
+    // A line the address goes on over; the version may be after the last.
+    static fn goOn(_ line: String, at place: Int, in entry: inout RequestEntry) {
+        var more = RequestEntry()
+        begin(line, at: place, in: &more)
+        entry.url += more.url
+        entry.addressEnd = place
+        if !more.version.isEmpty {
+            entry.version = more.version
         }
     }
 

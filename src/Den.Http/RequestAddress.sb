@@ -1,0 +1,98 @@
+module Den.Http
+
+import Sable.Net
+import Sable.Text
+
+/// An address of a `.http` file in the parts a form has: what is before its
+/// `?`, and the parameters after it. What is not changed is kept as it was
+/// written.
+///
+/// ```sable
+/// var address = RequestAddress("{{host}}/a?q=a%20b&n&t={{ token }}#top")
+/// assert(address.base == "{{host}}/a" && address.parameters == [RequestVariable("q", "a b"), RequestVariable("n", ""), RequestVariable("t", "{{ token }}")])
+/// address.set(1, "x&y", "{{page}} 1")
+/// address.set(3, "z", "")
+/// assert(address.written == "{{host}}/a?q=a%20b&x%26y={{page}}%201&t={{ token }}&z=#top")
+/// address.set(0, "", "")
+/// assert(address.parameters.count == 3)
+/// ```
+public struct RequestAddress: Sendable {
+    public var base: String
+    var pieces: String[] = []
+    let fragment: String
+
+    public init(_ text: String) {
+        let (whole, end) = text.splitOnce("#").map { (String($0.0), "#\($0.1)") } ?? (text, "")
+        fragment = end
+        base = whole
+        if let (before, after) = whole.splitOnce("?") {
+            base = String(before)
+            pieces = String(after).split("&", omittingEmpty: true).map { String($0) }
+        }
+    }
+
+    public var parameters: RequestVariable[] => pieces.map { piece in
+        let (name, value) = RequestAddress.halves(piece)
+        return RequestVariable(RequestAddress.decoded(name), RequestAddress.decoded(value ?? ""))
+    }
+
+    /// Changes a parameter, or adds one after the last; an empty name takes
+    /// it out.
+    public mutating fn set(_ index: Int, _ name: String, _ value: String) {
+        if index < 0 || index > pieces.count {
+            return
+        }
+
+        if name.isEmpty {
+            if index < pieces.count {
+                pieces.remove(at: index)
+            }
+
+            return
+        }
+
+        if index == pieces.count {
+            pieces.append("\(RequestAddress.encoded(name))=\(RequestAddress.encoded(value))")
+            return
+        }
+
+        // Only the half that is another, so that the rest stays as written.
+        let (oldName, oldValue) = RequestAddress.halves(pieces[index])
+        let first = RequestAddress.decoded(oldName) == name ? oldName : RequestAddress.encoded(name)
+        if RequestAddress.decoded(oldValue ?? "") == value {
+            pieces[index] = oldValue.map { "\(first)=\($0)" } ?? first
+        } else {
+            pieces[index] = "\(first)=\(RequestAddress.encoded(value))"
+        }
+    }
+
+    public var written: String => (pieces.isEmpty ? base : "\(base)?\(pieces.joined(separator: "&"))") + fragment
+
+    static fn halves(_ piece: String) -> (String, String?) {
+        guard let (name, value) = piece.splitOnce("=") else {
+            return (piece, none)
+        }
+
+        return (String(name), String(value))
+    }
+
+    static fn decoded(_ text: String) -> String {
+        return .fromUtf8Lossy(PercentEncoding.decode(text.replacing("+", with: " ")))
+    }
+
+    // All but the variables, which stay names.
+    static fn encoded(_ text: String) -> String {
+        var made = ""
+        var rest = text
+        while let (before, after) = rest.splitOnce("{{") {
+            guard let (name, end) = String(after).splitOnce("}}") else {
+                break
+            }
+
+            made += PercentEncoding.encode(String(before), .Component) + "{{\(name)}}"
+            rest = String(end)
+        }
+
+        return made + PercentEncoding.encode(rest, .Component)
+    }
+}
