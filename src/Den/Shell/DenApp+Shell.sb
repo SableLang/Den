@@ -1,0 +1,331 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Platform
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+// Asked things from outside: by the `den` command (`ShellClient`), and by
+// the system, which gives files, folders and links to open.
+extension DenApp {
+    fn registerShell() {
+        let app = self
+        command("installCommand", "Install Command Line Tool…", "Den") { app.installCommand() }
+    }
+
+    // Lets the `den` command find this Den. One drawn with no window is not
+    // for others to find, unless it was started to be.
+    fn startInbox() {
+        guard !options.isOffscreen || takesRequests, let base = ShellClient.place else {
+            return
+        }
+
+        do {
+            inbox = try DenInbox(in: base)
+            sayProject()
+        } catch {
+            console.write("The den command cannot reach this Den: \(error)", kind: "warning")
+        }
+    }
+
+    // What is open here, as the `den` command chooses a Den by.
+    fn sayProject() {
+        inbox?.say(root: hasProject ? "\(project.root)" : "", usedAt: UtcDateTime.now().unixMilliseconds)
+    }
+
+    // A few times a second: what was asked, and what of it is done.
+    fn pollInbox() {
+        let now = Instant.now()
+        guard let inbox = self.inbox, now >= inboxDue else {
+            return
+        }
+
+        inboxDue = now + Duration.milliseconds(100)
+        for (id, request) in inbox.take() {
+            begin(request, id)
+        }
+
+        var left: ShellWait[] = []
+        for wait in shellWaits {
+            let open = documents?.items ?? []
+            if wait.tabs.contains(where: { tab in
+                open.contains(where: { $0 === tab })
+            }) {
+                left.append(wait)
+            } else {
+                inbox.answer(wait.id, DenApp.status(of: wait))
+            }
+        }
+
+        shellWaits = left
+    }
+
+    // A merge given up says so, which keeps git from taking it for done.
+    static fn status(of wait: ShellWait) -> Int => wait.tabs.contains(where: { $0.merge.map { !$0.isDone } ?? false }) ? 1 : 0
+
+    // As Den ends: those who wait are told.
+    fn closeInbox() {
+        guard let inbox = self.inbox else {
+            return
+        }
+
+        for wait in shellWaits {
+            inbox.answer(wait.id, DenApp.status(of: wait))
+        }
+
+        for (id, _) in inbox.take() {
+            inbox.answer(id, 1)
+        }
+
+        shellWaits = []
+        inbox.close()
+        self.inbox = none
+    }
+
+    // With no project open, the one asked about is opened first.
+    fn begin(_ request: ShellRequest, _ id: String) {
+        if hasProject {
+            perform(request, id)
+            return
+        }
+
+        let app = self
+        switchTo(Project(request.root)) { app.perform(request, id) }
+    }
+
+    fn perform(_ request: ShellRequest, _ id: String) {
+        guard let documents = self.documents else {
+            return
+        }
+
+        comeForward()
+        var tabs: OpenDocument[] = []
+        var failed = false
+        match request.action {
+            case .Open(let places) => {
+                for place in places {
+                    if let tab = open(place) {
+                        tabs.append(tab)
+                    } else {
+                        failed = true
+                    }
+                }
+            }
+            case .Text(let text) => {
+                documents.newFile(text)
+                tabs.append(documents.items[documents.items.count - 1])
+            }
+            case .Compare(let original, let modified) => {
+                if let tab = compare(files: own(original), own(modified)) {
+                    tabs.append(tab)
+                } else {
+                    failed = true
+                }
+            }
+            case .Merge(let base, let ours, let theirs, let into) => {
+                if let tab = merge(files: base, ours, theirs, into: own(into)) {
+                    tabs.append(tab)
+                } else {
+                    failed = true
+                }
+            }
+            default => failed = true
+        }
+
+        // Typed in at once: a commit's message.
+        if let view = editor, let last = tabs.last, last.isText {
+            view.document?.focus(view)
+        }
+
+        if request.waits && !tabs.isEmpty {
+            shellWaits.append(ShellWait(id: id, tabs: tabs))
+        } else {
+            inbox?.answer(id, failed ? 1 : 0)
+        }
+    }
+
+    // A path as the project's folder is named here.
+    fn own(_ path: String) -> String {
+        let root = "\(project.root)"
+        let real = (try? project.root.canonical()).map { "\($0)" } ?? root
+        return RunningDen(folder: "", root: root, real: real, usedAt: 0).own(path)
+    }
+
+    // A file opened at its place, one that is not there yet as an unsaved
+    // tab that is saved there; its tab.
+    fn open(_ place: OpenPlace) -> OpenDocument? {
+        guard let documents = self.documents else {
+            return none
+        }
+
+        let path = own(place.path)
+        let isOpen = documents.items.contains(where: { $0.path == path && !$0.isGenerated })
+        if !isOpen && !File.exists(FilePath(path)) {
+            let made = OpenDocument(path: path, title: FileType.shown(WholePath.name(path)), text: "")
+            made.dirty.value = true
+            documents.add(made)
+            return made
+        }
+
+        documents.open(path)
+        guard let shown = documents.active, shown.path == path else {
+            return none
+        }
+
+        if let line = place.line {
+            reveal(TextPosition(line: line - 1, column: (place.column ?? 1) - 1))
+        }
+
+        return shown
+    }
+
+    // Two files side by side: the second can be edited where it is the
+    // project's, and not where it is a copy git made to be looked at.
+    fn compare(files original: String, _ modified: String) -> OpenDocument? {
+        let isOurs = WholePath.isBelow(modified, "\(project.root)") && File.exists(FilePath(modified))
+        guard let before = text(of: original), let after = text(of: modified) else {
+            return none
+        }
+
+        var buffer = CodeBuffer(after)
+        var isReadOnly = true
+        if isOurs, let document = documents?.quietly(open: modified) {
+            buffer = document.buffer
+            isReadOnly = document.isReadOnly
+        }
+
+        // Named by the one that is no copy, where one is.
+        let name = WholePath.name(modified == "/dev/null" ? original : modified)
+        let title = WholePath.name(original) == name ? "\(name) — compared" : "\(WholePath.name(original)) — \(WholePath.name(modified))"
+        showCompared(Comparison(title: title, relative: modified == "/dev/null" ? original : modified, original: original, modified: modified), before, buffer, isReadOnly: isReadOnly)
+        return documents?.active
+    }
+
+    fn text(of path: String) -> String? {
+        do {
+            let text = try File.read(FilePath(path))
+            if text.contains("\0") {
+                console.write("\(path) is not text", kind: "warning")
+                return none
+            }
+
+            return text
+        } catch {
+            console.write("Could not open \(path): \(error)", kind: "error")
+            return none
+        }
+    }
+
+    // Three files merged into a fourth, as git's mergetool asks: with no
+    // base where both sides added the file.
+    fn merge(files base: String, _ ours: String, _ theirs: String, into: String) -> OpenDocument? {
+        guard let mine = text(of: ours), let other = text(of: theirs) else {
+            return none
+        }
+
+        let from = File.exists(FilePath(base)) ? text(of: base) : none
+        let made = MergeTab(file: into, base: from, ours: mine, theirs: other)
+        return start(made, called: WholePath.name(into), asks: false)
+    }
+
+    // The window in front, wherever it was.
+    fn comeForward() {
+        guard var window = application?.window else {
+            return
+        }
+
+        if !window.isVisible {
+            window.show()
+        }
+
+        if window.isMinimised {
+            window.restore()
+        }
+
+        window.focus()
+    }
+
+    // ---- From the system ----------------------------------------------------
+
+    // A file, a folder or a link given by the system, or dropped on the
+    // window: here where it is this project's, or there is none open, else
+    // by the `den` command, which finds the Den it is for or starts one.
+    fn openGiven(_ given: String) {
+        let link = OpenLink.place(given)
+        if OpenLink.isLink(given) && link == none {
+            console.write("\(given) is no link Den can open", kind: "warning")
+            return
+        }
+
+        let path = link?.path ?? given
+        let isFolder = Directory.exists(FilePath(path))
+        let isHere = hasProject && WholePath.isInside(own(path), "\(project.root)") && (!isFolder || own(path) == "\(project.root)")
+        if isHere {
+            comeForward()
+            if !isFolder {
+                _ = open(link ?? DenApp.place(path))
+            }
+
+            return
+        }
+
+        if !hasProject {
+            let app = self
+            let folder = isFolder ? path : ProjectRoot.above(path) ?? FilePath(path).parent.map { "\($0)" } ?? path
+            comeForward()
+            switchTo(Project(folder)) {
+                if !isFolder {
+                    _ = app.open(link ?? DenApp.place(path))
+                }
+            }
+
+            return
+        }
+
+        guard let program = Environment.executablePath else {
+            console.write("Den could not find itself, to open \(path)", kind: "error")
+            return
+        }
+
+        do {
+            _ = try Command("\(program)").arguments(["--", given]).detached().spawn()
+        } catch {
+            console.write("\(path) could not be opened: \(error)", kind: "error")
+        }
+    }
+
+    static fn place(_ path: String) -> OpenPlace {
+        var place = OpenPlace("")
+        place.path = path
+        return place
+    }
+
+    // ---- The command, on the path ---------------------------------------------
+
+    fn installCommand(replacing: Bool = false) {
+        guard let program = Environment.executablePath, let dialogs = self.dialogs else {
+            console.write("Den could not find itself, to install its command", kind: "error")
+            return
+        }
+
+        let install = CommandInstall.standard(home: HomeFolder.path)
+        let app = self
+        do {
+            let file = try install.install(program, replacing: replacing)
+            let folder = file.parent ?? file
+            var options = MessageBoxOptions()
+            options.title = "The den command is installed"
+            options.message = install.isOnPath(folder, Environment.variable("PATH") ?? "")
+                ? "\(file) starts this Den. In a terminal: den . opens the folder it is in, and den --help says the rest."
+                : "\(file) starts this Den. \(folder) may not be where your shell looks for commands: if it does not find den, add that folder to PATH in your shell's profile."
+            dialogs.message(options) { _ in }
+        } catch IoError.AlreadyExists(let path) where !replacing {
+            confirm("Replace \(path)?", "There is a den there already, which may be another program's.", "Replace") { app.installCommand(replacing: true) }
+        } catch {
+            console.write("The den command could not be installed: \(error)", kind: "error")
+        }
+    }
+}

@@ -1,0 +1,102 @@
+module Den.Workspace
+
+/// What a command line given to `den` asks for.
+@derive(Equatable, Debug)
+public union ShellCommand: Sendable {
+    /// Den itself, in this process: nothing given, or an option of its own.
+    Run
+
+    /// Files, folders and links opened, and whether to wait for them.
+    Open(String[], waits: Bool)
+
+    /// What standard input has.
+    Input(waits: Bool)
+
+    /// Two files compared.
+    Compare(String, String, waits: Bool)
+
+    /// Three merged into a fourth, always waited for.
+    Merge(base: String, ours: String, theirs: String, into: String)
+
+    /// How it is used.
+    Help
+
+    /// It says something that cannot be done, and what.
+    Wrong(String)
+
+    /// The options that are Den's own, for a run of it in this process.
+    static let own: String[] = ["--foreground", "--ui", "--hot-reload", "--open", "--theme", "--navigator", "--do"]
+
+    static fn isOwn(_ argument: String) -> Bool => argument.hasPrefix("--ui-") || own.contains(where: { argument == $0 || argument.hasPrefix("\($0)=") })
+
+    /// Reads one. After `--`, everything is a file.
+    ///
+    /// ```sable
+    /// assert(ShellCommand.read([]) == .Run && ShellCommand.read(["--foreground", "."]) == .Run)
+    /// assert(ShellCommand.read(["."]) == .Open(["."], waits: false))
+    /// assert(ShellCommand.read(["--wait", "a.txt"]) == .Open(["a.txt"], waits: true))
+    /// assert(ShellCommand.read(["-"]) == .Input(waits: false))
+    /// assert(ShellCommand.read(["--diff", "a", "b", "--wait"]) == .Compare("a", "b", waits: true))
+    /// assert(ShellCommand.read(["--merge", "b", "o", "t", "f"]) == .Merge(base: "b", ours: "o", theirs: "t", into: "f"))
+    /// assert(ShellCommand.read(["--", "--diff"]) == .Open(["--diff"], waits: false))
+    /// ```
+    public static fn read(_ arguments: String[]) -> ShellCommand {
+        var paths: String[] = []
+        var waits = false
+        var kind = ""
+        var plain = false
+        for argument in arguments {
+            if plain || !argument.hasPrefix("-") {
+                paths.append(argument)
+                continue
+            }
+
+            if isOwn(argument) {
+                return .Run
+            }
+
+            match argument {
+                case "--"           => plain = true
+                case "--wait", "-w" => waits = true
+                case "--help", "-h" => return .Help
+                case "--diff", "--merge", "-" => {
+                    if !kind.isEmpty {
+                        return .Wrong("\(kind) and \(argument) cannot be asked for together")
+                    }
+
+                    kind = argument
+                }
+                case _ => return .Wrong("there is no option \(argument)")
+            }
+        }
+
+        match kind {
+            case "--diff"  => return paths.count == 2 ? .Compare(paths[0], paths[1], waits: waits) : .Wrong("--diff takes two files")
+            case "--merge" => return paths.count == 4 ? .Merge(base: paths[0], ours: paths[1], theirs: paths[2], into: paths[3]) : .Wrong("--merge takes four files: base, ours, theirs, and where the result goes")
+            case "-"       => return paths.isEmpty ? .Input(waits: waits) : .Wrong("- takes no file beside it")
+            case _ => {
+                if paths.isEmpty {
+                    return waits ? .Wrong("--wait takes a file") : .Run
+                }
+
+                return .Open(paths, waits: waits)
+            }
+        }
+    }
+
+    public static let help: String = """
+        usage: den [options] [<folder> | <file>[:line[:column]] | den://open?file=…]...
+
+        Opens them in the Den that has their project open, or in a new one.
+
+          --wait, -w                        return once the tabs are closed
+          --diff <a> <b>                    compare two files
+          --merge <base> <ours> <theirs> <result>
+                                            merge into <result>; ends with 0 once it is resolved
+          -                                 open what standard input has, as an unsaved tab
+          --foreground [<folder>]           run Den in this process, whatever is running
+          --help, -h                        print this
+
+        As git's editor:  git config --global core.editor "den --wait"
+        """
+}

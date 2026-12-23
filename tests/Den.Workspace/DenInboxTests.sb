@@ -1,0 +1,64 @@
+module DenInboxTests
+
+// DenInbox, RunningDens and ProjectRoot (Den.Workspace): how the den command
+// finds a running Den and is answered, in a temporary folder.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+
+@test
+fn aDenIsFoundOnceItHasSaidWhatItHasAndNotAfterItEnds() {
+    let folder = try! Temp.directory(startingWith: "den-running-")
+    let dens = RunningDens(in: folder.path)
+    let inbox = try! DenInbox(in: folder.path)
+    expect(dens.all().isEmpty)
+    inbox.say(root: "", usedAt: 1)
+    expect(dens.all().count == 1 && RunningDen.empty(among: dens.all()) != none)
+    inbox.say(root: "\(folder.path)", usedAt: 2)
+    let den = dens.all()[0]
+    expect(den.root == "\(folder.path)" && den.usedAt == 2 && dens.isRunning(den))
+    inbox.close()
+    expect(dens.all().isEmpty && !dens.isRunning(den))
+}
+
+@test
+fn anAnswerIsReadAfterTheDenEnded() {
+    let folder = try! Temp.directory(startingWith: "den-running-")
+    let dens = RunningDens(in: folder.path)
+    let inbox = try! DenInbox(in: folder.path)
+    inbox.say(root: "/p", usedAt: 1)
+    let den = dens.all()[0]
+    let id = try! dens.ask(den, ShellRequest(root: "/p", action: .Text("a\n"), waits: true))
+    let taken = inbox.take()
+    expect(taken.count == 1 && taken[0].1.action == .Text("a\n") && taken[0].1.waits)
+    inbox.answer(id, 3)
+    inbox.close()
+    expect(dens.answer(of: id, from: den) == 3 && dens.answer(of: id, from: den) == none)
+}
+
+@test
+fn whatCannotBeReadIsAnsweredAsFailed() {
+    let folder = try! Temp.directory(startingWith: "den-running-")
+    let dens = RunningDens(in: folder.path)
+    let inbox = try! DenInbox(in: folder.path)
+    inbox.say(root: "/p", usedAt: 1)
+    let den = dens.all()[0]
+    try! File.write(FilePath(den.folder).appending("x.ask"), "not json")
+    expect(inbox.take().isEmpty && dens.answer(of: "x", from: den) == 1)
+    inbox.close()
+}
+
+@test
+fn aProjectIsTheWorkspaceThenThePackageThenTheRepository() {
+    let folder = try! Temp.directory(startingWith: "den-root-")
+    let root = folder.path
+    try! Directory.create(root.appending("w/a/src"), recursive: true)
+    try! Directory.create(root.appending("w/.git"), recursive: true)
+    let file = "\(root.appending("w/a/src/a.sb"))"
+    expect(ProjectRoot.above(file) == "\(root.appending("w"))")
+    try! File.write(root.appending("w/a/package.sb"), "")
+    expect(ProjectRoot.above(file) == "\(root.appending("w/a"))")
+    try! File.write(root.appending("w/workspace.sb"), "")
+    expect(ProjectRoot.above(file) == "\(root.appending("w"))")
+}

@@ -1,0 +1,77 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// A link that opens a place: `den://open?file=/p/src/a.sb&line=12&column=3`.
+/// It opens a file, and does nothing else, whoever wrote it.
+public enum OpenLink {
+    /// The place a link names; none for any other text.
+    ///
+    /// ```sable
+    /// assert(OpenLink.place("den://open?file=/p/my%20app/a.sb&line=12&column=3")! == OpenPlace("/p/my app/a.sb:12:3"))
+    /// assert(OpenLink.place("den://open?line=2&file=%2Fp%2Fa.sb")!.line == 2)
+    /// assert(OpenLink.place("den://open?line=2") == none && OpenLink.place("den://run?file=/a") == none && OpenLink.place("/p/a.sb") == none)
+    /// assert(OpenLink.place("den://open?file=a.sb") == none)
+    /// ```
+    public static fn place(_ link: String) -> OpenPlace? {
+        var rest = ""
+        for start in ["den://open?", "den://open/?"] {
+            if link.hasPrefix(start) {
+                rest = String(link.dropFirst(start.count))
+            }
+        }
+
+        var place = OpenPlace("")
+        for part in rest.split("&", omittingEmpty: true) {
+            let pair = part.split("=")
+            guard pair.count == 2 else {
+                continue
+            }
+
+            let value = plain(String(pair[1]))
+            match String(pair[0]) {
+                case "file"   => place.path = value
+                case "line"   => place.line = number(value)
+                case "column" => place.column = number(value)
+                case _        => { }
+            }
+        }
+
+        // Of no folder, a path that is not whole would be anywhere.
+        return isWhole(place.path) ? place : none
+    }
+
+    /// Whether it is a link of Den's, one that can be opened or not.
+    public static fn isLink(_ text: String) -> Bool => text.hasPrefix("den:")
+
+    static fn number(_ text: String) -> Int? => (try? Int.parse(text)).flatMap { $0 > 0 ? $0 : none }
+
+    static fn isWhole(_ path: String) -> Bool => path.hasPrefix("/") || WholePath.isWindows(path)
+
+    // With what `%` and two digits stand for.
+    static fn plain(_ text: String) -> String {
+        let bytes = text.utf8Bytes()
+        var read: U8[] = []
+        var at = 0
+        while at < bytes.count {
+            if bytes[at] == 0x25 && at + 2 < bytes.count, let high = digit(bytes[at + 1]), let low = digit(bytes[at + 2]) {
+                read.append(high * 16 + low)
+                at += 3
+            } else {
+                read.append(bytes[at])
+                at += 1
+            }
+        }
+
+        return (try? String.fromUtf8(read)) ?? text
+    }
+
+    static fn digit(_ byte: U8) -> U8? {
+        match byte {
+            case 0x30...0x39 => return byte - 0x30
+            case 0x41...0x46 => return byte - 0x41 + 10
+            case 0x61...0x66 => return byte - 0x61 + 10
+            case _           => return none
+        }
+    }
+}

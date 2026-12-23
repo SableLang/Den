@@ -86,6 +86,15 @@ public final class DenApp {
     var hasProject: Bool = false
     var folderNamed: Bool = false
 
+    // Where the `den` command asks this Den things, when it looks there
+    // next, and the tabs it waits for (`DenApp+Shell`).
+    var inbox: DenInbox? = none
+    var inboxDue: Instant = .now()
+    var shellWaits: ShellWait[] = []
+
+    // Whether it was started as `den` starts one (`--foreground`).
+    var takesRequests: Bool = false
+
     // Whether the view's files are watched and read again as they are
     // saved (`--hot-reload`): for working on Den's view, not otherwise.
     var hotReload: Bool = false
@@ -302,7 +311,8 @@ public final class DenApp {
                     hotReload = true
                     readsUi = true
                 }
-                case "--open" => firstFile = next
+                case "--foreground" => takesRequests = true
+                case "--open"       => firstFile = next
                 case "--theme" => {
                     layout.theme.value = next
                     themeGiven = true
@@ -321,7 +331,7 @@ public final class DenApp {
             }
 
             // Every option but this one takes a value.
-            index += argument.hasPrefix("--") && argument != "--ui-offscreen" && argument != "--hot-reload" && !argument.contains("=") ? 2 : 1
+            index += argument.hasPrefix("--") && argument != "--ui-offscreen" && argument != "--hot-reload" && argument != "--foreground" && !argument.contains("=") ? 2 : 1
         }
 
         let opened = Project(folder)
@@ -415,6 +425,7 @@ public final class DenApp {
         let code = DesktopUiApplication.run(options, desktop: desktop)
         // However it ended: a program waits for the tasks that read what
         // it started.
+        closeInbox()
         closeParts()
         welcome.maker.close()
         welcome.setup.cancel()
@@ -601,6 +612,7 @@ public final class DenApp {
         wireWelcome(document)
         guard let first = startingProject(named: folderNamed || !firstFile.isEmpty) else {
             showWelcome()
+            startInbox()
             EffectScheduler.shared.flush()
             joinSystem(scope)
             return
@@ -619,6 +631,7 @@ public final class DenApp {
             default => { }
         }
 
+        startInbox()
         // The effects the build made run once before the first frame.
         EffectScheduler.shared.flush()
         joinSystem(scope)
@@ -903,6 +916,10 @@ public final class DenApp {
         restoreWindow(opened)
         leaveWelcome()
         offerWorkspace(opened)
+        sayProject()
+        if !options.isOffscreen {
+            application?.platform.addRecent(opened.root)
+        }
     }
 
     // Puts a file in the editor, as it was left, coloured and edited as its
@@ -1057,6 +1074,9 @@ public final class DenApp {
             documents?.check()
             // And the projects other Dens opened.
             memory.refresh()
+            sayProject()
+        } else if event.kind == .OpenRequested {
+            openGiven(event.text)
         } else if event.kind == .ReopenRequested {
             reopen()
         }
@@ -1280,6 +1300,7 @@ public final class DenApp {
         saveAfterPause()
         watchRename()
         followMerge()
+        pollInbox()
         fileActions.poll()
         canvas.follow(documents?.items ?? [])
         for part in parts {

@@ -135,13 +135,8 @@ extension DenApp {
 
     // Another Den, with a folder open: each window is a Den of its own.
     fn openWindow(_ folder: String) {
-        guard let program = Environment.executablePath else {
-            console.write("Den could not find itself, to open \(folder)", kind: "error")
-            return
-        }
-
         do {
-            _ = try Command("\(program)").arguments([folder]).stdin(.Null).stdout(.Null).stderr(.Null).spawn()
+            try ShellClient.start(folder)
         } catch {
             console.write("\(folder) could not be opened in a new window: \(error)", kind: "error")
         }

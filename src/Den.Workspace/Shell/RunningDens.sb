@@ -1,0 +1,44 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The Dens that are running, as another process sees them (`DenInbox`).
+public struct RunningDens {
+    let base: FilePath
+
+    public init(in base: FilePath) {
+        self.base = base
+    }
+
+    public fn all() -> RunningDen[] {
+        var found: RunningDen[] = []
+        for name in (try? Directory.list(base)) ?? [] {
+            let folder = base.appending(name)
+            if let written = try? File.read(folder.appending("den.json")), let den = RunningDen.read(written, folder: "\(folder)"), DenInbox.isHeld(folder) {
+                found.append(den)
+            }
+        }
+
+        return found
+    }
+
+    /// Asks one of them something; its id, to ask for the answer by.
+    public fn ask(_ den: RunningDen, _ request: ShellRequest) throws -> String {
+        let id = "\(UUID.timeOrdered())"
+        try WholeFile.write(request.json, in: "\(FilePath(den.folder).appending("\(id).ask"))")
+        return id
+    }
+
+    /// What it answered, once it has; it is then forgotten.
+    public fn answer(of id: String, from den: RunningDen) -> Int? {
+        let file = FilePath(den.folder).appending("\(id).answer")
+        guard File.exists(file), let written = try? File.read(file) else {
+            return none
+        }
+
+        _ = try? File.remove(file)
+        return (try? Int.parse(written)) ?? 1
+    }
+
+    public fn isRunning(_ den: RunningDen) -> Bool => DenInbox.isHeld(FilePath(den.folder))
+}

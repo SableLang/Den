@@ -1,0 +1,115 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The `den` command put where a shell finds it: a link to the program, or
+/// on Windows, where a link takes rights a user may not have, a script that
+/// starts it.
+public struct CommandInstall {
+    /// The folders it can go in, the first that can be written to taken.
+    public let folders: FilePath[]
+    public let isWindows: Bool
+
+    public init(folders: FilePath[], isWindows: Bool) {
+        self.folders = folders
+        self.isWindows = isWindows
+    }
+
+    /// As this system has them: `/usr/local/bin`, which is on every path, or
+    /// the user's `~/.local/bin`; on Windows, the folder of the user's
+    /// that is on the path from the start.
+    public static fn standard(home: String?) -> CommandInstall {
+        #if os(windows)
+        let local = Environment.variable("LOCALAPPDATA").map { FilePath($0).appending("Microsoft").appending("WindowsApps") }
+        return CommandInstall(folders: local.map { [$0] } ?? [], isWindows: true)
+        #else
+        var folders = [FilePath("/usr/local/bin")]
+        if let own = home {
+            folders.append(FilePath(own).appending(".local/bin"))
+        }
+
+        return CommandInstall(folders: folders, isWindows: false)
+        #endif
+    }
+
+    public var name: String => isWindows ? "den.cmd" : "den"
+
+    // Whether what has the name can be replaced: a link, or a script Den
+    // wrote. A program of that name is somebody's.
+    fn isReplaceable(_ file: FilePath) -> Bool {
+        if isWindows {
+            return ((try? File.read(file)) ?? "").hasPrefix("@rem Den")
+        }
+
+        return (try? File.readLink(file)) != none
+    }
+
+    // Whether the name is taken: a link that leads nowhere is there too.
+    fn isTaken(_ file: FilePath) -> Bool => File.exists(file) || isReplaceable(file)
+
+    /// Puts it there; where it went, also where it was there already. Throws
+    /// what kept it out of the last folder tried, and `AlreadyExists` where
+    /// another `den` has the name, which only `replacing` takes the place of,
+    /// and never of a program.
+    ///
+    /// ```sable
+    /// let folder = try! Temp.directory()
+    /// let one = CommandInstall(folders: [folder.path.appending("bin")], isWindows: true)
+    /// let file = try! one.install(FilePath("/a/den"))
+    /// assert(try! File.read(file).contains("/a/den") && (try? one.install(FilePath("/a/den"))) == file)
+    /// assert((try? one.install(FilePath("/b/den"))) == none && (try? one.install(FilePath("/b/den"), replacing: true)) == file)
+    /// ```
+    public fn install(_ program: FilePath, replacing: Bool = false) throws(IoError) -> FilePath {
+        var failure = IoError.NotFound(path: "a folder for commands")
+        for folder in folders {
+            let file = folder.appending(name)
+            do {
+                if !Directory.exists(folder) {
+                    try Directory.create(folder, recursive: true)
+                }
+
+                if isTaken(file) {
+                    if leads(file, to: program) {
+                        return file
+                    }
+
+                    if !replacing || !isReplaceable(file) {
+                        throw .AlreadyExists(path: "\(file)")
+                    }
+
+                    try File.remove(file)
+                }
+
+                if isWindows {
+                    try File.write(file, script(program))
+                } else {
+                    try File.createSymlink(at: file, to: program)
+                }
+
+                return file
+            } catch IoError.AlreadyExists(let path) {
+                throw .AlreadyExists(path: path)
+            } catch {
+                failure = error
+            }
+        }
+
+        throw failure
+    }
+
+    fn script(_ program: FilePath) -> String => "@rem Den, an IDE for Sable\r\n@\"\(program)\" %*\r\n"
+
+    fn leads(_ file: FilePath, to program: FilePath) -> Bool {
+        return isWindows ? (try? File.read(file)) == script(program) : (try? File.readLink(file)) == program
+    }
+
+    /// Whether a shell with this `PATH` finds what is in a folder.
+    ///
+    /// ```sable
+    /// let one = CommandInstall(folders: [], isWindows: false)
+    /// assert(one.isOnPath(FilePath("/a/bin"), "/usr/bin:/a/bin/:/b") && !one.isOnPath(FilePath("/a"), "/usr/bin:/a/bin"))
+    /// ```
+    public fn isOnPath(_ folder: FilePath, _ path: String) -> Bool {
+        return path.split(isWindows ? ";" : ":", omittingEmpty: true).contains(where: { FilePath(String($0)).lexicallyNormalized() == folder.lexicallyNormalized() })
+    }
+}

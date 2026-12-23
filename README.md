@@ -38,7 +38,8 @@ Den opens the folder it is started in. To open another, name it:
 sable run --release -- ~/Projects/my-package
 ```
 
-With no folder, Den shows the welcome window (⇧⌘1); closing a project with
+It opens in a window of its own and the command returns; where a Den has that
+folder open already, that one comes to the front. With no folder, Den shows the welcome window (⇧⌘1); closing a project with
 the red button or ⇧⌘W comes back to it:
 
 - **Projects you opened before** are listed with their folder, branch and when
@@ -456,10 +457,54 @@ and Den leaves the file alone until you put it right.
 
 ## Command line
 
+**Install Command Line Tool…**, in the Den menu (Help on Linux and Windows),
+puts `den` in `/usr/local/bin`, or in `~/.local/bin` where that cannot be
+written to, and says so if your shell may not look there. Then, in a terminal:
+
+```bash
+den .                      # this folder
+den src/lib.sb:12:3        # a file, at a line and column
+git log | den -            # what is piped, as an unsaved tab
+den --diff old.sb new.sb   # two files side by side
+```
+
+They open in the Den that has the project open, or in a new one. A file that
+does not exist yet is made when you save it. A link does the same as a file
+and its line: `den "den://open?file=/path/a.sb&line=12"`.
+
+With `--wait`, `den` returns once you close the tab, which is what git needs to
+have you write commit messages and rebases in Den:
+
+```bash
+git config --global core.editor "den --wait"
+```
+
+Save the message (⌘S) and close its tab (⌘W). For `git difftool` and
+`git mergetool`:
+
+```bash
+git config --global diff.tool den
+git config --global difftool.den.cmd 'den --wait --diff "$LOCAL" "$REMOTE"'
+git config --global merge.tool den
+git config --global mergetool.den.cmd 'den --merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
+git config --global mergetool.den.trustExitCode true
+```
+
+A merge is done when you press Mark Resolved, or save it with no conflict left;
+closing its tab before that tells git it was not resolved.
+
+You can also drop files on a project's window: a file opens in a tab, a folder
+in a window of its own.
+
+### Options
+
+These run Den in the terminal itself, whatever else is running:
+
 ```bash
 sable run --release -- <folder> [options]
 ```
 
+- `--foreground`: run it here, with none of the options below.
 - `--open <file>[:line[:column]]`: a file to open, at a place.
 - `--theme dark|light|system`: the appearance for this run.
 - `--navigator <name>`: the navigator to start on (`project`, `find`,
@@ -516,6 +561,10 @@ Each has an issue with what it will take.
 - **HTTP requests** ([#234](https://github.com/SableLang/Den/issues/234)): bodies
   read from files, `{{$uuid}}` and its like, and descriptions in Swagger 2.
   Scripts, WebSocket and gRPC are not planned.
+- **Den in the system** ([#100](https://github.com/SableLang/Den/issues/100)):
+  Open With Den in the Finder and other file managers, folders dropped on its
+  icon, and `den://` links pressed in a browser, which wait on Den being an
+  installed application ([#104](https://github.com/SableLang/Den/issues/104)).
 - **Notebooks:** completion and errors in a cell, as the language server does
   not read `.sbnb` files; a run reuses nothing from the one before; pictures
   other than SVG, and export.

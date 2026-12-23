@@ -1,0 +1,35 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// The project a file is in, looked for above it.
+public enum ProjectRoot {
+    /// The folder of the outermost workspace above a path, or else of the
+    /// nearest package, or else of the nearest repository; none where it is
+    /// in nothing.
+    public static fn above(_ path: String) -> String? {
+        var package: String? = none
+        var workspace: String? = none
+        var repository: String? = none
+        var at = Directory.exists(FilePath(path)) ? FilePath(path) : FilePath(path).parent
+        while let folder = at {
+            if File.exists(folder.appending("workspace.sb")) {
+                workspace = "\(folder)"
+            }
+
+            if package == none && File.exists(folder.appending("package.sb")) {
+                package = "\(folder)"
+            }
+
+            // A folder, or a worktree's file.
+            let git = folder.appending(".git")
+            if repository == none && (Directory.exists(git) || File.exists(git)) {
+                repository = "\(folder)"
+            }
+
+            at = folder.parent
+        }
+
+        return workspace ?? package ?? repository
+    }
+}

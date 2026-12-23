@@ -65,8 +65,19 @@ extension DenApp {
             }
         }
 
-        // A folder dropped anywhere on it opens; of a file, the folder it is in.
+        // A folder dropped anywhere on it opens; of a file, the folder it is
+        // in. On a project's window, where nothing else took it, a file opens
+        // in a tab and a folder in a window of its own.
         EventRouter.addHandler(Anbu.Input.DropEvent.self, on: document.root) { _, event in
+            if !event.handled && app.hasProject && !(welcome.isShown.peek() && app.isInWelcome(event.source)) && !event.args.files.isEmpty {
+                event.handled = true
+                for file in event.args.files {
+                    app.openGiven(file)
+                }
+
+                return
+            }
+
             guard welcome.isShown.peek() && app.isInWelcome(event.source), let dropped = event.args.files.first else {
                 return
             }
@@ -116,7 +127,10 @@ extension DenApp {
         }
 
         // Those pinned stay.
-        DenApp.item(in: menu, "Clear Menu", enabled: welcome.recents.peek().contains(where: { !$0.isPinned })) { app.memory.relist { $0.clear() } }
+        DenApp.item(in: menu, "Clear Menu", enabled: welcome.recents.peek().contains(where: { !$0.isPinned })) {
+            app.memory.relist { $0.clear() }
+            app.application?.platform.clearRecents()
+        }
     }
 
     fn showRecentMenu(_ place: RecentPlace) {
@@ -345,6 +359,7 @@ extension DenApp {
         memory.keepWindow()
         hasProject = false
         title.value = "Den"
+        sayProject()
         showWelcome()
     }
 

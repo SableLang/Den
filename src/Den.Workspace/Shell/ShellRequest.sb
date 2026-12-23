@@ -1,0 +1,116 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// One thing asked of a running Den, as it is written in its inbox
+/// (`DenInbox`): the project it is about, what to do, and whether the one who
+/// asks waits for the tabs to be closed.
+///
+/// ```sable
+/// let place = OpenPlace("/p/a.sb:3:7")
+/// let asked = ShellRequest(root: "/p", action: .Open([place, OpenPlace("/p/b.sb")]), waits: true)
+/// assert(ShellRequest.read(asked.json) == asked)
+/// let merge = ShellRequest(root: "/p", action: .Merge(base: "/t/b", ours: "/t/o", theirs: "/t/t", into: "/p/a.sb"), waits: true)
+/// assert(ShellRequest.read(merge.json) == merge)
+/// assert(ShellRequest.read("{}") == none && ShellRequest.read("no") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct ShellRequest: Sendable {
+    /// The project's folder, opened where the Den asked has none open.
+    public var root: String
+    public var action: ShellAction
+    public var waits: Bool
+
+    public init(root: String, action: ShellAction, waits: Bool) {
+        self.root = root
+        self.action = action
+        self.waits = waits
+    }
+
+    /// Read from what `json` wrote; none where it is something else.
+    public static fn read(_ written: String) -> ShellRequest? {
+        let action: ShellAction
+        guard let value = try? parse(written) else {
+            return none
+        }
+
+        let kind = ShellRequest.said(value, "action")
+        let files = itemsOf(field(value, "files") ?? .Null)
+        let paths = files.map { ShellRequest.said($0, "path") }
+        match kind {
+            case "open" => {
+                var places: OpenPlace[] = []
+                for each in files {
+                    var place = OpenPlace("")
+                    place.path = ShellRequest.said(each, "path")
+                    place.line = field(each, "line").flatMap { asInteger($0, as: Int.self) }
+                    place.column = field(each, "column").flatMap { asInteger($0, as: Int.self) }
+                    places.append(place)
+                }
+
+                action = .Open(places)
+            }
+            case "text" => action = .Text(ShellRequest.said(value, "text"))
+            case "compare" => {
+                guard paths.count == 2 else {
+                    return none
+                }
+
+                action = .Compare(original: paths[0], modified: paths[1])
+            }
+            case "merge" => {
+                guard paths.count == 4 else {
+                    return none
+                }
+
+                action = .Merge(base: paths[0], ours: paths[1], theirs: paths[2], into: paths[3])
+            }
+            case _ => return none
+        }
+
+        return ShellRequest(root: said(value, "root"), action: action, waits: field(value, "waits").flatMap { asBool($0) } ?? false)
+    }
+
+    static fn said(_ value: JsonValue, _ name: String) -> String => field(value, name).flatMap { asText($0) } ?? ""
+
+    static fn file(_ place: OpenPlace) -> JsonValue {
+        var members = [member("path", text(place.path))]
+        if let line = place.line {
+            members.append(member("line", integer(line)))
+        }
+
+        if let column = place.column {
+            members.append(member("column", integer(column)))
+        }
+
+        return object(members)
+    }
+
+    static fn files(_ paths: String[]) -> JsonValue => array(paths.map { object([member("path", text($0))]) })
+
+    public var json: String {
+        get {
+            var members = [member("root", text(root)), member("waits", boolean(waits))]
+            match action {
+                case .Open(let places) => {
+                    members.append(member("action", text("open")))
+                    members.append(member("files", array(places.map { ShellRequest.file($0) })))
+                }
+                case .Text(let written) => {
+                    members.append(member("action", text("text")))
+                    members.append(member("text", text(written)))
+                }
+                case .Compare(let original, let modified) => {
+                    members.append(member("action", text("compare")))
+                    members.append(member("files", ShellRequest.files([original, modified])))
+                }
+                case .Merge(let base, let ours, let theirs, let into) => {
+                    members.append(member("action", text("merge")))
+                    members.append(member("files", ShellRequest.files([base, ours, theirs, into])))
+                }
+            }
+
+            return render(object(members))
+        }
+    }
+}

@@ -1,0 +1,259 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Text
+
+// The `den` command, as a shell or git runs it: what is asked is passed to
+// the Den that has the project open, or to one started for it, and answered
+// with what this process ends with. Nothing of a window is made here.
+public struct ShellClient {
+    // Where running Dens are asked things; none with no home folder.
+    static var place: FilePath? => HomeFolder.path.map { FilePath($0).appending(".den/running") }
+
+    /// Runs a command line; what the process ends with, or none where it is
+    /// Den itself that is to run.
+    public static fn run(_ arguments: String[]) -> Int? {
+        let command = ShellCommand.read(arguments)
+        if command == .Run {
+            return none
+        }
+
+        if command == .Help {
+            print(ShellCommand.help)
+            return 0
+        }
+
+        guard let base = place else {
+            return fail("there is no home folder to find a running Den by")
+        }
+
+        do {
+            return try ShellClient(base).perform(command)
+        } catch let failure as ShellFailure {
+            return fail(failure.said)
+        } catch {
+            return fail("\(error)")
+        }
+    }
+
+    static fn fail(_ why: String) -> Int {
+        Sable.IO.Console.writeErrorLine("den: \(why)")
+        return 1
+    }
+
+    let dens: RunningDens
+
+    init(_ base: FilePath) {
+        dens = RunningDens(in: base)
+    }
+
+    fn perform(_ command: ShellCommand) throws -> Int {
+        let here = ShellClient.whole(".")
+        match command {
+            case .Open(let paths, let waits) => return try open(paths, waits: waits, from: here)
+            case .Input(let waits) => {
+                var input = Sable.IO.Console.standardInput
+                let text = String.fromUtf8Lossy(try input.readToEnd())
+                return try ask(at: here, .Text(text), waits: waits)
+            }
+            case .Compare(let original, let modified, let waits) => {
+                for each in [original, modified] {
+                    if Directory.exists(FilePath(each)) {
+                        return ShellClient.fail("\(each) is a folder: --diff compares two files")
+                    }
+                }
+
+                return try ask(at: here, .Compare(original: ShellClient.whole(original), modified: ShellClient.whole(modified)), waits: waits)
+            }
+            case .Merge(let base, let ours, let theirs, let into) => {
+                return try ask(at: here, .Merge(base: ShellClient.whole(base), ours: ShellClient.whole(ours), theirs: ShellClient.whole(theirs), into: ShellClient.whole(into)), waits: true)
+            }
+            case .Wrong(let why) => return ShellClient.fail("\(why); den --help says how it is used")
+            case _               => return 0
+        }
+    }
+
+    // A path from the root with no symbolic link in it; of a file that is
+    // not there yet, its folder's.
+    static fn whole(_ path: String) -> String {
+        let named = FilePath(path).absolute().lexicallyNormalized()
+        if let real = try? named.canonical() {
+            return "\(real)"
+        }
+
+        if let folder = named.parent, let name = named.fileName, let real = try? folder.canonical() {
+            return "\(real.appending(name))"
+        }
+
+        return "\(named)"
+    }
+
+    // The files of one Den asked of it together, a folder each of its own.
+    fn open(_ paths: String[], waits: Bool, from here: String) throws -> Int {
+        var status = 0
+        var files: OpenPlace[] = []
+        for path in paths {
+            if OpenLink.isLink(path) {
+                guard let place = OpenLink.place(path) else {
+                    return ShellClient.fail("\(path) is no link Den can open: den://open?file=<path>&line=<line>")
+                }
+
+                files.append(place)
+                continue
+            }
+
+            if Directory.exists(FilePath(path)) {
+                let folder = ShellClient.whole(path)
+                let den = try RunningDen.with(project: folder, among: dens.all()) ?? opening(folder)
+                status = try ask(den, ShellRequest(root: folder, action: .Open([]), waits: false))
+                continue
+            }
+
+            // A name with a colon of its own is that file.
+            var place = OpenPlace(path)
+            if File.exists(FilePath(path)) {
+                place = OpenPlace("")
+                place.path = path
+            }
+
+            files.append(place)
+        }
+
+        for index in 0..<files.count {
+            files[index].path = ShellClient.whole(files[index].path)
+            let path = files[index].path
+            if Directory.exists(FilePath(path)) {
+                return ShellClient.fail("\(path) is a folder")
+            }
+
+            if let folder = FilePath(path).parent, !Directory.exists(folder) {
+                return ShellClient.fail("there is no folder \(folder)")
+            }
+        }
+
+        // Several files of several projects: each Den is asked, then waited
+        // for in turn.
+        var asked: (RunningDen, String)[] = []
+        var left = files
+        while let first = left.first {
+            let den = try den(for: first.path, from: here)
+            var together: OpenPlace[] = []
+            var others: OpenPlace[] = []
+            for place in left {
+                if place.path == first.path || RunningDen.holding(place.path, among: [den]) != none {
+                    together.append(place)
+                } else {
+                    others.append(place)
+                }
+            }
+
+            let request = ShellRequest(root: rootFor(first.path, from: here), action: .Open(together), waits: waits)
+            asked.append((den, try dens.ask(den, request)))
+            left = others
+        }
+
+        for (den, id) in asked {
+            let one = wait(for: id, from: den)
+            status = one == 0 ? status : one
+        }
+
+        return status
+    }
+
+    // Asked of the Den of the folder the shell is in.
+    fn ask(at here: String, _ action: ShellAction, waits: Bool) throws -> Int {
+        return try ask(try den(for: here, from: here), ShellRequest(root: rootFor(here, from: here), action: action, waits: waits))
+    }
+
+    fn ask(_ den: RunningDen, _ request: ShellRequest) throws -> Int {
+        return wait(for: try dens.ask(den, request), from: den)
+    }
+
+    // What git keeps in its own folder — a commit's message, a rebase's
+    // list — is the project's git was run in: a worktree's are in the main
+    // one's folder.
+    fn about(_ path: String, from here: String) -> String {
+        return WholePath.slashed(path).contains("/.git/") && ProjectRoot.above(here) != none ? here : path
+    }
+
+    // The project's folder a path is about, or with none its own folder.
+    fn rootFor(_ path: String, from here: String) -> String {
+        let about = self.about(path, from: here)
+        if let root = ProjectRoot.above(about) {
+            return root
+        }
+
+        return Directory.exists(FilePath(about)) ? about : FilePath(about).parent.map { "\($0)" } ?? about
+    }
+
+    // The Den a path is asked of: the one whose project it is in; for a
+    // path of no project, the one used last; else one opened for it.
+    fn den(for path: String, from here: String) throws -> RunningDen {
+        let all = dens.all()
+        let about = self.about(path, from: here)
+        if let one = RunningDen.with(project: about, among: all) ?? RunningDen.holding(about, among: all) {
+            return one
+        }
+
+        if ProjectRoot.above(about) == none, let one = RunningDen.last(among: all) {
+            return one
+        }
+
+        return try opening(rootFor(path, from: here))
+    }
+
+    // A Den with nothing open, which opens the project as it is asked; or
+    // one started with it.
+    fn opening(_ root: String) throws -> RunningDen {
+        if let one = RunningDen.empty(among: dens.all()) {
+            return one
+        }
+
+        let child = try ShellClient.start(root)
+        // As long as a first start on a slow machine may take.
+        for _ in 0..<600 {
+            if let one = RunningDen.with(project: root, among: dens.all()) {
+                return one
+            }
+
+            if let status = child.tryWait() {
+                throw ShellFailure.NotStarted("it ended with \(status)")
+            }
+
+            Thread.sleep(.milliseconds(100))
+        }
+
+        throw ShellFailure.NotStarted("it has not said it is ready in a minute")
+    }
+
+    // Another Den with a folder open, which outlives this process and the
+    // terminal it is in.
+    @discardable
+    static fn start(_ folder: String) throws -> Child {
+        guard let program = Environment.executablePath else {
+            throw ShellFailure.NotStarted("Den could not find itself")
+        }
+
+        return try Command("\(program)").arguments(["--foreground", folder]).workingDirectory(folder).detached().spawn()
+    }
+
+    // Until it is answered; 1 where the Den asked ended without that.
+    fn wait(for id: String, from den: RunningDen) -> Int {
+        while true {
+            if let status = dens.answer(of: id, from: den) {
+                return status
+            }
+
+            if !dens.isRunning(den) {
+                // It may have answered as it ended.
+                return dens.answer(of: id, from: den) ?? ShellClient.fail("Den ended before it was done")
+            }
+
+            Thread.sleep(.milliseconds(50))
+        }
+    }
+}

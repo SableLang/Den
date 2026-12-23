@@ -1,0 +1,119 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// Where a running Den is asked things by another process: a folder of its
+/// own under `~/.den/running`, with a lock it holds for as long as it runs,
+/// which the system lets go of however it ends.
+///
+/// What is asked is a file there (`RunningDens.ask`), taken once a frame or
+/// so; what came of it is another (`answer`), which the one who asked waits
+/// for. Only the user can read or write the folder.
+///
+/// ```sable
+/// let folder = try! Temp.directory()
+/// let inbox = try! DenInbox(in: folder.path)
+/// inbox.say(root: "/p", usedAt: 1)
+/// let dens = RunningDens(in: folder.path)
+/// let den = dens.all()[0]
+/// let asked = try! dens.ask(den, ShellRequest(root: "/p", action: .Open([]), waits: false))
+/// let taken = inbox.take()
+/// assert(taken.count == 1 && taken[0].0 == asked && inbox.take().isEmpty)
+/// assert(dens.answer(of: asked, from: den) == none)
+/// inbox.answer(asked, 0)
+/// assert(dens.answer(of: asked, from: den) == 0)
+/// inbox.close()
+/// assert(dens.all().isEmpty)
+/// ```
+public final class DenInbox {
+    let folder: FilePath
+    let lock: FileHandle
+
+    public init(in base: FilePath) throws(IoError) {
+        let own = base.appending("\(UUID.random())")
+        try Directory.create(own, recursive: true, permissions: FilePermissions(mode: 0o700))
+        let held = try File.open(own.appending("lock"), options: DenInbox.lockOptions)
+        _ = try held.tryLock()
+        folder = own
+        lock = held
+        DenInbox.sweep(base)
+    }
+
+    static var lockOptions: OpenOptions {
+        get {
+            var options = OpenOptions()
+            options.read = true
+            options.write = true
+            options.create = true
+            options.permissions = 0o600
+            return options
+        }
+    }
+
+    // Whether the Den of an inbox runs: one that does holds its lock.
+    static fn isHeld(_ folder: FilePath) -> Bool {
+        let file = folder.appending("lock")
+        guard File.exists(file), let handle = try? File.open(file, options: lockOptions) else {
+            return false
+        }
+
+        let taken = (try? handle.tryLock()) ?? false
+        handle.close()
+        return !taken
+    }
+
+    // Removes the inboxes of Dens that ended without doing so. One that has
+    // not said what it is yet may be starting.
+    static fn sweep(_ base: FilePath) {
+        for name in (try? Directory.list(base)) ?? [] {
+            let each = base.appending(name)
+            if File.exists(each.appending("den.json")) && !isHeld(each) {
+                _ = try? Directory.remove(each, recursive: true)
+            }
+        }
+    }
+
+    /// Says what project is open, empty for none, and when the window was
+    /// last come to. A Den that has not said is not asked anything.
+    public fn say(root: String, usedAt: Int) {
+        let real = root.isEmpty ? "" : (try? FilePath(root).canonical()).map { "\($0)" } ?? root
+        _ = try? WholeFile.write(RunningDen(folder: "\(folder)", root: root, real: real, usedAt: usedAt).json, in: "\(folder.appending("den.json"))")
+    }
+
+    /// What was asked since it was last taken, each with its id. One that
+    /// cannot be read is answered with 1.
+    public fn take() -> (String, ShellRequest)[] {
+        var taken: (String, ShellRequest)[] = []
+        for name in ((try? Directory.list(folder)) ?? []).sorted() where name.hasSuffix(".ask") {
+            let file = folder.appending(name)
+            let id = String(name.dropLast(4))
+            let written = try? File.read(file)
+            if (try? File.remove(file)) == none {
+                continue
+            }
+
+            if let text = written, let request = ShellRequest.read(text) {
+                taken.append((id, request))
+            } else {
+                answer(id, 1)
+            }
+        }
+
+        return taken
+    }
+
+    /// Tells the one who asked what came of it: what `den` ends with.
+    public fn answer(_ id: String, _ status: Int) {
+        _ = try? WholeFile.write("\(status)", in: "\(folder.appending("\(id).answer"))")
+    }
+
+    /// Ends it. An answer nobody has read yet is left with the folder, which
+    /// the next Den removes.
+    public fn close() {
+        let isRead = !((try? Directory.list(folder)) ?? []).contains(where: { $0.hasSuffix(".answer") })
+        lock.close()
+        if isRead {
+            _ = try? Directory.remove(folder, recursive: true)
+        }
+    }
+}

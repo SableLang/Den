@@ -3,13 +3,19 @@ module Den
 import Anbu.Controls.Advanced
 import Anbu.Reactive
 import Den.SourceControl
+import Den.Workspace
 
 // A file in conflict, in a tab of its own: git's three versions of it in a
 // merge editor. The editor is the tab's, not one the tabs share, so what is
 // resolved in it, and its undo, stay while another tab is shown.
 final class MergeTab {
-    let git: GitRepository
+    // Whose conflict it is; none for files merged by hand or by git's
+    // mergetool (`den --merge`), whose result goes in `relative`, whole.
+    let git: GitRepository?
     let relative: String
+
+    // Whether it was marked resolved, which the one who waits is told.
+    var isDone: Bool = false
     let view: CodeMergeEditor = CodeMergeEditor(classes: ["merging"])
 
     // What the bar over it says: what the sides are, and how many conflicts
@@ -31,9 +37,24 @@ final class MergeTab {
         poll()
     }
 
-    var path: String => git.whole(relative)
+    // Three versions of a file, merged into it.
+    init(file: String, base: String?, ours: String, theirs: String) {
+        git = none
+        relative = file
+        self.ours = "Ours"
+        self.theirs = "Theirs"
+        view.tokenizer = Language.of(file).tokenizer
+        view.load(base: base, ours: ours, theirs: theirs)
+        poll()
+    }
+
+    // What it is called where it is asked about: a file of no repository
+    // here has only its whole path.
+    var called: String => git == none ? WholePath.name(relative) : relative
+
+    var path: String => git?.whole(relative) ?? relative
     var total: Int => view.merge.conflictCount
-    var isInConflict: Bool => git.status.conflicts.contains(where: { $0.path == relative })
+    var isInConflict: Bool => git?.status.conflicts.contains(where: { $0.path == relative }) ?? true
 
     // What git leaves in the file before anyone changes it.
     var untouched: String[] {

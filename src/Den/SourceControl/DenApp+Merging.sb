@@ -5,6 +5,7 @@ import Anbu.Controls
 import Anbu.Controls.Advanced
 import Anbu.Reactive
 import Den.SourceControl
+import Den.Workspace
 import Sable.IO
 
 // A file in conflict, merged in the editor area: ours and theirs beside each
@@ -69,12 +70,11 @@ extension DenApp {
     }
 
     fn showMerge(_ relative: String, in git: GitRepository, _ base: String?, _ ours: String?, _ theirs: String?) {
-        guard let documents = self.documents else {
+        if documents == none {
             return
         }
 
-        let path = git.whole(relative)
-        let name = FilePath(path).fileName ?? relative
+        let name = WholePath.name(relative)
         if ours == none && theirs == none {
             console.write("\(name) has no version on either side to merge: stage it, or its removal, as it should be", kind: "warning")
             return
@@ -85,27 +85,40 @@ extension DenApp {
             return
         }
 
-        let made = MergeTab(git: git, relative: relative, base: base, ours: ours, theirs: theirs)
-        let held = documents.items.first(where: { $0.path == path && !$0.isGenerated })?.buffer.text ?? (try? File.read(FilePath(path)))
+        _ = start(MergeTab(git: git, relative: relative, base: base, ours: ours, theirs: theirs), called: name, asks: true)
+    }
+
+    // Shows a merge, what was resolved of it already kept; its tab. Where
+    // the file was changed since, it is asked about first where `asks`, and
+    // there is no tab yet.
+    fn start(_ made: MergeTab, called name: String, asks: Bool) -> OpenDocument? {
+        let path = made.path
+        let held = documents?.items.first(where: { $0.path == path && !$0.isGenerated })?.buffer.text ?? (try? File.read(FilePath(path)))
         match ConflictText.start(from: held, untouched: made.untouched) {
-            case .Merged => add(made, called: name)
+            case .Merged => return add(made, called: name)
             case .Text(let lines) => {
                 made.start(from: lines)
-                add(made, called: name)
+                return add(made, called: name)
             }
             case .Changed => {
+                if !asks {
+                    return add(made, called: name)
+                }
+
                 let app = self
-                confirm("Merge \(name) from the start?", "It was changed since git left it, with conflicts still in it. The merge editor starts from git's versions, without those changes; the file keeps them until you save the merge.", "Merge from the Start") { app.add(made, called: name) }
+                confirm("Merge \(name) from the start?", "It was changed since git left it, with conflicts still in it. The merge editor starts from git's versions, without those changes; the file keeps them until you save the merge.", "Merge from the Start") { _ = app.add(made, called: name) }
+                return none
             }
         }
     }
 
-    fn add(_ made: MergeTab, called name: String) {
+    fn add(_ made: MergeTab, called name: String) -> OpenDocument {
         let tab = OpenDocument(path: "", title: "\(name) — merge", text: "")
         tab.isGenerated = true
         tab.merge = made
         made.poll()
         documents?.add(tab)
+        return tab
     }
 
     // The merge editor of the tab shown put in the editor area, or taken out.
@@ -161,6 +174,10 @@ extension DenApp {
             return false
         }
 
+        // Saved with nothing left to resolve, it is done for the one who
+        // asked for it (`den --merge`).
+        merge.poll()
+        merge.isDone = merge.left.peek() == 0
         tab.dirty.value = false
         documents?.refresh()
         return true
@@ -202,7 +219,7 @@ extension DenApp {
 
         let app = self
         let lines = left == 1 ? "1 conflict is" : "\(left) conflicts are"
-        confirm("Mark \(merge.relative) resolved?", "\(lines) not resolved: the lines there stay as they were before either side changed them.", "Mark Resolved") { app.resolve(tab, merge) }
+        confirm("Mark \(merge.called) resolved?", "\(lines) not resolved: the lines there stay as they were before either side changed them.", "Mark Resolved") { app.resolve(tab, merge) }
     }
 
     fn resolve(_ tab: OpenDocument, _ merge: MergeTab) {
@@ -217,7 +234,14 @@ extension DenApp {
             return
         }
 
-        merge.git.run([isRemoved ? "rm" : "add", "--", merge.relative]) { result in
+        merge.isDone = true
+        guard let git = merge.git else {
+            tab.dirty.value = false
+            documents?.remove(tab)
+            return
+        }
+
+        git.run([isRemoved ? "rm" : "add", "--", merge.relative]) { result in
             if result.succeeded {
                 tab.dirty.value = false
                 app.documents?.remove(tab)

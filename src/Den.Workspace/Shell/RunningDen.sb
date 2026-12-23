@@ -1,0 +1,95 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// A Den that is running, as it says in its inbox: the folder it is asked
+/// in, the project it has open, and when its window was last come to.
+@derive(Equatable, Debug)
+public struct RunningDen: Sendable {
+    /// Its inbox.
+    public var folder: String
+
+    /// The project's folder as that Den names it; empty with none open.
+    public var root: String
+
+    /// The same with no symbolic link in it, which is how a shell may name it.
+    public var real: String
+
+    /// Milliseconds since 1970.
+    public var usedAt: Int
+
+    public init(folder: String, root: String, real: String, usedAt: Int) {
+        self.folder = folder
+        self.root = root
+        self.real = real
+        self.usedAt = usedAt
+    }
+
+    static fn read(_ written: String, folder: String) -> RunningDen? {
+        guard let value = try? parse(written) else {
+            return none
+        }
+
+        return RunningDen(folder: folder, root: ShellRequest.said(value, "root"), real: ShellRequest.said(value, "real"), usedAt: field(value, "usedAt").flatMap { asInteger($0, as: Int.self) } ?? 0)
+    }
+
+    var json: String => render(object([member("root", text(root)), member("real", text(real)), member("usedAt", integer(usedAt))]))
+
+    /// A path as this Den names it, so that a file has one tab however it
+    /// was come to.
+    ///
+    /// ```sable
+    /// let den = RunningDen(folder: "", root: "/tmp/p", real: "/private/tmp/p", usedAt: 0)
+    /// assert(den.own("/private/tmp/p/a.sb") == "/tmp/p/a.sb" && den.own("/private/tmp/p") == "/tmp/p" && den.own("/q/a.sb") == "/q/a.sb")
+    /// ```
+    public fn own(_ path: String) -> String {
+        if root.isEmpty || root == real {
+            return path
+        }
+
+        if path == real {
+            return root
+        }
+
+        return WholePath.inside(path, of: real).map { WholePath.joined(root, $0) } ?? path
+    }
+
+    /// Which of them a folder is asked of: the one that has it open.
+    ///
+    /// ```sable
+    /// let dens = [RunningDen(folder: "1", root: "/p", real: "/p", usedAt: 5), RunningDen(folder: "2", root: "/p/sub", real: "/p/sub", usedAt: 1), RunningDen(folder: "3", root: "", real: "", usedAt: 9)]
+    /// assert(RunningDen.with(project: "/p", among: dens)!.folder == "1" && RunningDen.with(project: "/p/other", among: dens) == none)
+    /// assert(RunningDen.holding("/p/sub/a.sb", among: dens)!.folder == "2" && RunningDen.holding("/p/a.sb", among: dens)!.folder == "1")
+    /// assert(RunningDen.holding("/q/a.sb", among: dens) == none)
+    /// assert(RunningDen.last(among: dens)!.folder == "1" && RunningDen.empty(among: dens)!.folder == "3")
+    /// ```
+    public static fn with(project: String, among dens: RunningDen[]) -> RunningDen? {
+        return dens.first(where: { !$0.root.isEmpty && ($0.real == project || $0.root == project) })
+    }
+
+    /// Which a file is asked of: the one whose project is the nearest above
+    /// it.
+    public static fn holding(_ path: String, among dens: RunningDen[]) -> RunningDen? {
+        var nearest: RunningDen? = none
+        for den in dens where !den.root.isEmpty && (WholePath.isBelow(path, den.real) || WholePath.isBelow(path, den.root)) {
+            if den.real.count > (nearest?.real.count ?? -1) {
+                nearest = den
+            }
+        }
+
+        return nearest
+    }
+
+    /// The one with a project that was come to last, for a file of none.
+    public static fn last(among dens: RunningDen[]) -> RunningDen? {
+        var latest: RunningDen? = none
+        for den in dens where !den.root.isEmpty && den.usedAt > (latest?.usedAt ?? -1) {
+            latest = den
+        }
+
+        return latest
+    }
+
+    /// One that has no project open, which any can be opened in.
+    public static fn empty(among dens: RunningDen[]) -> RunningDen? => dens.first(where: { $0.root.isEmpty })
+}
