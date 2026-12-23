@@ -109,11 +109,9 @@ final class VimKeys {
         }
 
         let mode = engine.mode
-        // Text input stays on in every mode, the keys of a command read
-        // from it: with it off, Platform turns the platform's text input
-        // off and no letter comes at all. Works round SableLang/Platform#148;
-        // SableLang/Den#133 lists what to undo.
-        view.wantsTextInput = true
+        // Off outside insert mode, so that no input method composes there:
+        // the keys' letters come all the same.
+        view.wantsTextInput = mode == .Insert
         view.modeCursorStyle = mode == .Insert ? none : (mode == .Replace ? .Underline : .Block)
         view.caretInsideSelection = mode == .Visual || mode == .VisualLine
         said.value = engine.status
