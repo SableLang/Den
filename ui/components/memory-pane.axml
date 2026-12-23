@@ -16,7 +16,7 @@
     <TextBox class="w-[220px] font-mono" bind:value="@typed" placeholder="An address, as 0x100003f0" on:submit="@go"/>
     <memory-said class="grow overflow-hidden text-ellipsis">@said</memory-said>
 </memory-bar>
-<ScrollView class="grow min-h-0" on:scroll="@scrolled">
+<ScrollView class="grow min-h-0" on:scrolled="@scrolled">
     <memory-lines>
         @for (var line in lines) {
             <MemoryLineItem line="@line" chosen="@chosenAddress" on:chose="@choose"/>
@@ -60,17 +60,9 @@
         memory.write(written)
     }
 
-    // Read on once the end is near. Workaround (SableLang/Den#139, for
-    // SableLang/Anbu#619): markup has no name for a ScrollView's
-    // ScrollChangedEvent, so the wheel's is heard, and the view found from
-    // where it was turned.
-    fn scrolled(_ event: RoutedEvent<ScrollEvent>) {
-        var at: Element? = event.source
-        while let element = at, !(element is ScrollView) {
-            at = element.parent
-        }
-
-        if let view = at as? ScrollView, view.scrollTop >= view.maximumTop - 200 {
+    // Read on once the end is near.
+    fn scrolled(_ event: ScrollChangedEvent) {
+        if event.top >= event.maximumTop - 200 {
             memory.more()
         }
     }
