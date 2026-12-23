@@ -1,0 +1,75 @@
+@component FileView
+@tag file-view
+@param file: ViewedFile
+@event chosen: FileViewer
+<!-- A file that is not shown as text (ViewedFile): what there is to say of
+     it and what else it can be opened as, over its view. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 bg-editor text-[12px]; }
+    view-bar { @apply flex items-center shrink-0 gap-3 px-3 h-[34px] border-b border-line; }
+    view-bar segmented-control { @apply self-center; }
+    view-said { @apply grow min-w-0 truncate text-muted; }
+</style>
+<view-bar>
+    <view-said>@said</view-said>
+    @if (hasPictures) {
+        <PictureZoom file="@file"/>
+    }
+    @if (hasChoices) {
+        <SegmentedControl value="@now" on:chosen="@choose">
+            @for (var each in choices) {
+                <Segment value="@each.title" label="@each.title"/>
+            }
+        </SegmentedControl>
+    }
+</view-bar>
+@if (isReading) {
+    <Empty title="Reading…"></Empty>
+} else if (!problem.isEmpty) {
+    <Empty title="It Could Not Be Shown">@problem</Empty>
+} else if (hasPictures) {
+    <PictureView file="@file"/>
+} else if (isFont) {
+    @for (var each in readings) {
+        <FontView key="@each" file="@file"/>
+    }
+} else if (isTable) {
+    @for (var each in readings) {
+        <TableView key="@each" file="@file"/>
+    }
+} else if (isHex) {
+    @for (var each in readings) {
+        <HexView key="@each" file="@file"/>
+    }
+} else {
+    <Empty title="@notShown">@why</Empty>
+}
+
+@code {
+    var content: ViewedContent => file.content.value
+    // One, by which a view is made again for what is read again.
+    var readings: Int[] => [content.reading]
+    var isReading: Bool => file.isReading.value && content.reading == 0
+    var problem: String => content.problem
+    var hasPictures: Bool => file.viewer == .Picture && !isReading && problem.isEmpty
+    var isFont: Bool => file.viewer == .Font
+    var isTable: Bool => file.viewer == .Table
+    var isHex: Bool => file.viewer == .Hex
+
+    var choices: FileViewer[] => file.choices
+    var hasChoices: Bool => choices.count > 1
+    var now: String => file.viewer.title
+    var size: String => FileSize.said(file.size.value)
+    var said: String => content.facts.isEmpty ? size : (file.pair == none ? "\(content.facts) · \(size)" : content.facts)
+
+    var isPdf: Bool => file.path.lowercased().hasSuffix(".pdf")
+    var isLong: Bool => file.size.value > FileViewer.mostText
+    var notShown: String => isPdf ? "PDF Is Not Shown Yet" : (isLong ? "A Large File" : "A Binary File")
+    var why: String => isPdf ? "Den cannot draw a PDF's pages. Hex shows its bytes." : (isLong ? "\(size) is too much to open as text. Hex shows any of it." : "It is not text. Opened as text, it can be read but not changed.")
+
+    fn choose(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if let viewer = choices.first(where: { $0.title == event.args.value }), viewer != file.viewer {
+            chosen(viewer)
+        }
+    }
+}

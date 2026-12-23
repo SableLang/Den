@@ -1,0 +1,71 @@
+@component FontView
+@tag font-view
+@param file: ViewedFile
+<!-- A font: a line of it in each of some sizes, then every character it has
+     a glyph for. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    font-samples { @apply flex flex-col shrink-0 gap-1 px-4 py-3 border-b border-line overflow-hidden; }
+    font-sample { @apply flex items-baseline gap-3; }
+    sample-size { @apply shrink-0 w-6 text-[11px] text-muted; font-family: "Inter", sans-serif; }
+    sample-text { @apply min-w-0 whitespace-nowrap text-fg; }
+    .size-12 { font-size: 12px; }
+    .size-16 { font-size: 16px; }
+    .size-24 { font-size: 24px; }
+    .size-36 { font-size: 36px; }
+    .size-48 { font-size: 48px; }
+    :host > virtualizing-panel { @apply grow min-h-0; --row-height: 44px; }
+    glyph-row { @apply flex items-center px-3; }
+    glyph-cell { @apply flex shrink-0 items-center justify-center w-[44px] h-[44px] text-[24px] text-fg; }
+    glyph-cell:hover { @apply bg-hover; }
+</style>
+<font-samples ref="@samples">
+    @for (var size in sizes) {
+        <font-sample><sample-size>@size</sample-size><sample-text class="@("size-\(size)")">Sphinx of black quartz, judge my vow. 0123456789 {}[]() -> != @@</sample-text></font-sample>
+    }
+</font-samples>
+<VirtualizingPanel ref="@glyphs" rowCount="@count">
+    <template slot="item" let:index>
+        <glyph-row>
+            @for (var each in row(index)) {
+                <glyph-cell use:help="@(code(each))">@each</glyph-cell>
+            }
+        </glyph-row>
+    </template>
+</VirtualizingPanel>
+
+@code {
+    var samples: Element? = none
+    var glyphs: VirtualizingPanel? = none
+    let sizes: Int[] = [12, 16, 24, 36, 48]
+    let across: Int = 16
+
+    var characters: String[] => file.content.value.characters
+    var count: Int => (characters.count + across - 1) / across
+
+    fn row(_ index: any Any) -> String[] {
+        let all = characters
+        let from = (index as! Int) * across
+        let end = from + across < all.count ? from + across : all.count
+        return from < end ? all[from..<end].toArray() : []
+    }
+
+    // As Unicode writes a character's number: U+0041.
+    fn code(_ character: String) -> String {
+        var digits = ""
+        var left = character.first?.codePoint ?? 0
+        while left > 0 || digits.count < 4 {
+            digits = HexLine.digit(left & 15).uppercased() + digits
+            left = left >> 4
+        }
+
+        return "U+\(digits)"
+    }
+
+    // The family it has in the window (ViewedFile.give).
+    fn appeared(_ link: MarkupCodeLink) {
+        let family = "\"\(file.content.peek().family)\", \"Inter\", sans-serif"
+        samples?.setStyle("font-family", family)
+        glyphs?.setStyle("font-family", family)
+    }
+}

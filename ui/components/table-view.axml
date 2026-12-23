@@ -1,0 +1,45 @@
+@component TableView
+@tag table-view
+@param file: ViewedFile
+<!-- A file of separated values as a table: a press on a column's name sorts
+     by it. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<DataGrid ref="@grid" class="grow min-h-0"/>
+
+@code {
+    var grid: DataGrid? = none
+
+    // Its columns are made in code: a file says how many there are.
+    fn appeared(_ link: MarkupCodeLink) {
+        guard let shown = grid else {
+            return
+        }
+
+        let table = file.content.peek().table
+        for index in 0..<table.width {
+            let name = index < table.columns.count ? table.columns[index] : ""
+            let value = { (row: Int) in index < table.rows[row].count ? table.rows[row][index] : "" }
+            let column = DataGridColumn(name.isEmpty ? "Column \(index + 1)" : name, text: value)
+            column.width = width(of: table, index)
+            column.compare = { a, b in TextTable.order(value(a), value(b)) }
+            _ = shown.addColumn(column)
+        }
+
+        shown.itemCount = table.rows.count
+    }
+
+    // As wide as its first rows want, within reason.
+    fn width(of table: TextTable, _ index: Int) -> F32 {
+        var longest = index < table.columns.count ? table.columns[index].count + 3 : 8
+        for row in table.rows.prefix(50) {
+            if index < row.count && row[index].count > longest {
+                longest = row[index].count
+            }
+        }
+
+        let width = longest * 7 + 20
+        return F32(width < 70 ? 70 : (width > 320 ? 320 : width))
+    }
+}

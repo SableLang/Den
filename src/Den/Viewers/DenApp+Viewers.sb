@@ -1,0 +1,154 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// Files that are not shown as text (ViewedFile), Open With, and the Markdown
+// preview.
+extension DenApp {
+    fn registerViewers() {
+        let app = self
+        for (id, viewer) in [("openAsText", FileViewer.Text), ("openAsPicture", .Picture), ("openAsTable", .Table), ("openAsFont", .Font), ("openAsHex", .Hex)] {
+            command(id, "Open As \(viewer.title)", "File", when: { app.fileActions.opensAs.peek().contains(viewer) }) {
+                if let path = app.fileActions.compared {
+                    app.documents?.open(path, as: viewer)
+                }
+            }
+        }
+
+        for (id, mode, title) in [("markdownCode", "code", "Code"), ("markdownSplit", "split", "Split"), ("markdownPreview", "preview", "Preview")] {
+            command(id, "Markdown: \(title)", "View") { app.showMarkdown(mode) }
+        }
+
+        command("comparePictures", "Compare Snapshot Pictures…", "Product", when: { app.hasProject }) { app.choosePictures() }
+    }
+
+    // Markdown files as their text, as they read, or both; kept in Settings.
+    fn showMarkdown(_ mode: String) {
+        settings.set("editor.markdown", mode)
+    }
+
+    // The other view of the file shown, from the jump bar.
+    fn showAs(_ viewer: FileViewer) {
+        if let shown = showing {
+            documents?.change(shown, to: viewer)
+        }
+    }
+
+    // Once a frame.
+    fn followViewers() {
+        for document in documents?.items ?? [] {
+            document.view?.poll(in: application?.document)
+        }
+
+        sizePictures()
+
+        // Text that is hidden behind its preview is not typed into.
+        if markdown.isMarkdown, let view = editor, let shown = showing {
+            let isReadOnly = shown.isReadOnly || markdown.isAlone
+            if view.isReadOnly != isReadOnly {
+                view.isReadOnly = isReadOnly
+            }
+        }
+
+        guard markdown.isShown, let view = editor, let host = canvasHost, let pane = Canvas.find("markdown-pane", in: host) else {
+            return
+        }
+
+        if let page = Canvas.find("markdown-view", in: pane) as? MarkdownView, let scroller = Canvas.find("scroll-view", in: pane) as? ScrollView {
+            markdown.follow(showing, in: view, on: page, of: scroller)
+        }
+    }
+
+    // Each picture shown as large as it is zoomed, or as fits its room.
+    fn sizePictures() {
+        guard let file = showing?.view, file.viewer == .Picture, let host = editorHost else {
+            return
+        }
+
+        DenApp.sheets(in: host) { sheet in
+            guard let room = Canvas.find("scroll-view", in: sheet), let picture = Canvas.find("image", in: sheet) as? Picture, let size = picture.naturalSize, let width = size.width, let height = size.height, width > 0, height > 0 else {
+                return
+            }
+
+            var scale = F32(file.zoom.peek())
+            if scale == 0 {
+                let wide = (room.bounds.width - 34) / width
+                let high = (room.bounds.height - 34) / height
+                scale = wide < high ? wide : high
+                scale = scale > 1 ? 1 : (scale < 0.01 ? 0.01 : scale)
+            }
+
+            let across = Int(width * scale + 0.5)
+            if Int(picture.bounds.width + 0.5) != across {
+                picture.setStyle("width", "\(across)px")
+                picture.setStyle("height", "\(Int(height * scale + 0.5))px")
+            }
+        }
+    }
+
+    static fn sheets(in element: Element, _ each: (Element) -> Void) {
+        if element.tag == "picture-sheet" {
+            each(element)
+            return
+        }
+
+        for child in element.children {
+            sheets(in: child, each)
+        }
+    }
+
+    // A link pressed in the preview: a file of the project's opens here, a
+    // page of the web in the browser.
+    fn followLink(_ target: String) {
+        if target.contains("://") || target.hasPrefix("mailto:") {
+            if !(application?.platform.openUrl(target) ?? false) {
+                console.write("\(target) could not be opened", kind: "error")
+            }
+
+            return
+        }
+
+        if let path = MarkdownPreview.file(target, from: markdown.path.peek()) {
+            if Directory.exists(FilePath(path)) {
+                navigator.reveal(path)
+            } else if File.exists(FilePath(path)) {
+                documents?.open(path)
+            } else {
+                console.write("There is no \(project.shortened(path))", kind: "warning")
+            }
+        }
+    }
+
+    // ---- Pictures of tests ------------------------------------------------------
+
+    // The pictures of the snapshot tests that failed, to choose one's.
+    fn choosePictures() {
+        let app = self
+        let folder = project.root.appending("target").appending("test-attachments")
+        var paths: String[] = []
+        for test in Project.entries(of: folder) {
+            for file in Project.entries(of: FilePath(test.path)) {
+                paths.append(file.path)
+            }
+        }
+
+        let pairs = PicturePair.find(in: paths)
+        if pairs.isEmpty {
+            console.write("No test has left two pictures to compare: a failed expectImage does, in target/test-attachments", kind: "info")
+            return
+        }
+
+        palette.toggle(pairs.map { pair in
+            PaletteItem { title: pair.name, detail: FilePath(pair.actual).parent?.fileName ?? "", icon: "image-outline", run: { app.compare(pictures: pair) } }
+        }, placeholder: "The pictures a failed test compared")
+    }
+
+    fn compare(pictures pair: PicturePair) {
+        documents?.show(ViewedFile(pair.actual, viewer: .Picture, choices: [.Picture], pair: pair), called: "\(pair.name) — the snapshot, and what the test drew")
+    }
+}

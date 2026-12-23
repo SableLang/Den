@@ -1,0 +1,62 @@
+module Den.Workspace
+
+import Sable.Drawing
+
+/// Two pictures compared: which pixels differ, as a picture of them.
+public struct PictureDifference: Sendable {
+    /// What differs in red over the first picture, faded; as large as the
+    /// larger of the two both ways.
+    public var picture: Image<Rgba8>
+    public var count: Int
+    public var isResized: Bool
+
+    /// ```sable
+    /// import Sable.Drawing
+    ///
+    /// let black = Image(width: 2, height: 1, fill: Rgba8(r: 0, g: 0, b: 0))
+    /// var other = black
+    /// other[1, 0] = Rgba8(r: 9, g: 0, b: 0)
+    /// let found = PictureDifference(black, other)
+    /// assert(found.count == 1 && found.picture[1, 0] == PictureDifference.mark && found.said == "1 pixel differs, 50.0%")
+    /// assert(PictureDifference(black, black).said == "The same")
+    /// assert(PictureDifference(black, Image(width: 3, height: 1, fill: Rgba8(r: 0, g: 0, b: 0))).count == 1)
+    /// ```
+    public init(_ before: Image<Rgba8>, _ after: Image<Rgba8>) {
+        let width = before.width > after.width ? before.width : after.width
+        let height = before.height > after.height ? before.height : after.height
+        var made = Image(width: width, height: height, fill: PictureDifference.mark)
+        var differing = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let isIn = x < before.width && y < before.height && x < after.width && y < after.height
+                if isIn && before[x, y] == after[x, y] {
+                    made[x, y] = PictureDifference.faded(before[x, y])
+                } else {
+                    differing += 1
+                }
+            }
+        }
+
+        picture = made
+        count = differing
+        isResized = before.width != after.width || before.height != after.height
+    }
+
+    /// What a pixel that differs is painted.
+    public static let mark: Rgba8 = Rgba8(r: 230, g: 30, b: 40)
+
+    static fn faded(_ pixel: Rgba8) -> Rgba8 => Rgba8(r: pixel.r, g: pixel.g, b: pixel.b, a: pixel.a / 4)
+
+    public var said: String {
+        get {
+            if count == 0 {
+                return "The same"
+            }
+
+            // In tenths of a percent, and never none.
+            let tenths = count * 1000 / (picture.width * picture.height)
+            let share = tenths == 0 ? "under 0.1%" : "\(tenths / 10).\(tenths % 10)%"
+            return "\(count) \(count == 1 ? "pixel differs" : "pixels differ"), \(share)\(isResized ? "; the size changed" : "")"
+        }
+    }
+}

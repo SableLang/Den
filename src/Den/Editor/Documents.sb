@@ -71,8 +71,9 @@ final class Documents {
         add(made)
     }
 
-    // Opens a file, or shows it where it is open already.
-    fn open(_ named: String) {
+    // Opens a file, or shows it where it is open already: as what it is, or
+    // as what is asked for, where it can be.
+    fn open(_ named: String, as viewer: FileViewer? = none) {
         // One spelling of a file, however it was named: opened twice, it is
         // one tab.
         let path = "\(FilePath(named).absolute().lexicallyNormalized())"
@@ -80,15 +81,60 @@ final class Documents {
         while at < items.count {
             if items[at].path == path {
                 select(at)
+                if let wanted = viewer {
+                    change(items[at], to: wanted)
+                }
+
                 return
             }
 
             at += 1
         }
 
-        if let document = read(path) {
+        if let document = read(path, as: viewer) {
             add(document)
         }
+    }
+
+    // Shows an open file as something else. One whose text was never read is
+    // read, and takes the tab's place; one with text keeps it beside a view.
+    fn change(_ document: OpenDocument, to viewer: FileViewer) {
+        let at = index(of: document)
+        if at < 0 || !document.choices.contains(viewer) || (document.view?.viewer ?? .Text) == viewer {
+            return
+        }
+
+        if viewer == .Text && document.isUnread {
+            guard let made = read(document.path, as: .Text) else {
+                return
+            }
+
+            items[at] = made
+            follow(made)
+            refresh()
+        } else {
+            document.view = viewer == .Text ? none : ViewedFile(document.path, viewer: viewer, choices: document.choices)
+        }
+
+        if at == activeIndex.peek() {
+            select(at)
+        }
+    }
+
+    // Shows a view of no one file in a tab, the one of that name where there
+    // is one.
+    fn show(_ view: ViewedFile, called title: String) {
+        if let at = items.firstIndex(where: { $0.view?.pair != none && $0.name == title }) {
+            items[at].view = view
+            select(at)
+            return
+        }
+
+        let made = OpenDocument(path: "", title: title, text: "")
+        made.isGenerated = true
+        made.isUnread = true
+        made.view = view
+        add(made)
     }
 
     // Shows text Den wrote, in the tab it was in before where there is one:
@@ -111,15 +157,21 @@ final class Documents {
     }
 
     // A file's document, in a tab but not shown unless it is already: for an
-    // edit of several files, a rename's.
-    fn quietly(open path: String) -> OpenDocument? {
+    // edit of several files, a rename's, which needs its text; or as what it
+    // is, for the tabs a project had.
+    fn quietly(open path: String, needsText: Bool = true) -> OpenDocument? {
         for document in items {
-            if document.path == path {
+            if document.path == path && !document.isGenerated {
+                if needsText && document.isUnread {
+                    change(document, to: .Text)
+                    return items.first(where: { $0.path == path && !$0.isUnread })
+                }
+
                 return document
             }
         }
 
-        guard let document = read(path) else {
+        guard let document = read(path, as: needsText ? .Text : none) else {
             return none
         }
 
@@ -127,10 +179,31 @@ final class Documents {
         return document
     }
 
-    fn read(_ path: String) -> OpenDocument? {
+    // A file as a document: its first bytes say what it is shown as, where
+    // that is not asked for. Only one shown as text has its text read.
+    fn read(_ path: String, as wanted: FileViewer? = none) -> OpenDocument? {
         do {
-            let text = try File.read(FilePath(path))
-            return OpenDocument(path: path, title: FileType.shown(FilePath(path).fileName ?? path), text: text)
+            let title = FileType.shown(FilePath(path).fileName ?? path)
+            let file = try File.open(FilePath(path))
+            let size = try file.metadata().size
+            let head = try file.read(at: 0, upTo: FileViewer.headLength)
+            let choices = FileViewer.choices(path, head: head, size: size)
+            let viewer = wanted.flatMap { choices.contains($0) ? $0 : none } ?? choices[0]
+            let made = OpenDocument(path: path, title: title, text: viewer == .Text ? try File.read(FilePath(path)) : "")
+            made.choices = choices
+            if viewer == .Text {
+                made.isLarge = size > FileViewer.largeText
+                made.isLocked = made.isLarge || FileViewer.isBinary(head)
+                made.stamp = made.isLarge ? ViewedFile.stamp(of: path) : ""
+                if made.isLocked {
+                    console.write("\(title) is opened to be read alone: \(made.isLarge ? "it is large, \(FileSize.said(size))" : "it is a binary file, and saving it as text would spoil it")", kind: "warning")
+                }
+            } else {
+                made.isUnread = true
+                made.view = ViewedFile(path, viewer: viewer, choices: choices)
+            }
+
+            return made
         } catch {
             console.write("Could not open \(path): \(error)", kind: "error")
             return none
@@ -144,6 +217,11 @@ final class Documents {
 
     fn append(_ document: OpenDocument) {
         items.append(document)
+        follow(document)
+        refresh()
+    }
+
+    fn follow(_ document: OpenDocument) {
         let documents = self
         // After the document's own observer, which marks it dirty.
         document.buffer.observe { _ in
@@ -151,8 +229,6 @@ final class Documents {
                 documents.refresh()
             }
         }
-
-        refresh()
     }
 
     fn index(of document: OpenDocument) -> Int {
@@ -218,7 +294,7 @@ final class Documents {
     fn jump(to path: String, _ find: (CodeBuffer) -> TextPosition) {
         leave()
         let before = active
-        open(path)
+        open(path, as: .Text)
         guard let document = active else {
             return
         }
@@ -283,6 +359,13 @@ final class Documents {
             return
         }
 
+        // There is no text of it here to write.
+        if document.isUnread || document.isLocked {
+            console.write("\(document.name) is not changed here, so there is nothing to save", kind: "info")
+            done(true)
+            return
+        }
+
         if document.isUntitled || asking {
             var options = FileDialogOptions()
             options.title = "Save \(document.name)"
@@ -326,6 +409,10 @@ final class Documents {
     }
 
     fn write(_ document: OpenDocument) -> Bool {
+        if document.isUnread || document.isLocked {
+            return true
+        }
+
         do {
             var text = document.buffer.text
             if let change = tidy {
@@ -357,13 +444,26 @@ final class Documents {
     // removed stays open, as not saved.
     fn check() {
         for document in items {
-            if !document.isUntitled && !document.isReadOnly {
+            document.view?.check()
+            if document.isLarge && !document.isGenerated {
+                checkLarge(document)
+            } else if !document.isUntitled && !document.isReadOnly {
                 check(document)
             }
         }
 
         refresh()
         ask()
+    }
+
+    // A large file is read again only once its size or date has changed.
+    fn checkLarge(_ document: OpenDocument) {
+        let now = ViewedFile.stamp(of: document.path)
+        if !now.isEmpty && now != document.stamp, let text = try? File.read(FilePath(document.path)) {
+            document.stamp = now
+            document.take(text)
+            console.write("Read \(document.path) again: it was changed elsewhere")
+        }
     }
 
     fn check(_ document: OpenDocument) {

@@ -1,0 +1,51 @@
+@component PictureZoom
+@tag picture-zoom
+@param file: ViewedFile
+<!-- How large a picture is shown: fitted, at its own size, or by steps; and
+     of two compared, side by side or what differs. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-1.5; }
+    zoom-said { @apply flex justify-center shrink-0 w-10 text-muted; }
+</style>
+@if (isPair) {
+    <SegmentedControl value="@shows" on:chosen="@choose">
+        <Segment value="both" label="Side by Side"/>
+        <Segment value="difference" label="Difference"/>
+    </SegmentedControl>
+}
+<tool-button class="small" on:click="@smaller" use:help="Smaller"><Icon name="minus"/></tool-button>
+<zoom-said>@said</zoom-said>
+<tool-button class="small" on:click="@larger" use:help="Larger"><Icon name="plus"/></tool-button>
+<Button label="Fit" on:click="@fit"/>
+<Button label="Actual Size" on:click="@whole"/>
+
+@code {
+    var isPair: Bool => file.pair != none
+    var shows: String => file.shows.value
+    var said: String => file.zoom.value == 0.0 ? "Fit" : "\(Int(file.zoom.value * 100.0))%"
+
+    let steps: F64[] = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+
+    // Fitted, it is at most its own size: the next steps are from there.
+    fn larger() {
+        let now = file.zoom.peek() == 0.0 ? 1.0 : file.zoom.peek()
+        file.zoom.value = steps.first(where: { $0 > now }) ?? now
+    }
+
+    fn smaller() {
+        let now = file.zoom.peek() == 0.0 ? 1.0 : file.zoom.peek()
+        file.zoom.value = steps.last(where: { $0 < now }) ?? now
+    }
+
+    fn fit() {
+        file.zoom.value = 0.0
+    }
+
+    fn whole() {
+        file.zoom.value = 1.0
+    }
+
+    fn choose(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        file.shows.value = event.args.value
+    }
+}

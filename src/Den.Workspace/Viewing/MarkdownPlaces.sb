@@ -1,0 +1,116 @@
+module Den.Workspace
+
+/// Where a Markdown file's headings are, by which its preview follows the
+/// text: the two are as long as each other only between two headings.
+public enum MarkdownPlaces {
+    /// The lines, from 0, of the headings outside code and quotes.
+    ///
+    /// ```sable
+    /// assert(MarkdownPlaces.headings(in: ["# A", "text", "```", "# no", "```", "Under", "===", "", "## B", "---"]) == [0, 5, 8])
+    /// assert(MarkdownPlaces.headings(in: ["#no", "", "    # no", "---", "- a", "---", "####### no"]) == [])
+    /// ```
+    public static fn headings(in lines: String[]) -> Int[] {
+        var found: Int[] = []
+        var fence = ""
+        // The line a paragraph under way began on, which `===` makes a heading.
+        var paragraph = -1
+        // A list, a quote or a table goes on to the next empty line.
+        var isInBlock = false
+        for (at, line) in lines.enumerated() {
+            let trimmed = line.trimmed()
+            let indent = leading(line, { $0 == ' ' })
+            if !fence.isEmpty {
+                if trimmed.hasPrefix(fence) && !trimmed.contains(where: { $0 != fence.first! }) {
+                    fence = ""
+                }
+
+                continue
+            }
+
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                fence = String(trimmed.prefix(3))
+                paragraph = -1
+                continue
+            }
+
+            if trimmed.isEmpty || (indent >= 4 && paragraph < 0) {
+                isInBlock = isInBlock && !trimmed.isEmpty
+                paragraph = -1
+                continue
+            }
+
+            if indent < 4 && isHeading(trimmed) {
+                found.append(at)
+                paragraph = -1
+                continue
+            }
+
+            let isRule = !trimmed.contains(where: { $0 != '=' }) || !trimmed.contains(where: { $0 != '-' })
+            if isRule {
+                if paragraph >= 0 {
+                    found.append(paragraph)
+                }
+
+                paragraph = -1
+                continue
+            }
+
+            let isBlock = trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") || trimmed.hasPrefix(">") || trimmed.hasPrefix("|") || trimmed.hasPrefix("<")
+            if isBlock {
+                isInBlock = true
+                paragraph = -1
+            } else if paragraph < 0 && !isInBlock {
+                paragraph = at
+            }
+        }
+
+        return found
+    }
+
+    // How many characters a line begins with that are such.
+    static fn leading(_ line: String, _ isSuch: (Char) -> Bool) -> Int {
+        var count = 0
+        for character in line {
+            if !isSuch(character) {
+                break
+            }
+
+            count += 1
+        }
+
+        return count
+    }
+
+    static fn isHeading(_ line: String) -> Bool {
+        let level = leading(line, { $0 == '#' })
+        let after = String(line.dropFirst(level))
+        return level >= 1 && level <= 6 && (after.isEmpty || after.hasPrefix(" ") || after.hasPrefix("\t"))
+    }
+
+    /// Where the preview is scrolled to for the text's top line, of the
+    /// headings' lines and their tops in the preview, and the ends of both.
+    /// Where the two do not match, as far through the whole.
+    ///
+    /// ```sable
+    /// assert(MarkdownPlaces.top(at: 10.0, headings: [0, 20], tops: [0.0, 100.0], lines: 40, height: 500.0) == 50.0)
+    /// assert(MarkdownPlaces.top(at: 30.0, headings: [0, 20], tops: [0.0, 100.0], lines: 40, height: 500.0) == 300.0)
+    /// assert(MarkdownPlaces.top(at: 10.0, headings: [5], tops: [], lines: 40, height: 400.0) == 100.0)
+    /// ```
+    public static fn top(at line: F64, headings: Int[], tops: F64[], lines: Int, height: F64) -> F64 {
+        var from = (0.0, 0.0)
+        var to = (F64(lines), height)
+        if headings.count == tops.count {
+            for (index, heading) in headings.enumerated() {
+                if F64(heading) <= line {
+                    from = (F64(heading), tops[index])
+                } else {
+                    to = (F64(heading), tops[index])
+                    break
+                }
+            }
+        }
+
+        let span = to.0 - from.0
+        return span <= 0.0 ? from.1 : from.1 + (to.1 - from.1) * (line - from.0) / span
+    }
+}

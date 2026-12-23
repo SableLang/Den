@@ -4,14 +4,20 @@
      tab changes — or, for a comparison's tab, the CodeDiffEditor, for a merge's
      its own CodeMergeEditor under a MergeBar (DenApp.show(merge:)), or for a
      notebook its cells (NotebookEditor); beside an .axml file, the canvas
-     (CanvasPane), and beside a .http file, its form and answers (AnswerPane); and the bar under them. -->
+     (CanvasPane), beside a Markdown file its preview (MarkdownPane), and beside a .http file, its form and answers (AnswerPane); and the bar under them. -->
 <editor-area class="flex flex-col grow min-h-0 bg-editor">
-    <EditorHead docs="@(den.documents!)" project="@(den.openProject.value)" isInline="@(den.comparesInline.value)" request="@(den.requestPlace)" on:requestAsked="@cmd.goToSymbol" on:inlineToggled="@cmd.toggleInline" on:selected="@den.documents!.selectTab" on:closed="@den.documents!.closeTab" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
+    <EditorHead markdown="@(den.markdown)" on:markdownChosen="@den.showMarkdown" docs="@(den.documents!)" project="@(den.openProject.value)" isInline="@(den.comparesInline.value)" request="@(den.requestPlace)" on:requestAsked="@cmd.goToSymbol" on:inlineToggled="@cmd.toggleInline" on:viewed="@den.showAs" on:selected="@den.documents!.selectTab" on:closed="@den.documents!.closeTab" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
     @for (var memory in den.memoryShown.value) {
         <MemoryPane memory="@memory"/>
     }
     @for (var notebook in den.notebookShown.value) {
         <NotebookEditor notebooks="@notebook" on:ran="@cmd.runNotebook" on:stopped="@cmd.stopNotebook"/>
+    }
+    @for (var viewed in den.viewShown.value) {
+        <FileView file="@viewed" on:chosen="@den.showAs"/>
+    }
+    @if (!den.lockSaid.value.isEmpty) {
+        <lock-bar class="flex items-center shrink-0 px-3 h-[26px] border-b border-line text-[11px]">@(den.lockSaid.value)</lock-bar>
     }
     @for (var merge in den.mergeShown.value) {
         <MergeBar merge="@merge" on:nextAsked="@cmd.nextConflict" on:previousAsked="@cmd.previousConflict" on:baseToggled="@cmd.showBase" on:textAsked="@cmd.mergeAsText" on:resolved="@cmd.markResolved"/>
@@ -25,6 +31,9 @@
                 @if (den.canvas.isShown) {
                     <CanvasPane canvas="@(den.canvas)" on:placed="@den.canvas.openPreview" on:opened="@den.canvas.openIssue" on:again="@den.canvas.again" on:closed="@cmd.toggleCanvas"/>
                 }
+                @if (den.markdown.isShown) {
+                    <MarkdownPane preview="@(den.markdown)" on:followed="@den.followLink"/>
+                }
                 @for (var requests in den.requestsShown) {
                     <AnswerPane requests="@requests" on:environmentAsked="@cmd.requestEnvironment" on:stopped="@cmd.stopRequest" on:saved="@cmd.saveAnswer" on:sent="@cmd.sendRequest"/>
                 }
@@ -32,5 +41,5 @@
             </canvas-host>
         </SplitView>
     </editor-row>
-    <EditorFoot caret="@(den.caret.value)" language="@(den.languageStatus)" vimSaid="@(den.vimSaid.value)" vimPending="@(den.vimPending.value)" on:debugAreaToggled="@cmd.toggleDebugArea"/>
+    <EditorFoot caret="@(den.caret.value)" hasText="@(den.viewShown.value.isEmpty && !den.markdown.isAlone)" language="@(den.languageStatus)" vimSaid="@(den.vimSaid.value)" vimPending="@(den.vimPending.value)" on:debugAreaToggled="@cmd.toggleDebugArea"/>
 </editor-area>

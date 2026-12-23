@@ -1,0 +1,43 @@
+module Den.Workspace
+
+/// The two pictures of a snapshot test that failed: what it keeps and what
+/// was drawn. Anbu's tests attach them as `name.actual.png` and
+/// `name.expected.png`, which `sable test` keeps in a folder of the test's
+/// under `target/test-attachments`, numbered (`1-name.actual.png`).
+@derive(Equatable, Debug)
+public struct PicturePair: Sendable {
+    public var name: String
+    public var expected: String
+    public var actual: String
+
+    /// The pairs among some files, by their paths, one's halves being in one
+    /// folder: the expected that is numbered next, where they are numbered.
+    ///
+    /// ```sable
+    /// let found = PicturePair.find(in: ["/t/1-a.actual.png", "/t/2-a.expected.png", "/t/3-a.difference.png", "/t/b.actual.png", "/u/b.expected.png"])
+    /// assert(found == [PicturePair { name: "a", expected: "/t/2-a.expected.png", actual: "/t/1-a.actual.png" }])
+    /// assert(PicturePair.find(in: ["/t/b.actual.png", "/t/b.expected.png"])[0].name == "b")
+    /// ```
+    public static fn find(in paths: String[]) -> PicturePair[] {
+        let ending = ".actual.png"
+        var found: PicturePair[] = []
+        for path in paths {
+            if !path.hasSuffix(ending) {
+                continue
+            }
+
+            let file = WholePath.name(path)
+            let folder = String(path.dropLast(file.count))
+            let stem = String(file.dropLast(ending.count))
+            let parts = stem.split("-")
+            let number = parts.count > 1 ? try? Int.parse("\(parts[0])") : none
+            let name = number == none ? stem : String(stem.dropFirst(parts[0].count + 1))
+            let expected = "\(folder)\(number.map { "\($0 + 1)-" } ?? "")\(name).expected.png"
+            if paths.contains(expected) {
+                found.append(PicturePair { name: name, expected: expected, actual: path })
+            }
+        }
+
+        return found
+    }
+}

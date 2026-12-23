@@ -1,0 +1,124 @@
+module Den.Workspace
+
+import Sable.Serialize.Csv
+
+/// A file of separated values, read into rows. Its first row is its
+/// columns' names; a row shorter or longer than it is kept as it is.
+@derive(Equatable, Debug)
+public struct TextTable: Sendable {
+    /// The most rows read: the rest is said to be there.
+    public static let most: Int = 200_000
+
+    public var columns: String[] = []
+    public var rows: String[][] = []
+
+    /// What ends each value: `,`, `;` or a tab.
+    public var separator: String = ","
+
+    /// Whether there are more rows than were read, and what is wrong at the
+    /// first place it could not be read past; empty for nothing.
+    public var isCut: Bool = false
+    public var problem: String = ""
+
+    public init() { }
+
+    /// ```sable
+    /// let table = TextTable.read("name,age\n\"Ann, B\",3\nCy,4,x\n", named: "a.csv")
+    /// assert(table.columns == ["name", "age"] && table.rows == [["Ann, B", "3"], ["Cy", "4", "x"]] && table.width == 3)
+    /// assert(TextTable.read("a;b\n1,5;2\n", named: "a.csv").rows == [["1,5", "2"]] && TextTable.read("a\tb\n", named: "a.tsv").columns == ["a", "b"])
+    /// assert(TextTable.read("", named: "a.csv").columns.isEmpty)
+    /// ```
+    public static fn read(_ text: String, named path: String) -> TextTable {
+        var table = TextTable()
+        let first = text.lines().first.map { String($0) } ?? ""
+        table.separator = path.lowercased().hasSuffix(".tsv") ? "\t" : separator(of: first)
+        var dialect = CsvDialect()
+        dialect.delimiter = table.separator == "\t" ? 9 : (table.separator == ";" ? 59 : 44)
+        dialect.hasHeader = false
+        dialect.flexible = true
+        var reader = CsvReader(text, dialect: dialect)
+        do {
+            while try reader.next() {
+                if table.columns.isEmpty {
+                    table.columns = reader.record
+                } else if table.rows.count == most {
+                    table.isCut = true
+                    break
+                } else {
+                    table.rows.append(reader.record)
+                }
+            }
+        } catch {
+            table.problem = "\(error)"
+        }
+
+        return table
+    }
+
+    // What parts the first line's values: the one there is most of outside
+    // quotes.
+    static fn separator(of line: String) -> String {
+        var counts = [0, 0, 0]
+        var isQuoted = false
+        for character in line {
+            if character == '"' {
+                isQuoted = !isQuoted
+            } else if !isQuoted {
+                if character == ',' {
+                    counts[0] += 1
+                } else if character == ';' {
+                    counts[1] += 1
+                } else if character == '\t' {
+                    counts[2] += 1
+                }
+            }
+        }
+
+        if counts[2] > counts[0] && counts[2] > counts[1] {
+            return "\t"
+        }
+
+        return counts[1] > counts[0] ? ";" : ","
+    }
+
+    /// Which of two values comes first, below 0 for the first: numbers by
+    /// what they are, before words, and nothing last.
+    ///
+    /// ```sable
+    /// assert(TextTable.order("9", "10") < 0 && TextTable.order("b", "a") > 0 && TextTable.order("1", "a") < 0)
+    /// assert(TextTable.order("", "a") > 0 && TextTable.order("1.0", "1") == 0)
+    /// ```
+    public static fn order(_ a: String, _ b: String) -> Int {
+        if a.isEmpty || b.isEmpty {
+            return a.isEmpty == b.isEmpty ? 0 : (a.isEmpty ? 1 : -1)
+        }
+
+        let left = try? F64.parse(a.trimmed())
+        let right = try? F64.parse(b.trimmed())
+        if let x = left, let y = right {
+            return x < y ? -1 : (x > y ? 1 : 0)
+        }
+
+        if left != none || right != none {
+            return left != none ? -1 : 1
+        }
+
+        return a < b ? -1 : (a > b ? 1 : 0)
+    }
+
+    /// How many columns its widest row has.
+    public var width: Int => rows.reduce(columns.count) { $0 > $1.count ? $0 : $1.count }
+
+    /// How much of it there is, in words.
+    ///
+    /// ```sable
+    /// assert(TextTable.read("a,b\n1,2\n", named: "a.csv").said == "1 row × 2 columns")
+    /// ```
+    public var said: String {
+        get {
+            let columns = width
+            let size = "\(rows.count) \(rows.count == 1 ? "row" : "rows") × \(columns) \(columns == 1 ? "column" : "columns")"
+            return "\(isCut ? "The first " : "")\(size)\(problem.isEmpty ? "" : ", then \(problem)")"
+        }
+    }
+}

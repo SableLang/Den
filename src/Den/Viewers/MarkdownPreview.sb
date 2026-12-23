@@ -1,0 +1,162 @@
+module Den
+
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Workspace
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+
+// The Markdown file shown, as it reads (MarkdownPane), beside its text or
+// alone: drawn again once typing pauses, and beside it scrolled as it is.
+final class MarkdownPreview {
+    // The setting: "code", "split" or "preview"; and the Markdown file
+    // shown, empty for none.
+    let mode: Signal<String> = Signal("split")
+    let path: Signal<String> = Signal("")
+    let text: Signal<String> = Signal("")
+
+    // The text followed: its version, how many frames it has been quiet, its
+    // headings' lines and how many lines it has.
+    var version: Int = -1
+    var quiet: Int = 0
+    var headings: Int[] = []
+    var lineCount: Int = 0
+
+    // What it was last scrolled for, and the pictures asked for.
+    var followed: (F32, F32) = (-1, -1)
+    var asked: String[] = []
+    let pictures: ConcurrentQueue<(String, String, Image<Rgba8>)> = ConcurrentQueue()
+
+    static let quietFrames: Int = 12
+
+    var isMarkdown: Bool => !path.value.isEmpty
+    var isShown: Bool => isMarkdown && mode.value != "code"
+
+    // Whether the text is hidden, as a class of the split they are in.
+    var isAlone: Bool => isShown && mode.value == "preview"
+    var splitClass: String => isAlone ? "shown alone" : "shown"
+
+    static fn isMarkdown(_ path: String) -> Bool {
+        let name = path.lowercased()
+        return name.hasSuffix(".md") || name.hasSuffix(".markdown")
+    }
+
+    // The document shown, or none.
+    fn show(_ shown: OpenDocument?) {
+        let found = shown.map { $0.isText && !$0.isLarge && MarkdownPreview.isMarkdown($0.path) } ?? false
+        if !found {
+            path.value = ""
+            return
+        }
+
+        if path.peek() != shown!.path {
+            asked = []
+        }
+
+        take(shown!.buffer)
+        path.value = shown!.path
+    }
+
+    fn take(_ buffer: CodeBuffer) {
+        version = buffer.version
+        quiet = 0
+        headings = MarkdownPlaces.headings(in: buffer.lines.map { "\($0)" })
+        lineCount = buffer.lineCount
+        text.value = buffer.text
+        followed = (-1, -1)
+    }
+
+    // Once a frame, with the text's editor and the pane's view.
+    fn follow(_ shown: OpenDocument?, in editor: CodeEditor, on page: MarkdownView, of scroller: ScrollView) {
+        guard let document = shown, isShown && document.path == path.peek() else {
+            return
+        }
+
+        if document.buffer.version != version {
+            quiet += 1
+            if quiet >= MarkdownPreview.quietFrames {
+                take(document.buffer)
+            }
+        }
+
+        need(page)
+        while let (file, address, pixels) = pictures.dequeue() {
+            if file == path.peek() {
+                page.setPicture(pixels, for: address)
+                followed = (-1, -1)
+            }
+        }
+
+        // Alone, it is scrolled by hand.
+        if isAlone {
+            followed = (-1, -1)
+            return
+        }
+
+        // Where the editor or the page's height has changed, not where the
+        // page itself was scrolled.
+        let state = (editor.scroller.scrollTop, scroller.contentHeight)
+        if state == followed || page.childCount == 0 {
+            return
+        }
+
+        followed = state
+        if editor.scroller.scrollTop >= editor.scroller.maximumTop && editor.scroller.maximumTop > 0 {
+            scroller.scrollTo(top: scroller.maximumTop, left: 0)
+            return
+        }
+
+        let row = F64(editor.scroller.scrollTop / editor.rowHeight)
+        let first = editor.rowMap.line(ofRow: Int(row))
+        let line = F64(first) + (row - F64(Int(row)))
+        var tops: F64[] = []
+        for child in page.children {
+            if child.tag == "code-markup-heading" {
+                tops.append(F64(child.bounds.y - page.bounds.y))
+            }
+        }
+
+        scroller.scrollTo(top: F32(MarkdownPlaces.top(at: line, headings: headings, tops: tops, lines: lineCount, height: F64(page.bounds.height))), left: 0)
+    }
+
+    // The pictures of the project's the page names, read in a task. One on
+    // the web is not fetched: its words stand for it.
+    fn need(_ page: MarkdownView) {
+        for address in page.pictureAddresses {
+            if asked.contains(address) {
+                continue
+            }
+
+            asked.append(address)
+            guard let named = MarkdownPreview.file(address, from: path.peek()) else {
+                continue
+            }
+
+            let shown = path.peek()
+            let pictures = self.pictures
+            _ = Task.spawn {
+                if let bytes = try? File.readBytes(FilePath(named)) {
+                    let isPixels = ImageFormat.detect(bytes) != none
+                    let found = isPixels ? try? Image<Rgba8>.decode(bytes) : (try? SvgDocument.parse(bytes: bytes)).map { $0.rasterize() }
+                    if let pixels = found {
+                        pictures.enqueue((shown, address, pixels))
+                    }
+                }
+            }
+        }
+    }
+
+    // The file an address names, from the Markdown file's folder; none for
+    // one on the web, or a place in the page.
+    static fn file(_ address: String, from path: String) -> String? {
+        if address.isEmpty || address.hasPrefix("#") || address.contains("://") || address.hasPrefix("mailto:") || address.hasPrefix("data:") {
+            return none
+        }
+
+        let name = "\(address.split("#")[0].split("?")[0])".replacing("%20", with: " ")
+        let folder = FilePath(path).parent.map { "\($0)" } ?? ""
+        return "\(FilePath(WholePath.isAbsolute(name) ? name : WholePath.joined(folder, name)).lexicallyNormalized())"
+    }
+}

@@ -48,6 +48,17 @@ final class OpenDocument {
     var compared: CodeBuffer? = none
     var comparedIsReadOnly: Bool = true
 
+    // Shown by a view of its own and not as text (FileView): none for text.
+    // What else it can be opened as; whether its text was never read, so
+    // that there is none to write; whether its text is read-only, as it is
+    // not what the file has (binary) or too much; and whether it is much.
+    var view: ViewedFile? = none
+    var choices: FileViewer[] = []
+    var isUnread: Bool = false
+    var isLocked: Bool = false
+    var isLarge: Bool = false
+    var stamp: String = ""
+
     // What the language server knows of it: the path and the version of the
     // text it was last told, and the last version it has said is checked.
     var toldAs: String = ""
@@ -114,16 +125,17 @@ final class OpenDocument {
     var isUntitled: Bool => path.isEmpty
 
     // Whether the code editor shows it, and not a view of its own.
-    var isText: Bool => comparison == none && memory == none && merge == none
+    var isText: Bool => comparison == none && memory == none && merge == none && view == none
 
     // What the tab, the title bar and the inspector call it.
     var name: String => title.peek()
 
     // Whether it is a dependency's or the standard library's, which a jump
     // to a definition opens: the toolchain's copy, not to be changed.
-    var isReadOnly: Bool => isGenerated || PackageFile.of(path) != none
+    var isReadOnly: Bool => isGenerated || isUnread || isLocked || PackageFile.of(path) != none
 
     // What its extension says it is written in: text Den wrote and keeps
     // in no file, its title's (`square.sil`, `Disassembly.s`).
-    var language: Language => .of(path.isEmpty ? name : path)
+    // A large file is not coloured.
+    var language: Language => .of(isLarge ? "large.txt" : (path.isEmpty ? name : path))
 }

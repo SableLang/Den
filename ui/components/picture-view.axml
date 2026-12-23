@@ -1,0 +1,34 @@
+@component PictureView
+@tag picture-view
+@param file: ViewedFile
+<!-- A picture, or two compared side by side or by what differs. -->
+<style>
+    :host { @apply flex grow min-h-0; }
+</style>
+@for (var sheet in sheets) {
+    <PictureSheet key="@sheet.key" title="@sheet.title" file="@file" pixels="@sheet.pixels"/>
+}
+
+@code {
+    struct Sheet {
+        let key: String
+        let title: String
+        let pixels: Image<Rgba8>?
+    }
+
+    var content: ViewedContent => file.content.value
+    var sheets: Sheet[] {
+        get {
+            let reading = content.reading
+            guard let found = content.difference else {
+                return [Sheet { key: "\(reading)", title: "", pixels: content.pixels }]
+            }
+
+            if file.shows.value == "difference" {
+                return [Sheet { key: "\(reading) difference", title: "In red, what differs", pixels: found.picture }]
+            }
+
+            return [Sheet { key: "\(reading) before", title: "The snapshot", pixels: content.pixels }, Sheet { key: "\(reading) after", title: "What the test drew", pixels: content.second }]
+        }
+    }
+}

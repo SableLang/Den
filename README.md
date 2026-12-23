@@ -201,6 +201,29 @@ What other programs do to the project is followed as it happens: an open file
 that changed on disk is read again, or you are asked if you have unsaved
 changes.
 
+### Files that are not code
+
+A file opens as what it is, by its name and what it begins with:
+
+| | |
+|---|---|
+| **Pictures** (PNG, JPEG, SVG, ICO, GIF, WebP, BMP, TIFF) | drawn on squares that show what is transparent, fitted, at their own size or zoomed, with their size in pixels and on disk |
+| **Markdown** | **Code**, **Split** or **Preview**, chosen in the bar over it or in View ▸ Markdown: its text, how it reads, or both, the preview following as you type and scroll. A link in the preview opens the file, or your browser |
+| **Fonts** (TrueType, OpenType) | a line in several sizes, and every character it has |
+| **CSV and TSV** | a table: press a column's name to sort by it |
+| **Other binary files** | said to be so, with their size, and shown as text only if you ask |
+| **Anything** | as **Hex**: its bytes, with the offset and the text beside |
+
+- **Open it as something else** with Open With in the navigator's menu, or the
+  buttons over the file: an SVG as its text to change it, and Show as Picture
+  in the jump bar to go back.
+- **A large file** (over 4 MB) opens to be read and not changed, without
+  colours; over 64 MB, as hex alone. So does a binary file opened as text, as
+  saving it would spoil it.
+- **Pictures of a failed test:** Compare Pictures under the failure, or
+  Compare Snapshot Pictures…, shows the snapshot beside what the test drew, or
+  what differs in red.
+
 ### Building, running and testing
 
 A **scheme** is a program with its profile, features, arguments, environment
@@ -565,6 +588,9 @@ Each has an issue with what it will take.
 - **Source Control:** what is left for several repositories
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).
+- **Files that are not code** ([#95](https://github.com/SableLang/Den/issues/95)):
+  a PDF's pages; a picture compared with its last commit; pictures from the
+  web in a Markdown preview, whose words are shown instead.
 - **C libraries** ([#241](https://github.com/SableLang/Den/issues/241)):
   linking one that is not the system's own, as a package cannot name it yet;
   it is opened as the program runs instead.

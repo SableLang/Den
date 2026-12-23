@@ -1,0 +1,148 @@
+module Den.Workspace
+
+import Sable.Drawing
+
+/// What a file is opened in: the editor, or a view of its own. Chosen from
+/// its name and its first bytes, or by Open With.
+@derive(Equatable, Hashable, Debug)
+public enum FileViewer: Sendable {
+    /// The code editor; a Markdown file's has its preview beside it.
+    Text
+    Picture
+    Font
+
+    /// Comma- or tab-separated values, in rows and columns.
+    Table
+
+    /// Neither text nor anything Den shows: said to be so.
+    Binary
+
+    /// Any file's bytes, in hex and as text.
+    Hex
+
+    /// How many of a file's first bytes are looked at.
+    public static let headLength: Int = 8192
+
+    /// The size over which text is opened to be read alone, and over which
+    /// it is not opened as text at all.
+    public static let largeText: Int = 4_000_000
+    public static let mostText: Int = 64_000_000
+
+    /// What a file opens in.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// assert(FileViewer.of("a.sb", head: "module A\n".utf8Bytes(), size: 9) == .Text)
+    /// assert(FileViewer.of("icon.svg", head: "<svg/>".utf8Bytes(), size: 6) == .Picture && FileViewer.of("a.csv", head: "a,b\n".utf8Bytes(), size: 4) == .Table)
+    /// assert(FileViewer.of("logo", head: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13], size: 900) == .Picture)
+    /// assert(FileViewer.of("a.ttf", head: [0, 1, 0, 0, 0, 12], size: 900) == .Font && FileViewer.of("a.o", head: [0xCF, 0xFA, 0xED, 0xFE], size: 900) == .Binary)
+    /// assert(FileViewer.of("BMW.txt", head: "BMW".utf8Bytes(), size: 3) == .Text && FileViewer.of("a.log", head: "a".utf8Bytes(), size: 90_000_000) == .Binary)
+    /// ```
+    public static fn of(_ path: String, head: U8[], size: Int) -> FileViewer => choices(path, head: head, size: size)[0]
+
+    /// What it can be opened in, what it opens in first.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// assert(FileViewer.choices("icon.svg", head: "<svg/>".utf8Bytes(), size: 6) == [.Picture, .Text, .Hex])
+    /// assert(FileViewer.choices("a.o", head: [0, 1, 2], size: 3) == [.Binary, .Text, .Hex])
+    /// assert(FileViewer.choices("a.o", head: [0, 1, 2], size: 90_000_000) == [.Binary, .Hex])
+    /// ```
+    public static fn choices(_ path: String, head: U8[], size: Int) -> FileViewer[] {
+        let name = path.lowercased()
+        let isBinary = FileViewer.isBinary(head)
+        var all: FileViewer[] = []
+        // A bitmap begins "BM", as a text may: a picture is no text, but SVG.
+        if isBinary ? ImageFormat.detect(head) != none || name.hasSuffix(".svgz") : name.hasSuffix(".svg") {
+            all.append(.Picture)
+        } else if isBinary && FileViewer.isFont(head) {
+            all.append(.Font)
+        } else if !isBinary && (name.hasSuffix(".csv") || name.hasSuffix(".tsv")) && size <= mostText {
+            all.append(.Table)
+        } else if isBinary || size > mostText {
+            all.append(.Binary)
+        }
+
+        if size <= mostText {
+            all.append(.Text)
+        }
+
+        all.append(.Hex)
+        return all
+    }
+
+    /// Whether a file beginning so is no text: it has a zero byte, or is not
+    /// UTF-8. A character cut off at the end is let pass.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// assert(!FileViewer.isBinary("Grüße 🎉".utf8Bytes()) && !FileViewer.isBinary([]) && !FileViewer.isBinary([0x61, 0xC3]))
+    /// assert(FileViewer.isBinary([0x61, 0, 0x62]) && FileViewer.isBinary([0x61, 0xFF]) && FileViewer.isBinary([0xC3, 0x61]))
+    /// ```
+    public static fn isBinary(_ head: U8[]) -> Bool {
+        var at = 0
+        while at < head.count {
+            let byte = head[at]
+            if byte == 0 {
+                return true
+            }
+
+            let more = byte < 0x80 ? 0 : (byte >= 0xC2 && byte < 0xE0 ? 1 : (byte >= 0xE0 && byte < 0xF0 ? 2 : (byte >= 0xF0 && byte < 0xF5 ? 3 : -1)))
+            if more < 0 {
+                return true
+            }
+
+            var next = 1
+            while next <= more && at + next < head.count {
+                if head[at + next] < 0x80 || head[at + next] >= 0xC0 {
+                    return true
+                }
+
+                next += 1
+            }
+
+            at += more + 1
+        }
+
+        return false
+    }
+
+    static fn isFont(_ head: U8[]) -> Bool {
+        if head.count < 4 {
+            return false
+        }
+
+        let mark = [head[0], head[1], head[2], head[3]]
+        // TrueType's, "OTTO", "true" and "ttcf".
+        return mark == [0, 1, 0, 0] || mark == [0x4F, 0x54, 0x54, 0x4F] || mark == [0x74, 0x72, 0x75, 0x65] || mark == [0x74, 0x74, 0x63, 0x66]
+    }
+
+    /// What Open With calls it.
+    public var title: String {
+        get {
+            return match self {
+                case .Text    => "Text"
+                case .Picture => "Picture"
+                case .Font    => "Font"
+                case .Table   => "Table"
+                case .Binary  => "Binary File"
+                case .Hex     => "Hex"
+            }
+        }
+    }
+
+    /// Its icon, in Den's icon set.
+    public var icon: String {
+        get {
+            return match self {
+                case .Text    => "file-document-outline"
+                case .Picture => "image-outline"
+                case .Table   => "table"
+                case _        => "file-outline"
+            }
+        }
+    }
+}

@@ -13,6 +13,8 @@ import Sable.Serialize.Json
 ///     assert(false)
 /// }
 ///
+/// let left = TestEvent.read("{\"event\":\"finished\",\"name\":\"T.a\",\"outcome\":\"failed\",\"attachments\":[\"/t/1-a.actual.png\"]}")!
+/// if case .Finished(let result) = left { assert(result.attachments == ["/t/1-a.actual.png"]) } else { assert(false) }
 /// if case .Started(let name) = TestEvent.read("{\"event\":\"started\",\"name\":\"T.a\"}")! { assert(name == "T.a") } else { assert(false) }
 /// if case .Ended(let passed, let failed, let skipped) = TestEvent.read("{\"event\":\"ended\",\"passed\":4,\"failed\":2,\"skipped\":1}")! {
 ///     assert(passed == 4 && failed == 2 && skipped == 1)
@@ -59,6 +61,7 @@ public union TestEvent: Sendable {
                 result.message = BuildMessage.text(of: said, "message")
                 result.errors = BuildMessage.text(of: said, "errors")
                 result.output = BuildMessage.text(of: said, "output")
+                result.attachments = itemsOf(field(said, "attachments") ?? .Null).map { asText($0) ?? "" }
                 return .Finished(result: result)
             }
             case _ => none

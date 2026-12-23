@@ -180,6 +180,11 @@ public final class DenApp {
     // notebook's cells, in its place while one is shown.
     let memoryShown: Signal<(any Any)[]> = Rows.values()
     let notebookShown: Signal<(any Any)[]> = Rows.values()
+    let viewShown: Signal<(any Any)[]> = Rows.values()
+    let markdown: MarkdownPreview = MarkdownPreview()
+
+    // What locks the text shown, over it; empty for nothing.
+    let lockSaid: Signal<String> = Signal("")
     let comparisonTitle: Signal<String> = Signal("")
     var cloning: GitRun? = none
     var clonedInto: String = ""
@@ -190,7 +195,7 @@ public final class DenApp {
 
     // The editor's class and the comparison's: the comparison, a memory tab
     // or a notebook shows in the editor's place.
-    var editorClass: String => comparing.value || !mergeShown.value.isEmpty || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty ? "hidden" : ""
+    var editorClass: String => comparing.value || !mergeShown.value.isEmpty || !memoryShown.value.isEmpty || !notebookShown.value.isEmpty || !viewShown.value.isEmpty ? "hidden" : ""
     var diffClass: String => comparing.value ? "" : "hidden"
     var mergeClass: String => mergeShown.value.isEmpty ? "hidden" : ""
 
@@ -214,6 +219,7 @@ public final class DenApp {
     var navBar: Element? = none
     var navigatorArea: Element? = none
     var canvasHost: Element? = none
+    var editorHost: Element? = none
 
     // The answer beside a `.http` file, and what of it was last put there;
     // and the folders whose private environment file git was asked about.
@@ -594,7 +600,7 @@ public final class DenApp {
         }
 
         tests.openFile = { path in
-            app.documents?.items.first(where: { $0.path == path }).map { $0.buffer.text }
+            app.documents?.items.first(where: { $0.path == path && !$0.isUnread }).map { $0.buffer.text }
         }
 
         wireSourceControl()
@@ -743,7 +749,7 @@ public final class DenApp {
             // The project's top opens its manifest, as Xcode's opens the
             // project's settings.
             documents?.open("\(manifest)")
-        } else if file.entry.kind.isText {
+        } else if file.entry.kind != .Folder {
             documents?.open(file.entry.path)
         } else if file.hasChildren {
             // A folder opens and closes by a double click, as by its chevron.
@@ -763,7 +769,7 @@ public final class DenApp {
         fileActions.restate()
         navigator.restate()
         if let tree = event.source as? TreeView, tree.selection.count == 1, let file = tree.current as? FileNode, !file.entry.path.hasSuffix("/") {
-            if file.entry.kind.isText && documents?.active?.path != file.entry.path {
+            if file.entry.kind != .Folder && documents?.active?.path != file.entry.path {
                 documents?.open(file.entry.path)
             }
         }
@@ -786,6 +792,7 @@ public final class DenApp {
         wireBreakpoints(scope)
         navigatorArea = scope.element(named: "navigatorHost")
         canvasHost = scope.element(named: "canvasHost")
+        editorHost = scope.element(named: "editorHost")
         if let view = scope.element(named: "answerEditor") as? CodeEditor {
             answerEditor = view
             view.isReadOnly = true
@@ -961,6 +968,17 @@ public final class DenApp {
             notebookShown.value = notebook
         }
 
+        var viewed: (any Any)[] = []
+        if let view = shown?.view {
+            viewed.append(view)
+        }
+
+        if !viewed.isEmpty || !viewShown.peek().isEmpty {
+            viewShown.value = viewed
+        }
+
+        markdown.show(shown)
+        lockSaid.value = shown.map { $0.isText && $0.isLocked ? ($0.isLarge ? "A large file: it can be read here, not changed" : "A binary file as text: it can be read here, not changed") : "" } ?? ""
         let isText = shown?.isText ?? false
         canvas.show(isText ? shown!.path : "", isText ? shown!.onDisk : "")
 
@@ -1338,6 +1356,7 @@ public final class DenApp {
 
         github.poll()
         canvas.fit(in: canvasHost)
+        followViewers()
         followRequests()
 
         followNavigator()

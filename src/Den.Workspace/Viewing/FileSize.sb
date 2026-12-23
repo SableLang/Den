@@ -1,0 +1,18 @@
+module Den.Workspace
+
+/// A file's size as it is read.
+public enum FileSize {
+    /// ```sable
+    /// assert(FileSize.said(999) == "999 bytes" && FileSize.said(1) == "1 byte" && FileSize.said(1500) == "1.5 KB")
+    /// assert(FileSize.said(2_040_000) == "2.0 MB" && FileSize.said(3_200_000_000) == "3.2 GB")
+    /// ```
+    public static fn said(_ count: Int) -> String {
+        if count < 1000 {
+            return count == 1 ? "1 byte" : "\(count) bytes"
+        }
+
+        let unit = count < 1_000_000 ? 1000 : (count < 1_000_000_000 ? 1_000_000 : 1_000_000_000)
+        let tenths = count / (unit / 10)
+        return "\(tenths / 10).\(tenths % 10) \(unit == 1000 ? "KB" : (unit == 1_000_000 ? "MB" : "GB"))"
+    }
+}

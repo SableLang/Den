@@ -1,0 +1,30 @@
+@component MarkdownPane
+@tag markdown-pane
+@param preview: MarkdownPreview
+@event followed: String
+<!-- The Markdown file shown, as it reads (MarkdownPreview), beside its text
+     and scrolled with it, or alone. -->
+<style>
+    :host { @apply flex flex-col grow min-w-0 min-h-0 bg-editor; }
+</style>
+<ScrollView class="grow min-h-0">
+    <MarkdownView ref="@page" markdown="@text"/>
+</ScrollView>
+
+@code {
+    var page: MarkdownView? = none
+    var text: String => preview.text.value
+
+    fn appeared(_ link: MarkupCodeLink) {
+        if let view = page {
+            let follow = followed
+            EventRouter.addHandler(CodeLinkOpenedEvent.self, on: view) { _, event in
+                event.handled = true
+                follow(event.args.target)
+            }
+        }
+
+        // One made again asks for its pictures again.
+        preview.asked = []
+    }
+}

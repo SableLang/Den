@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls.Advanced
 import Anbu.Markup.Core
 import Den.Toolchain
+import Den.Workspace
 
 // A failed test's result in the editor, under the line where it failed, as
 // Xcode shows one: a zone of the editor's rows (`CodeViewZone`) holding
@@ -39,7 +40,7 @@ extension DenApp {
             rows += 2
         }
 
-        if result.snapshot != none || result.seed != none {
+        if result.snapshot != none || result.seed != none || !PicturePair.find(in: result.attachments).isEmpty {
             rows += 1
         }
 
@@ -119,6 +120,12 @@ extension DenApp {
     fn compareFailure(_ result: TestResult) {
         if let snapshot = result.snapshot {
             compare(snapshot: snapshot)
+        }
+    }
+
+    fn compareFailedPictures(_ result: TestResult) {
+        if let pair = PicturePair.find(in: result.attachments).first {
+            compare(pictures: pair)
         }
     }
 }

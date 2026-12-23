@@ -1,0 +1,228 @@
+module Den
+
+import Anbu
+import Anbu.Reactive
+import Anbu.Text
+import Den.Workspace
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+
+// A file shown by a view and not as text (FileView): a picture, two
+// compared, a font, a table, its bytes, or word that it is none of them. It
+// is read in a task, polled once a frame, and again when it has changed.
+final class ViewedFile {
+    let path: String
+    let viewer: FileViewer
+    let choices: FileViewer[]
+
+    // Two pictures compared, `path` being what was drawn.
+    let pair: PicturePair?
+
+    let content: Signal<ViewedContent> = Signal(ViewedContent(reading: 0), in: .shared, equals: (a, b) => a.reading == b.reading)
+    let isReading: Signal<Bool> = Signal(true)
+    let size: Signal<Int> = Signal(0)
+
+    // How a picture is shown: its size, 1 being its own and 0 fitted; and of
+    // two, "both" or "difference".
+    let zoom: Signal<F64> = Signal(0.0)
+    let shows: Signal<String> = Signal("both")
+
+    let read: ConcurrentQueue<ViewedContent> = ConcurrentQueue()
+    var readings: Int = 0
+    var stamp: String = ""
+
+    // The bytes of the hex view read last: where they begin, and they.
+    var pageStart: Int = -1
+    var page: U8[] = []
+
+    init(_ path: String, viewer: FileViewer, choices: FileViewer[], pair: PicturePair? = none) {
+        self.path = path
+        self.viewer = viewer
+        self.choices = choices
+        self.pair = pair
+        reload()
+    }
+
+    // What tells one state of a file from another without reading it; empty
+    // where it is gone.
+    static fn stamp(of path: String) -> String {
+        guard let found = try? File.metadata(FilePath(path)) else {
+            return ""
+        }
+
+        return "\(found.size) \(found.modified)"
+    }
+
+    // What a file can be opened as, by its first bytes.
+    static fn choices(of path: String) -> FileViewer[] {
+        guard let file = try? File.open(FilePath(path)), let head = try? file.read(at: 0, upTo: FileViewer.headLength) else {
+            return []
+        }
+
+        return FileViewer.choices(path, head: head, size: (try? file.metadata())?.size ?? 0)
+    }
+
+    // Reads it again where it has changed on the disk.
+    fn check() {
+        let now = ViewedFile.stamp(of: path)
+        if !now.isEmpty && now != stamp {
+            reload()
+        }
+    }
+
+    fn reload() {
+        stamp = ViewedFile.stamp(of: path)
+        size.value = (try? File.metadata(FilePath(path)))?.size ?? 0
+        pageStart = -1
+        readings += 1
+        if viewer == .Hex || viewer == .Binary || viewer == .Text {
+            content.value = ViewedContent(reading: readings)
+            isReading.value = false
+            return
+        }
+
+        isReading.value = true
+        let reading = readings
+        let path = self.path
+        let viewer = self.viewer
+        let pair = self.pair
+        let read = self.read
+        _ = Task.spawn {
+            read.enqueue(ViewedFile.load(path, viewer, pair, reading))
+        }
+    }
+
+    // Once a frame, with the window's document, which is given what it draws
+    // by name.
+    fn poll(in document: Document?) {
+        while var found = read.dequeue() {
+            if found.reading == readings {
+                if let window = document {
+                    ViewedFile.give(&found, of: path, to: window)
+                }
+
+                content.value = found
+                isReading.value = false
+            }
+        }
+    }
+
+    // A picture drawn from lines, sharp at any size, and a font's face: under
+    // names of their own, so that a font is the file's and not one of the
+    // same name the system has.
+    static fn give(_ found: inout ViewedContent, of path: String, to document: Document) {
+        if !found.vector.isEmpty {
+            let name = "view:\(path)"
+            if (try? document.images.add(encoded: found.vector, named: name)) != none {
+                found.source = name
+            }
+        }
+
+        if let font = found.font {
+            let fonts = document.fontCollection ?? FontCollection()
+            var number = 1
+            while fonts.families.contains("DenViewed\(number)") {
+                number += 1
+            }
+
+            found.family = "DenViewed\(number)"
+            fonts.register(FontFace(font, families: [found.family], traits: FontFace(font).traits))
+            document.fontCollection = fonts
+        }
+    }
+
+    // ---- Read in a task ------------------------------------------------------
+
+    static fn load(_ path: String, _ viewer: FileViewer, _ pair: PicturePair?, _ reading: Int) -> ViewedContent {
+        var made = ViewedContent(reading: reading)
+        do {
+            if let two = pair {
+                let before = try Image<Rgba8>.load(FilePath(two.expected))
+                let after = try Image<Rgba8>.load(FilePath(two.actual))
+                let found = PictureDifference(before, after)
+                made.pixels = before
+                made.second = after
+                made.difference = found
+                made.facts = found.said
+            } else if viewer == .Picture {
+                try loadPicture(path, &made)
+            } else if viewer == .Font {
+                try loadFont(path, &made)
+            } else {
+                made.table = .read(try File.read(FilePath(path)), named: path)
+                made.facts = made.table.said
+            }
+        } catch {
+            made.problem = "\(error)"
+        }
+
+        return made
+    }
+
+    static fn loadPicture(_ path: String, _ made: inout ViewedContent) throws {
+        let bytes = try File.readBytes(FilePath(path))
+        if ImageFormat.detect(bytes) == none {
+            let document = try SvgDocument.parse(bytes: bytes)
+            let drawn = document.rasterize()
+            made.vector = bytes
+            made.facts = "\(drawn.width) × \(drawn.height) · SVG"
+            return
+        }
+
+        let info = try ImageInfo.read(bytes)
+        let pixels = try Image<Rgba8>.decode(bytes)
+        made.pixels = pixels
+        var facts = "\(pixels.width) × \(pixels.height) pixels · \("\(info.format)".uppercased())"
+        if info.hasAlpha {
+            facts += " · transparent"
+        }
+
+        // An icon's sizes, of which the largest is shown; an animation's
+        // pictures, of which the first is.
+        if info.frameCount > 1 {
+            let isIcon = info.format == .Ico || info.format == .Cur
+            facts += isIcon ? " · the largest of \(info.frameCount)" : " · the first of \(info.frameCount)"
+        }
+
+        made.facts = facts
+    }
+
+    static fn loadFont(_ path: String, _ made: inout ViewedContent) throws {
+        let font = try Font.load(FilePath(path))
+        for code in 33..<0x1FFFF {
+            // Surrogates are no characters.
+            if code >= 0xD800 && code < 0xE000 {
+                continue
+            }
+
+            if let character = Char.fromCodePoint(code), let glyph = font.glyph(for: character), glyph.value != 0 {
+                made.characters.append("\(character)")
+            }
+        }
+
+        made.font = font
+        made.facts = "\(font.fullName ?? "\(font.family) \(font.style)") · \(font.glyphCount) glyphs · weight \(font.weight)\(font.isVariable ? " · variable" : "")\(font.isFixedPitch ? " · fixed width" : "")"
+    }
+
+    // ---- Bytes ----------------------------------------------------------------
+
+    var lineCount: Int => (size.value + HexLine.width - 1) / HexLine.width
+
+    // A line of the hex view, read with those about it.
+    fn line(_ index: Int) -> HexLine {
+        let start = index * HexLine.width
+        let many = 65536
+        if pageStart < 0 || start < pageStart || start >= pageStart + many {
+            pageStart = start / many * many
+            page = []
+            if let file = try? File.open(FilePath(path)) {
+                page = (try? file.read(at: pageStart, upTo: many)) ?? []
+            }
+        }
+
+        let from = start - pageStart
+        let end = from + HexLine.width < page.count ? from + HexLine.width : page.count
+        return HexLine(from < end ? page[from..<end].toArray() : [], at: start)
+    }
+}

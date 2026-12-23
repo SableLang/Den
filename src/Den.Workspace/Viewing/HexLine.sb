@@ -1,0 +1,59 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// A line of a file's bytes as the hex view shows it: where it begins, its
+/// sixteen bytes, and what they are as text.
+@derive(Equatable, Debug)
+public struct HexLine: Sendable {
+    public static let width: Int = 16
+
+    public var offset: String
+    public var bytes: String
+    public var text: String
+
+    /// The line at an offset, of the bytes there.
+    ///
+    /// ```sable
+    /// let line = HexLine([0x48, 0x69, 0x0A, 0xFF], at: 32)
+    /// assert(line.offset == "00000020" && line.text == "Hi··")
+    /// assert(line.bytes == "48 69 0a ff")
+    /// assert(HexLine([1, 2, 3, 4, 5, 6, 7, 8, 9], at: 0).bytes == "01 02 03 04 05 06 07 08  09")
+    /// ```
+    public init(_ given: U8[], at start: Int) {
+        var place = ""
+        var shift = 28
+        while shift >= 0 {
+            place += HexLine.digit((start >> shift) & 15)
+            shift -= 4
+        }
+
+        // Past four gigabytes, as many digits as it takes.
+        var above = start >> 32
+        while above > 0 {
+            place = HexLine.digit(above & 15) + place
+            above = above >> 4
+        }
+
+        offset = place
+        var hex = ""
+        var shown = ""
+        var at = 0
+        for byte in given {
+            if at > 0 {
+                hex += at == 8 ? "  " : " "
+            }
+
+            let value = Int(byte)
+            hex += HexLine.digit(value >> 4) + HexLine.digit(value & 15)
+            shown += value >= 32 && value < 127 ? .fromUtf8Lossy([byte]) : "·"
+            at += 1
+        }
+
+        bytes = hex
+        text = shown
+    }
+
+    /// A digit of a number in hex, of 0 to 15.
+    public static fn digit(_ value: Int) -> String => ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"][value]
+}

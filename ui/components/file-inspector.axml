@@ -16,11 +16,13 @@
     <Inspect title="Target Membership">
         <member class="flex items-center gap-1.5"><Icon class="kind-manifest" name="package-variant-closed"/>@target</member>
     </Inspect>
-    <Inspect title="Text Settings">
-        <Field label="Encoding">Unicode (UTF-8)</Field>
-        <Field label="Language">@language</Field>
-        <Field label="Lines">@lines</Field>
-    </Inspect>
+    @if (isText) {
+        <Inspect title="Text Settings">
+            <Field label="Encoding">Unicode (UTF-8)</Field>
+            <Field label="Language">@language</Field>
+            <Field label="Lines">@lines</Field>
+        </Inspect>
+    }
 } else {
     <Empty title="No Selection"></Empty>
 }
@@ -34,8 +36,9 @@
     // A comparison's tab is of its file: its language, and the lines of the
     // version it compares with.
     var compared: Comparison? => document?.comparison
+    var isText: Bool => document?.view == none
     var isMemory: Bool => document?.memory != none
-    var kind: String => isMemory ? "Memory" : compared != none ? "Comparison" : document?.merge != none ? "Merge" : (isSaved ? FileType.of(path).name : (document?.isGenerated ?? false ? "Shown by the Debugger" : "Not saved"))
+    var kind: String => isMemory ? "Memory" : compared != none ? "Comparison" : document?.merge != none ? "Merge" : (document?.view.map { $0.pair != none ? "Pictures of a Test" : $0.viewer.title }) ?? (isSaved ? FileType.of(path).name : (document?.isGenerated ?? false ? "Shown by the Debugger" : "Not saved"))
     var language: String => isMemory ? "—" : compared.map { Language.of($0.relative).name } ?? document?.merge.map { Language.of($0.relative).name } ?? document?.language.name ?? ""
     var lines: String => isMemory ? "\(document?.memory?.lines.value.count ?? 0)" : "\(document?.compared?.lineCount ?? document?.merge?.view.result.buffer.lineCount ?? document?.buffer.lineCount ?? 0)"
 

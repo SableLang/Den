@@ -4,8 +4,11 @@
 @param project: Project?
 @param isInline: Bool = false
 @param request: String = ""
+@param markdown: MarkdownPreview
+@event markdownChosen: String
 @event inlineToggled
 @event requestAsked
+@event viewed: FileViewer
 @event selected: OpenDocument
 @event closed: OpenDocument
 @event quickly
@@ -37,6 +40,18 @@
             <jump-arrow><Icon name="chevron-right"/></jump-arrow>
             <step-body class="request" on:click="@askRequest" use:help="The requests of this file">@request</step-body>
         }
+        @if (isMarkdown) {
+            <bar-space class="grow"/>
+            <SegmentedControl class="small" value="@markdownMode" on:chosen="@chooseMarkdown">
+                <Segment value="code" label="Code"/>
+                <Segment value="split" label="Split"/>
+                <Segment value="preview" label="Preview"/>
+            </SegmentedControl>
+        }
+        @if (hasView) {
+            <bar-space class="grow"/>
+            <source-mode on:click="@showView" use:help="Shown as text now">@viewTitle</source-mode>
+        }
         @if (isComparison) {
             <bar-space class="grow"/>
             <source-mode on:click="@toggleInline" use:help="One text, or two side by side">@layoutTitle</source-mode>
@@ -64,6 +79,28 @@
 
     fn askRequest() {
         requestAsked()
+    }
+
+    // A Markdown file's text, how it reads, or both.
+    var isMarkdown: Bool => markdown.isMarkdown
+    var markdownMode: String => markdown.mode.value
+
+    fn chooseMarkdown(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if event.args.value != markdownMode {
+            markdownChosen(event.args.value)
+        }
+    }
+
+    // What a file that is not text first is shown as, while it is text: a
+    // picture drawn from lines, a table.
+    var other: FileViewer? => shown.flatMap { $0.isText ? $0.choices.first(where: { $0 == .Picture || $0 == .Table || $0 == .Font }) : none }
+    var hasView: Bool => other != none
+    var viewTitle: String => "Show as \(other?.title ?? "")"
+
+    fn showView() {
+        if let viewer = other {
+            viewed(viewer)
+        }
     }
 
     // The other way to show the comparison.

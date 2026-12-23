@@ -29,6 +29,7 @@ final class FileActions {
     let canDelete: Signal<Bool> = Signal(false)
     let canPaste: Signal<Bool> = Signal(false)
     let canCompare: Signal<Bool> = Signal(false)
+    let opensAs: Signal<FileViewer[]> = Signal([])
 
     // A new file or folder waiting for its name: its row, what it is to be
     // (a kind of Den's, or of a template; neither for a folder), and whether
@@ -123,6 +124,7 @@ final class FileActions {
         canDelete.value = !chosen.isEmpty && !chosen.contains(where: { $0.isProject })
         canPaste.value = !held.isEmpty
         canCompare.value = chosen.count == 1 && !chosen[0].entry.isFolder
+        opensAs.value = compared.map { ViewedFile.choices(of: $0) } ?? []
     }
 
     // ---- Making ---------------------------------------------------------------
