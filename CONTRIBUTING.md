@@ -81,6 +81,9 @@ To see a change with no window:
 target/release/den --open src/bin/den.sb --ui-capture captures --ui-frames 4
 ```
 
+`--ui ui` reads the documents and stylesheets from `ui/`, not those compiled
+in, so that a change to one shows without a build.
+
 ## Raising Platform or Anbu
 
 Platform's `platform-ui` names the revision of Anbu it is built on, and one

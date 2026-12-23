@@ -89,6 +89,9 @@ public final class DenApp {
     // Whether the view's files are watched and read again as they are
     // saved (`--hot-reload`): for working on Den's view, not otherwise.
     var hotReload: Bool = false
+
+    // Whether the view is read from its folder, not from the program.
+    var readsUi: Bool = false
     var projectFrame: (Int2, Int2)? = none
     var toolBar: Element? = none
 
@@ -291,9 +294,15 @@ public final class DenApp {
             let argument = arguments[index]
             let next = index + 1 < arguments.count ? arguments[index + 1] : ""
             match argument {
-                case "--ui"         => uiRoot = FilePath(next)
-                case "--hot-reload" => hotReload = true
-                case "--open"       => firstFile = next
+                case "--ui" => {
+                    uiRoot = FilePath(next)
+                    readsUi = true
+                }
+                case "--hot-reload" => {
+                    hotReload = true
+                    readsUi = true
+                }
+                case "--open" => firstFile = next
                 case "--theme" => {
                     layout.theme.value = next
                     themeGiven = true
@@ -344,14 +353,14 @@ public final class DenApp {
         parts = [builder, debugger, moduleMoves, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, compiled, navigator, repository]
     }
 
-    // Where Den's own view is: the `ui` folder beside the program or above
-    // it, as target/release/den has it, or else in the working directory.
+    // Where Den's own view is: the `ui` folder beside the fonts and the
+    // icon, in the program's folder or one above it, as target/release/den
+    // has them, or else in the working directory.
     static fn uiFolder() -> FilePath {
         var at = Environment.executablePath?.parent
         while let folder = at {
-            let ui = folder.appending("ui")
-            if File.exists(ui.appending("app.axml")) {
-                return ui
+            if File.exists(folder.appending("icon").appending("den.png")) {
+                return folder.appending("ui")
             }
 
             at = folder.parent
@@ -438,7 +447,7 @@ public final class DenApp {
         registerCommands()
 
         let document = application.document
-        let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), document: document, types: DenApp.elementTypes(icons: icons), console: console)
+        let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), onDisk: readsUi, document: document, types: DenApp.elementTypes(icons: icons), console: console)
         files = host
         host.components(Views.markupComponents())
         showIcon(in: window)
@@ -465,9 +474,6 @@ public final class DenApp {
         welcomePlace = welcomeHost?.parent
         wire(scope, document)
         host.reportUtilities()
-        // Workaround (SableLang/Den#145, for SableLang/Anbu#628): the
-        // documents and sheets are read from ui/ at start, as they cannot be
-        // compiled in; watched only when asked to be.
         if hotReload {
             host.watch()
         }

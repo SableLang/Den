@@ -56,9 +56,11 @@ sable fmt --check
 ```
 
 - `sable check` takes about a minute and a build from nothing many: check
-  while writing, build to look. A change to a document or stylesheet under
-  `ui/` (not `ui/components/`) needs no build: a Den started with
-  `--hot-reload` reads it again as it is saved, any other at its start.
+  while writing, build to look. The view is compiled in; a change to a
+  document or stylesheet under `ui/` needs no build where Den is started with
+  `--ui ui`, which reads them from there, or `--hot-reload`, which reads them
+  again as they are saved, components' markup too. A handler or an expression
+  not compiled before does need one.
 - Look at what you changed: `target/release/den --ui-capture captures
   --ui-frames 4` writes `captures/frame.png`, and `--do`, `--navigator`,
   `--open` and `--theme` choose what it shows.

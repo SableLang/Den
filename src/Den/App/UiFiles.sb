@@ -8,9 +8,11 @@ import Den.Workspace
 import Sable.IO
 import Sable.Syntax
 
-// The view's files on disk — the markup under ui/, its components under
-// ui/components/, the stylesheets — read when the window opens and read
-// again whenever one is saved (`HotReloadHost`): a stylesheet is replaced
+// The view's files — the markup under ui/, its components under
+// ui/components/, the stylesheets — as they are compiled into the program;
+// or, for a Den that is worked on (`--ui`, `--hot-reload`), as they are on
+// the disk, read when the window opens and, watched, again whenever one is
+// saved (`HotReloadHost`): a stylesheet is replaced
 // and the cascade run again, a markup document reparsed and the live
 // elements changed in place, a component's in every element of its type.
 // The classes the documents name are utilities, as Tailwind's are, which the
@@ -20,10 +22,14 @@ final class UiFiles {
     let root: FilePath
     let host: HotReloadHost
     let console: Console
+
+    // Whether they are read from the folder.
+    let isOnDisk: Bool
     var watcher: HotReloadWatcher? = none
 
-    init(root: FilePath, document: Document, types: ElementTypes, console: Console) {
+    init(root: FilePath, onDisk: Bool, document: Document, types: ElementTypes, console: Console) {
         self.root = root
+        isOnDisk = onDisk
         self.console = console
         host = HotReloadHost(document: document, types: types, utilities: true)
         let files = self
@@ -33,6 +39,10 @@ final class UiFiles {
     fn path(_ name: String) -> FilePath => root.appending(name)
 
     fn read(_ name: String) -> String {
+        if !isOnDisk {
+            return Views.markupFiles()["ui/\(name)"].text
+        }
+
         do {
             return try File.read(path(name))
         } catch {
