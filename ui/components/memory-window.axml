@@ -65,14 +65,14 @@
     var retainers: String => memory.retainers.value.prefix(12).map { "\(Memory.padded(Memory.size($0.retained), 10))  \($0.path)" }.joined(separator: "\n")
 
     // The heap, against the moment marked, of the types the filter finds.
-    var rows: (any Any)[] {
+    var rows: HeapRow[] {
         get {
             let heap = memory.heap.value
             let marked = isMarked
             let compared = marked ? HeapType.compare(heap, since: memory.marked.value) : heap
             let wanted = query.trimmed().lowercased()
             let shown = wanted.isEmpty ? compared : compared.filter { $0.type.lowercased().contains(wanted) }
-            return Rows.boxed(shown.map { HeapRow($0, marked: marked) })
+            return shown.map { HeapRow($0, marked: marked) }
         }
     }
 

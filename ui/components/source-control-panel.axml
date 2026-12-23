@@ -187,7 +187,7 @@
 
     // What the files are compared with, and those that differ.
     var comparedTitle: String => git.compared.value.map { $0.modified.isEmpty ? "Since \($0.title)" : $0.title } ?? ""
-    var comparedFiles: (any Any)[] {
+    var comparedFiles: ChangeRow[] {
         get {
             guard let all = git.compared.value else {
                 return []
@@ -199,11 +199,11 @@
                 made.append(ChangeRow.of("compared", path, letter: "?", from: "", root: root))
             }
 
-            return Rows.boxed(made)
+            return made
         }
     }
 
-    var rows: (any Any)[] => Rows.boxed(changes)
+    var rows: ChangeRow[] => changes
 
     // The changes, by section: each section's title, then its files.
     var changes: ChangeRow[] {
@@ -258,7 +258,7 @@
 
     // The commits the filter finds, each with its lane where nothing is
     // filtered; the one chosen marked.
-    var commits: (any Any)[] {
+    var commits: CommitRow[] {
         get {
             let history = git.history.value
             let picked = git.chosen.value
@@ -275,7 +275,7 @@
                 made.append(CommitRow(id: each.id, graph: drawn ? graph[at] : GitGraph.alone, subject: each.subject, detail: "\(each.author) · \(GitCommit.age(each.time, now: now)) · \(each.short)", refs: each.refs.map { $0.replacing("HEAD -> ", with: "") }.joined(separator: ", "), isChosen: each.id == picked))
             }
 
-            return Rows.boxed(made)
+            return made
         }
     }
 
@@ -290,10 +290,10 @@
         }
     }
 
-    var commitFiles: (any Any)[] {
+    var commitFiles: ChangeRow[] {
         get {
             let root = git.root.value
-            return Rows.boxed(git.commitFiles.value.map { ChangeRow.of("commit", $0.path, letter: $0.letter, from: $0.from, root: root) })
+            return git.commitFiles.value.map { ChangeRow.of("commit", $0.path, letter: $0.letter, from: $0.from, root: root) }
         }
     }
 
@@ -313,7 +313,7 @@
     // is two.
     fn key(_ row: ChangeRow) -> String => "\(row.section) \(row.path)"
 
-    fn isPicked(_ row: any Any) -> Bool => (row as? ChangeRow).map { picks.holds(key($0)) } ?? false
+    fn isPicked(_ row: ChangeRow) -> Bool => picks.holds(key(row))
 
     // Pressed alone, a file is picked alone, and opened.
     fn pick(_ row: ChangeRow) {

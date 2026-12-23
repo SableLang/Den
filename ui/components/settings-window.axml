@@ -157,14 +157,14 @@
         }
     }
 
-    var notes: (any Any)[] => Rows.boxed(isEmpty ? [SettingNote(page: chosen, text: nothing, actions: [])] : said)
+    var notes: SettingNote[] => isEmpty ? [SettingNote(page: chosen, text: nothing, actions: [])] : said
 
     // A page that only says where its part is has no settings to miss.
     var isEmpty: Bool => shown.isEmpty && (said.isEmpty || SettingCatalog.all.contains(where: { $0.page == self.chosen }) && wanted.isEmpty)
     var nothing: String => isProject ? "A project gives none of these: they are each person's own." : "No setting is found by \(wanted)."
 
-    var rows: (any Any)[] => Rows.boxed(shown)
-    var pages: (any Any)[] => Rows.boxed(SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) })
+    var rows: SettingRow[] => shown
+    var pages: PageRow[] => SettingCatalog.pages.map { PageRow(name: $0, isChosen: wanted.isEmpty && $0 == chosen) }
     var showsTheme: Bool => wanted.isEmpty && chosen == "Appearance" && !isProject
     var isKeys: Bool => wanted.isEmpty && chosen == "Key Bindings"
     var isList: Bool => !isKeys
