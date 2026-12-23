@@ -353,9 +353,9 @@ public final class DenApp {
         parts = [builder, debugger, moduleMoves, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, compiled, navigator, repository]
     }
 
-    // Where Den's own view is: the `ui` folder beside the fonts and the
-    // icon, in the program's folder or one above it, as target/release/den
-    // has them, or else in the working directory.
+    // Where the view's source is, for `--hot-reload` to read: the `ui` folder
+    // beside `icon`, in the program's folder or one above it, as
+    // target/release/den has them, or else in the working directory.
     static fn uiFolder() -> FilePath {
         var at = Environment.executablePath?.parent
         while let folder = at {
@@ -451,7 +451,7 @@ public final class DenApp {
         files = host
         host.components(Views.markupComponents())
         showIcon(in: window)
-        for problem in DenApp.loadFonts(document, from: besideUi("fonts")) {
+        for problem in DenApp.loadFonts(document) {
             console.write(problem, kind: "warning")
         }
 
@@ -624,16 +624,12 @@ public final class DenApp {
         joinSystem(scope)
     }
 
-    // A folder of Den's own that is beside ui/.
-    fn besideUi(_ name: String) -> FilePath => uiRoot.absolute().appending("../\(name)").lexicallyNormalized()
-
     // Den's icon, in the Dock or the taskbar. A Mac's has the margin the Dock
     // expects round it, which the system leaves to the image.
     fn showIcon(in window: any Platform.Window) {
         let onMac = Sable.Core.Platform.operatingSystem == .MacOS
-        let file = besideUi("icon").appending(onMac ? "den-mac.png" : "den.png")
         do {
-            let image = try Png.decode(try File.readBytes(file)) as Image<Rgba8>
+            let image = try Png.decode(onMac ? Resources.dockIcon() : Resources.icon()) as Image<Rgba8>
             var pixels: U8[] = []
             pixels.reserveCapacity(image.width * image.height * 4)
             for y in 0..<image.height {
@@ -647,27 +643,22 @@ public final class DenApp {
 
             window.setIcon(pixels, size: Int2(image.width as I32, image.height as I32))
         } catch {
-            console.write("The icon \(file) could not be loaded: \(error)", kind: "warning")
+            console.write("The icon could not be loaded: \(error)", kind: "warning")
         }
     }
 
     // Den's own fonts, so that it looks the same on every system: Inter for
     // the window, JetBrains Mono for code; without them, the stylesheets fall
-    // back to the system's. Beside ui/ and not in it, where a font stops the
-    // build (SableLang/Anbu#565). NL is the cut with no ligatures: "->" stays
-    // two characters, as in Xcode. What could not be loaded, a line each.
-    static fn loadFonts(_ document: Document, from folder: FilePath) -> String[] {
+    // back to the system's. NL is the cut with no ligatures: "->" stays two
+    // characters, as in Xcode. What could not be loaded, a line each.
+    static fn loadFonts(_ document: Document) -> String[] {
         var problems: String[] = []
         let fonts = document.fontCollection ?? FontCollection()
-        let faces = [
-            ("Inter-Regular.ttf", "Inter"), ("Inter-Medium.ttf", "Inter"), ("Inter-SemiBold.ttf", "Inter"), ("Inter-Bold.ttf", "Inter"),
-            ("JetBrainsMonoNL-Medium.ttf", "JetBrains Mono"), ("JetBrainsMonoNL-Bold.ttf", "JetBrains Mono"),
-        ]
-        for (name, family) in faces {
+        for font in Resources.fonts() {
             do {
-                _ = try fonts.register(contentsOf: folder.appending(name), named: family)
+                _ = try fonts.register(font.bytes, named: font.family)
             } catch {
-                problems.append("The font \(name) could not be loaded: \(error)")
+                problems.append("The font \(font.name) could not be loaded: \(error)")
             }
         }
 
