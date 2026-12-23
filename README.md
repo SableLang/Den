@@ -109,8 +109,8 @@ seconds; the bar under the editor says so.
   line beside the editor to give the canvas more room, and choose the size
   under the tabs: the preview's own, Full, Responsive (drag its edges), a
   shape such as 16:9, or a phone, a tablet or a desktop, drawn smaller where
-  it does not fit; the component starts again in each size. Show Source goes
-  to where the preview is written. A mistake leaves the last good preview,
+  it does not fit; what was done in the component is kept as the size
+  changes. Show Source goes to where the preview is written. A mistake leaves the last good preview,
   dimmed, with the mistake above it: press it to go to the line. The
   component runs in your own program, so its `main` has to answer when it is
   asked; the canvas shows the lines to add. The first time waits for a debug
