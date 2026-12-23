@@ -20,7 +20,7 @@
     cell-box.markdown { @apply bg-editor; }
     cell-box.markdown:not(.editing) { @apply border-transparent; }
     cell-box.markdown.chosen:not(.editing) { @apply border-line; }
-    code-editor.cell-code { @apply shrink-0; }
+    code-editor.cell-code { @apply pb-4; }
     markdown-view.cell-markdown { @apply px-3 py-2; }
     cell-tools { @apply absolute top-1 right-1.5 flex items-center gap-0.5 rounded-md border border-line bg-raised px-0.5; }
     cell-outputs { @apply flex flex-col gap-1.5 pl-1; }
@@ -38,9 +38,9 @@
 <cell-body>
     <cell-box class="@boxClass" on:pointerdown="@choose">
         @if (isDrawn) {
-            <MarkdownView class="cell-markdown" on:dblclick="@edit"/>
+            <MarkdownView class="cell-markdown" markdown="@drawn" on:dblclick="@edit"/>
         }
-        <CodeEditor class="code cell-code @editorClass" cursorWidth="2"/>
+        <CodeEditor ref="@editor" class="code cell-code @editorClass" cursorWidth="2" fitsRows="true"/>
         @if (isChosen) {
             <cell-tools>
                 @if (isEditingMarkdown) {
@@ -63,7 +63,7 @@
                 <output-text class="@row.style">@row.text</output-text>
             }
             @if (row.isMarkdown) {
-                <MarkdownView class="output-markdown"/>
+                <MarkdownView class="output-markdown" markdown="@row.text"/>
             }
             @if (row.isPicture) {
                 <output-picture><Image source="@row.picture" description="A chart the cell showed"/></output-picture>
@@ -76,12 +76,15 @@
 </cell-body>
 
 @code {
-    // Its editor and Markdown are given it by Den, which finds them
-    // (SableLang/Den#144, for SableLang/Anbu#626 and #627).
+    var editor: CodeEditor? = none
     var link: MarkupCodeLink? = none
 
     fn appeared(_ given: MarkupCodeLink) {
         link = given
+        if let view = editor {
+            view.buffer = cell.buffer
+            view.tokenizer = Language.of(cell.isMarkdown ? "cell.md" : "cell.sb").tokenizer
+        }
     }
 
     var index: Int => notebooks.editing.firstIndex(where: { $0 === cell }) ?? 0
@@ -96,6 +99,15 @@
 
     var isEditingMarkdown: Bool => cell.isMarkdown && cell.isEditing.value
     var isDrawn: Bool => cell.isMarkdown && !cell.isEditing.value
+    // A Markdown cell as it is drawn, read again once its editing ends.
+    var drawn: String {
+        get {
+            _ = cell.isEditing.value
+            let text = cell.buffer.text
+            return text.trimmed().isEmpty ? "*Empty: double-click to write.*" : text
+        }
+    }
+
     var editorClass: String => isDrawn ? "hidden" : ""
     var boxClass: String => "\(cell.isMarkdown ? "markdown" : "code") \(isChosen ? "chosen" : "") \(cell.isEditing.value ? "editing" : "")"
     var kindHelp: String => cell.isMarkdown ? "Make it a code cell" : "Make it a Markdown cell"
@@ -170,7 +182,7 @@
     fn edit() {
         cell.isEditing.value = true
         link?.refresh()
-        if let view = cell.view {
+        if let view = editor {
             view.document?.focus(view)
         }
     }

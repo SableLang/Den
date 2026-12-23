@@ -62,10 +62,6 @@ final class Notebooks: ProjectPart {
     // Changes as cells are added, removed, moved or read again.
     let structure: Signal<Int> = Signal(0)
 
-    // The notebook's page, where its cells' views are found each frame
-    // (DenApp.bindNotebookViews).
-    weak var page: AnyObject? = none
-
     // A picture drawn as SVG, put in the window's images by a name.
     var addPicture: (String, String) -> Void = { _, _ in }
 
@@ -201,8 +197,7 @@ final class Notebooks: ProjectPart {
     }
 
     fn watch(_ cell: NotebookCellEdit) {
-        cell.buffer.observe([weak self, weak cell] (_) => {
-            cell?.fit()
+        cell.buffer.observe([weak self] (_) => {
             self?.write()
         })
     }

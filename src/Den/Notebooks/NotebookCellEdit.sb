@@ -21,27 +21,12 @@ final class NotebookCellEdit {
     // A Markdown cell's: drawn, or edited as text.
     let isEditing: Signal<Bool> = Signal(false)
 
-    // Its editor, found in the document (DenApp.bindNotebookViews).
-    weak var view: CodeEditor? = none
-
     init(_ cell: NotebookCell) {
         buffer = CodeBuffer(cell.text)
         isMarkdown = cell.isMarkdown
         hasMarker = cell.hasMarker
         heading = cell.heading
         number = cell.number
-    }
-
-    // Workaround (SableLang/Den#143, for SableLang/Anbu#625): the editor
-    // has no height of its own, so it is given its lines' height.
-    fn fit() {
-        if let editor = view {
-            let row = editor.rowHeight > 0 ? editor.rowHeight : 20
-            let height = "\(Int(F32(buffer.lineCount) * row + 16))px"
-            if editor.style("height") != height {
-                editor.setStyle("height", height)
-            }
-        }
     }
 
     // The cell, to be written into the file.
