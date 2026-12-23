@@ -36,9 +36,6 @@ final class ProjectNavigator: ProjectPart {
     var problems: [String: String] = [:]
     let byFolder: Signal<Bool> = Signal(false)
 
-    // What was typed to go to a name (SableLang/Den#153).
-    var finding: TypeToFind = TypeToFind()
-
     // The errors and warnings in each file, and in what is under each
     // folder, as the Issues navigator lists them.
     var errorCounts: [String: Int] = [:]
@@ -571,30 +568,6 @@ final class ProjectNavigator: ProjectPart {
             if let node = node(of: path), node.entry.isFolder {
                 view.expand(node)
             }
-        }
-    }
-
-    // A letter typed in the tree: the next name shown that begins with what
-    // was typed, chosen. Works round SableLang/Anbu#644; SableLang/Den#153
-    // lists what to undo.
-    fn typed(_ letter: String) {
-        guard let view = tree else {
-            return
-        }
-
-        let (prefix, past) = finding.take(letter)
-        var shown: TreeNode[] = []
-        for node in view.visible {
-            shown.append(node)
-        }
-
-        let current = view.current.flatMap { chosen in
-            shown.firstIndex(where: { $0 === chosen })
-        } ?? -1
-
-        if let found = TypeToFind.next(prefix, in: shown.map { $0.text }, from: current, past: past) {
-            view.select(shown[found])
-            view.reveal(shown[found])
         }
     }
 
