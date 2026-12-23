@@ -14,7 +14,7 @@ import Sable.Time
 
 // Diagrams (Navigate ▸ Module Dependencies, Type Diagram): the project's
 // modules and what each imports, or a type with its supertypes and
-// subtypes, drawn by Anbu's graph chart in layers (`LayeredLayout`), what
+// subtypes, drawn by Anbu's graph chart in layers, what
 // imports above what it imports, a supertype above its subtypes. A press on
 // a type opens a level more of it; a second press within a moment, or a
 // press on a module, opens it in the editor. The module graph is read in a
@@ -200,7 +200,7 @@ final class Diagrams: ProjectPart {
 
     // ---- Drawn ------------------------------------------------------------------
 
-    // The graph, in layers, given to the chart as fixed places.
+    // The graph, which the chart lays out in layers.
     fn draw() {
         guard let shown = chart else {
             return
@@ -208,7 +208,6 @@ final class Diagrams: ProjectPart {
 
         let nodes = graph.nodes
         let edges = graph.edges
-        let laid = Den.Workspace.LayeredLayout(nodes: nodes.count, edges: edges)
         var groups: String[] = []
         let drawn = ChartGraph()
         for (at, node) in nodes.enumerated() {
@@ -219,14 +218,14 @@ final class Diagrams: ProjectPart {
                 groups.append(group)
             }
 
-            drawn.addNode(GraphNode(node.name, value: 10, category: groups.firstIndex(of: group) ?? 0, x: laid.x[at], y: laid.y[at] * 1.5))
+            drawn.addNode(GraphNode(node.name, value: 10, category: groups.firstIndex(of: group) ?? 0))
         }
 
         for (at, (from, to)) in edges.enumerated() {
             drawn.addLink(GraphLink(source: from, target: to, label: cycles.contains(at) ? "cycle" : none))
         }
 
-        let series = GraphSeriesOptions(kind: "graph", id: "diagram", graph: drawn, layout: .Fixed, edge: EdgeStyle(curveness: 0, endArrow: true, arrowSize: 6), symbolSize: 10, label: DataLabelOptions(show: true, position: .Bottom))
+        let series = GraphSeriesOptions(kind: "graph", id: "diagram", graph: drawn, layout: .Layered, edge: EdgeStyle(curveness: 0, endArrow: true, arrowSize: 6), symbolSize: 10, label: DataLabelOptions(show: true, position: .Bottom))
         shown.apply(ChartOptions(series: [series]), merge: .Replace(of: [.Series]))
     }
 
