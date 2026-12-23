@@ -1,0 +1,131 @@
+module Den
+
+import Anbu.Reactive
+import Den.Workspace
+import Sable.IO
+
+// File ▸ Bindings from a C Header…: what is asked for in its window
+// (BindingsForm), begun from the header chosen, and `sable bindgen` run with
+// it.
+final class HeaderBinder {
+    let isOpen: Signal<Bool> = Signal(false)
+    let header: Signal<String> = Signal("")
+    let moduleName: Signal<String> = Signal("")
+    let file: Signal<String> = Signal("")
+    let clang: Signal<String> = Signal("")
+    let bindsBeside: Signal<Bool> = Signal(true)
+    let opensAtRun: Signal<Bool> = Signal(true)
+    let isInternal: Signal<Bool> = Signal(false)
+
+    // While it runs, and what went wrong the last time.
+    let isRunning: Signal<Bool> = Signal(false)
+    let failure: Signal<String> = Signal("")
+
+    let sable: SableCommands
+    let console: Console
+    var root: String => "\(sable.project.root)"
+
+    // Opens what was written, by its path; and asks before a file is
+    // replaced.
+    var written: (String) -> Void = { _ in }
+    var confirm: (String, @escaping () -> Void) -> Void = { _, _ in }
+
+    init(sable: SableCommands, console: Console) {
+        self.sable = sable
+        self.console = console
+    }
+
+    // Followed by the form: what is asked for, as it is typed.
+    var asked: HeaderBindings {
+        get {
+            var made = HeaderBindings(header: header.value, moduleName: moduleName.value.trimmed(), file: file.value.trimmed())
+            made.clang = clang.value
+            made.bindsBeside = bindsBeside.value
+            made.opensAtRun = opensAtRun.value
+            made.isInternal = isInternal.value
+            return made
+        }
+    }
+
+    // A header chosen: what the rest is unless it is typed over. `folder` is
+    // where the file goes, and `within` the module there, empty for one of
+    // its own.
+    fn begin(_ chosen: String, folder: String, within: String) {
+        let name = HeaderBindings.name(of: chosen)
+        let inside = WholePath.inside(folder, of: root).map { "\($0)/" } ?? ""
+        let made = HeaderBindings(header: chosen, moduleName: within.isEmpty ? name : within, file: "\(inside)\(name).sb")
+        header.value = chosen
+        moduleName.value = made.moduleName
+        file.value = made.file
+        bindsBeside.value = made.bindsBeside
+        failure.value = ""
+        isOpen.value = true
+    }
+
+    fn make() {
+        let wanted = asked
+        if isRunning.peek() || wanted.problem != none {
+            return
+        }
+
+        let path = WholePath.joined(root, wanted.path)
+        if !File.exists(FilePath(path)) {
+            run(wanted, to: path)
+            return
+        }
+
+        let binder = self
+        confirm("Replace \(wanted.path)? What is in it now is lost.") { binder.run(wanted, to: path) }
+    }
+
+    fn run(_ wanted: HeaderBindings, to path: String) {
+        if let folder = FilePath(path).parent, !Directory.exists(folder) {
+            do {
+                try Directory.create(folder, recursive: true)
+            } catch {
+                failure.value = "\(folder) could not be made: \(error)"
+                return
+            }
+        }
+
+        let arguments = wanted.arguments(root: root)
+        console.write("$ sable \(arguments.joined(separator: " "))", kind: "tool")
+        isRunning.value = true
+        failure.value = ""
+        let binder = self
+        sable.run(arguments) { succeeded, lines in
+            binder.isRunning.value = false
+            if succeeded {
+                binder.tell(of: wanted, at: path)
+                return
+            }
+
+            for line in lines {
+                binder.console.write(line, kind: "error")
+            }
+
+            // The first two say what is wrong, and where in the header.
+            let first = lines.filter { !$0.trimmed().isEmpty }
+            binder.failure.value = first.isEmpty ? "sable bindgen failed and said nothing" : first[0..<(first.count < 2 ? first.count : 2)].toArray().joined(separator: " ")
+        }
+    }
+
+    // Says what is not in the file, and how the rest is called; and opens it.
+    fn tell(of wanted: HeaderBindings, at path: String) {
+        isOpen.value = false
+        let left = HeaderBindings.notBound(in: (try? File.read(FilePath(path))) ?? "")
+        console.write("Wrote \(wanted.path) from \(wanted.shortened(root: root))")
+        if !left.isEmpty {
+            console.write("\(left.count) not bound, as they cannot be called from Sable:", kind: "warning")
+            for each in left {
+                console.write("  \(each)", kind: "warning")
+            }
+        }
+
+        if wanted.opensAtRun {
+            console.write("To call it, import Sable.Interop: let library = unsafe { \(wanted.table)(try DynamicLibrary.open(\"…\")) }, with the library's file")
+        }
+
+        written(path)
+    }
+}

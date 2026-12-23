@@ -170,6 +170,13 @@ with no more than that.
   left to be filled in, and View ▸ Snippets changes and deletes them. A file
   made from one opens with its placeholders to Tab through. They are kept in
   `~/.den/templates`, a project's in `.den/templates`.
+- **Call a C library:** File ▸ Bindings from a C Header… writes a Sable file
+  with what a header (`.h`) declares, and opens it. It takes the header
+  selected or shown, else asks for one; then choose the module, the file,
+  and any `-I` and `-D` clang needs. The library is opened as the program
+  runs, or linked where it is the system's own. The console lists what could
+  not be bound. It asks before replacing a file. C only: no C++ or
+  Objective-C.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
   Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
   navigator undoes the last of these, and puts back a file that was replaced.
@@ -558,6 +565,9 @@ Each has an issue with what it will take.
 - **Source Control:** what is left for several repositories
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).
+- **C libraries** ([#241](https://github.com/SableLang/Den/issues/241)):
+  linking one that is not the system's own, as a package cannot name it yet;
+  it is opened as the program runs instead.
 - **HTTP requests** ([#234](https://github.com/SableLang/Den/issues/234)): bodies
   read from files, `{{$uuid}}` and its like, and descriptions in Swagger 2.
   Scripts, WebSocket and gRPC are not planned.

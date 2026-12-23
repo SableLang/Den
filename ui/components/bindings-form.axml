@@ -1,0 +1,100 @@
+@component BindingsForm
+@tag bindings-form
+@param binder: HeaderBinder
+@event headerWanted
+@event made
+<!-- What `sable bindgen` is asked of a C header (HeaderBinder): the module
+     and the file, what clang is given, how the library is called; checked as
+     it is typed. -->
+<style>
+    :host { @apply flex flex-col gap-3 text-[12px]; width: 560px; }
+    form-line { @apply flex items-center shrink-0 gap-2; }
+    form-label { @apply flex shrink-0 justify-end text-muted; width: 96px; }
+    form-path { @apply grow min-w-0 truncate; }
+    form-options { @apply flex flex-col shrink-0 gap-2; padding-left: 104px; }
+    form-note { @apply shrink-0 text-muted; padding-left: 104px; }
+    form-note.problem { @apply text-danger; }
+</style>
+<form-line>
+    <form-label>Header</form-label>
+    <form-path use:help="@path">@path</form-path>
+    <Button label="Choose…" on:click="@choose"/>
+</form-line>
+<form-line>
+    <form-label>Module</form-label>
+    <TextBox class="grow" bind:value="@binder.moduleName" on:submit="@make"/>
+</form-line>
+<form-line>
+    <form-label>File</form-label>
+    <TextBox class="grow" placeholder="src/Name.sb" bind:value="@binder.file" on:submit="@make"/>
+</form-line>
+<form-line>
+    <form-label>For clang</form-label>
+    <TextBox class="grow" placeholder="-I include -D NAME=1" bind:value="@binder.clang" on:submit="@make"/>
+</form-line>
+<form-line>
+    <form-label>The library is</form-label>
+    <SegmentedControl value="@way" on:chosen="@chooseWay">
+        <Segment value="opened" label="Opened as the Program Runs"/>
+        <Segment value="linked" label="Linked"/>
+    </SegmentedControl>
+</form-line>
+<form-options>
+    <CheckBox label="Bind what it includes from its folder too" bind:isChecked="@binder.bindsBeside"/>
+    <CheckBox label="Only for this module, not public" bind:isChecked="@binder.isInternal"/>
+</form-options>
+<form-note class="@noteClass">@note</form-note>
+<form-line class="justify-end">
+    <Button label="Cancel" on:click="@leave"/>
+    <Button label="Create" variant="Primary" isDisabled="@cannot" on:click="@make"/>
+</form-line>
+
+@code {
+    var path: String => binder.asked.shortened(root: binder.root)
+    var way: String => binder.opensAtRun.value ? "opened" : "linked"
+    var problem: String => binder.asked.problem ?? ""
+    var isRunning: Bool => binder.isRunning.value
+    var cannot: Bool => isRunning || !problem.isEmpty
+    var noteClass: String => !isRunning && !(problem.isEmpty && binder.failure.value.isEmpty) ? "problem" : ""
+
+    // What is wrong, or how its functions will be called.
+    var note: String {
+        get {
+            if isRunning {
+                return "Reading the header…"
+            }
+
+            if !problem.isEmpty {
+                return problem
+            }
+
+            if !binder.failure.value.isEmpty {
+                return binder.failure.value
+            }
+
+            return binder.opensAtRun.value
+                ? "Its functions are in \(binder.asked.table), made from the library's file. Works for any shared library."
+                : "Its functions are called by name. Only for the system's C library: a package cannot say yet which others to link."
+        }
+    }
+
+    fn chooseWay(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        binder.opensAtRun.value = event.args.value == "opened"
+    }
+
+    fn choose() {
+        headerWanted()
+    }
+
+    fn make() {
+        if !cannot {
+            made()
+        }
+    }
+
+    fn leave() {
+        if !isRunning {
+            binder.isOpen.value = false
+        }
+    }
+}

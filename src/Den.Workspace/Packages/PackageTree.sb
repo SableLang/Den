@@ -51,6 +51,11 @@ public struct PackageTree: Sendable {
     public init() { }
 
     /// What `sable tree --json` wrote; none where it is no such thing.
+    ///
+    /// ```sable
+    /// let written = "{\"root\": \"/p\", \"members\": [{\"name\": \"p\", \"modules\": [\"A\", {\"name\": \"B\", \"imports\": [\"A\"]}]}]}"
+    /// assert(PackageTree.read(written)?.members[0].modules == ["A", "B"])
+    /// ```
     public static fn read(_ written: String) -> PackageTree? {
         guard let said = try? parse(written), let listed = field(said, "members") else {
             return none
@@ -63,7 +68,8 @@ public struct PackageTree: Sendable {
             member.version = word(each, "version")
             member.directory = word(each, "directory")
             member.manifest = word(each, "manifest")
-            member.modules = itemsOf(field(each, "modules") ?? .Null).map { asText($0) ?? "" }
+            // A module is its name, or since Sable 0.25 its name and imports.
+            member.modules = itemsOf(field(each, "modules") ?? .Null).map { asText($0) ?? word($0, "name") }
             for target in itemsOf(field(each, "targets") ?? .Null) {
                 member.targets.append(PackageTarget(kind: word(target, "kind"), name: word(target, "name"), path: word(target, "path")))
             }

@@ -151,6 +151,7 @@ public final class DenApp {
     let requests: Requests
     let benchmarks: Benchmarks
     let fuzzing: Fuzzing
+    let headers: HeaderBinder
     let compiled: CompiledCode
     let profiler: Memory = Memory()
 
@@ -359,6 +360,7 @@ public final class DenApp {
         requests = Requests(console: console)
         benchmarks = Benchmarks(project: opened, console: console)
         fuzzing = Fuzzing(project: opened, console: console)
+        headers = HeaderBinder(sable: sable, console: console)
         compiled = CompiledCode(project: opened, console: console)
         parts = [builder, debugger, moduleMoves, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, compiled, navigator, repository]
     }
@@ -474,7 +476,7 @@ public final class DenApp {
         palette.follow()
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -606,6 +608,7 @@ public final class DenApp {
         wirePackages()
         wireBenchmarks()
         wireFuzzing()
+        wireHeaderBindings()
         wireCompiled()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)

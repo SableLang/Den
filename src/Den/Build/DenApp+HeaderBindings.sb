@@ -1,0 +1,51 @@
+module Den
+
+import Den.Workspace
+import Platform
+
+// File ▸ Bindings from a C Header…: the header chosen in the system's
+// dialog, then the rest in a window (`HeaderBinder`).
+extension DenApp {
+    fn registerHeaderBindings() {
+        let app = self
+        command("bindHeader", "Bindings from a C Header…", "File", when: { app.hasProject }) {
+            // The one selected in the navigator, or shown.
+            if let header = [app.fileActions.compared, app.showing?.path].compactMap({ $0 }).first(where: { $0.hasSuffix(".h") }) {
+                app.bind(header: header)
+            } else {
+                app.chooseHeader()
+            }
+        }
+    }
+
+    fn wireHeaderBindings() {
+        let app = self
+        headers.written = { path in app.documents?.open(path) }
+        headers.confirm = { question, then in app.confirm("Bindings from a C Header", question, "Replace", then) }
+    }
+
+    fn chooseHeader() {
+        let app = self
+        var options = FileDialogOptions()
+        options.title = "A C header to bind"
+        dialogs?.openFile(options) { chosen in
+            if let header = chosen {
+                app.bind(header: header)
+            }
+        }
+    }
+
+    // Where the file goes, and in which module: the folder selected in the
+    // navigator where it is of the sources, else their top. In a package of
+    // many modules, each in its folder, it is of the folder's; elsewhere, and
+    // at the top, it is a module of its own.
+    fn bind(header: String) {
+        let selected = fileActions.target
+        let member = project.tree?.member(holding: selected) ?? project.tree?.members.first
+        let package = member?.directory ?? "\(project.root)"
+        let sources = WholePath.joined(package, "src")
+        let folder = WholePath.isBelow(selected, sources) ? selected : sources
+        let isParted = (member?.modules.count ?? 0) > 1 && folder != sources
+        headers.begin(header, folder: folder, within: isParted ? FileNaming.module(of: folder, root: package) : "")
+    }
+}

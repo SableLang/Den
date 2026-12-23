@@ -1,0 +1,180 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// What `sable bindgen` is asked: a C header's declarations as a Sable file
+/// of the project's.
+///
+/// ```sable
+/// var asked = HeaderBindings(header: "/c/my_shapes.h", moduleName: "MyShapes", file: "src/MyShapes.sb")
+/// asked.clang = "-I include -D 'NAME=a b'"
+/// assert(asked.arguments(root: "/p") == ["bindgen", "/c/my_shapes.h", "-o", "/p/src/MyShapes.sb", "--module", "MyShapes", "--bind-from", "/c", "--dynamic", "MyShapesLibrary", "--", "-I", "include", "-D", "NAME=a b"])
+/// asked.opensAtRun = false
+/// asked.bindsBeside = false
+/// asked.isInternal = true
+/// asked.clang = ""
+/// assert(asked.arguments(root: "/p") == ["bindgen", "/c/my_shapes.h", "-o", "/p/src/MyShapes.sb", "--module", "MyShapes", "--internal"])
+/// ```
+@derive(Equatable, Debug)
+public struct HeaderBindings: Sendable {
+    /// The header, whole.
+    public var header: String
+
+    /// The module the declarations are in.
+    public var moduleName: String
+
+    /// The file they are written to, from the project's folder.
+    public var file: String
+
+    /// What clang is given as it reads the header, as a shell takes a line
+    /// apart: `-I <dir>`, `-D <name>=<value>`.
+    public var clang: String = ""
+
+    /// Whether what the header includes from its own folder is bound too.
+    public var bindsBeside: Bool
+
+    /// Whether the library is opened as the program runs, its functions in a
+    /// table (`table`); else each is a function the program is linked with.
+    /// Opened unless said, a workaround: a package cannot name a library to
+    /// link (Rikarin/Sable#1752, SableLang/Den#241).
+    public var opensAtRun: Bool = true
+
+    /// Whether the declarations are the module's own, not public.
+    public var isInternal: Bool = false
+
+    public init(header: String, moduleName: String, file: String) {
+        self.header = header
+        self.moduleName = moduleName
+        self.file = file
+        bindsBeside = HeaderBindings.isAlone(header)
+    }
+
+    // A folder called `include` may be the system's, with every header there
+    // is; elsewhere, what is beside a header is its library's.
+    static fn isAlone(_ header: String) -> Bool => WholePath.name(HeaderBindings.folder(of: header)) != "include"
+
+    static fn folder(of path: String) -> String {
+        let parts = WholePath.slashed(path).split("/")
+        return parts.count < 3 ? "/" : parts[0..<(parts.count - 1)].map { String($0) }.joined(separator: "/")
+    }
+
+    /// A module's name made of a header's, as `sable bindgen` makes one.
+    ///
+    /// ```sable
+    /// assert(HeaderBindings.name(of: "/c/my_shapes.h") == "MyShapes" && HeaderBindings.name(of: "SDL.h") == "SDL")
+    /// assert(HeaderBindings.name(of: "lib-z.2.h") == "LibZ2" && HeaderBindings.name(of: "3d.h") == "C3d")
+    /// ```
+    public static fn name(of header: String) -> String {
+        var name = WholePath.name(header)
+        if let dot = name.split(".").last, name.count > dot.count + 1 {
+            name = String(name.dropLast(dot.count + 1))
+        }
+
+        var made = ""
+        var starts = true
+        for character in name {
+            if !character.isLetter && !character.isDigit {
+                starts = true
+                continue
+            }
+
+            made += starts ? "\(character)".uppercased() : "\(character)"
+            starts = false
+        }
+
+        return made.first.map { $0.isDigit } ?? true ? "C\(made)" : made
+    }
+
+    /// The table of its functions, where the library is opened.
+    public var table: String => "\(HeaderBindings.name(of: header))Library"
+
+    /// The file with its extension.
+    public var path: String => file.isEmpty || file.hasSuffix(".sb") ? file : "\(file).sb"
+
+    /// Why it will not do; none where it will.
+    ///
+    /// ```sable
+    /// assert(HeaderBindings(header: "/a.h", moduleName: "A", file: "src/A.sb").problem == none && HeaderBindings(header: "/a.h", moduleName: "A.B", file: "A").problem == none)
+    /// assert(HeaderBindings(header: "", moduleName: "A", file: "A").problem != none && HeaderBindings(header: "/a.h", moduleName: "a b", file: "A").problem != none)
+    /// assert(HeaderBindings(header: "/a.h", moduleName: "A..B", file: "A").problem != none && HeaderBindings(header: "/a.h", moduleName: "A", file: "../A").problem != none)
+    /// ```
+    public var problem: String? {
+        get {
+            if header.isEmpty {
+                return "Choose a header"
+            }
+
+            for part in moduleName.split(".") {
+                let isName = !part.isEmpty && !(part.first.map { $0.isDigit } ?? true) && !part.contains(where: { !$0.isLetter && !$0.isDigit && $0 != '_' })
+                if !isName {
+                    return moduleName.isEmpty ? "The module needs a name" : "\(moduleName) is no module's name: letters, digits and _, with dots between"
+                }
+            }
+
+            if file.isEmpty || file.hasSuffix("/") {
+                return "The file needs a name"
+            }
+
+            if file.hasPrefix("/") || WholePath.isWindows(file) || WholePath.slashed(file).split("/").contains(where: { $0 == ".." }) {
+                return "The file goes in the project: a path from its folder"
+            }
+
+            return none
+        }
+    }
+
+    /// The header as it is shown: from the project's folder where it is in it.
+    ///
+    /// ```sable
+    /// let inside = HeaderBindings(header: "/p/c/a.h", module: "A", file: "src/A.sb")
+    /// assert(inside.shortened(root: "/p") == "c/a.h" && inside.shortened(root: "/q") == "/p/c/a.h")
+    /// ```
+    public fn shortened(root: String) -> String => WholePath.inside(header, of: root) ?? header
+
+    /// `sable`'s arguments, run in the project's folder.
+    public fn arguments(root: String) -> String[] {
+        var all = ["bindgen", shortened(root: root), "-o", WholePath.joined(root, path), "--module", moduleName]
+        if bindsBeside {
+            all.append(contentsOf: ["--bind-from", HeaderBindings.folder(of: header)])
+        }
+
+        if opensAtRun {
+            all.append(contentsOf: ["--dynamic", table])
+        }
+
+        if isInternal {
+            all.append("--internal")
+        }
+
+        let given = ShellWords.split(clang)
+        if !given.isEmpty {
+            all.append("--")
+            all.append(contentsOf: given)
+        }
+
+        return all
+    }
+
+    /// What a file `sable bindgen` wrote says it could not bind, a line each.
+    ///
+    /// ```sable
+    /// let written = "@extern(\"c\")\nfn a()\n\n// Not bound: what C passes as Sable cannot.\n//   fn b: its parameter 'e' is 'E'\n//   fn c: it is inline\n"
+    /// assert(HeaderBindings.notBound(in: written) == ["fn b: its parameter 'e' is 'E'", "fn c: it is inline"])
+    /// assert(HeaderBindings.notBound(in: "fn a()\n") == [])
+    /// ```
+    public static fn notBound(in written: String) -> String[] {
+        var found: String[] = []
+        var isListed = false
+        for line in written.lines() {
+            if line.hasPrefix("// Not bound") {
+                isListed = true
+            } else if isListed && line.hasPrefix("//   ") {
+                found.append(String(line.dropFirst(5)))
+            } else {
+                isListed = false
+            }
+        }
+
+        return found
+    }
+}
