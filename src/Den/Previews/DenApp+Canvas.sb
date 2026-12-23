@@ -13,15 +13,15 @@ extension DenApp {
         command("toggleCanvas", "Show or Hide Canvas", "View", "Ctrl+Alt+Enter") { app.canvas.toggle() }
     }
 
-    // Enter with Option (Alt), with Command (Control) or without, runs the
-    // command it is bound to before the editor hears it, which would begin a
-    // new line:
-    // SableLang/Anbu#658, SableLang/Den#168.
+    // Enter with Option (Alt) alone runs the command it is bound to, as a
+    // key preset's Show Code Actions, before the editor hears it, which would
+    // begin a new line: a workaround, SableLang/Den#168, for
+    // SableLang/Anbu#1863.
     fn commandsByEnter(_ document: Document) {
         let app = self
         EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
             let args = event.args
-            guard args.phase == .Down && args.key == .Enter && args.modifiers.contains(.Alt) && app.editor?.renameInput == none else {
+            guard args.phase == .Down && args.key == .Enter && args.modifiers.contains(.Alt) && !args.modifiers.contains(.Control) && !args.modifiers.contains(.Meta) && app.editor?.renameInput == none else {
                 return
             }
 
