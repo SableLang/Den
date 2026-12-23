@@ -41,6 +41,8 @@ extension DenApp {
 
         fuzzing.open = { path, line in app.open(path, line: line, column: 1) }
         fuzzing.changed = { app.marksStale = true }
+        fuzzing.covered = { report in app.tests.show(covered: report) }
+        tests.runsFuzz = { row in app.fuzzing.run(row) }
         fuzzing.confirm = { question, then in
             var options = MessageBoxOptions()
             options.title = "Fuzzing"
@@ -68,20 +70,41 @@ extension DenApp {
             document.root.remove(each)
         }
 
+        let menu = ContextMenu(classes: ["test-glyph-menu"])
+        view.move(to: TextPosition(line: target.line - 1, column: 0))
+        addFuzzItems(of: target, failing: fuzzing.failures.peek().filter { $0.target == target.name }, to: menu)
+        addFuzzItems(to: menu)
+        let app = self
+        DenApp.item(in: menu, "Show in Test Navigator") { app.layout.show(navigator: "tests") }
+        menu.show(atX: x, y: y, in: document)
+    }
+
+    // The menu of a row of the Tests navigator that is a fuzz target's, one
+    // of its failures', or the heading over them.
+    fn addFuzzItems(of row: TestRow, to menu: ContextMenu) {
+        let failure = fuzzing.failure(of: row)
+        let name = failure?.target ?? row.name
+        if let target = fuzzing.targets.peek().first(where: { $0.name == name }) {
+            addFuzzItems(of: target, failing: failure.map { [$0] } ?? fuzzing.failures.peek().filter { $0.target == name }, to: menu)
+        }
+
+        addFuzzItems(to: menu)
+    }
+
+    // What is done with a target, and with the first of what fails in it.
+    fn addFuzzItems(of target: FuzzTarget, failing: FuzzFailure[], to menu: ContextMenu) {
         let fuzzing = self.fuzzing
         let registry = commands
-        let menu = ContextMenu(classes: ["test-glyph-menu"])
         let can: (String) -> Bool = { id in registry.command(id)?.enablement?() ?? true }
         let short = target.shortName
         let duration = fuzzing.settings.peek().duration
-        let failing = fuzzing.failures.peek().filter { $0.target == target.name }
-        view.move(to: TextPosition(line: target.line - 1, column: 0))
         DenApp.item(in: menu, "Fuzz \(short)\(duration.isEmpty ? "" : " for \(duration)")", enabled: can("fuzz") && fuzzing.missing.peek().isEmpty) { fuzzing.fuzz(target.name) }
         DenApp.item(in: menu, "Replay Inputs of \(short)", enabled: can("fuzzReplay")) { fuzzing.replay(target.name) }
+        DenApp.item(in: menu, "Show Coverage of \(short)'s Inputs", enabled: can("fuzzReplay")) { fuzzing.cover(target.name) }
         // Debugged on its failing input, the smallest; with none, there is
         // no input that does anything worth stopping in.
         let app = self
-        let index = fuzzing.targets.firstIndex(where: { $0.name == target.name }) ?? 0
+        let index = fuzzing.targets.peek().firstIndex(where: { $0.name == target.name }) ?? 0
         if let first = failing.first {
             DenApp.item(in: menu, "Debug \(short) on Its Failing Input", enabled: can("fuzzReplay")) {
                 app.debugWith { app.debugger.start(fuzz: target.name, index: index, input: first.smallest, environment: FuzzClang.environment()) }
@@ -105,10 +128,14 @@ extension DenApp {
         }
 
         menu.addSeparator()
+    }
+
+    // What is done with every target.
+    fn addFuzzItems(to menu: ContextMenu) {
+        let registry = commands
+        let can: (String) -> Bool = { id in registry.command(id)?.enablement?() ?? true }
         for (id, label) in [("fuzz", "Fuzz All"), ("fuzzReplay", "Replay All Inputs"), ("fuzzResults", "Fuzzing Results…")] {
             DenApp.item(in: menu, label, enabled: can(id)) { _ = registry.execute(id) }
         }
-
-        menu.show(atX: x, y: y, in: document)
     }
 }

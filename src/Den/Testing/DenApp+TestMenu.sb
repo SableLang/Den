@@ -75,7 +75,7 @@ extension DenApp {
 
     // The menu of a row of the tests navigator, pressed with the secondary
     // button: a test's Run, Debug, with Coverage, its failure and its seed;
-    // a module's or a benchmark's Run.
+    // a module's or a benchmark's Run; and a fuzz target's (`addFuzzItems`).
     fn showTestRowMenu(_ place: TestRowPlace) {
         guard let document = breakAnchor?.document else {
             return
@@ -90,6 +90,12 @@ extension DenApp {
         let row = place.row
         let menu = ContextMenu(classes: ["test-glyph-menu"])
         let idle = isIdle()
+        if row.isFuzz {
+            addFuzzItems(of: row, to: menu)
+            menu.show(atX: place.x, y: place.y, in: document)
+            return
+        }
+
         let isTest = row.kind == "test" || row.kind == "case"
         DenApp.item(in: menu, row.isBenchmark ? "Benchmark \(row.title)" : "Run \(row.title)", enabled: idle) { tests.run(row) }
         if isTest {

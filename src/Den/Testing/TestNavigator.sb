@@ -56,6 +56,10 @@ final class TestNavigator: ProjectPart {
     var runsBenches: ((String[]) -> Void)? = none
     var opensBench: ((String, Int) -> Void)? = none
 
+    // Told to run a fuzz target's row, listed after the benchmarks, and to
+    // open where one is, from the package's folder.
+    var runsFuzz: ((TestRow) -> Void)? = none
+
     // Told of a test that failed where it says, as an issue at that line.
     var failed: ((Issue) -> Void)? = none
 
@@ -192,11 +196,42 @@ final class TestNavigator: ProjectPart {
     }
 
     fn readCoverage() {
+        if !readCoverage(project.root.appending("target").appending("coverage").appending("lcov.info")) {
+            return
+        }
+
+        var ran = 0
+        var all = 0
+        for (_, file) in coverage.peek() {
+            ran += file.ran.count
+            all += file.ran.count + file.missed.count
+        }
+
+        if all > 0 {
+            var now = progress.peek()
+            now.covered = ran * 100 / all
+            progress.value = now
+        }
+    }
+
+    // What a fuzz target's inputs ran, in the place of a test run's: shown
+    // in the editor, with the report opened.
+    fn show(covered report: FilePath) {
+        if readCoverage(report) {
+            showsCoverage.value = true
+            openReport()
+        }
+
+        covered?()
+    }
+
+    // An LCOV report read; whether it was there.
+    fn readCoverage(_ report: FilePath) -> Bool {
         coverage.value = [:]
         coveredText = [:]
-        guard let text = try? File.read(project.root.appending("target").appending("coverage").appending("lcov.info")) else {
-            console.write("The run measured no coverage: target/coverage/lcov.info is not there", kind: "warning")
-            return
+        guard let text = try? File.read(report) else {
+            console.write("The run measured no coverage: \(project.shortened("\(report)")) is not there", kind: "warning")
+            return false
         }
 
         var read: [String: FileCoverage] = [:]
@@ -207,18 +242,7 @@ final class TestNavigator: ProjectPart {
         }
 
         coverage.value = read
-        var ran = 0
-        var all = 0
-        for (_, file) in read {
-            ran += file.ran.count
-            all += file.ran.count + file.missed.count
-        }
-
-        if all > 0 {
-            var now = progress.peek()
-            now.covered = ran * 100 / all
-            progress.value = now
-        }
+        return true
     }
 
     // What the last run measured of a file whose text is now `text`: none
@@ -368,6 +392,8 @@ final class TestNavigator: ProjectPart {
     fn run(_ row: TestRow) {
         if row.isBenchmark {
             runsBenches?(row.selection)
+        } else if row.isFuzz {
+            runsFuzz?(row)
         } else {
             runs?(.test(row.selection, coverage: measures.peek()))
         }
@@ -378,6 +404,14 @@ final class TestNavigator: ProjectPart {
         if row.isBenchmark {
             if !row.file.isEmpty {
                 opensBench?(row.file, row.line)
+            }
+
+            return
+        }
+
+        if row.isFuzz {
+            if !row.file.isEmpty {
+                open?(whole(row.file), row.line)
             }
 
             return

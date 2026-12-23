@@ -1,6 +1,7 @@
 @component TestList
 @tag tests-view
 @param tests: TestNavigator
+@param fuzz: Fuzzing
 @event chosen: TestRow
 @event ran: TestRow
 @event menu: TestRowPlace
@@ -9,8 +10,8 @@
 @event reportOpened
 @event coverageToggled
 <!-- The tests navigator: how the last run went, the tests by module and
-     the benchmarks after them, as the filter has them, the failed alone
-     where asked; and the buttons that run them. -->
+     the benchmarks and the fuzz targets after them, as the filter has
+     them, the failed alone where asked; and the buttons that run them. -->
 <style>
     :host { @apply flex flex-col grow min-h-0; }
 </style>
@@ -37,7 +38,7 @@
     var filter = ""
     var onlyFailed = false
 
-    var rows: TestRow[] => TestRow.outline(tests.listed.value, results: tests.results.value, current: tests.current.value, benches: tests.benches.value, times: tests.benchTimes.value, statuses: tests.benchStatus.value, filter: filter, onlyFailed: onlyFailed, members: tests.members)
+    var rows: TestRow[] => TestRow.outline(tests.listed.value, results: tests.results.value, current: tests.current.value, benches: tests.benches.value, times: tests.benchTimes.value, statuses: tests.benchStatus.value, filter: filter, onlyFailed: onlyFailed, members: tests.members, targets: fuzz.targets.value, fuzzed: fuzz.statuses.value, failures: fuzz.failures.value)
     var summary: String => tests.progress.value.said(tests: tests.listed.value.count)
     var notice: String => tests.notice.value
     var measures: Bool => tests.measures.value

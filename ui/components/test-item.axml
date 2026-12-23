@@ -4,7 +4,8 @@
 @event chosen: TestRow
 @event ran: TestRow
 @event menu: TestRowPlace
-<!-- A row of the tests navigator: a module, a test or a case, with how it
+<!-- A row of the tests navigator: a module, a test, a case, a benchmark or a
+     fuzz target, with how it
      last went; pressed it opens where it is, and its button runs it. -->
 <style>
     :host { @apply flex flex-col; }
@@ -24,7 +25,7 @@
     var detail: String => row.detail
     var classes: String => "test \(row.kind) \(row.status)"
     var indent: String => "depth-\(row.depth)"
-    var runHelp: String => row.isBenchmark ? "Benchmark" : "Run"
+    var runHelp: String => row.isBenchmark ? "Benchmark" : (row.kind == "fuzzfailure" ? "Replay" : (row.isFuzz ? "Fuzz" : "Run"))
     var kindIcon: String => match row.kind {
         case "member"    => "folder"
         case "suite"     => "package-variant-closed"
@@ -33,6 +34,9 @@
         case "benchcase" => "symbol-constant"
         case "bench"     => "clock-outline"
         case "benchcases" => "clock-outline"
+        case "fuzzes"    => "bug-outline"
+        case "fuzz"      => "bug-outline"
+        case "fuzzfailure" => "alert-outline"
         case _           => "check-decagram-outline"
     }
     var statusIcon: String => match row.status {

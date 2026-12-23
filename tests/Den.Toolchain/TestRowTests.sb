@@ -103,3 +103,24 @@ fn aRowRunsWhatItStandsForAndNoMore() {
     expect(made.map { $0.selection.joined(separator: " ") } == ["-p a", "--filter name:T.*", "--exact T.one", "--exact T.many", "--exact T.many(1)", "", "--exact B.sums", "B.many", "--exact B.many(1)"])
     expect(made.map { $0.isBenchmark } == [false, false, false, false, false, true, true, true, true])
 }
+
+@test
+fn fuzzTargetsComeAfterTheBenchmarksWithWhatFailsInEach() {
+    let targets = [FuzzTarget(name: "F.reads"), FuzzTarget(name: "F.sums"), FuzzTarget(name: "F.never")]
+    var reads = FuzzStatus(target: "F.reads")
+    reads.lastRun = "1 m ago, 4 s"
+    reads.tried = "88,903"
+    reads.failing = "9 (1)"
+    var sums = reads
+    sums.target = "F.sums"
+    sums.failing = "0"
+    var failure = FuzzFailure(target: "F.reads", input: "/p/crash-1")
+    failure.message = "fatal error: it broke"
+    failure.count = 9
+    let made = TestRow.outline([], results: [:], current: "", benches: [], times: [:], statuses: [:], filter: "", onlyFailed: false, targets: targets, fuzzed: [reads, sums], failures: [failure])
+    expect(said(made) == ["0 fuzzes Fuzz Targets", "1 fuzz reads", "2 fuzzfailure it broke", "1 fuzz sums", "1 fuzz never"])
+    expect(made.map { $0.status } == ["failed", "failed", "failed", "passed", "none"])
+    expect(made.map { $0.detail } == ["3", "", "9 inputs", "88,903 inputs", ""])
+    let failed = TestRow.outline([], results: [:], current: "", benches: [], times: [:], statuses: [:], filter: "", onlyFailed: true, targets: targets, fuzzed: [reads, sums], failures: [failure])
+    expect(said(failed) == ["0 fuzzes Fuzz Targets", "1 fuzz reads", "2 fuzzfailure it broke"])
+}

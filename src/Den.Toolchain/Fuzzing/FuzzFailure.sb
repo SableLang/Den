@@ -14,6 +14,9 @@ import Den.Workspace
 /// assert(one.name == "crash-51" && one.smallest == "/p/target/fuzz/Shapes.readsAHeader/crashes/crash-51.min")
 /// let bare = FuzzFailure.read(note: "", target: "T", input: "/p/crash-1", minimised: false)
 /// assert(bare.message == "fails" && bare.line == 0 && bare.smallest == "/p/crash-1")
+/// let again = FuzzFailure.read(note: note, target: "Shapes.readsAHeader", input: "/p/crash-2", minimised: false)
+/// let distinct = FuzzFailure.distinct([again, one, bare])
+/// assert(distinct.count == 2 && distinct[0].name == "crash-51" && distinct[0].count == 2 && distinct[1].count == 1)
 /// ```
 @derive(Equatable, Debug)
 public struct FuzzFailure: Sendable {
@@ -24,6 +27,9 @@ public struct FuzzFailure: Sendable {
     public var line: Int = 0
     public var column: Int = 0
     public var isMinimised: Bool = false
+
+    /// How many inputs fail as this one does, itself among them.
+    public var count: Int = 1
 
     public init(target: String, input: String) {
         self.target = target
@@ -36,6 +42,24 @@ public struct FuzzFailure: Sendable {
     /// The input to replay: the smallest that fails as it does, where
     /// `sable` made one.
     public var smallest: String => isMinimised ? "\(input).min" : input
+
+    /// Each different failure once: a target's inputs that fail with the same
+    /// message at the same place are one, the one minimised, where one is.
+    public static fn distinct(_ all: FuzzFailure[]) -> FuzzFailure[] {
+        var made: FuzzFailure[] = []
+        for one in all {
+            guard let at = made.firstIndex(where: { $0.target == one.target && $0.message == one.message && $0.file == one.file && $0.line == one.line }) else {
+                made.append(one)
+                continue
+            }
+
+            var kept = !made[at].isMinimised && one.isMinimised ? one : made[at]
+            kept.count = made[at].count + one.count
+            made[at] = kept
+        }
+
+        return made
+    }
 
     /// From the note `sable` keeps beside an input (`<input>.txt`).
     public static fn read(note: String, target: String, input: String, minimised: Bool) -> FuzzFailure {

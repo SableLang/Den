@@ -3,8 +3,8 @@ module Den.Toolchain
 import Den.Workspace
 
 /// A row of the tests navigator: a member of a workspace, a module of tests,
-/// a test, a case of a test with arguments, or a benchmark, with how it last
-/// went.
+/// a test, a case of a test with arguments, a benchmark, or a fuzz target and
+/// what fails in it, with how it last went.
 ///
 /// ```sable
 /// var test = TestCase(name: "T.adds")
@@ -16,11 +16,12 @@ import Den.Workspace
 @derive(Debug)
 public struct TestRow: Sendable {
     /// "member", "suite", "test", "cases" or "case"; "benches" over the
-    /// benchmarks, "bench", "benchcases" or "benchcase".
+    /// benchmarks, "bench", "benchcases" or "benchcase"; "fuzzes" over the
+    /// fuzz targets, "fuzz" or "fuzzfailure".
     public let kind: String
 
     /// What it shows, and the name it is run by: a whole test's or case's,
-    /// or a module's.
+    /// or a module's; a fuzz failure's is its input's path.
     public let title: String
     public let name: String
     public let depth: Int
@@ -36,6 +37,9 @@ public struct TestRow: Sendable {
 
     /// Whether it is a benchmark's, or the heading over them.
     public var isBenchmark: Bool => kind.hasPrefix("bench")
+
+    /// Whether it is a fuzz target's, or the heading over them.
+    public var isFuzz: Bool => kind.hasPrefix("fuzz")
 
     /// What `sable test`, or `sable bench` for a benchmark's, is given to run
     /// what the row stands for, and no more; empty for all the benchmarks.
@@ -92,8 +96,9 @@ public struct TestRow: Sendable {
     /// named and its folder from the workspace's), then by module, a test
     /// with arguments by case, those a filter typed has (in the name, or a
     /// tag whole), the failed alone where asked; then the benchmarks, as the
-    /// filter has them, with their last times, unless only the failed are.
-    public static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool, members: (String, String)[] = []) -> TestRow[] {
+    /// filter has them, with their last times, unless only the failed are; and
+    /// the fuzz targets, each with what fails in it under it.
+    public static fn outline(_ cases: TestCase[], results: [String: TestResult], current: String, benches: BenchCase[], times: [String: String], statuses: [String: String], filter: String, onlyFailed: Bool, members: (String, String)[] = [], targets: FuzzTarget[] = [], fuzzed: FuzzStatus[] = [], failures: FuzzFailure[] = []) -> TestRow[] {
         let wanted = filter.lowercased()
         let shownCases = cases.filter { (!onlyFailed || TestRow.status($0.name, results: results, current: current) == "failed") && (wanted.isEmpty || $0.name.lowercased().contains(wanted) || $0.tags.contains(where: { $0.lowercased() == wanted })) }
         var made: TestRow[] = []
@@ -113,6 +118,7 @@ public struct TestRow: Sendable {
         }
 
         made.append(contentsOf: TestRow.benchmarks(benches, times: times, statuses: statuses, wanted: wanted, onlyFailed: onlyFailed))
+        made.append(contentsOf: TestRow.fuzz(targets, fuzzed: fuzzed, failures: failures, wanted: wanted, onlyFailed: onlyFailed))
         return made
     }
 
@@ -153,6 +159,38 @@ public struct TestRow: Sendable {
         }
 
         return made
+    }
+
+    // The fuzz targets, as the filter has them, with the inputs they tried,
+    // and what fails in each.
+    static fn fuzz(_ targets: FuzzTarget[], fuzzed: FuzzStatus[], failures: FuzzFailure[], wanted: String, onlyFailed: Bool) -> TestRow[] {
+        var made: TestRow[] = []
+        var failing = 0
+        var count = 0
+        for target in targets where wanted.isEmpty || target.name.lowercased().contains(wanted) {
+            let mine = failures.filter { $0.target == target.name }
+            let kept = fuzzed.first(where: { $0.target == target.name })
+            let fails = !mine.isEmpty || (kept?.isFailing ?? false)
+            if onlyFailed && !fails {
+                continue
+            }
+
+            count += 1
+            failing += fails ? 1 : 0
+            let hasRun = kept?.hasRun ?? false
+            made.append(TestRow(kind: "fuzz", title: target.shortName, name: target.name, depth: 1, status: fails ? "failed" : (hasRun ? "passed" : "none"), detail: fails ? (mine.count > 1 ? "\(mine.count) failures" : "") : (hasRun ? "\(kept?.tried ?? "") inputs" : ""), file: target.file, line: target.line))
+            for one in mine {
+                made.append(TestRow(kind: "fuzzfailure", title: one.message.hasPrefix("fatal error: ") ? String(one.message.dropFirst(13)) : one.message, name: one.input, depth: 2, status: "failed", detail: one.count == 1 ? "" : "\(one.count) inputs", file: one.file, line: one.line))
+            }
+        }
+
+        if made.isEmpty {
+            return made
+        }
+
+        var all = [TestRow(kind: "fuzzes", title: "Fuzz Targets", name: "", depth: 0, status: failing > 0 ? "failed" : "none", detail: "\(count)", file: "", line: 0)]
+        all.append(contentsOf: made)
+        return all
     }
 
     // The benchmarks, as the filter has them, with their last times.

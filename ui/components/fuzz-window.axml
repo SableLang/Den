@@ -7,6 +7,7 @@
 @event fuzzed: String
 @event replayedTarget: String
 @event openedTarget: String
+@event coveredTarget: String
 @event opened: FuzzFailure
 @event replayed: FuzzFailure
 @event minimised: FuzzFailure
@@ -19,10 +20,10 @@
     fuzz-summary { @apply grow text-[12px] font-semibold; }
     fuzz-missing { @apply flex items-center gap-1.5 px-4 text-[11px] text-warning; }
     fuzz-columns { @apply flex gap-3 px-4 text-[11px] text-muted; }
-    fuzz-heading { @apply w-20 shrink-0 text-right; }
+    fuzz-heading { @apply w-16 shrink-0 text-right; }
     fuzz-heading.name { @apply grow text-left; }
-    fuzz-heading.when { @apply w-28; }
-    fuzz-heading.actions { @apply w-[118px]; }
+    fuzz-heading.when { @apply w-24; }
+    fuzz-heading.actions { @apply w-[202px]; }
     fuzz-section { @apply px-4 pt-2 text-[11px] font-semibold text-muted; }
     fuzz-settings { @apply flex items-center flex-wrap gap-3 px-4 py-2 border-t border-line text-[11px]; }
     fuzz-field { @apply flex items-center gap-1; }
@@ -48,7 +49,7 @@
 <ScrollView class="grow min-h-0">
     <fuzz-rows class="flex flex-col w-[840px]">
         @for (var status in targets) {
-            <FuzzTargetItem status="@status" on:fuzzed="@fuzzOne" on:replayed="@replayOne" on:opened="@openTarget"/>
+            <FuzzTargetItem status="@status" on:fuzzed="@fuzzOne" on:replayed="@replayOne" on:covered="@coverOne" on:opened="@openTarget"/>
         } @empty {
             <Empty title="No Fuzz Targets">Product ▸ Fuzz fuzzes the package's functions marked fuzz: a function of one U8[:], or of up to four values sable can make.</Empty>
         }
@@ -99,7 +100,7 @@
             }
 
             let said = "\(count) fuzz target\(count == 1 ? "" : "s")"
-            return failing.isEmpty ? "\(said), no failing inputs" : "\(said), \(failing.count) failing input\(failing.count == 1 ? "" : "s")"
+            return failing.isEmpty ? "\(said), no failing inputs" : "\(said), \(failing.count) different failure\(failing.count == 1 ? "" : "s")"
         }
     }
 
@@ -121,6 +122,10 @@
 
     fn replayOne(_ name: String) {
         replayedTarget(name)
+    }
+
+    fn coverOne(_ name: String) {
+        coveredTarget(name)
     }
 
     fn openTarget(_ name: String) {

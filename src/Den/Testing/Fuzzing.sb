@@ -9,7 +9,7 @@ import Sable.IO
 // fuzzed, replayed and minimised by `sable fuzz` through the builder, so
 // that nothing else starts meanwhile, and what is kept of each read from
 // `sable fuzz --status` and its failing inputs under target/fuzz, for the
-// Fuzzing window (FuzzWindow). On a Mac, `sable fuzz` is given LLVM's clang
+// Fuzzing window (FuzzWindow) and the Tests navigator (TestList). On a Mac, `sable fuzz` is given LLVM's clang
 // where one is installed, as Apple's has no libFuzzer (`FuzzClang`).
 final class Fuzzing: ProjectPart {
     let console: Console
@@ -26,17 +26,19 @@ final class Fuzzing: ProjectPart {
 
     // The targets there are, as `sable fuzz --list` says, and the listing
     // and the status while they run.
-    var targets: FuzzTarget[] = []
+    let targets: Signal<FuzzTarget[]> = Signal([])
     let listing: Commands = Commands()
     let asking: Commands = Commands()
 
     // Told to run a command with an environment, and when it ends; to open
     // a file at a line; to ask before something is removed; that the targets
-    // were listed or their status read.
+    // were listed or their status read; and that what a target's inputs run
+    // was written to an LCOV report.
     var runs: ((ToolchainCommand, String[], @escaping (Bool) -> Void) -> Void)? = none
     var open: ((String, Int) -> Void)? = none
     var confirm: ((String, @escaping () -> Void) -> Void)? = none
     var changed: (() -> Void)? = none
+    var covered: ((FilePath) -> Void)? = none
 
     init(project: Project, console: Console) {
         self.project = project
@@ -46,7 +48,7 @@ final class Fuzzing: ProjectPart {
     fn show(_ opened: Project) {
         close()
         project = opened
-        targets = []
+        targets.value = []
         statuses.value = []
         failures.value = []
         let environment = FuzzClang.environment()
@@ -81,9 +83,9 @@ final class Fuzzing: ProjectPart {
                 return
             }
 
-            fuzzing.targets = succeeded ? lines.compactMap { FuzzTarget.read($0) } : []
+            fuzzing.targets.value = succeeded ? lines.compactMap { FuzzTarget.read($0) } : []
             fuzzing.changed?()
-            if !fuzzing.targets.isEmpty {
+            if !fuzzing.targets.peek().isEmpty {
                 fuzzing.refresh()
             }
         })
@@ -117,7 +119,7 @@ final class Fuzzing: ProjectPart {
     // input, its note (.txt) and its smallest (.min) beside it.
     fn readFailures() {
         var found: FuzzFailure[] = []
-        for target in targets {
+        for target in targets.peek() {
             let crashes = folder.appending(target.name).appending("crashes")
             var names = ((try? Directory.list(crashes)) ?? []).filter { !$0.hasSuffix(".txt") && !$0.hasSuffix(".min") && $0 != "summary.txt" }
             names.sort()
@@ -128,7 +130,7 @@ final class Fuzzing: ProjectPart {
             }
         }
 
-        failures.value = found
+        failures.value = FuzzFailure.distinct(found)
     }
 
     // ---- In the editor ------------------------------------------------------------
@@ -145,7 +147,7 @@ final class Fuzzing: ProjectPart {
     }
 
     // The targets declared in a file.
-    fn targets(in path: String) -> FuzzTarget[] => targets.filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
+    fn targets(in path: String) -> FuzzTarget[] => targets.peek().filter { !$0.file.isEmpty && $0.line > 0 && whole($0.file) == path }
 
     // The target declared at a line of a file, or the nearest above it.
     fn target(at line: Int, in path: String) -> FuzzTarget? => targets(in: path).filter { $0.line <= line }.sorted(by: { a, b in a.line > b.line }).first
@@ -185,6 +187,32 @@ final class Fuzzing: ProjectPart {
         run(options, called: input.isEmpty ? "Replay" : "Replay \(WholePath.name(input))")
     }
 
+    // Runs a target's corpus and seeds, and shows what they run and do not
+    // in the editor and the coverage report, as a test run's.
+    fn cover(_ target: String) {
+        let fuzzing = self
+        let report = folder.appending(target).appending("lcov.info")
+        runs?(.fuzz([target, "--status", "--coverage"], called: "Cover \(FuzzTarget(name: target).shortName)"), FuzzClang.environment()) { succeeded in
+            if succeeded {
+                fuzzing.isOpen.value = false
+                fuzzing.covered?(report)
+            }
+        }
+    }
+
+    // A row of the Tests navigator run: every target, one, or an input that
+    // fails, again.
+    fn run(_ row: TestRow) {
+        if let failure = failure(of: row) {
+            replayFailure(failure)
+        } else {
+            fuzz(row.name)
+        }
+    }
+
+    // What a row of the Tests navigator says fails; none for a target's.
+    fn failure(of row: TestRow) -> FuzzFailure? => row.kind == "fuzzfailure" ? failures.peek().first(where: { $0.input == row.name }) : none
+
     fn minimise(_ failure: FuzzFailure) {
         run([failure.target, "--minimise", failure.input], called: "Minimise \(failure.name)")
     }
@@ -215,7 +243,7 @@ final class Fuzzing: ProjectPart {
     }
 
     fn openTarget(_ name: String) {
-        if let target = targets.first(where: { $0.name == name }), !target.file.isEmpty {
+        if let target = targets.peek().first(where: { $0.name == name }), !target.file.isEmpty {
             isOpen.value = false
             open?(whole(target.file), target.line)
         }

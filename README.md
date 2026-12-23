@@ -239,8 +239,12 @@ A scheme can also have:
   missing the most first, and by the lines in the editor.
 - **Benchmarks** (⌥⌘B): run, compared with a branch, a commit or a kept
   baseline, in the Benchmarks window with charts and `sable bench`'s verdict.
-- **Fuzzing:** run a fuzz target, replay and minimise a failing input, in the
-  Fuzzing window.
+- **Fuzzing:** the fuzz targets are in the Tests navigator, after the
+  benchmarks, with what fails in each: ▶ fuzzes one or replays a failure, and
+  the secondary button has the rest. Product ▸ Fuzz ▸ Fuzzing Results… has
+  each target's last run, how long and in how many processes the next one
+  goes, and Coverage, which shows in the editor what its inputs run and miss.
+  Inputs are deleted only after asking.
 - **Memory** (⌘I): the heap by type, what keeps the most alive, and the tasks.
 - **Compiled code** (Product ▸ Compiled Code): the SIL or LLVM IR of the
   function or test under the caret.
