@@ -52,7 +52,7 @@ extension DenApp {
         let element = Element("change-peek-zone")
         let scope = MarkupScope()
         scope.set("change", peek)
-        scope.set("peek", peekScope())
+        scope.set("den", self)
         files?.mount("change-peek.axml", in: element, scope: scope)
         let last = view.buffer.lineCount - 1
         let after = change.modifiedEnd - 1
@@ -62,21 +62,14 @@ extension DenApp {
         changePeek = peek
     }
 
-    fn peekScope() -> MarkupScope {
-        let scope = MarkupScope()
-        let app = self
-        scope.on("stage", taking: ChangePeek.self) { peek in
-            app.closePeek()
-            app.stageChange(at: peek.line)
-        }
+    fn stagePeek(_ peek: ChangePeek) {
+        closePeek()
+        stageChange(at: peek.line)
+    }
 
-        scope.on("discard", taking: ChangePeek.self) { peek in
-            app.closePeek()
-            app.discardChange(at: peek.line)
-        }
-
-        scope.on("close") { app.closePeek() }
-        return scope
+    fn discardPeek(_ peek: ChangePeek) {
+        closePeek()
+        discardChange(at: peek.line)
     }
 
     fn closePeek() {

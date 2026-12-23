@@ -18,16 +18,16 @@
     </navigator-tabs>
 
     <nav-panel class="project">
-        <TreeView ref="@tree" class="file-tree grow min-h-0" on:activate="@openNode" on:selectionchanged="@selectNode" on:noderenamed="@renameNode"/>
+        <TreeView ref="@tree" class="file-tree grow min-h-0" on:activate="@den.openNode" on:selectionchanged="@den.selectNode" on:noderenamed="@den.renameNode"/>
         <NameHint files="@(den.fileActions)"/>
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
             <tool-button class="small" on:click="@cmd.newSableFile" use:help="New Sable file here"><Icon name="plus"/></tool-button>
-            <SearchBox class="filter grow" placeholder="Filter" bind:value="@project.filter"/>
+            <SearchBox class="filter grow" placeholder="Filter" bind:value="@den.navigator.filter"/>
             @if (den.navigator.isWorkspace.value) {
                 @if (den.navigator.byFolder.value) {
-                    <tool-button class="small" on:click="@project.switchView" use:help="Show the workspace's members"><Icon name="package-variant-closed"/></tool-button>
+                    <tool-button class="small" on:click="@den.navigator.switchView" use:help="Show the workspace's members"><Icon name="package-variant-closed"/></tool-button>
                 } else {
-                    <tool-button class="small" on:click="@project.switchView" use:help="Show the folders as they are on the disk"><Icon name="folder"/></tool-button>
+                    <tool-button class="small" on:click="@den.navigator.switchView" use:help="Show the folders as they are on the disk"><Icon name="folder"/></tool-button>
                 }
             }
         </nav-filter>
@@ -35,40 +35,40 @@
 
     <nav-panel class="find">
         <find-bar class="flex flex-col shrink-0 gap-1.5 p-2 border-b border-line">
-            <SearchBox class="w-full" ref="@findBox" placeholder="Find in project, then Enter" bind:value="@find.query" on:submit="@find.search"/>
-            <FindStatus find="@(den.finder)" on:wholeProject="@find.wholeProject" on:renamed="@find.renameUses"/>
+            <SearchBox class="w-full" ref="@findBox" placeholder="Find in project, then Enter" bind:value="@den.finder.query" on:submit="@den.finder.search"/>
+            <FindStatus find="@(den.finder)" on:wholeProject="@den.finder.searchWholeProject" on:renamed="@den.finder.renameUses"/>
         </find-bar>
         <ScrollView class="grow min-h-0">
-            <MatchFiles matches="@(den.finder.matches.value)" project="@(den.openProject.value)" on:opened="@find.open"/>
+            <MatchFiles matches="@(den.finder.matches.value)" project="@(den.openProject.value)" on:opened="@den.finder.openMatch"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="todos">
-        <TodoList todos="@(den.todos)" project="@(den.openProject.value)" on:opened="@todos.open" on:refreshed="@todos.refresh"/>
+        <TodoList todos="@(den.todos)" project="@(den.openProject.value)" on:opened="@den.todos.openNote" on:refreshed="@den.todos.refresh"/>
     </nav-panel>
 
     <nav-panel class="issues">
         <ScrollView class="grow min-h-0">
-            <IssueFiles issues="@(den.issues.shown.value)" on:opened="@issues.open" on:formatted="@issues.format"/>
+            <IssueFiles issues="@(den.issues.shown.value)" on:opened="@den.issues.openIssue" on:formatted="@den.issues.format"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="reports">
         <ScrollView class="grow min-h-0">
-            <ReportList build="@(den.builder)" on:chosen="@build.showReport" on:testChosen="@build.chooseTest"/>
+            <ReportList build="@(den.builder)" on:chosen="@den.builder.showReport" on:testChosen="@den.builder.testChosen"/>
         </ScrollView>
     </nav-panel>
 
     <nav-panel class="source">
-        <SourceControlPanel git="@(den.repository)" bind:message="@git.message" bind:amends="@git.amends" bind:signsOff="@git.signsOff" on:changesShown="@git.showChanges" on:historyShown="@git.showHistory" on:comparedShown="@git.showCompared" on:comparedClosed="@git.closeCompared" on:retried="@git.retry" on:chosen="@git.choose" on:staged="@git.stage" on:unstaged="@git.unstage" on:discarded="@git.discard" on:tookOurs="@git.ours" on:tookTheirs="@git.theirs" on:commitChosen="@git.chooseCommit" on:committed="@git.commit" on:committedAndPushed="@git.commitAndPush" on:branchesToggled="@git.toggleAllBranches" on:continued="@cmd.continueOperation" on:skipped="@cmd.skipOperation" on:aborted="@cmd.abortOperation" on:stopped="@git.stop" on:repositoriesShown="@cmd.chooseRepository"/>
+        <SourceControlPanel git="@(den.repository)" bind:message="@den.repository.message" bind:amends="@den.repository.amends" bind:signsOff="@den.repository.signsOff" on:changesShown="@den.repository.showChanges" on:historyShown="@den.repository.showWholeHistory" on:comparedShown="@den.repository.showCompared" on:comparedClosed="@den.repository.closeCompared" on:retried="@den.repository.retry" on:chosen="@den.repository.chooseFile" on:staged="@den.repository.stage" on:unstaged="@den.repository.unstage" on:discarded="@den.repository.discard" on:tookOurs="@den.repository.takeOurs" on:tookTheirs="@den.repository.takeTheirs" on:commitChosen="@den.repository.chooseCommit" on:committed="@den.repository.makeCommit" on:committedAndPushed="@den.repository.commitAndPush" on:branchesToggled="@den.repository.toggleAllBranches" on:continued="@cmd.continueOperation" on:skipped="@cmd.skipOperation" on:aborted="@cmd.abortOperation" on:stopped="@den.repository.stop" on:repositoriesShown="@cmd.chooseRepository"/>
     </nav-panel>
     <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
     <nav-panel class="tests">
-        <TestList tests="@(den.tests)" on:chosen="@tests.choose" on:ran="@tests.run" on:menu="@tests.menu" on:allRun="@tests.runAll" on:failedRun="@tests.runFailed" on:reportOpened="@tests.openReport" on:coverageToggled="@tests.toggleCoverage"/>
+        <TestList tests="@(den.tests)" on:chosen="@den.tests.choose" on:ran="@den.tests.runRow" on:menu="@den.tests.menuWanted" on:allRun="@den.tests.runAll" on:failedRun="@den.tests.runFailed" on:reportOpened="@den.tests.openReport" on:coverageToggled="@den.tests.toggleCoverage"/>
     </nav-panel>
 
     <nav-panel class="debug">
-        <DebugStack debug="@(den.debugger)" on:chosen="@debug.choose"/>
+        <DebugStack debug="@(den.debugger)" on:chosen="@den.debugger.choose"/>
     </nav-panel>
 
     <nav-panel class="breakpoints">
@@ -77,14 +77,14 @@
                 <nav-row class="break-project"><Icon name="package-variant-closed"/><row-title>@(den.debugger.breakpoints.heading.value)</row-title><row-detail class="shrink overflow-hidden whitespace-nowrap text-ellipsis">@(den.debugger.breakpoints.summary.value)</row-detail></nav-row>
             }
             @for (var row in den.debugger.breakpoints.rows.value) {
-                <BreakpointItem row="@row" on:changed="@debug.change" on:opened="@openBreakpoint" on:menu="@debug.breakMenu" on:folded="@debug.fold" on:groupTurned="@debug.turnGroup"/>
+                <BreakpointItem row="@row" on:changed="@den.debugger.breakpoints.change" on:opened="@den.openBreakpoint" on:menu="@den.debugger.breakpointMenu" on:folded="@den.debugger.breakpoints.fold" on:groupTurned="@den.debugger.turnGroup"/>
             } @empty {
                 <Empty title="No Breakpoints">A click beside a line's number adds one.</Empty>
             }
-            <WatchpointList debug="@(den.debugger)" on:removed="@debug.unwatch"/>
+            <WatchpointList debug="@(den.debugger)" on:removed="@den.debugger.unwatch"/>
         </ScrollView>
         <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
-            <AddField placeholder="Break in a function: Module.Type.name" on:added="@debug.addFunction"/>
+            <AddField placeholder="Break in a function: Module.Type.name" on:added="@den.debugger.addFunction"/>
             <tool-button class="small" on:click="@cmd.activateBreakpoints" use:help="Turn them all on or off"><Icon name="label-outline"/></tool-button>
             <tool-button class="small" on:click="@cmd.removeBreakpoints" use:help="Remove all"><Icon name="trash-can-outline"/></tool-button>
         </nav-filter>

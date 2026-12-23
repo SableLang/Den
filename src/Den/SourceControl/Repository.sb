@@ -800,36 +800,48 @@ final class Repository: ProjectPart {
 
     // ---- Markup ----------------------------------------------------------
 
-    // The documents': the store itself, what the toolbar shows, what the
-    // navigator binds, and what its events ask for.
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let store = self
-        scope.set("model", self)
-        scope.set("sync", signal: sync)
-        scope.set("message", signal: message)
-        scope.set("amends", signal: amends)
-        scope.set("signsOff", signal: signsOff)
-        scope.on("showChanges") { store.mode.value = "changes" }
-        scope.on("showHistory") { store.showHistory(of: "") }
-        scope.on("showCompared") { store.mode.value = "compared" }
-        scope.on("closeCompared") { store.closeCompared() }
-        scope.on("retry") { store.git?.refresh() }
-        scope.on("toggleAllBranches") {
-            store.allBranches.value = !store.allBranches.peek()
-            store.reloadHistory()
-        }
+    fn showChanges() {
+        mode.value = "changes"
+    }
 
-        scope.on("commit") { store.commit() }
-        scope.on("commitAndPush") { store.commit(thenPush: true) }
-        scope.on("stage", taking: ChangeRow[].self) { rows in store.stage(rows) }
-        scope.on("unstage", taking: ChangeRow[].self) { rows in store.unstage(rows) }
-        scope.on("discard", taking: ChangeRow[].self) { rows in store.discard(rows) }
-        scope.on("ours", taking: ChangeRow.self) { row in store.take(row, ours: true) }
-        scope.on("theirs", taking: ChangeRow.self) { row in store.take(row, ours: false) }
-        scope.on("choose", taking: ChangeRow.self) { row in store.choose(row) }
-        scope.on("chooseCommit", taking: CommitRow.self) { row in store.choose(commit: row.id) }
-        scope.on("stop") { store.stop() }
-        return scope
+    fn showWholeHistory() {
+        showHistory(of: "")
+    }
+
+    fn showCompared() {
+        mode.value = "compared"
+    }
+
+    fn retry() {
+        git?.refresh()
+    }
+
+    fn toggleAllBranches() {
+        allBranches.value = !allBranches.peek()
+        reloadHistory()
+    }
+
+    fn makeCommit() {
+        commit()
+    }
+
+    fn commitAndPush() {
+        commit(thenPush: true)
+    }
+
+    fn takeOurs(_ row: ChangeRow) {
+        take(row, ours: true)
+    }
+
+    fn takeTheirs(_ row: ChangeRow) {
+        take(row, ours: false)
+    }
+
+    fn chooseFile(_ row: ChangeRow) {
+        choose(row)
+    }
+
+    fn chooseCommit(_ row: CommitRow) {
+        choose(commit: row.id)
     }
 }

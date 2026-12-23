@@ -1,7 +1,6 @@
 module Den
 
 import Anbu
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
@@ -847,41 +846,16 @@ final class Debugger: ProjectPart {
         }
     }
 
-    // The debug area's and the navigators': the store itself, the entry it
-    // recalls into, the breakpoints' and the variables' rows, and what their
-    // events ask for.
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        scope.set("model", self)
-        scope.set("state", signal: state)
-        scope.set("entry", signal: entry)
-        scope.set("values", signal: values.rows)
-        scope.set("breakpoints", signal: breakpoints.rows)
-        scope.set("edited", signal: breakpoints.edited)
-        scope.set("breakHeading", signal: breakpoints.heading)
-        scope.set("breakSummary", signal: breakpoints.summary)
-        scope.set("anyBreakpoints", signal: breakpoints.any)
-        scope.set("areOff", signal: breakpoints.isOff)
-        let debugger = self
-        scope.on("enter") { debugger.enter() }
-        scope.on("recall", taking: Int.self) { by in debugger.recall(by) }
-        scope.on("addWatch", taking: String.self) { expression in debugger.addWatch(expression) }
-        scope.on("addFunction", taking: String.self) { name in debugger.breakpoints.add(function: name) }
-        scope.on("toggle", taking: ValueRow.self) { row in debugger.values.toggle(row) }
-        scope.on("set", taking: ValueChange.self) { change in debugger.set(change) }
-        scope.on("watch", taking: ValueRow.self) { row in debugger.watch(row) }
-        scope.on("unwatch", taking: String.self) { name in debugger.unwatch(name) }
-        scope.on("removeWatch", taking: ValueRow.self) { row in
-            debugger.values.watches = debugger.values.watches.filter { "watch \($0)" != row.key }
-            debugger.rewatch()
-        }
+    fn addFunction(_ name: String) {
+        breakpoints.add(function: name)
+    }
 
-        scope.on("choose", taking: FrameRow.self) { row in debugger.choose(row) }
-        scope.on("change", taking: Breakpoint.self) { one in debugger.breakpoints.change(one) }
-        scope.on("breakMenu", taking: BreakpointPlace.self) { place in debugger.breakpointMenu?(place) }
-        scope.on("fold", taking: String.self) { key in debugger.breakpoints.fold(key) }
-        scope.on("turnGroup", taking: String.self) { group in debugger.breakpoints.turn(group: group) }
+    fn removeWatch(_ row: ValueRow) {
+        values.watches = values.watches.filter { "watch \($0)" != row.key }
+        rewatch()
+    }
 
-        return scope
+    fn turnGroup(_ group: String) {
+        breakpoints.turn(group: group)
     }
 }

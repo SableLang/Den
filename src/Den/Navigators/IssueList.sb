@@ -1,7 +1,6 @@
 module Den
 
 import Anbu.Controls.Advanced
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Sable.IO
@@ -163,22 +162,7 @@ final class IssueList {
         return marks
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        scope.set("all", signal: shown)
-        let list = self
-        scope.on("open", taking: Issue.self) { issue in
-            if let show = list.open {
-                show(list.path(of: issue), issue.line, issue.column)
-            }
-        }
-
-        scope.on("format", taking: Issue.self) { issue in
-            list.format?(issue)
-        }
-
-        scope.set("errors", signal: errors)
-        scope.set("warnings", signal: warnings)
-        return scope
+    fn openIssue(_ issue: Issue) {
+        open?(path(of: issue), issue.line, issue.column)
     }
 }

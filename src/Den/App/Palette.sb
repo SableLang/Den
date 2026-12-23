@@ -2,7 +2,6 @@ module Den
 
 import Anbu
 import Anbu.Input
-import Anbu.Markup.Core
 import Anbu.Reactive
 
 // The bar over the window that Open Quickly and Quick Actions are: a list of
@@ -105,8 +104,13 @@ final class Palette {
         }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
+    // Typing a new filter starts the choice from the top.
+    fn typed() {
+        selected.value = 0
+    }
+
+    // What is to be found for a query is asked for as it is typed.
+    fn follow() {
         let typed = query
         let searching = self
         _ = Effect {
@@ -115,18 +119,5 @@ final class Palette {
                 find(wanted)
             }
         }
-
-        scope.set("model", self)
-        scope.set("isOpen", signal: isOpen)
-        scope.set("query", signal: query)
-        scope.set("placeholder", signal: placeholder)
-        let palette = self
-        scope.on("close") { palette.close() }
-        scope.on("key", taking: RoutedEvent<KeyEvent>.self) { event in palette.key(event) }
-        scope.on("choose") { palette.choose() }
-        scope.on("run", taking: PaletteItem.self) { item in palette.run(item) }
-        // Typing a new filter starts the choice from the top.
-        scope.on("typed") { palette.selected.value = 0 }
-        return scope
     }
 }

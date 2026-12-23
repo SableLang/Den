@@ -97,7 +97,7 @@ extension DenApp {
             let element = Element("test-failure-zone")
             let scope = MarkupScope()
             scope.set("result", result)
-            scope.set("failure", failureScope())
+            scope.set("den", self)
             files?.mount("test-result.axml", in: element, scope: scope)
             let zone = CodeViewZone(afterLine: line - 1, rows: DenApp.failureRows(result), element: element)
             view.addZone(zone)
@@ -107,21 +107,18 @@ extension DenApp {
 
     // What a failure's buttons do: hide it until the next run, run its
     // property case again by its seed, compare its snapshot.
-    fn failureScope() -> MarkupScope {
-        let scope = MarkupScope()
-        let app = self
-        scope.on("hide", taking: TestResult.self) { result in
-            app.hiddenFailures.append(result.name)
-            app.marksStale = true
-        }
+    fn hideFailure(_ result: TestResult) {
+        hiddenFailures.append(result.name)
+        marksStale = true
+    }
 
-        scope.on("runSeed", taking: TestResult.self) { result in app.tests.runSeed(result) }
-        scope.on("compare", taking: TestResult.self) { result in
-            if let snapshot = result.snapshot {
-                app.compare(snapshot: snapshot)
-            }
-        }
+    fn runFailureSeed(_ result: TestResult) {
+        tests.runSeed(result)
+    }
 
-        return scope
+    fn compareFailure(_ result: TestResult) {
+        if let snapshot = result.snapshot {
+            compare(snapshot: snapshot)
+        }
     }
 }

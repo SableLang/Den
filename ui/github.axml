@@ -1,21 +1,21 @@
 @param den: DenApp
 <!-- GitHub: the Checks window (ChecksWindow), the sheet that creates a pull
      request (PullRequestSheet), and the one a token is pasted into. -->
-<Dialog class="checks-dialog" title="Checks" bind:isOpen="@github.isOpen">
-    <ChecksWindow github="@(den.github)" on:chosen="@github.choose" on:rerunFailed="@github.rerunFailed" on:rerun="@github.rerun" on:cancelled="@github.cancel" on:refreshed="@github.refresh" on:opened="@github.openChosen"/>
+<Dialog class="checks-dialog" title="Checks" bind:isOpen="@den.github.isOpen">
+    <ChecksWindow github="@(den.github)" on:chosen="@den.github.chooseRow" on:rerunFailed="@den.github.rerunFailed" on:rerun="@den.github.rerunAll" on:cancelled="@den.github.cancel" on:refreshed="@den.github.refresh" on:opened="@den.github.openChosen"/>
 </Dialog>
-<Dialog class="pull-dialog" title="Create Pull Request" bind:isOpen="@github.isCreating">
-    <PullRequestSheet github="@(den.github)" bind:pullTitle="@github.prTitle" bind:pullBody="@github.prBody" bind:pullBase="@github.prBase" bind:pullReviewers="@github.prReviewers" bind:pullLabels="@github.prLabels"/>
-    <CheckBox slot="footer" label="Draft" bind:isChecked="@github.prDraft"/>
+<Dialog class="pull-dialog" title="Create Pull Request" bind:isOpen="@den.github.isCreating">
+    <PullRequestSheet github="@(den.github)" bind:pullTitle="@den.github.prTitle" bind:pullBody="@den.github.prBody" bind:pullBase="@den.github.prBase" bind:pullReviewers="@den.github.prReviewers" bind:pullLabels="@den.github.prLabels"/>
+    <CheckBox slot="footer" label="Draft" bind:isChecked="@den.github.prDraft"/>
     <footer-space slot="footer" class="grow"/>
-    <Button slot="footer" label="Cancel" on:click="@github.closeCreate"/>
-    <Button slot="footer" label="Create Pull Request" variant="Primary" on:click="@github.create"/>
+    <Button slot="footer" label="Cancel" on:click="@den.github.closeCreate"/>
+    <Button slot="footer" label="Create Pull Request" variant="Primary" on:click="@den.github.createPullRequest"/>
 </Dialog>
-<Dialog class="token-dialog" title="Paste a GitHub Token" bind:isOpen="@github.isPasting">
+<Dialog class="token-dialog" title="Paste a GitHub Token" bind:isOpen="@den.github.isPasting">
     <token-view class="flex flex-col gap-3 w-[440px]">
         <token-note class="text-[12px] text-muted">A personal access token with read access to the repository's contents, pull requests and actions, and write access to run checks again and make pull requests. Den keeps it in the system's keychain, and sends it to GitHub alone.</token-note>
-        <SecureTextBox placeholder="github_pat_…" bind:value="@github.token" on:submit="@github.saveToken"/>
+        <SecureTextBox placeholder="github_pat_…" bind:value="@den.github.token" on:submit="@den.github.saveToken"/>
     </token-view>
-    <Button slot="footer" label="Cancel" on:click="@github.closePaste"/>
-    <Button slot="footer" label="Sign In" variant="Primary" on:click="@github.saveToken"/>
+    <Button slot="footer" label="Cancel" on:click="@den.github.closePaste"/>
+    <Button slot="footer" label="Sign In" variant="Primary" on:click="@den.github.saveToken"/>
 </Dialog>

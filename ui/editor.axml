@@ -6,7 +6,7 @@
      notebook its cells (NotebookEditor); beside an .axml file, the canvas
      (CanvasPane), and beside a .http file, its form and answers (AnswerPane); and the bar under them. -->
 <editor-area class="flex flex-col grow min-h-0 bg-editor">
-    <EditorHead docs="@(den.documents!)" project="@(den.openProject.value)" isInline="@(den.comparesInline.value)" request="@(den.requestPlace)" on:requestAsked="@cmd.goToSymbol" on:inlineToggled="@cmd.toggleInline" on:selected="@docs.select" on:closed="@docs.close" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
+    <EditorHead docs="@(den.documents!)" project="@(den.openProject.value)" isInline="@(den.comparesInline.value)" request="@(den.requestPlace)" on:requestAsked="@cmd.goToSymbol" on:inlineToggled="@cmd.toggleInline" on:selected="@den.documents!.selectTab" on:closed="@den.documents!.closeTab" on:quickly="@cmd.openQuickly" on:back="@cmd.back" on:forward="@cmd.forward"/>
     @for (var memory in den.memoryShown.value) {
         <MemoryPane memory="@memory"/>
     }
@@ -20,10 +20,10 @@
     <CodeDiffEditor ref="@diffEditor" class="code comparing grow min-h-0 @(den.diffClass)"/>
     <editor-row class="flex grow min-h-0 @(den.editorClass)">
         <SplitView class="canvas-split grow min-w-0 min-h-0 @(den.besideClass)" ratio="0.55" minimumRatio="0.15">
-            <CodeEditor ref="@editor" class="code grow min-w-0 min-h-0" cursorWidth="2" bind:wordWrap="@layout.wordWrap" bind:minimap="@layout.minimap" bind:stickyScroll="@layout.stickyScroll" on:caret="@caretMoved"/>
+            <CodeEditor ref="@editor" class="code grow min-w-0 min-h-0" cursorWidth="2" bind:wordWrap="@den.layout.wordWrap" bind:minimap="@den.layout.minimap" bind:stickyScroll="@den.layout.stickyScroll" on:caret="@den.caretMoved"/>
             <canvas-host slot="second" class="flex flex-col grow min-w-0 min-h-0" ref="@canvasHost">
                 @if (den.canvas.isShown) {
-                    <CanvasPane canvas="@(den.canvas)" on:placed="@canvas.place" on:opened="@canvas.open" on:again="@canvas.again" on:closed="@cmd.toggleCanvas"/>
+                    <CanvasPane canvas="@(den.canvas)" on:placed="@den.canvas.openPreview" on:opened="@den.canvas.openIssue" on:again="@den.canvas.again" on:closed="@cmd.toggleCanvas"/>
                 }
                 @for (var requests in den.requestsShown) {
                     <AnswerPane requests="@requests" on:environmentAsked="@cmd.requestEnvironment" on:stopped="@cmd.stopRequest" on:saved="@cmd.saveAnswer" on:sent="@cmd.sendRequest"/>

@@ -1,6 +1,5 @@
 module Den
 
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
@@ -209,7 +208,7 @@ final class Toolchains: ProjectPart {
         }
     }
 
-    fn remove(target: SysrootTarget) {
+    fn removeTarget(_ target: SysrootTarget) {
         let toolchains = self
         confirm("Remove the sysroot for \(target.triple)? Building for it downloads it again.") {
             toolchains.sable.run(["target", "remove", target.triple], in: toolchains.folder) { _, _ in
@@ -244,23 +243,15 @@ final class Toolchains: ProjectPart {
         }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let toolchains = self
-        scope.set("model", self)
-        scope.set("isOpen", signal: isOpen)
-        scope.set("version", signal: version)
-        scope.on("showTab", taking: String.self) { named in toolchains.open(tab: named) }
-        scope.on("install") { toolchains.install() }
-        scope.on("refresh") { toolchains.list() }
-        scope.on("makeDefault", taking: ToolchainRow.self) { row in toolchains.makeDefault(row) }
-        scope.on("pin", taking: ToolchainRow.self) { row in toolchains.pin(row) }
-        scope.on("remove", taking: ToolchainRow.self) { row in toolchains.remove(row) }
-        scope.on("installPinned", taking: ToolchainRow.self) { row in toolchains.install(row.version) }
-        scope.on("addTarget", taking: SysrootTarget.self) { target in toolchains.add(target) }
-        scope.on("removeTarget", taking: SysrootTarget.self) { target in toolchains.remove(target: target) }
-        scope.on("prune") { toolchains.prune() }
-        scope.on("clean") { toolchains.clean() }
-        return scope
+    fn showTab(_ named: String) {
+        open(tab: named)
+    }
+
+    fn installWanted() {
+        install()
+    }
+
+    fn installPinned(_ row: ToolchainRow) {
+        install(row.version)
     }
 }

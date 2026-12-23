@@ -1,7 +1,6 @@
 module Den
 
 import Anbu
-import Anbu.Markup.Core
 import Anbu.Previews
 import Anbu.Reactive
 import Den.Toolchain
@@ -465,15 +464,12 @@ final class Canvas: ProjectPart {
         }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let canvas = self
-        scope.on("again") { canvas.again() }
-        scope.on("open", taking: Issue.self) { issue in canvas.open?(issue.file, issue.line, issue.column) }
-        scope.on("place", taking: CanvasPreview.self) { preview in
-            canvas.open?(canvas.path.peek(), canvas.source.peek().line(of: preview.entry.name), 1)
-        }
+    fn openIssue(_ issue: Issue) {
+        open?(issue.file, issue.line, issue.column)
+    }
 
-        return scope
+    // Where a preview is written.
+    fn openPreview(_ preview: CanvasPreview) {
+        open?(path.peek(), source.peek().line(of: preview.entry.name), 1)
     }
 }

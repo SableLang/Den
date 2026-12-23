@@ -1,6 +1,5 @@
 module Den
 
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
@@ -128,7 +127,7 @@ final class Packages: ProjectPart {
 
     // A package in a folder on disk, named by its folder, for the member
     // and as the window asks (`like`).
-    fn addFolder(like asked: DependencyRequest) {
+    fn addFolder(_ asked: DependencyRequest) {
         let packages = self
         chooseFolder { folder in
             var wanted = asked
@@ -175,22 +174,19 @@ final class Packages: ProjectPart {
         }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let packages = self
-        scope.set("model", self)
-        scope.set("isOpen", signal: isOpen)
-        scope.set("status", signal: status)
-        scope.on("showTab", taking: String.self) { named in packages.open(tab: named) }
-        scope.on("close") { packages.isOpen.value = false }
-        scope.on("search", taking: String.self) { words in packages.search(words) }
-        scope.on("updateAll") { packages.update(none) }
-        scope.on("addFolder", taking: DependencyRequest.self) { asked in packages.addFolder(like: asked) }
-        scope.on("update", taking: DependencyRow.self) { row in packages.update(row) }
-        scope.on("remove", taking: DependencyRow.self) { row in packages.remove(row) }
-        scope.on("add", taking: DependencyRequest.self) { wanted in packages.add(wanted) }
-        scope.on("uninstall", taking: InstalledProgram.self) { program in packages.uninstall(program) }
-        scope.on("listTools") { packages.listTools() }
-        return scope
+    fn showTab(_ named: String) {
+        open(tab: named)
+    }
+
+    fn hide() {
+        isOpen.value = false
+    }
+
+    fn updateAll() {
+        update(none)
+    }
+
+    fn updateRow(_ row: DependencyRow) {
+        update(row)
     }
 }

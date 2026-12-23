@@ -1,6 +1,5 @@
 module Den
 
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
@@ -222,23 +221,24 @@ final class UserSettings {
         isOpen.value = true
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let settings = self
-        scope.set("model", self)
-        scope.set("isOpen", signal: isOpen)
-        scope.set("query", signal: query)
-        scope.on("close") { settings.isOpen.value = false }
-        scope.on("openAsText") { settings.openAsText() }
-        scope.on("choosePage", taking: String.self) { name in
-            settings.query.value = ""
-            settings.page.value = name
-        }
+    fn hide() {
+        isOpen.value = false
+    }
 
-        scope.on("act", taking: String.self) { wanted in settings.acts?(wanted) }
-        scope.on("chooseLayer", taking: Bool.self) { project in settings.showsProject.value = project && settings.hasProject }
-        scope.on("change", taking: SettingRow.self) { row in settings.set(row.key, row.value) }
-        scope.on("reset", taking: SettingRow.self) { row in settings.reset(row.key) }
-        return scope
+    fn choosePage(_ name: String) {
+        query.value = ""
+        page.value = name
+    }
+
+    fn chooseLayer(_ project: Bool) {
+        showsProject.value = project && hasProject
+    }
+
+    fn change(_ row: SettingRow) {
+        set(row.key, row.value)
+    }
+
+    fn resetRow(_ row: SettingRow) {
+        reset(row.key)
     }
 }

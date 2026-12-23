@@ -1,7 +1,6 @@
 module Den
 
 import Anbu.Controls.Advanced
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
@@ -37,39 +36,34 @@ final class Renaming {
         isOpen.value = true
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let renaming = self
-        scope.set("model", self)
-        scope.set("isOpen", signal: isOpen)
-        scope.on("cancel") { renaming.isOpen.value = false }
-        scope.on("apply") {
-            renaming.isOpen.value = false
-            renaming.apply?(renaming.plan.peek())
+    fn cancel() {
+        isOpen.value = false
+    }
+
+    fn accept() {
+        isOpen.value = false
+        apply?(plan.peek())
+    }
+
+    fn toggleFile(_ row: RenameFileRow) {
+        var next = plan.peek()
+        next.files[row.index].isChosen = !next.files[row.index].isChosen
+        plan.value = next
+    }
+
+    fn toggleProse() {
+        var next = plan.peek()
+        next.includesProse = !next.includesProse
+        plan.value = next
+    }
+
+    fn toggleMove() {
+        var next = plan.peek()
+        if var moving = next.moving {
+            moving.isChosen = !moving.isChosen
+            next.moving = moving
         }
 
-        scope.on("toggleFile", taking: RenameFileRow.self) { row in
-            var next = renaming.plan.peek()
-            next.files[row.index].isChosen = !next.files[row.index].isChosen
-            renaming.plan.value = next
-        }
-
-        scope.on("toggleProse") {
-            var next = renaming.plan.peek()
-            next.includesProse = !next.includesProse
-            renaming.plan.value = next
-        }
-
-        scope.on("toggleMove") {
-            var next = renaming.plan.peek()
-            if var moving = next.moving {
-                moving.isChosen = !moving.isChosen
-                next.moving = moving
-            }
-
-            renaming.plan.value = next
-        }
-
-        return scope
+        plan.value = next
     }
 }

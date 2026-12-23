@@ -1,6 +1,5 @@
 module Den
 
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
@@ -208,34 +207,45 @@ final class Fuzzing: ProjectPart {
         isOpen.value = true
     }
 
-    // The window's: the store itself, whether it is open, and what its
-    // events ask for.
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        scope.set("model", self)
-        scope.set("isOpen", signal: isOpen)
-        let fuzzing = self
-        scope.on("opened", taking: FuzzFailure.self) { failure in
-            if !failure.file.isEmpty {
-                fuzzing.isOpen.value = false
-                fuzzing.open?(fuzzing.whole(failure.file), failure.line)
-            }
+    fn openFailure(_ failure: FuzzFailure) {
+        if !failure.file.isEmpty {
+            isOpen.value = false
+            open?(whole(failure.file), failure.line)
         }
+    }
 
-        scope.on("openedTarget", taking: String.self) { name in
-            if let target = fuzzing.targets.first(where: { $0.name == name }), !target.file.isEmpty {
-                fuzzing.isOpen.value = false
-                fuzzing.open?(fuzzing.whole(target.file), target.line)
-            }
+    fn openTarget(_ name: String) {
+        if let target = targets.first(where: { $0.name == name }), !target.file.isEmpty {
+            isOpen.value = false
+            open?(whole(target.file), target.line)
         }
+    }
 
-        scope.on("replayed", taking: FuzzFailure.self) { failure in fuzzing.replay(failure.target, input: failure.smallest) }
-        scope.on("minimised", taking: FuzzFailure.self) { failure in fuzzing.minimise(failure) }
-        scope.on("fuzzed", taking: String.self) { name in fuzzing.fuzz(name) }
-        scope.on("replayedTarget", taking: String.self) { name in fuzzing.replay(name) }
-        scope.on("fuzzAll") { fuzzing.fuzz() }
-        scope.on("replayAll") { fuzzing.replay() }
-        scope.on("cleanFixed") { fuzzing.clean(crashes: false) }
-        return scope
+    fn replayFailure(_ failure: FuzzFailure) {
+        replay(failure.target, input: failure.smallest)
+    }
+
+    fn minimiseFailure(_ failure: FuzzFailure) {
+        minimise(failure)
+    }
+
+    fn fuzzTarget(_ name: String) {
+        fuzz(name)
+    }
+
+    fn replayTarget(_ name: String) {
+        replay(name)
+    }
+
+    fn fuzzAll() {
+        fuzz()
+    }
+
+    fn replayAll() {
+        replay()
+    }
+
+    fn cleanFixed() {
+        clean(crashes: false)
     }
 }

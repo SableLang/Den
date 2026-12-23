@@ -346,26 +346,20 @@ final class Snippets {
         return all.filter { "\($0.name) \($0.shortcut) \($0.summary) \($0.language)".lowercased().contains(wanted) }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let snippets = self
-        scope.set("isOpen", signal: isOpen)
-        for (key, signal) in [("query", query), ("name", name), ("shortcut", shortcut), ("language", language), ("place", place), ("summary", summary), ("body", body), ("keepsIn", keepsIn)] {
-            scope.set(key, signal: signal)
-        }
+    fn hide() {
+        isOpen.value = false
+    }
 
-        scope.on("close") { snippets.isOpen.value = false }
-        scope.on("choose", taking: String.self) { id in snippets.choose(id) }
-        scope.on("put", taking: String.self) { id in snippets.put(id) }
-        scope.on("make") { snippets.make() }
-        scope.on("copy") { snippets.make(copying: snippets.chosenSnippet) }
-        scope.on("chooseLanguage", taking: String.self) { given in
-            snippets.language.value = given
-            snippets.show()
-        }
+    fn makeNew() {
+        make()
+    }
 
-        scope.on("save") { snippets.save() }
-        scope.on("remove") { snippets.remove() }
-        return scope
+    fn copyChosen() {
+        make(copying: chosenSnippet)
+    }
+
+    fn chooseLanguage(_ given: String) {
+        language.value = given
+        show()
     }
 }

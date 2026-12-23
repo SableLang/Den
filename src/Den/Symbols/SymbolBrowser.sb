@@ -1,6 +1,5 @@
 module Den
 
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Anbu.Symbols
 
@@ -36,22 +35,13 @@ final class SymbolBrowser {
         }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let browser = self
-        for (key, signal) in [("query", query), ("chosen", chosen), ("prefix", prefix)] {
-            scope.set(key, signal: signal)
-        }
+    fn hide() {
+        isOpen.value = false
+    }
 
-        scope.set("isOpen", signal: isOpen)
-        scope.on("close") { browser.isOpen.value = false }
-        scope.on("put", taking: String.self) { name in browser.put(name) }
-        scope.on("copy", taking: String.self) { name in
-            if let whole = browser.named(name) {
-                browser.copy?(whole)
-            }
+    fn copyNamed(_ name: String) {
+        if let whole = named(name) {
+            copy?(whole)
         }
-
-        return scope
     }
 }

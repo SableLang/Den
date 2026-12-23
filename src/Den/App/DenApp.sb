@@ -460,6 +460,7 @@ public final class DenApp {
             host.sheet(sheet)
         }
 
+        palette.follow()
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
         for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
@@ -715,99 +716,61 @@ public final class DenApp {
         return types
     }
 
-    // Everything the markup can name, by store.
+    // Everything the markup can name.
     fn rootScope() -> MarkupScope {
         let scope = MarkupScope()
-        scope.set("layout", layout.scope())
-        scope.set("console", console.scope())
-        scope.set("issues", issues.scope())
-        scope.set("build", builder.scope())
-        scope.set("debug", debugger.scope())
-        scope.set("options", schemes.editor.scope())
-        scope.set("schemes", schemes.scope())
-        scope.set("programs", builder.programs.scope())
-        scope.set("destinations", destinations.scope())
-        scope.set("tests", tests.scope())
-        scope.set("sable", sable.scope())
-        scope.set("git", repository.scope())
-        scope.set("project", navigator.scope())
-        scope.set("find", finder.scope())
-        scope.set("todos", todos.scope())
-        scope.set("files", fileActions.scope())
-        scope.set("settings", settings.scope())
-        scope.set("welcome", welcome.scope())
-        scope.set("packages", packages.scope())
-        scope.set("toolchains", toolchains.scope())
-        scope.set("snippets", snippets.scope())
-        scope.set("symbols", symbols.scope())
-        scope.set("diagrams", diagrams.scope())
-        scope.set("canvas", canvas.scope())
-        scope.set("github", github.scope())
-        scope.set("renaming", renaming.scope())
-        scope.set("repl", repl.scope())
-        scope.set("profiler", profiler.scope())
-        scope.set("bench", benchmarks.scope())
-        scope.set("fuzzing", fuzzing.scope())
-        scope.set("docs", documents!.scope())
-        scope.set("palette", palette.scope())
-        scope.set("cmd", commandScope())
-        // What the documents read, typed (`@param den: DenApp`). What they
-        // name in `on:`, `bind:` and `change:` is still looked up in the
-        // scopes above, as a path reaches no typed value
-        // (SableLang/Anbu#643); worked round until it does (#154).
+        // What the documents read, bind and call, typed (`@param den:
+        // DenApp`); and the commands, which are made as Den starts, by id.
         scope.set("den", self)
-        let documents = self.documents!
-        scope.on("openNode", taking: RoutedEvent<NodeActivatedEvent>.self) { event in
-            if let file = event.args.node as? FileNode {
-                if file.isProject, let manifest = navigator.project.manifest {
-                    // The project's top opens its manifest, as Xcode's opens
-                    // the project's settings.
-                    documents.open("\(manifest)")
-                } else if file.entry.kind.isText {
-                    documents.open(file.entry.path)
-                } else if file.hasChildren {
-                    // A folder opens and closes by a double click, as by its
-                    // chevron.
-                    (event.source as? TreeView)?.expand(file, !file.isExpanded)
-                }
-            }
-        }
-
-        let actions = self.fileActions
-        scope.on("renameNode", taking: RoutedEvent<NodeRenamedEvent>.self) { event in
-            if let file = event.args.node as? FileNode {
-                actions.renamed(file, from: event.args.previous)
-            }
-        }
-
-        // A file is shown as it is selected, as Xcode shows it; not where
-        // several are.
-        scope.on("selectNode", taking: RoutedEvent<SelectionChangedEvent>.self) { event in
-            actions.restate()
-            navigator.restate()
-            if let tree = event.source as? TreeView, tree.selection.count == 1 {
-                if let file = tree.current as? FileNode, !file.entry.path.hasSuffix("/") {
-                    if file.entry.kind.isText && documents.active?.path != file.entry.path {
-                        documents.open(file.entry.path)
-                    }
-                }
-            }
-        }
-
-        let app = self
-        scope.on("openBreakpoint", taking: Breakpoint.self) { one in
-            app.debugger.breakpoints.choose(one.id)
-            if one.line > 0 {
-                app.open(one.path, line: one.line, column: 1)
-            }
-        }
-
-        let caret = self.caret
-        scope.on("caretMoved", taking: RoutedEvent<CaretMovedEvent>.self) { event in
-            caret.value = event.args.caret
-        }
-
+        scope.set("cmd", commandScope())
         return scope
+    }
+
+    // A row of the project's tree activated.
+    fn openNode(_ event: RoutedEvent<NodeActivatedEvent>) {
+        guard let file = event.args.node as? FileNode else {
+            return
+        }
+
+        if file.isProject, let manifest = navigator.project.manifest {
+            // The project's top opens its manifest, as Xcode's opens the
+            // project's settings.
+            documents?.open("\(manifest)")
+        } else if file.entry.kind.isText {
+            documents?.open(file.entry.path)
+        } else if file.hasChildren {
+            // A folder opens and closes by a double click, as by its chevron.
+            (event.source as? TreeView)?.expand(file, !file.isExpanded)
+        }
+    }
+
+    fn renameNode(_ event: RoutedEvent<NodeRenamedEvent>) {
+        if let file = event.args.node as? FileNode {
+            fileActions.renamed(file, from: event.args.previous)
+        }
+    }
+
+    // A file is shown as it is selected, as Xcode shows it; not where
+    // several are.
+    fn selectNode(_ event: RoutedEvent<SelectionChangedEvent>) {
+        fileActions.restate()
+        navigator.restate()
+        if let tree = event.source as? TreeView, tree.selection.count == 1, let file = tree.current as? FileNode, !file.entry.path.hasSuffix("/") {
+            if file.entry.kind.isText && documents?.active?.path != file.entry.path {
+                documents?.open(file.entry.path)
+            }
+        }
+    }
+
+    fn openBreakpoint(_ one: Breakpoint) {
+        debugger.breakpoints.choose(one.id)
+        if one.line > 0 {
+            open(one.path, line: one.line, column: 1)
+        }
+    }
+
+    fn caretMoved(_ event: RoutedEvent<CaretMovedEvent>) {
+        caret.value = event.args.caret
     }
 
     // What the markup handed back by `ref`, given what only code can give it.

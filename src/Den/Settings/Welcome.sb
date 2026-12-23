@@ -1,6 +1,5 @@
 module Den
 
-import Anbu.Markup.Core
 import Anbu.Reactive
 import Den.SourceControl
 import Den.Toolchain
@@ -113,29 +112,16 @@ final class Welcome {
         }
     }
 
-    fn scope() -> MarkupScope {
-        let scope = MarkupScope()
-        let welcome = self
-        scope.set("model", self)
-        scope.set("isShown", signal: isShown)
-        scope.set("query", signal: query)
-        scope.set("folder", signal: folder)
-        scope.on("open", taking: RecentRow.self) { row in welcome.go(row) }
-        scope.on("forget", taking: RecentRow.self) { row in welcome.forget(row.path) }
-        scope.on("menu", taking: RecentPlace.self) { place in welcome.menu(place) }
-        scope.on("choose", taking: String.self) { path in
-            welcome.chosen.value = path
-            welcome.follows = true
-        }
+    fn forgetRow(_ row: RecentRow) {
+        forget(row.path)
+    }
 
-        scope.on("begin", taking: String.self) { id in welcome.begin(id) }
-        scope.on("toggleStart", taking: Bool.self) { on in welcome.startHere(on) }
-        scope.on("getSable") { welcome.getSable() }
-        scope.on("installSable") { welcome.setup.install() }
-        scope.on("cancelSable") { welcome.setup.cancel() }
-        scope.on("chooseFolder") { welcome.chooseFolder() }
-        scope.on("make", taking: ProjectWish.self) { wish in welcome.make(wish) }
-        scope.on("back") { welcome.isNew.value = false }
-        return scope
+    fn choose(_ path: String) {
+        chosen.value = path
+        follows = true
+    }
+
+    fn back() {
+        isNew.value = false
     }
 }
