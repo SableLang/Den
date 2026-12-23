@@ -19,6 +19,15 @@ struct Language {
         indentsInBrackets: true
     )
 
+    // Markup whose `<style>` and `@code` are commented as what they are.
+    static let component: CodeLanguageConfiguration = CodeLanguageConfiguration(
+        blockComment: ("<!--", "-->"),
+        brackets: [('<', '>'), ('{', '}'), ('(', ')')],
+        autoClosingPairs: [('{', '}'), ('(', ')'), ('"', '"')],
+        indentsInBrackets: true,
+        partComments: CodeLanguageConfiguration.axml.partComments
+    )
+
     static let sheet: CodeLanguageConfiguration = CodeLanguageConfiguration(
         blockComment: ("/*", "*/"),
         brackets: [('{', '}'), ('(', ')'), ('[', ']')],
@@ -74,6 +83,19 @@ struct Language {
         indentsInBrackets: true
     )
 
+    // Whether a line is in a part of the file that is code, as an .axml
+    // file's `@code` is: where a comment ends with its line.
+    fn isCode(_ lines: String[], at line: Int) -> Bool {
+        var state = tokenizer.initialState
+        var tokens: CodeToken[] = []
+        for text in lines.prefix(line) {
+            tokens.removeAll()
+            state = tokenizer.tokenize(text, state: state, into: &tokens)
+        }
+
+        return rules.comments(in: tokenizer.stateName(of: state)).hasLine
+    }
+
     static fn of(_ path: String) -> Language {
         let name = path.lowercased()
         // An answer's header fields too, which are a file's (Requests.text).
@@ -90,7 +112,7 @@ struct Language {
         }
 
         if name.hasSuffix(".axml") {
-            return Language(name: "AXML", tokenizer: CodeGrammar.axml, rules: markup)
+            return Language(name: "AXML", tokenizer: CodeGrammar.axml, rules: component)
         }
 
         if name.hasSuffix(".acss") || name.hasSuffix(".css") {
