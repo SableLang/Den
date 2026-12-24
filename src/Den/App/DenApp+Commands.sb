@@ -139,11 +139,11 @@ extension DenApp {
         }
 
         command("copy", "Copy", "Edit") {
-            if app.inTree { app.fileActions.copy(cut: false) } else { app.editor?.copy() }
+            if app.inTree { app.fileActions.copy(cut: false) } else if app.terminal.hasFocus { app.terminal.copy() } else { app.editor?.copy() }
         }
 
         command("paste", "Paste", "Edit") {
-            if app.inTree { app.fileActions.paste() } else { app.editor?.paste() }
+            if app.inTree { app.fileActions.paste() } else if app.terminal.hasFocus { app.terminal.paste() } else { app.editor?.paste() }
         }
 
         command("selectAll", "Select All", "Edit") { app.editor?.selectAll() }
@@ -278,6 +278,7 @@ extension DenApp {
         registerViewers()
         registerCompiled()
         registerRepl()
+        registerTerminal()
         registerNotebooks()
         registerRequests()
         registerEndpoints()
@@ -289,7 +290,10 @@ extension DenApp {
 
         registerDebugging()
 
-        command("clearConsole", "Clear Console", "Debug", "Ctrl+K") { (app.builder.programs.current?.console ?? app.console).clear() }
+        command("clearConsole", "Clear Console", "Debug", "Ctrl+K") {
+            if app.terminal.hasFocus { app.terminal.clear() } else { (app.builder.programs.current?.console ?? app.console).clear() }
+        }
+
         command("minimise", "Minimise", "Window", "Ctrl+M") { app.application?.window.minimise() }
         command("zoom", "Zoom", "Window") {
             if let window = app.application?.window {
@@ -359,9 +363,12 @@ extension DenApp {
         }
 
         let app = self
-        saveFirst("opening \(opened.name)") {
-            app.enter(opened)
-            then()
+        let doing = "opening \(opened.name)"
+        saveFirst(doing) {
+            app.endTerminalFirst(doing) {
+                app.enter(opened)
+                then()
+            }
         }
     }
 

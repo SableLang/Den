@@ -1,0 +1,23 @@
+module Den.Toolchain
+
+/// A program running in a pseudoterminal: the system's, or a test's. None
+/// of these waits.
+public protocol TerminalConnection: AnyObject {
+    /// The terminal's device (`/dev/ttys004`), where it has a name, and the
+    /// program's process.
+    var device: String? { get }
+    var processId: Int? { get }
+
+    /// The next thing it told, or none where nothing more has come yet.
+    fn next() -> ShellEvent?
+
+    /// Types the bytes.
+    fn write(_ bytes: U8[])
+
+    /// Changes its size, which the program is told of.
+    fn resize(columns: Int, rows: Int)
+
+    /// Ends the program and what it started, as closing a terminal's window
+    /// does.
+    fn stop()
+}

@@ -4,6 +4,7 @@
 @param console: Console
 @param programs: ProgramGroup
 @param repl: Repl
+@param terminal: ShellTerminal
 @param entry: String
 @param replEntry: String
 @event entered
@@ -13,6 +14,7 @@
 @event consoleShown
 @event programShown: String
 @event replShown
+@event terminalShown
 @event replEntered
 @event replRecalled: Int
 @event replStopped
@@ -22,7 +24,9 @@
      toolchain, the program and Den said, the lines the filter finds, and
      under them what is typed for the program or the debugger; the REPL's
      entries and answers, and the entry being typed. Programs a scheme
-     started together have a tab each beside it. The console's view is
+     started together have a tab each beside it, and the terminal has the
+     last: its view is put in
+     `terminalHost`, by code. The console's view is
      `consoleView`, which Den scrolls to the end as lines come. -->
 <style>
     :host { @apply flex flex-col grow min-h-0; }
@@ -34,6 +38,7 @@
             <Segment value="@(each.tab)" label="@(each.name)"/>
         }
         <Segment value="repl" label="REPL"/>
+        <Segment value="terminal" label="Terminal"/>
     </SegmentedControl>
 </console-tabs>
 <console-page class="flex-col grow min-h-0 @consoleClass">
@@ -68,6 +73,20 @@
         <tool-button class="small" on:click="@clearRepl" use:help="Clear"><Icon name="trash-can-outline"/></tool-button>
     </console-bar>
 </console-page>
+<!-- The terminal: the user's shell, in the project's folder. -->
+<console-page class="flex-col grow min-h-0 @terminalClass">
+    @if (PlatformTerminals.areThere) {
+        <terminal-host class="flex flex-col grow min-h-0" ref="@terminalHost" use:context-menu="@terminalMenu"/>
+    } else {
+        <terminal-notice class="p-3 text-[12px] text-muted">There is no terminal on Windows yet: Platform cannot start a program in one there (SableLang/Platform#115).</terminal-notice>
+    }
+</console-page>
+<ContextMenu ref="@terminalMenu">
+    <MenuItem label="Copy" on:click="@terminal.copy"/>
+    <MenuItem label="Paste" on:click="@terminal.paste"/>
+    <Separator/>
+    <MenuItem label="Clear" on:click="@terminal.clear"/>
+</ContextMenu>
 
 @code {
     // The console's lines shown: those with this in them.
@@ -81,10 +100,12 @@
         usesPackage = repl.usesPackage.value
     }
 
-    var isRepl: Bool => repl.isShown.value
-    var shownTab: String => isRepl ? "repl" : (programs.current.map { $0.tab } ?? "console")
-    var consoleClass: String => isRepl ? "hidden" : "flex"
+    var isTerminal: Bool => terminal.isShown.value
+    var isRepl: Bool => repl.isShown.value && !isTerminal
+    var shownTab: String => isTerminal ? "terminal" : isRepl ? "repl" : (programs.current.map { $0.tab } ?? "console")
+    var consoleClass: String => isRepl || isTerminal ? "hidden" : "flex"
     var replClass: String => isRepl ? "flex" : "hidden"
+    var terminalClass: String => isTerminal ? "flex" : "hidden"
 
     var state: String => debug.state.value
     var placeholder: String {
@@ -136,6 +157,8 @@
     fn chooseTab(_ event: RoutedEvent<ValueChangedEvent<String>>) {
         if event.args.value == "repl" {
             replShown()
+        } else if event.args.value == "terminal" {
+            terminalShown()
         } else {
             let name = event.args.value
             programShown(name == "console" ? "" : String(name.dropFirst(8)))

@@ -1,0 +1,20 @@
+module Den
+
+import Den.Toolchain
+
+// The system's pseudoterminals, for a session to start its shell in.
+final class PlatformTerminals: TerminalOpening {
+    // Whether there are any that a shell can be started in: not on Windows,
+    // whose pseudoconsole Platform does not give
+    // (https://github.com/SableLang/Platform/issues/115; to undo:
+    // https://github.com/SableLang/Den/issues/247).
+    #if os(windows)
+    static let areThere: Bool = false
+    #else
+    static let areThere: Bool = true
+    #endif
+
+    init() { }
+
+    fn open(_ shell: TerminalShell, in folder: String, columns: Int, rows: Int) throws -> any TerminalConnection => try PlatformTerminal(shell, in: folder, columns: columns, rows: rows)
+}

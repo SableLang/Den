@@ -1,0 +1,168 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Reactive
+import Anbu.Terminal
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The terminal, a tab of the debug area: the user's shell in the project's
+// folder (`TerminalSession`), started as the tab is first shown, and Anbu's
+// `TerminalView`, which this feeds and which gives it what was typed.
+final class ShellTerminal: ProjectPart {
+    let opener: any TerminalOpening = PlatformTerminals()
+    let commands: Commands = Commands()
+    var session: TerminalSession
+    var view: TerminalView? = none
+
+    // Whether the debug area shows the terminal, and whether its view has
+    // been given a size, which the shell starts at.
+    let isShown: Signal<Bool> = Signal(false)
+    var isSized: Bool = false
+    var wasStarted: Bool = false
+
+    // What the app does for it: opens a web address, and asks whether a
+    // paste is to be made.
+    var openLink: ((String) -> Void)? = none
+    var askPaste: ((Int, @escaping () -> Void) -> Void)? = none
+
+    init(project: Project) {
+        session = TerminalSession(.user(), in: "\(project.root)", through: opener)
+    }
+
+    fn show(_ opened: Project) {
+        close()
+        session = TerminalSession(.user(), in: "\(opened.root)", through: opener)
+        wasStarted = false
+        if let shown = view {
+            shown.feed("\u{1B}c\u{1B}[3J")
+            session.resize(columns: shown.screen.columns, rows: shown.screen.rows)
+        }
+    }
+
+    // Takes the view the markup made.
+    fn attach(_ made: TerminalView, kept: KeyChord[]) {
+        view = made
+        isSized = false
+        made.keptChords = kept
+        // Option types what the keyboard's layout gives it on a Mac, where
+        // many layouts have brackets there.
+        made.altSendsEscape = EditingKeymap.current != .MacOs
+        made.linkSchemes = ["http", "https"]
+        let terminal = self
+        EventRouter.addHandler(TerminalInputEvent.self, on: made) { _, event in terminal.session.write(event.args.bytes) }
+        EventRouter.addHandler(TerminalResizedEvent.self, on: made) { _, event in
+            terminal.isSized = true
+            terminal.session.resize(columns: event.args.columns, rows: event.args.rows)
+        }
+
+        EventRouter.addHandler(TerminalLinkEvent.self, on: made) { _, event in terminal.openLink?(event.args.target) }
+        // A paste of several lines, before the view makes it.
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: made, strategy: .Tunnel) { view, event in
+            let args = event.args
+            let isMac = EditingKeymap.current == .MacOs
+            let pastes = isMac ? args.key == .V && args.modifiers == .Meta : args.key == .V && args.modifiers == (.Control | .Shift)
+            if args.phase == .Down && (pastes || (args.key == .Insert && args.modifiers == .Shift)) && view.document?.focused === view {
+                event.handled = true
+                terminal.paste()
+            }
+        }
+    }
+
+    var hasFocus: Bool {
+        get {
+            guard let shown = view, let focused = shown.document?.focused else {
+                return false
+            }
+
+            return focused === shown || shown.contains(focused)
+        }
+    }
+
+    fn focus() {
+        if let shown = view {
+            shown.document?.focus(shown)
+        }
+    }
+
+    // Pastes, asking first where the lines would each be run as they come:
+    // several, for a program that does not take a paste as one.
+    fn paste() {
+        guard let shown = view, let text = shown.document?.clipboard?.read(), !text.isEmpty else {
+            return
+        }
+
+        let count = text.trimmed().split("\n").count
+        if count > 1 && !shown.screen.modes.contains(.BracketedPaste), let ask = askPaste {
+            ask(count) { shown.paste(text) }
+        } else {
+            shown.paste(text)
+        }
+    }
+
+    fn copy() {
+        view?.copy()
+    }
+
+    // Empties the screen and what is scrolled away; the program in front is
+    // asked to draw itself again, a shell its prompt.
+    fn clear() {
+        guard let shown = view else {
+            return
+        }
+
+        if !shown.screen.isAlternate {
+            shown.feed("\u{1B}[H\u{1B}[2J\u{1B}[3J")
+        }
+
+        session.write([12])
+    }
+
+    // Asks what runs in front of the shell; none for its prompt, and where
+    // there is no shell.
+    fn inFront(then: @escaping (String?) -> Void) {
+        commands.stop()
+        guard let device = session.device, let shell = session.processId else {
+            then(none)
+            return
+        }
+
+        commands.run(TerminalProcesses.command(device: device), in: session.folder) { _, lines in then(TerminalProcesses.inFront(lines, shell: shell)) }
+    }
+
+    fn poll() {
+        commands.poll()
+        guard let shown = view else {
+            return
+        }
+
+        if isShown.peek() && isSized && !wasStarted && PlatformTerminals.areThere {
+            wasStarted = true
+            session.start()
+        }
+
+        let wrote = session.poll()
+        if !wrote.isEmpty {
+            shown.feed(wrote[0...])
+        }
+
+        let notice = session.takeNotice()
+        if !notice.isEmpty {
+            // Off the screen of its own that a program killed was on.
+            if shown.screen.isAlternate {
+                shown.feed("\u{1B}[?1049l")
+            }
+
+            shown.feed(notice[0...])
+        }
+    }
+
+    fn close() {
+        commands.stop()
+        session.stop()
+    }
+}

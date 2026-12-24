@@ -75,7 +75,7 @@ On Linux and Windows, read ⌘ as Ctrl throughout.
 | Toolbar | | Run (⌘R), Debug (⇧⌘R), Stop (⌘.), the scheme (⌃0) and destination (⌃⇧0), and the activity view: what is running, how a build went, a line along its bottom while a build runs, and the error and warning counts |
 | Navigators | ⌘0; ⌘1–⌘9 the first nine | Project, Source Control, Find, Issues, TODO, Tests, Debug, Breakpoints, Reports |
 | Editor | | tabs (⌘W closes; ⇧⌘[ and ⇧⌘] move between), the jump bar, the file |
-| Debug area | ⇧⌘Y | variables and watches, the console with a filter, the REPL |
+| Debug area | ⇧⌘Y | variables and watches, the console with a filter, the REPL, the terminal (⌃`) |
 | Inspectors | ⌥⌘0 | the file, Quick Help |
 
 Two commands reach everything else: **Open Quickly** (⇧⌘O) finds a file or a
@@ -388,6 +388,22 @@ in through `gh`, or with a token kept in the system's keychain.
   modules, and shows what each gave at the end of its line.
 - **The REPL**, in the debug area: `sable repl` with your package's modules.
 
+### The terminal
+
+⌃` shows the terminal, a tab of the debug area, and types into it; ⌃` again
+goes back to the editor. It runs your own login shell in the project's folder,
+on macOS and Linux, started the first time you show it.
+
+- **Keys:** everything but ⌘ is the shell's, so ⌃C, ⌃D and ⌃Z do what they do
+  in any terminal. ⌘C and ⌘V copy and paste (Ctrl+Shift+C and Ctrl+Shift+V on
+  Linux), ⌘F finds, and ⌘K clears it. Pasting several lines asks first where
+  each would be run as it comes.
+- **The mouse:** drag to select, double-click for a word, and hold ⌥ for a
+  box. ⌘-click opens a web address. The last 10,000 lines can be scrolled back
+  to.
+- When the shell ends, the terminal says so, and Enter starts another. Closing
+  the project or Den asks first if something is still running in it.
+
 ### HTTP requests
 
 Try a service's endpoints without leaving for Postman or `curl`. Requests are
@@ -596,11 +612,13 @@ Each has an issue with what it will take.
   ([#156](https://github.com/SableLang/Den/issues/156)) and postfix templates
   ([#158](https://github.com/SableLang/Den/issues/158)).
 - **Files:** dragging several files, drops from outside Den, and Finder's
-  clipboard ([#75](https://github.com/SableLang/Den/issues/75)); Open in
-  Terminal.
-- **A terminal** ([#13](https://github.com/SableLang/Den/issues/13)): a run's
-  program has no terminal of its own, only the console, and Settings ▸
-  Terminal has nothing to set.
+  clipboard ([#75](https://github.com/SableLang/Den/issues/75)).
+- **More of the terminal** ([#13](https://github.com/SableLang/Den/issues/13)):
+  several at once and side by side, ⌘-click on a file's path, Open in
+  Terminal, its settings, and Windows, which has none yet
+  ([#247](https://github.com/SableLang/Den/issues/247)). A run's program has
+  no terminal of its own, only the console. Emoji are blank or a box, there and
+  in the editor ([Anbu#1923](https://github.com/SableLang/Anbu/issues/1923)).
 - **Projects:** more than one project open at a time, each in its window
   ([#87](https://github.com/SableLang/Den/issues/87)).
 - **Schemes** ([#101](https://github.com/SableLang/Den/issues/101)):

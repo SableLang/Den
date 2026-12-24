@@ -1,0 +1,162 @@
+module Den.Toolchain
+
+/// A shell in a terminal: which, where, how large, and how it ended. It is
+/// polled once a frame (`poll`), and gives what the terminal's screen is to
+/// be fed.
+///
+/// ```sable
+/// final class Typed: TerminalConnection {
+///     var events: ShellEvent[] = [.Wrote(bytes: "$ ".utf8.toArray())]
+///     var sizes: Int[] = []
+///     var typed: U8[] = []
+///     var device: String? => none
+///     var processId: Int? => none
+///     fn next() -> ShellEvent? => events.isEmpty ? none : events.remove(at: 0)
+///     fn write(_ bytes: U8[]) { typed.append(contentsOf: bytes) }
+///     fn resize(columns: Int, rows: Int) { sizes.append(columns) }
+///     fn stop() { }
+/// }
+///
+/// final class Opener: TerminalOpening {
+///     let made = Typed()
+///     var opened = 0
+///     fn open(_ shell: TerminalShell, in folder: String, columns: Int, rows: Int) throws -> any TerminalConnection {
+///         opened += 1
+///         return made
+///     }
+/// }
+///
+/// let opener = Opener()
+/// let session = TerminalSession(TerminalShell("/bin/zsh"), in: "/project", through: opener)
+/// session.start()
+/// assert(session.poll().toString() == "$ " && session.isRunning)
+///
+/// // While the area is dragged, only the size it comes to is told.
+/// for columns in 90..<120 {
+///     session.resize(columns: columns, rows: 30)
+///     _ = session.poll()
+/// }
+///
+/// for _ in 0..<TerminalSession.settling { _ = session.poll() }
+/// assert(opener.made.sizes == [119])
+///
+/// // It ends and says so, and Enter starts another.
+/// opener.made.events = [.Ended(code: 3)]
+/// _ = session.poll()
+/// assert(session.takeNotice().toString().contains("code 3") && !session.isRunning)
+/// session.write([97])
+/// assert(opener.opened == 1)
+/// session.write([13])
+/// assert(opener.opened == 2 && session.isRunning && opener.made.typed.isEmpty)
+/// ```
+public final class TerminalSession {
+    /// How many polls a size stays as it is before the shell is told.
+    public static let settling: Int = 6
+
+    /// About how many bytes a poll takes at most, so that a flood of output
+    /// leaves each frame time for keys.
+    public static let taken: Int = 64 << 10
+
+    public let shell: TerminalShell
+    public let folder: String
+
+    let opener: any TerminalOpening
+    var connection: (any TerminalConnection)? = none
+    var columns: Int = 80
+    var rows: Int = 24
+    var told: (Int, Int) = (80, 24)
+    var steady: Int = 0
+    var said: String = ""
+
+    /// A session, not started yet.
+    public init(_ shell: TerminalShell, in folder: String, through opener: any TerminalOpening) {
+        self.shell = shell
+        self.folder = folder
+        self.opener = opener
+    }
+
+    /// Whether its shell runs.
+    public var isRunning: Bool => connection != none
+
+    /// The terminal's device and the shell's process, while it runs.
+    public var device: String? => connection?.device
+    public var processId: Int? => connection?.processId
+
+    /// Starts the shell, where none runs, at the size last given.
+    public fn start() {
+        if isRunning {
+            return
+        }
+
+        told = (columns, rows)
+        do {
+            connection = try opener.open(shell, in: folder, columns: columns, rows: rows)
+        } catch {
+            said = "\(shell.program) could not be started: \(error). Enter tries again."
+        }
+    }
+
+    /// The size the terminal is shown at. The shell is told once it stays.
+    public fn resize(columns: Int, rows: Int) {
+        self.columns = columns
+        self.rows = rows
+        steady = 0
+    }
+
+    /// Gives the shell what was typed. Once it has ended, Enter starts
+    /// another, and the rest is nothing.
+    public fn write(_ bytes: U8[]) {
+        if let running = connection {
+            running.write(bytes)
+        } else if bytes.contains(13) {
+            start()
+        }
+    }
+
+    /// Once a frame: what the shell wrote. What there is to say of its end
+    /// comes after it, by `takeNotice`.
+    public fn poll() -> U8[] {
+        var wrote: U8[] = []
+        if let running = connection {
+            steady += 1
+            if steady >= TerminalSession.settling && told != (columns, rows) {
+                told = (columns, rows)
+                running.resize(columns: columns, rows: rows)
+            }
+        }
+
+        while wrote.count < TerminalSession.taken, let event = connection?.next() {
+            match event {
+                case .Wrote(let bytes) => wrote.append(contentsOf: bytes)
+                case .Ended(let code) => {
+                    connection = none
+                    let how = code.map { $0 == 0 ? "" : ", code \($0)" } ?? ", stopped by a signal"
+                    said = "The shell has ended\(how). Enter starts another."
+                }
+            }
+        }
+
+        return wrote
+    }
+
+    /// Ends the shell, saying nothing.
+    public fn stop() {
+        connection?.stop()
+        connection = none
+        said = ""
+    }
+
+    /// Den's own line for the screen, where the shell has ended or could not
+    /// start since it was last asked for; else nothing. The modes a program
+    /// that was killed left on are off again after it: the mouse, pastes in
+    /// brackets, a hidden cursor, its colours.
+    public fn takeNotice() -> U8[] {
+        if said.isEmpty {
+            return []
+        }
+
+        let text = said
+        said = ""
+        return "\u{1B}[!p\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l\u{1B}[?2004l\u{1B}[?25h\u{1B}[0m\r\n\u{1B}[2m[\(text)]\u{1B}[0m\r\n".utf8.toArray()
+    }
+}

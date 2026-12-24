@@ -153,6 +153,7 @@ public final class DenApp {
     let destinations: Destinations
     let github: GitHub
     let repl: Repl
+    let terminal: ShellTerminal
     let scratches: Scratches
     let notebooks: Notebooks
     let requests: Requests
@@ -375,6 +376,7 @@ public final class DenApp {
         destinations = Destinations(schemes: schemes, sable: sable)
         github = GitHub(settings: settings, console: console)
         repl = Repl(project: opened)
+        terminal = ShellTerminal(project: opened)
         scratches = Scratches(project: opened, console: console)
         notebooks = Notebooks(console: console)
         requests = Requests(console: console)
@@ -385,7 +387,7 @@ public final class DenApp {
         archiveMaker = ArchiveMaker(builder: builder, schemes: schemes, destinations: destinations, console: console)
         crashes = CrashList(project: opened, archives: archives)
         compiled = CompiledCode(project: opened, console: console)
-        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
+        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
     }
 
     // Where the view's source is, for `--hot-reload` to read: the `ui` folder
@@ -881,7 +883,12 @@ public final class DenApp {
 
         // The console's view is the debug area's (ConsoleArea), named in
         // its own scope.
-        console.view = (scope.element(named: "consoleArea") as? MarkupComponent)?.scope.element(named: "consoleView") as? ScrollView
+        let area = (scope.element(named: "consoleArea") as? MarkupComponent)?.scope
+        console.view = area?.element(named: "consoleView") as? ScrollView
+        if let host = area?.element(named: "terminalHost") {
+            wireTerminal(in: host)
+        }
+
         palette.focus = { () in
             // The box is there once the palette's `@if` has run.
             EffectScheduler.shared.flush()
@@ -1130,7 +1137,7 @@ public final class DenApp {
     // Quits, asking first where something is unsaved.
     fn requestClose() {
         let app = self
-        saveFirst("quitting") { app.quit() }
+        saveFirst("quitting") { app.endTerminalFirst("quitting") { app.quit() } }
     }
 
     // Does something once what is unsaved is saved, or the person says to

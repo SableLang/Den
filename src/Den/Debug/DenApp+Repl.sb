@@ -9,13 +9,11 @@ extension DenApp {
     fn registerRepl() {
         let app = self
         command("showRepl", "REPL", "View") {
-            app.layout.debugAreaShown.value = true
-            app.repl.isShown.value = true
+            app.showRepl()
         }
 
         command("restartRepl", "Restart REPL", "Editor") {
-            app.layout.debugAreaShown.value = true
-            app.repl.isShown.value = true
+            app.showRepl()
             app.repl.restart()
         }
 
@@ -30,8 +28,7 @@ extension DenApp {
                 return
             }
 
-            app.layout.debugAreaShown.value = true
-            app.repl.isShown.value = true
+            app.showRepl()
             app.repl.send(text)
         }
 
@@ -49,6 +46,18 @@ extension DenApp {
         scratches.changed = { app.marksStale = true }
     }
 
+    // What the area under the editor shows: one of the three.
+    fn showConsole() {
+        repl.isShown.value = false
+        terminal.isShown.value = false
+    }
+
+    fn showRepl() {
+        layout.debugAreaShown.value = true
+        terminal.isShown.value = false
+        repl.isShown.value = true
+    }
+
     // ⇧⌘↩ in a scratch file or a notebook runs it, and ⇧↩ in a notebook
     // runs it through the cell the caret is in: taken before the editor,
     // whose own are Insert Line Above and a new line, which it keeps in
@@ -59,7 +68,7 @@ extension DenApp {
         EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel) { _, event in
             let args = event.args
             let command = args.modifiers.contains(isMac ? .Meta : .Control)
-            guard args.phase == .Down && (args.key == .Enter || args.key == .KeypadEnter) && args.modifiers.contains(.Shift) && app.editor?.renameInput == none else {
+            guard args.phase == .Down && (args.key == .Enter || args.key == .KeypadEnter) && args.modifiers.contains(.Shift) && app.editor?.renameInput == none && !app.terminal.hasFocus else {
                 return
             }
 

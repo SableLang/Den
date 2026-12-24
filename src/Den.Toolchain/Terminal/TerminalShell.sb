@@ -1,0 +1,65 @@
+module Den.Toolchain
+
+import Sable.IO
+
+/// The shell a terminal runs: its program, what it is given, and the
+/// variables set beside Den's own, `NAME=value` each. It is started as a
+/// login shell, as an application opened from the Dock has not the `PATH`
+/// of one.
+///
+/// ```sable
+/// assert(TerminalShell("/bin/zsh").arguments == ["-l"])
+/// assert(TerminalShell("/opt/homebrew/bin/pwsh").arguments == ["-Login"])
+/// assert(TerminalShell("/opt/own-shell").arguments.isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct TerminalShell: Sendable {
+    public var program: String
+    public var arguments: String[]
+    public var environment: String[]
+
+    /// A shell, as a login shell where it is one of those known.
+    public init(_ program: String, environment: String[] = []) {
+        self.program = program
+        self.environment = environment
+        arguments = match FilePath(program).fileName ?? "" {
+            case "zsh", "bash", "sh", "dash", "ksh", "fish", "tcsh", "csh", "nu" => ["-l"]
+            case "pwsh"                                                          => ["-Login"]
+            case _                                                               => []
+        }
+    }
+
+    /// The user's (`SHELL`), or the system's where that says none. `variable`
+    /// is what each variable holds.
+    ///
+    /// ```sable
+    /// let shell = TerminalShell.user { ["SHELL": "/bin/bash", "LANG": "cs_CZ.UTF-8"][$0] }
+    /// assert(shell.program == "/bin/bash")
+    /// assert(shell.environment == ["TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=Den"])
+    /// ```
+    ///
+    /// Where nothing says which characters text is in, as for an application
+    /// opened from the Dock, it is told UTF-8.
+    ///
+    /// ```sable
+    /// let bare = TerminalShell.user { _ in none }
+    /// assert(bare.environment.last!.hasPrefix("LC_CTYPE="))
+    /// ```
+    public static fn user(_ variable: (String) -> String? = { Environment.variable($0) }) -> TerminalShell {
+        var environment = ["TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=Den"] as String[]
+        if !["LC_ALL", "LC_CTYPE", "LANG"].contains(where: { !(variable($0) ?? "").isEmpty }) {
+            environment.append("LC_CTYPE=\(TerminalShell.characters)")
+        }
+
+        let named = variable("SHELL") ?? ""
+        return TerminalShell(named.isEmpty ? TerminalShell.system : named, environment: environment)
+    }
+
+    #if os(macos)
+    static let system: String = "/bin/zsh"
+    static let characters: String = "UTF-8"
+    #else
+    static let system: String = "/bin/sh"
+    static let characters: String = "C.UTF-8"
+    #endif
+}

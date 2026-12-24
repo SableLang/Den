@@ -1,0 +1,35 @@
+module Den.Toolchain
+
+import Sable.IO
+
+/// What runs in a terminal beside its shell, as `ps` tells it.
+public enum TerminalProcesses {
+    /// The command that lists a terminal's processes.
+    ///
+    /// ```sable
+    /// assert(TerminalProcesses.command(device: "/dev/ttys004") == ["ps", "-t", "ttys004", "-o", "pid=,stat=,comm="])
+    /// assert(TerminalProcesses.command(device: "/dev/pts/4")[2] == "pts/4")
+    /// ```
+    public static fn command(device: String) -> String[] => ["ps", "-t", device.hasPrefix("/dev/") ? String(device.dropFirst(5)) : device, "-o", "pid=,stat=,comm="]
+
+    /// The name of the program in front, by the command's lines: none while
+    /// the shell itself is, at its prompt. What the shell keeps behind it, as
+    /// some prompts do, is not counted.
+    ///
+    /// ```sable
+    /// let lines = ["  812 Ss   /bin/zsh", "  840 S    gitstatusd", "  901 S+   /usr/bin/vim"]
+    /// assert(TerminalProcesses.inFront(lines, shell: 812) == "vim")
+    /// assert(TerminalProcesses.inFront(["  812 Ss+  -zsh", "  840 S    gitstatusd"], shell: 812) == none)
+    /// ```
+    public static fn inFront(_ lines: String[], shell: Int) -> String? {
+        for line in lines {
+            let parts = line.split(" ").map { String($0) }.filter { !$0.isEmpty }
+            if parts.count >= 3 && parts[1].contains("+") && parts[0] != "\(shell)" {
+                let name = parts[2...].joined(separator: " ")
+                return FilePath(name).fileName ?? name
+            }
+        }
+
+        return none
+    }
+}

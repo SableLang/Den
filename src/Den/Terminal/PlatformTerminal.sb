@@ -1,0 +1,126 @@
+module Den
+
+import Den.Toolchain
+import Platform.Terminal
+import Platform.Terminal.System
+import Sable.Concurrency
+import Sable.IO
+import Sable.Interop
+import Sable.Process
+import Sable.Time
+
+// A shell in a pseudoterminal of the system's. Tasks of its own read it,
+// write to it and wait for its end; the frame loop only takes what they
+// left. What was read and not taken yet is limited: past that the shell
+// waits, as at any terminal that is slow to show it.
+final class PlatformTerminal: TerminalConnection {
+    static let waiting: Int = 128
+
+    let terminal: Pseudoterminal
+    let child: Child
+    let output: Channel<U8[]> = Channel(capacity: PlatformTerminal.waiting)
+    let ended: ConcurrentQueue<ShellEvent> = ConcurrentQueue()
+    let input: Channel<U8[]> = Channel()
+
+    init(_ shell: TerminalShell, in folder: String, columns: Int, rows: Int) throws {
+        let opened = try Pseudoterminal.open(size: TerminalSize(columns: columns, rows: rows))
+        terminal = opened
+        var made = Command(shell.program).arguments(shell.arguments).workingDirectory(folder)
+        for each in shell.environment {
+            let name = each.split("=")[0]
+            made = made.environment(name, String(each.dropFirst(name.count + 1)))
+        }
+
+        child = try PlatformTerminal.spawn(made, in: opened)
+        follow()
+    }
+
+    // Starts it in the terminal. Platform gives no handle for that, only the
+    // device's name (https://github.com/SableLang/Platform/issues/115), so
+    // the device is opened here; to undo:
+    // https://github.com/SableLang/Den/issues/247.
+    static fn spawn(_ command: Command, in terminal: Pseudoterminal) throws -> Child {
+        #if os(windows)
+        throw IoError.Unsupported(path: "a pseudoterminal")
+        #else
+        let end = try File.open(terminal.device ?? "", options: OpenOptions { read: true, write: true }).takeDescriptor()
+        return try command.terminal(Int(end.descriptor)).spawn()
+        #endif
+    }
+
+    fn follow() {
+        let terminal = self.terminal
+        let child = self.child
+        let output = self.output
+        let input = self.input
+        let ended = self.ended
+        let reads = Atomic(0)
+        _ = Task.spawn {
+            while let bytes = try? await terminal.read(), !bytes.isEmpty {
+                await output.send(bytes)
+                reads.add(1)
+            }
+
+            output.close()
+        }
+
+        _ = Task.spawn {
+            while let bytes = await input.receive() {
+                try? await terminal.write(bytes)
+            }
+        }
+
+        _ = Task.spawn {
+            let status = try? await child.wait()
+            // What it wrote last is read first: the end is told, and the
+            // terminal closed, once nothing more has come for a moment.
+            var before = -1
+            while before != reads.load() || !output.isEmpty {
+                before = reads.load()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+
+            input.close()
+            terminal.close()
+            ended.enqueue(.Ended(code: status?.code))
+        }
+    }
+
+    var device: String? => terminal.device
+    var processId: Int? => child.id
+
+    fn next() -> ShellEvent? {
+        if let bytes = output.tryReceive() {
+            return .Wrote(bytes: bytes)
+        }
+
+        return ended.dequeue()
+    }
+
+    fn write(_ bytes: U8[]) {
+        input.trySend(bytes)
+    }
+
+    fn resize(columns: Int, rows: Int) {
+        try? terminal.resize(to: TerminalSize(columns: columns, rows: rows))
+    }
+
+    // As a terminal's window is closed: the shell is told that its terminal
+    // is gone, and tells what it started. What has not ended by itself soon
+    // after is ended.
+    fn stop() {
+        let child = self.child
+        let output = self.output
+        input.close()
+        terminal.close()
+        _ = Task.spawn {
+            // Nobody takes these any more.
+            while await output.receive() != none { }
+        }
+
+        _ = Task.spawn {
+            try? await Task.sleep(for: .milliseconds(400))
+            child.kill(tree: true)
+        }
+    }
+}
