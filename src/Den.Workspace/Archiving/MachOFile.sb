@@ -1,0 +1,87 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// A macOS program's file, as far as Den asks: the number its build was
+/// given, which its debug information and its crash reports have too.
+///
+/// ```sable
+/// let header: U8[] = [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+/// let other: U8[] = [1, 0, 0, 0, 8, 0, 0, 0]
+/// let uuid: U8[] = [0x1B, 0, 0, 0, 24, 0, 0, 0, 0x4C, 0x4C, 0x44, 0x66, 0x55, 0x55, 0x31, 0x44, 0xA1, 0x15, 0xF1, 0xFB, 0xD4, 0x34, 0xAB, 0x60]
+/// var file = header
+/// file.append(contentsOf: other)
+/// file.append(contentsOf: uuid)
+/// assert(MachOFile.uuid(of: file) == "4c4c4466-5555-3144-a115-f1fbd434ab60")
+/// assert(MachOFile.uuid(of: header) == "" && MachOFile.uuid(of: [1, 2]) == "")
+/// ```
+public enum MachOFile {
+    /// The build's number, as a crash report writes it; empty where the file
+    /// has none, or is another system's.
+    public static fn uuid(of file: U8[]) -> String {
+        guard let at = command(0x1B, in: file), at + 24 <= file.count else {
+            return ""
+        }
+
+        return written(file, from: at + 8)
+    }
+
+    /// The oldest macOS it runs on ("13.0"), as its build says; empty where
+    /// it does not.
+    ///
+    /// ```sable
+    /// let file: U8[] = [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x32, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, 0, 2, 13, 0, 0, 0, 26, 0, 0, 0, 0, 0]
+    /// assert(MachOFile.minimumSystem(of: file) == "13.2" && MachOFile.minimumSystem(of: []) == "")
+    /// ```
+    public static fn minimumSystem(of file: U8[]) -> String {
+        guard let at = command(0x32, in: file), at + 16 <= file.count else {
+            return ""
+        }
+
+        return "\(Int(file[at + 14])).\(Int(file[at + 13]))"
+    }
+
+    // Where a load command of a kind is.
+    static fn command(_ kind: Int, in file: U8[]) -> Int? {
+        guard file.count >= 32, number(file, at: 0) == 0xFEED_FACF else {
+            return none
+        }
+
+        var at = 32
+        for _ in 0..<number(file, at: 16) {
+            guard at + 8 <= file.count else {
+                return none
+            }
+
+            let size = number(file, at: at + 4)
+            if number(file, at: at) == kind {
+                return at
+            }
+
+            if size < 8 {
+                return none
+            }
+
+            at += size
+        }
+
+        return none
+    }
+
+    static fn number(_ file: U8[], at place: Int) -> Int => Int(file[place]) | Int(file[place + 1]) << 8 | Int(file[place + 2]) << 16 | Int(file[place + 3]) << 24
+
+    static fn written(_ file: U8[], from start: Int) -> String {
+        let digits = "0123456789abcdef".utf8Bytes().toArray()
+        var made: U8[] = []
+        for at in 0..<16 {
+            if at == 4 || at == 6 || at == 8 || at == 10 {
+                made.append(45)
+            }
+
+            made.append(digits[Int(file[start + at] >> 4)])
+            made.append(digits[Int(file[start + at] & 15)])
+        }
+
+        return .fromUtf8Lossy(made)
+    }
+}

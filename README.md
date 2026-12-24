@@ -279,6 +279,20 @@ A scheme can also have:
 - **Memory** (⌘I): the heap by type, what keeps the most alive, and the tasks.
 - **Compiled code** (Product ▸ Compiled Code): the SIL or LLVM IR of the
   function or test under the caret.
+- **Archive** (Product ▸ Archive…): builds the scheme's program for release,
+  for the destination chosen, and keeps it with its version, commit, date and
+  your notes. Type another version to have it set in `package.sb`; tick the
+  tag to have that committed and tagged (nothing is pushed). For crashes read
+  by line, have `package.sb` say `profiles: [.release(debug: true)]`.
+- **The Organizer** (Window ▸ Organizer): the archives by program, newest
+  first. **Export…** makes one what its system opens: an app in a disk image
+  for macOS, a tarball with a desktop file for Linux, a zip for Windows; its
+  name, icon and the files put in it are kept with the scheme. An app is
+  signed with an identity of your keychain and notarised with a profile of
+  `xcrun notarytool store-credentials`; without one it opens on your Mac alone.
+- **Crashes** (Window ▸ Crashes, on a Mac): the system's crash reports of your
+  programs, grouped by where they were. One of an archived build has each
+  call's file and line: press it to open the file there.
 - **Packages:** add from the registry, update and remove dependencies; New
   Package (⇧⌘N); workspaces (`workspace.sb`) open as one project.
 - **Toolchains** (Window ▸ Toolchains…): the newest Sable versions there are
@@ -490,6 +504,7 @@ and Den leaves the file alone until you put it right.
 | `~/.den/snippets/`, `~/.den/templates/` | your snippets and file templates, one file each |
 | `~/.den/themes/` | your editor themes, one file each |
 | `~/.den/scratches/` | scratch files |
+| `archives` in Den's data folder (`~/Library/Application Support/SableLang/Den` on a Mac) | the programs you archived |
 | `.den/settings`, `.den/snippets/`, `.den/templates/` in a project | the project's settings, snippets and file templates, to commit |
 | `target/den/`, `target/notebook/` in a project | the REPL's history and the notebooks' packages |
 
@@ -591,6 +606,12 @@ Each has an issue with what it will take.
 - **Schemes** ([#101](https://github.com/SableLang/Den/issues/101)):
   running in a terminal, arguments asked for at each run, and restarting as
   files are saved.
+- **Archives** ([#105](https://github.com/SableLang/Den/issues/105)): an
+  AppImage, and a Windows installer and signing, which wait for
+  [Rikarin/Sable#2006](https://github.com/Rikarin/Sable/issues/2006); a
+  trap's message in a crash report
+  ([Rikarin/Sable#2008](https://github.com/Rikarin/Sable/issues/2008)); and
+  the crashes of Linux and Windows.
 - **Building and testing:** running on a destination other than this
   computer; dependencies in the navigator and the profiler
   ([#80](https://github.com/SableLang/Den/issues/80)).

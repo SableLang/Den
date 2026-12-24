@@ -1,0 +1,269 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+// Product ▸ Archive…: what is asked for in its sheet (ArchiveForm), the
+// version set in the manifest, the scheme's program built for release, the
+// commit tagged where that is wanted, and what was built kept as an archive.
+final class ArchiveMaker: ProjectPart {
+    let builder: Builder
+    let schemes: Schemes
+    let destinations: Destinations
+    let console: Console
+    let commands: Commands = Commands()
+
+    let isOpen: Signal<Bool> = Signal(false)
+    let version: Signal<String> = Signal("")
+    let notes: Signal<String> = Signal("")
+    let tags: Signal<Bool> = Signal(false)
+
+    // The program it is of, where it is for, and what git says: the commit's
+    // short name, empty where there is none, and how many files have changes.
+    let program: Signal<String> = Signal("")
+    let place: Signal<String> = Signal("")
+    let commit: Signal<String> = Signal("")
+    let changes: Signal<Int> = Signal(0)
+
+    // What keeps it from being made, whatever is typed.
+    let problem: Signal<String> = Signal("")
+
+    // The manifest, and its version as the sheet opened.
+    var manifest: String = ""
+    var before: String = ""
+
+    // Where the archives are; none until Den's data folder is known.
+    var folder: FilePath? = none
+    let done: ConcurrentQueue<ArchiveStep> = ConcurrentQueue()
+
+    // Saves the files, what the settings add to a build, reads again what was
+    // written, and shows the archive made.
+    var saves: () -> Bool = { true }
+    var flags: () -> String[] = { [] }
+    var changed: () -> Void = { }
+    var made: (ProgramArchive) -> Void = { _ in }
+
+    init(builder: Builder, schemes: Schemes, destinations: Destinations, console: Console) {
+        self.builder = builder
+        self.schemes = schemes
+        self.destinations = destinations
+        self.console = console
+    }
+
+    var root: String => "\(schemes.project.root)"
+
+    fn show(_ opened: Project) {
+        close()
+    }
+
+    fn close() {
+        commands.stop()
+        isOpen.value = false
+    }
+
+    // ---- The sheet -----------------------------------------------------------
+
+    fn begin() {
+        let scheme = schemes.current
+        let wanted = scheme.program.isEmpty ? (schemes.project.programs.first ?? "") : scheme.program
+        if wanted.isEmpty || !scheme.together.isEmpty {
+            console.write(wanted.isEmpty ? "There is no program to archive: a library is published, not archived" : "The scheme \(scheme.name) starts several programs: choose one's own to archive it", kind: "error")
+            return
+        }
+
+        let member = schemes.project.tree?.member(of: wanted)
+        manifest = WholePath.joined(member?.directory ?? root, "package.sb")
+        before = ((try? File.read(FilePath(manifest))).flatMap { ManifestVersion.read($0) }) ?? member?.version ?? ""
+        program.value = wanted
+        version.value = before
+        notes.value = ""
+        let destination = destinations.current
+        place.value = destination.name
+        problem.value = destination.isReady ? "" : "Building for \(destination.name) needs \(destination.missing)"
+        look()
+        isOpen.value = true
+    }
+
+    // What git has of the project; a folder that is no repository has
+    // neither a commit nor a tag.
+    fn look() {
+        commit.value = ""
+        changes.value = 0
+        let maker = self
+        commands.stop()
+        commands.run(["git", "rev-parse", "--short", "HEAD"], in: root) { succeeded, lines in
+            maker.commit.value = succeeded ? (lines.first ?? "") : ""
+        }
+
+        commands.run(["git", "status", "--porcelain"], in: root) { succeeded, lines in
+            maker.changes.value = succeeded ? lines.filter { !$0.trimmed().isEmpty }.count : 0
+        }
+    }
+
+    // ---- Making it -----------------------------------------------------------
+
+    fn make() {
+        let wanted = version.peek().trimmed()
+        if !problem.peek().isEmpty || !ManifestVersion.isVersion(wanted) || !builder.isFree() || !saves() {
+            return
+        }
+
+        if wanted != before {
+            guard let text = (try? File.read(FilePath(manifest))).flatMap({ ManifestVersion.setting(wanted, in: $0) }) else {
+                problem.value = "\(manifest) has no version of its own to set"
+                return
+            }
+
+            do {
+                try File.write(FilePath(manifest), text)
+            } catch {
+                problem.value = "\(manifest) could not be written: \(error)"
+                return
+            }
+
+            changed()
+        }
+
+        isOpen.value = false
+        let destination = destinations.current
+        let scheme = schemes.current
+        let archived = scheme.archived(program: program.peek())
+        var one = ProgramArchive(program: program.peek(), version: wanted, date: LocalDateTime.now().format(pattern: "yyyy-MM-dd HH:mm:ss"))
+        one.project = root
+        one.scheme = scheme.name
+        one.triple = destination.triple.isEmpty ? destinations.host : destination.triple
+        one.profile = archived.builtProfile
+        one.notes = notes.peek().trimmed()
+        one.settings = scheme.export
+        var options = archived.buildOptions
+        options.append(contentsOf: destination.buildOptions)
+        options.append(contentsOf: flags())
+        let maker = self
+        let wantsTag = tags.peek() && !commit.peek().isEmpty
+        let built = "\(one.profile)/\(one.program)"
+        builder.programsBuilt[built] = none
+        builder.start(.build(options)) { succeeded in
+            guard succeeded, let path = maker.builder.programsBuilt[built] else {
+                maker.console.write("\(one.program) was not archived\(wanted == maker.before ? "" : "; package.sb has version \(wanted)")", kind: "error")
+                return
+            }
+
+            maker.record(one, path, tag: wantsTag ? "v\(wanted)" : "")
+        }
+    }
+
+    // The commit it is of: with a tag, the version's own, made of the
+    // manifest and the lock file alone where the version was set.
+    fn record(_ archive: ProgramArchive, _ path: String, tag: String) {
+        let maker = self
+        if tag.isEmpty {
+            keep(archive, path)
+            return
+        }
+
+        commands.run(["git", "diff", "--name-only", "--relative", "HEAD", "--", manifest, "sable.lock"], in: root) { _, lines in
+            let files = lines.filter { !$0.trimmed().isEmpty }
+            if files.isEmpty || archive.version == maker.before {
+                maker.mark(archive, path, tag)
+                return
+            }
+
+            var command = ["git", "commit", "-m", "\(archive.program) \(archive.version)", "--"] as String[]
+            command.append(contentsOf: files)
+            maker.commands.run(command, in: maker.root) { succeeded, lines in
+                if succeeded {
+                    maker.console.write("Committed \(files.joined(separator: " and ")): \(archive.program) \(archive.version)")
+                    maker.mark(archive, path, tag)
+                } else {
+                    maker.console.write("The version was not committed, so there is no tag: \(lines.last ?? "git said nothing")", kind: "error")
+                    maker.keep(archive, path)
+                }
+            }
+        }
+    }
+
+    fn mark(_ archive: ProgramArchive, _ path: String, _ tag: String) {
+        let maker = self
+        commands.run(["git", "tag", tag], in: root) { succeeded, lines in
+            var tagged = archive
+            if succeeded {
+                tagged.tag = tag
+                maker.console.write("Tagged \(tag); it is not pushed")
+            } else {
+                maker.console.write("The commit was not tagged: \(lines.last ?? "git said nothing")", kind: "error")
+            }
+
+            maker.keep(tagged, path)
+        }
+    }
+
+    fn keep(_ archive: ProgramArchive, _ path: String) {
+        let maker = self
+        commands.run(["git", "rev-parse", "HEAD"], in: root) { hasCommit, commit in
+            maker.commands.run(["git", "status", "--porcelain"], in: maker.root) { _, lines in
+                var one = archive
+                one.commit = hasCommit ? (commit.first ?? "") : ""
+                one.hasChanges = hasCommit && lines.contains(where: { !$0.trimmed().isEmpty })
+                maker.copy(one, path)
+            }
+        }
+    }
+
+    // The files copied, off the frame loop: a program is a hundred megabytes.
+    fn copy(_ archive: ProgramArchive, _ path: String) {
+        guard let folder = self.folder else {
+            return
+        }
+
+        let done = self.done
+        let built = WholePath.isAbsolute(path) ? path : WholePath.joined(root, path)
+        _ = Task.spawn {
+            do {
+                done.enqueue(.Kept(try ArchiveMaker.copied(archive, from: built, in: folder)))
+            } catch {
+                done.enqueue(.Failed("\(error)"))
+            }
+        }
+    }
+
+    // The program and its debug information, where the build made it: what is
+    // there of a build before it has another number, and is left.
+    static fn copied(_ archive: ProgramArchive, from built: String, in folder: FilePath) throws(IoError) -> ProgramArchive {
+        var one = archive
+        one.file = WholePath.name(built)
+        one = try one.keep(in: folder)
+        let kept = FilePath(one.folder)
+        try File.copy(from: FilePath(built), to: kept.appending(one.file))
+        one.uuid = MachOFile.uuid(of: (try? File.readBytes(FilePath(built))) ?? [])
+        let symbols = "\(built).dSYM"
+        let inside = FilePath(symbols).appending("Contents/Resources/DWARF").appending(one.file)
+        let database = built.hasSuffix(".exe") ? "\(built.dropLast(4)).pdb" : ""
+        if !one.uuid.isEmpty && MachOFile.uuid(of: (try? File.readBytes(inside)) ?? []) == one.uuid {
+            one.debugFile = "\(one.file).dSYM"
+            try Directory.copy(from: FilePath(symbols), to: kept.appending(one.debugFile))
+        } else if !database.isEmpty && File.exists(FilePath(database)) {
+            one.debugFile = WholePath.name(database)
+            try File.copy(from: FilePath(database), to: kept.appending(one.debugFile))
+        }
+
+        return try one.keep(in: folder)
+    }
+
+    fn poll() {
+        commands.poll()
+        while let step = done.dequeue() {
+            match step {
+                case .Kept(let archive) => {
+                    console.write("Archived \(archive.program) \(archive.version) in \(archive.folder)")
+                    made(archive)
+                }
+                case .Failed(let why) => console.write("What was built could not be kept: \(why)", kind: "error")
+                default               => { }
+            }
+        }
+    }
+}

@@ -1,0 +1,293 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The Organizer's archives (Window ▸ Organizer): every one kept, of any
+// project, with its notes; and one exported for its system, with what its
+// scheme has for that (`ExportSettings`), by AppExport.
+final class Archives: ProjectPart {
+    let console: Console
+    let commands: Commands = Commands()
+
+    let isOpen: Signal<Bool> = Signal(false)
+
+    // "archives" or "crashes".
+    let tab: Signal<String> = Signal("archives")
+    let all: Signal<ProgramArchive[]> = Signal([])
+
+    // The folder of the one shown, and its fields as they are typed.
+    let chosen: Signal<String> = Signal("")
+    let notes: Signal<String> = Signal("")
+    let name: Signal<String> = Signal("")
+    let identifier: Signal<String> = Signal("")
+    let icon: Signal<String> = Signal("")
+    let resources: Signal<String> = Signal("")
+    let identity: Signal<String> = Signal("")
+    let notaryProfile: Signal<String> = Signal("")
+
+    // The keychain's identities, asked as the window opens.
+    let identities: Signal<SigningIdentity[]> = Signal([])
+
+    // What an export is doing, or how the last ended.
+    let status: Signal<String> = Signal("")
+    let hasFailed: Signal<Bool> = Signal(false)
+    let isExporting: Signal<Bool> = Signal(false)
+    var exporting: AppExport? = none
+    let done: ConcurrentQueue<ArchiveStep> = ConcurrentQueue()
+
+    var folder: FilePath? = none
+
+    // Whether the window was open the last frame: as it closes, what was
+    // typed in it is kept.
+    var wasOpen: Bool = false
+
+    // Told the settings an archive was exported with, for its scheme.
+    var kept: (ProgramArchive, ExportSettings) -> Void = { _, _ in }
+
+    // Asks where to, with the name it would have; and before one is removed.
+    var chooseFile: (String, @escaping (String) -> Void) -> Void = { _, _ in }
+    var confirm: (String, String, @escaping () -> Void) -> Void = { _, _, _ in }
+    var reveal: (String) -> Void = { _ in }
+
+    init(console: Console) {
+        self.console = console
+    }
+
+    fn show(_ opened: Project) { }
+
+    // Ends an export, and what it had laid out goes with the next one.
+    fn close() {
+        commands.stop()
+        exporting = none
+        isExporting.value = false
+    }
+
+    // ---- The window ----------------------------------------------------------
+
+    fn open() {
+        load()
+        isOpen.value = true
+        #if os(macos)
+        let archives = self
+        commands.run(["security", "find-identity", "-v", "-p", "codesigning"], in: "/") { _, lines in
+            archives.identities.value = SigningIdentity.read(lines)
+        }
+        #endif
+    }
+
+    fn load() {
+        guard let folder = self.folder else {
+            return
+        }
+
+        all.value = ProgramArchive.all(in: folder)
+        if current == none {
+            fill(all.peek().first)
+        }
+    }
+
+    fn show(_ archive: ProgramArchive) {
+        tab.value = "archives"
+        open()
+        choose(archive.folder)
+    }
+
+    var current: ProgramArchive? => all.peek().first(where: { $0.folder == chosen.peek() })
+
+    fn choose(_ folder: String) {
+        keepNotes()
+        fill(all.peek().first(where: { $0.folder == folder }))
+    }
+
+    fn fill(_ archive: ProgramArchive?) {
+        chosen.value = archive?.folder ?? ""
+        notes.value = archive?.notes ?? ""
+        let settings = archive?.settings ?? ExportSettings()
+        name.value = settings.name
+        identifier.value = settings.identifier
+        icon.value = settings.icon
+        resources.value = settings.resources
+        identity.value = settings.identity
+        notaryProfile.value = settings.notaryProfile
+        if !isExporting.peek() {
+            status.value = ""
+            hasFailed.value = false
+        }
+    }
+
+    // Followed by the view: the settings as they are typed.
+    var settings: ExportSettings {
+        get {
+            var made = ExportSettings()
+            made.name = name.value.trimmed()
+            made.identifier = identifier.value.trimmed()
+            made.icon = icon.value.trimmed()
+            made.resources = resources.value.trimmed()
+            made.identity = identity.value
+            made.notaryProfile = notaryProfile.value.trimmed()
+            return made
+        }
+    }
+
+    // What was typed of the one shown, written with it.
+    fn keepNotes() {
+        guard let folder = self.folder, var archive = current else {
+            return
+        }
+
+        let typed = settings
+        if archive.notes == notes.peek() && archive.settings == typed {
+            return
+        }
+
+        if archive.settings != typed {
+            kept(archive, typed)
+        }
+
+        archive.notes = notes.peek()
+        archive.settings = typed
+        do {
+            _ = try archive.keep(in: folder)
+        } catch {
+            console.write("The archive's notes could not be kept: \(error)", kind: "error")
+        }
+
+        all.value = all.peek().map { $0.folder == archive.folder ? archive : $0 }
+    }
+
+    fn showInFinder() {
+        if let archive = current {
+            reveal(archive.programPath)
+        }
+    }
+
+    fn remove() {
+        guard let archive = current else {
+            return
+        }
+
+        let archives = self
+        confirm("Delete \(archive.program) \(archive.version) of \(archive.date)?", "The program and its debug information are deleted for good. Crashes of this build can then no longer be read by line.") {
+            do {
+                try Directory.remove(FilePath(archive.folder), recursive: true)
+            } catch {
+                archives.console.write("The archive could not be deleted: \(error)", kind: "error")
+            }
+
+            archives.chosen.value = ""
+            archives.load()
+        }
+    }
+
+    // ---- Exporting -----------------------------------------------------------
+
+    fn export() {
+        guard !isExporting.peek(), let archive = current, let form = ExportForm.of(archive) else {
+            return
+        }
+
+        keepNotes()
+        let settings = self.settings
+        if settings.problem(program: archive.program) != none {
+            return
+        }
+
+        let archives = self
+        chooseFile(AppExport.fileName(archive, settings, as: form)) { chosen in
+            // A name typed without its ending is given it.
+            let target = chosen.hasSuffix(form.ending) ? chosen : "\(chosen)\(form.ending)"
+            archives.start(AppExport(archive, settings, as: form, to: target, staging: WholePath.joined(archive.folder, "export")))
+        }
+    }
+
+    fn start(_ export: AppExport) {
+        exporting = export
+        isExporting.value = true
+        hasFailed.value = false
+        status.value = "Laying out its files…"
+        let done = self.done
+        _ = Task.spawn {
+            do {
+                try export.prepare()
+                done.enqueue(.Prepared)
+            } catch {
+                done.enqueue(.Failed("\(error)"))
+            }
+        }
+    }
+
+    // The commands, one after another.
+    fn run(_ steps: ExportStep[], of export: AppExport) {
+        guard let step = steps.first else {
+            let done = self.done
+            _ = Task.spawn {
+                do {
+                    try export.finish()
+                    done.enqueue(.Packed)
+                } catch {
+                    done.enqueue(.Failed("\(error)"))
+                }
+            }
+
+            return
+        }
+
+        status.value = "\(step.title)…"
+        console.write("$ \(step.command.joined(separator: " "))", kind: "tool")
+        let archives = self
+        commands.run(step.command, in: export.staging) { succeeded, lines in
+            if succeeded {
+                archives.run(steps.dropFirst(1).toArray(), of: export)
+                return
+            }
+
+            for line in lines {
+                archives.console.write(line, kind: "error")
+            }
+
+            archives.end("\(step.title) failed: \(lines.last(where: { !$0.trimmed().isEmpty }) ?? "\(step.command[0]) said nothing")", failed: true)
+        }
+    }
+
+    fn end(_ said: String, failed: Bool) {
+        let staging = exporting?.staging
+        let target = exporting?.target ?? ""
+        exporting = none
+        isExporting.value = false
+        hasFailed.value = failed
+        status.value = said
+        console.write(said, kind: failed ? "error" : "info")
+        if let laid = staging {
+            _ = Task.spawn { try? Directory.remove(FilePath(laid), recursive: true) }
+        }
+
+        if !failed {
+            reveal(target)
+        }
+    }
+
+    fn poll() {
+        commands.poll()
+        if wasOpen && !isOpen.peek() {
+            keepNotes()
+        }
+
+        wasOpen = isOpen.peek()
+        while let step = done.dequeue() {
+            guard let export = exporting else {
+                continue
+            }
+
+            match step {
+                case .Prepared        => run(export.steps, of: export)
+                case .Packed          => end("Exported \(export.target)", failed: false)
+                case .Failed(let why) => end("It could not be exported: \(why)", failed: true)
+                default               => { }
+            }
+        }
+    }
+}

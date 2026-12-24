@@ -1,0 +1,83 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// What a program is called and signed with as it is exported: kept with its
+/// scheme, and with each archive as it was made.
+///
+/// ```sable
+/// var settings = ExportSettings()
+/// settings.name = "My Program"
+/// settings.identity = "Developer ID Application: Somebody (ABCDE12345)"
+/// assert(ExportSettings.read(settings.json) == settings)
+/// assert(settings.problem(program: "mine") == none && settings.identifier(for: "my_tool") == "org.example.my-tool")
+/// settings.identifier = "no spaces allowed"
+/// assert(settings.problem(program: "mine") != none)
+/// ```
+@derive(Equatable, Debug)
+public struct ExportSettings: Sendable {
+    /// What the system shows; the program's own name where empty.
+    public var name: String = ""
+
+    /// The bundle's identifier (`org.example.name`).
+    public var identifier: String = ""
+
+    /// A picture (`.png`, `.icns`), and the files and folders put in it,
+    /// with commas between: paths from the project's folder.
+    public var icon: String = ""
+    public var resources: String = ""
+
+    /// The identity of the keychain it is signed with; empty to sign it for
+    /// this Mac alone.
+    public var identity: String = ""
+
+    /// The name `notarytool store-credentials` kept the Apple account under;
+    /// empty not to notarise.
+    public var notaryProfile: String = ""
+
+    public init() { }
+
+    public fn shownName(for program: String) -> String => name.trimmed().isEmpty ? program : name.trimmed()
+
+    public fn identifier(for program: String) -> String {
+        let given = identifier.trimmed()
+        return given.isEmpty ? "org.example.\(program.replacing("_", with: "-"))" : given
+    }
+
+    public var resourcePaths: String[] => resources.split(",").map { String($0).trimmed() }.filter { !$0.isEmpty }.toArray()
+
+    /// What is wrong with them; none where nothing is.
+    public fn problem(program: String) -> String? {
+        let shown = shownName(for: program)
+        if shown.contains("/") || shown.contains("\\") || shown.contains(":") || shown.hasPrefix(".") {
+            return "A name has no slash or colon in it, and begins with no dot"
+        }
+
+        let id = identifier(for: program)
+        let isPlain = id.utf8Bytes().allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 46 }
+        if !isPlain || !id.contains(".") || id.hasPrefix(".") || id.hasSuffix(".") {
+            return "An identifier is letters, digits, dashes and dots: org.example.name"
+        }
+
+        if !notaryProfile.trimmed().isEmpty && identity.isEmpty {
+            return "Only a program signed with an identity can be notarised"
+        }
+
+        return none
+    }
+
+    /// Them as JSON, without what is empty.
+    public var json: JsonValue => object([("name", name), ("identifier", identifier), ("icon", icon), ("resources", resources), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { member($0.0, text($0.1)) })
+
+    public static fn read(_ value: JsonValue) -> ExportSettings {
+        var made = ExportSettings()
+        made.name = SchemeFile.word(value, "name")
+        made.identifier = SchemeFile.word(value, "identifier")
+        made.icon = SchemeFile.word(value, "icon")
+        made.resources = SchemeFile.word(value, "resources")
+        made.identity = SchemeFile.word(value, "identity")
+        made.notaryProfile = SchemeFile.word(value, "notaryProfile")
+        return made
+    }
+}

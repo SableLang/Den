@@ -1,0 +1,27 @@
+@component CrashRowItem
+@tag crash-row
+@param row: CrashRow
+@event chosen: CrashRow
+<!-- A call of a crash: the function and its place, dimmed where it is not
+     the program's; pressed, its file opens at the line. -->
+<style>
+    :host { @apply flex shrink-0; }
+    crash-call { @apply flex items-center grow min-w-0 h-[24px] gap-3 px-2 rounded-md; }
+    crash-call.opens { @apply cursor-pointer; }
+    crash-call.opens:hover { @apply bg-hover; }
+    call-name { @apply grow min-w-0 truncate font-mono text-fg; }
+    call-place { @apply shrink-0 text-[11px] text-muted; }
+    crash-call.opens call-place { @apply text-accent; }
+    crash-call.other call-name { @apply text-muted; }
+</style>
+<crash-call class="@classes" on:click="@choose" use:help="@(row.file)"><call-name>@(row.function)</call-name><call-place>@(row.detail)</call-place></crash-call>
+
+@code {
+    var classes: String => row.opens ? "opens" : (row.isProgram ? "" : "other")
+
+    fn choose() {
+        if row.opens {
+            chosen(row)
+        }
+    }
+}

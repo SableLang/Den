@@ -1,0 +1,146 @@
+module Den.Workspace
+
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+
+/// A program built for release and kept (Product ▸ Archive): a folder with
+/// the program, its debug information and what it was made from, in
+/// `archive.json`.
+///
+/// ```sable
+/// let temp = try! Temp.directory()
+/// var made = ProgramArchive(program: "tool", version: "1.2.0", date: "2026-05-04 10:20:30")
+/// made.commit = "6a2cbb0d1e2f"
+/// made.notes = "The first\none"
+/// made.triple = "x86_64-unknown-linux-gnu"
+/// let kept = try! made.keep(in: temp.path)
+/// assert(kept.folder.hasSuffix("tool-1.2.0 2026-05-04 10.20.30"))
+/// assert(ProgramArchive.all(in: temp.path) == [kept])
+/// assert(kept.system == "Linux" && kept.machine == "x86_64")
+/// ```
+@derive(Equatable, Debug)
+public struct ProgramArchive: Sendable {
+    public static let fileName: String = "archive.json"
+
+    public var program: String
+    public var version: String
+
+    /// When it was made, here: "2026-05-04 10:20:30", which sorts.
+    public var date: String
+
+    /// Where it is kept; empty until it is.
+    public var folder: String = ""
+
+    /// The project's folder, and its scheme.
+    public var project: String = ""
+    public var scheme: String = ""
+
+    /// The commit it was built from, whether files had changes that were not
+    /// in it, and the tag it was given.
+    public var commit: String = ""
+    public var hasChanges: Bool = false
+    public var tag: String = ""
+
+    /// What it was built for, the profile it was built with, and the build's
+    /// own number (`MachOFile.uuid`), by which a crash report names it.
+    public var triple: String = ""
+    public var profile: String = "release"
+    public var uuid: String = ""
+
+    /// The program's file in the folder, and its debug information's; the
+    /// second is empty where the build made none.
+    public var file: String = ""
+    public var debugFile: String = ""
+
+    public var notes: String = ""
+    public var settings: ExportSettings = ExportSettings()
+
+    public init(program: String, version: String, date: String) {
+        self.program = program
+        self.version = version
+        self.date = date
+    }
+
+    public var programPath: String => WholePath.joined(folder, file)
+    public var debugPath: String => debugFile.isEmpty ? "" : WholePath.joined(folder, debugFile)
+
+    /// The system it is for, and the machine.
+    public var system: String {
+        get {
+            for (part, name) in [("apple-macos", "macOS"), ("apple-darwin", "macOS"), ("-windows", "Windows"), ("-android", "Android"), ("-linux", "Linux"), ("-ios", "iOS"), ("wasm", "WebAssembly")] {
+                if triple.contains(part) {
+                    return name
+                }
+            }
+
+            return triple
+        }
+    }
+
+    public var machine: String => triple.split("-").first.map { String($0) } ?? ""
+
+    /// Its folder made and what it is written into it, where it is not yet;
+    /// itself, with where that is.
+    public fn keep(in archives: FilePath) throws(IoError) -> ProgramArchive {
+        var made = self
+        if made.folder.isEmpty {
+            made.folder = "\(archives.appending("\(program)-\(version) \(date.replacing(":", with: "."))"))"
+        }
+
+        try Directory.create(FilePath(made.folder), recursive: true)
+        try File.write(FilePath(made.folder).appending(ProgramArchive.fileName), made.written)
+        return made
+    }
+
+    /// Every one in a folder, the newest first. A folder with none in it is
+    /// passed over.
+    public static fn all(in archives: FilePath) -> ProgramArchive[] {
+        var found: ProgramArchive[] = []
+        for name in (try? Directory.list(archives)) ?? [] {
+            let folder = archives.appending(name)
+            if let said = try? File.read(folder.appending(fileName)), let one = read(said, in: "\(folder)") {
+                found.append(one)
+            }
+        }
+
+        return found.sorted { $0.date == $1.date ? $0.folder > $1.folder : $0.date > $1.date }
+    }
+
+    var written: String {
+        get {
+            var members = [member("program", text(program)), member("version", text(version)), member("date", text(date))]
+            for (key, value) in [("project", project), ("scheme", scheme), ("commit", commit), ("tag", tag), ("triple", triple), ("profile", profile), ("uuid", uuid), ("file", file), ("debugFile", debugFile), ("notes", notes)] {
+                if !value.isEmpty {
+                    members.append(member(key, text(value)))
+                }
+            }
+
+            members.append(member("hasChanges", boolean(hasChanges)))
+            members.append(member("export", settings.json))
+            return renderWith(object(members), pretty(2))
+        }
+    }
+
+    static fn read(_ written: String, in folder: String) -> ProgramArchive? {
+        guard let said = try? parse(written), !SchemeFile.word(said, "program").isEmpty else {
+            return none
+        }
+
+        var made = ProgramArchive(program: SchemeFile.word(said, "program"), version: SchemeFile.word(said, "version"), date: SchemeFile.word(said, "date"))
+        made.folder = folder
+        made.project = SchemeFile.word(said, "project")
+        made.scheme = SchemeFile.word(said, "scheme")
+        made.commit = SchemeFile.word(said, "commit")
+        made.tag = SchemeFile.word(said, "tag")
+        made.triple = SchemeFile.word(said, "triple")
+        made.profile = SchemeFile.word(said, "profile")
+        made.uuid = SchemeFile.word(said, "uuid")
+        made.file = SchemeFile.word(said, "file")
+        made.debugFile = SchemeFile.word(said, "debugFile")
+        made.notes = SchemeFile.word(said, "notes")
+        made.hasChanges = field(said, "hasChanges").flatMap { asBool($0) } ?? false
+        made.settings = .read(field(said, "export") ?? .Null)
+        return made
+    }
+}

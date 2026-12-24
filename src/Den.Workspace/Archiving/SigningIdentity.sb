@@ -1,0 +1,33 @@
+module Den.Workspace
+
+/// An identity of the keychain that code can be signed with, as
+/// `security find-identity -v -p codesigning` lists them.
+///
+/// ```sable
+/// let said = ["  1) 0A1B \"Developer ID Application: Somebody (ABCDE12345)\"", "  2) 0C1D \"Apple Development: someone (X)\"", "     2 valid identities found"]
+/// let all = SigningIdentity.read(said)
+/// assert(all.map { $0.name } == ["Developer ID Application: Somebody (ABCDE12345)", "Apple Development: someone (X)"])
+/// assert(all[0].opensAnywhere && !all[1].opensAnywhere)
+/// ```
+@derive(Equatable, Debug)
+public struct SigningIdentity: Sendable {
+    public var name: String
+
+    /// Whether another Mac opens what it signed, once it is notarised: only
+    /// a Developer ID does that outside the App Store.
+    public var opensAnywhere: Bool => SigningIdentity.opensAnywhere(name)
+
+    public static fn opensAnywhere(_ name: String) -> Bool => name.hasPrefix("Developer ID Application")
+
+    public static fn read(_ lines: String[]) -> SigningIdentity[] {
+        var made: SigningIdentity[] = []
+        for line in lines {
+            let parts = line.split("\"")
+            if parts.count >= 3 && line.contains(")") && !made.contains(where: { $0.name == String(parts[1]) }) {
+                made.append(SigningIdentity { name: String(parts[1]) })
+            }
+        }
+
+        return made
+    }
+}

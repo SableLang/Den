@@ -1,0 +1,50 @@
+module Den.Workspace
+
+/// What an archive is exported as: an `.app` in a disk image for macOS;
+/// `bin/` and `share/` with a desktop file for Linux; the program with what
+/// it needs beside it for Windows.
+@derive(Equatable, Debug)
+public enum ExportForm: Sendable {
+    DiskImage
+    Tarball
+    Zip
+
+    /// An archive's; none for a system Den has none for.
+    ///
+    /// ```sable
+    /// var one = ProgramArchive(program: "a", version: "1.0.0", date: "")
+    /// one.triple = "aarch64-apple-macos"
+    /// assert(ExportForm.of(one) == .DiskImage && ExportForm.of(one)!.ending == ".dmg")
+    /// one.triple = "wasm32-wasi"
+    /// assert(ExportForm.of(one) == none)
+    /// ```
+    public static fn of(_ archive: ProgramArchive) -> ExportForm? => match archive.system {
+        case "macOS"   => .DiskImage
+        case "Linux"   => .Tarball
+        case "Windows" => .Zip
+        case _         => none
+    }
+
+    /// Whether this computer can make it: only a Mac signs an app.
+    public var isMadeHere: Bool {
+        get {
+            #if os(macos)
+            return true
+            #else
+            return self != .DiskImage
+            #endif
+        }
+    }
+
+    public var ending: String => match self {
+        case .DiskImage => ".dmg"
+        case .Tarball   => ".tar.gz"
+        case .Zip       => ".zip"
+    }
+
+    public var title: String => match self {
+        case .DiskImage => "an app in a disk image"
+        case .Tarball   => "a tarball, with a desktop file"
+        case .Zip       => "a zip of the program and its files"
+    }
+}

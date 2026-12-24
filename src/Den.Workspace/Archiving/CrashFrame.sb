@@ -1,0 +1,31 @@
+module Den.Workspace
+
+/// A call of the thread that crashed, as the system's report has it.
+@derive(Equatable, Debug)
+public struct CrashFrame: Sendable {
+    /// The function, empty where the report has no name for it; and the file
+    /// it is in: the program, or a library.
+    public var function: String
+    public var image: String
+
+    /// How far into that file it is, and whether that is the program.
+    public var offset: Int
+    public var isProgram: Bool
+
+    /// Whether it was making a call, and not where the thread was: its
+    /// place is then the call's return.
+    public var isCall: Bool = true
+
+    public init(_ function: String, in image: String, offset: Int, isProgram: Bool) {
+        self.function = CrashFrame.plain(function)
+        self.image = image
+        self.offset = offset
+        self.isProgram = isProgram
+    }
+
+    /// Where to look its line up: within the call, not after it.
+    public var lookedUp: Int => isCall ? offset - 1 : offset
+
+    // The compiler's own prefix taken away.
+    static fn plain(_ function: String) -> String => function.hasPrefix("sable.") ? String(function.dropFirst(6)) : function
+}

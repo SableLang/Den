@@ -1,0 +1,46 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// The version in a package's manifest, read and set in its text, which is
+/// otherwise left as it is.
+///
+/// ```sable
+/// let manifest = "let manifest = Package {\n    // version: \"9\"\n    name: \"a\",\n    version: \"0.1.0\", // first\n    dependencies: [\n        .registry(\"b\", version: \"2.0.0\"),\n    ],\n}\n"
+/// assert(ManifestVersion.read(manifest) == "0.1.0")
+/// let set = ManifestVersion.setting("0.2.0", in: manifest)!
+/// assert(set == manifest.replacing("0.1.0", with: "0.2.0"))
+/// assert(ManifestVersion.setting("1", in: "let manifest = Workspace { }") == none)
+/// assert(ManifestVersion.isVersion("1.2.0-beta.1") && !ManifestVersion.isVersion("1.2") && !ManifestVersion.isVersion("1.2.x"))
+/// ```
+public enum ManifestVersion {
+    // The line it is on, and where its text begins and ends in the line's
+    // pieces between quotes.
+    static fn line(in lines: String[]) -> Int? => lines.firstIndex(where: { $0.trimmed().hasPrefix("version:") && $0.split("\"").count >= 3 })
+
+    public static fn read(_ manifest: String) -> String? {
+        let lines = manifest.split("\n").map { String($0) }.toArray()
+        return line(in: lines).map { String(lines[$0].split("\"")[1]) }
+    }
+
+    /// The manifest with another version; none where it says none.
+    public static fn setting(_ version: String, in manifest: String) -> String? {
+        var lines = manifest.split("\n").map { String($0) }.toArray()
+        guard let at = line(in: lines) else {
+            return none
+        }
+
+        var parts = lines[at].split("\"").map { String($0) }.toArray()
+        parts[1] = version
+        lines[at] = parts.joined(separator: "\"")
+        return lines.joined(separator: "\n")
+    }
+
+    /// Whether it is three numbers, with what may follow them.
+    public static fn isVersion(_ text: String) -> Bool {
+        let core = text.split("+").first.map { String($0) } ?? ""
+        let numbers = (core.split("-").first.map { String($0) } ?? "").split(".")
+        let isPlain = text.utf8Bytes().allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 46 || $0 == 43 }
+        return isPlain && numbers.count == 3 && numbers.allSatisfy { !$0.isEmpty && $0.utf8Bytes().allSatisfy { $0 >= 48 && $0 <= 57 } }
+    }
+}

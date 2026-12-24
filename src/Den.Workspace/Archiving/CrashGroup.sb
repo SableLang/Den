@@ -1,0 +1,33 @@
+module Den.Workspace
+
+/// The crashes of a program in one place, the last first.
+@derive(Equatable, Debug)
+public struct CrashGroup: Sendable {
+    public var program: String
+    public var place: String
+    public var reports: CrashReport[]
+
+    /// What crashes are listed as: by the program and the function of it
+    /// they were in, the one that crashed last first.
+    ///
+    /// ```sable
+    /// let make = { (function: String, date: String) in
+    ///     CrashReport.read("{}\n{\"procName\": \"t\", \"captureTime\": \"\(date)\", \"threads\": [{\"frames\": [{\"symbol\": \"\(function)\"}]}], \"usedImages\": [{\"name\": \"t\"}]}", file: date)!
+    /// }
+    /// let all = CrashGroup.of([make("a", "1"), make("b", "3"), make("a", "2")])
+    /// assert(all.map { $0.place } == ["b", "a"] && all[1].reports.map { $0.date } == ["2", "1"])
+    /// ```
+    public static fn of(_ reports: CrashReport[]) -> CrashGroup[] {
+        var made: CrashGroup[] = []
+        for report in reports.sorted(by: { $0.date > $1.date }) {
+            let place = report.place.map { $0.function } ?? ""
+            if let at = made.firstIndex(where: { $0.program == report.program && $0.place == place }) {
+                made[at].reports.append(report)
+            } else {
+                made.append(CrashGroup { program: report.program, place: place, reports: [report] })
+            }
+        }
+
+        return made
+    }
+}

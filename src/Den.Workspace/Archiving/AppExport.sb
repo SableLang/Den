@@ -1,0 +1,226 @@
+module Den.Workspace
+
+import Sable.IO
+import Sable.IO.Archives
+
+/// An archive made into what its system opens (`ExportForm`), in three parts:
+/// its files laid out in a folder (`prepare`), the system's commands run on
+/// them in turn (`steps`), and what is left packed (`finish`). A workaround,
+/// SableLang/Den#245, for Rikarin/Sable#2006: `sable` does none of it.
+///
+/// ```sable
+/// let temp = try! Temp.directory()
+/// try! File.write(temp.path.appending("tool"), "program")
+/// try! File.write(temp.path.appending("data.txt"), "data")
+/// var archive = ProgramArchive(program: "tool", version: "1.0.0", date: "")
+/// archive.folder = "\(temp.path)"
+/// archive.project = "\(temp.path)"
+/// archive.file = "tool"
+/// archive.triple = "x86_64-unknown-linux-gnu"
+/// var settings = ExportSettings()
+/// settings.name = "Tool"
+/// settings.resources = "data.txt"
+/// let made = AppExport(archive, settings, as: .Tarball, to: "\(temp.path.appending("out.tar.gz"))", staging: "\(temp.path.appending("staging"))")
+/// try! made.prepare()
+/// assert(made.steps.isEmpty)
+/// try! made.finish()
+/// try! Tar.extract(temp.path.appending("out.tar.gz"), to: temp.path.appending("again"))
+/// let root = temp.path.appending("again/tool-1.0.0-x86_64")
+/// assert(try! File.read(root.appending("bin/tool")) == "program")
+/// assert(try! File.read(root.appending("share/tool/data.txt")) == "data")
+/// assert(File.exists(root.appending("share/applications/tool.desktop")))
+/// ```
+///
+/// On macOS it is signed, and with an identity and a profile notarised:
+///
+/// ```sable
+/// var archive = ProgramArchive(program: "tool", version: "1.0.0", date: "")
+/// archive.triple = "aarch64-apple-macos"
+/// var settings = ExportSettings()
+/// let first = AppExport(archive, settings, as: .DiskImage, to: "/o/Tool.dmg", staging: "/s")
+/// assert(first.steps.map { $0.command[0] } == ["codesign", "codesign", "hdiutil"])
+/// assert(first.steps[0].command == ["codesign", "--force", "--sign", "-", "/s/image/tool.app"])
+/// settings.identity = "Developer ID Application: S (T)"
+/// settings.notaryProfile = "mine"
+/// let signed = AppExport(archive, settings, as: .DiskImage, to: "/o/Tool.dmg", staging: "/s")
+/// assert(signed.steps.map { $0.command[0] } == ["codesign", "codesign", "hdiutil", "codesign", "xcrun", "xcrun"])
+/// assert(signed.steps[0].command.contains("runtime"))
+/// ```
+public struct AppExport: Sendable {
+    public let archive: ProgramArchive
+    public let settings: ExportSettings
+    public let form: ExportForm
+
+    /// The file it makes, and the folder it works in, which is the caller's
+    /// to remove.
+    public let target: String
+    public let staging: String
+
+    public init(_ archive: ProgramArchive, _ settings: ExportSettings, as form: ExportForm, to target: String, staging: String) {
+        self.archive = archive
+        self.settings = settings
+        self.form = form
+        self.target = target
+        self.staging = staging
+    }
+
+    /// The name a file of it has where none is chosen.
+    ///
+    /// ```sable
+    /// var archive = ProgramArchive(program: "tool", version: "1.0.0", date: "")
+    /// archive.triple = "x86_64-pc-windows-msvc"
+    /// assert(AppExport.fileName(archive, ExportSettings(), as: .Zip) == "tool-1.0.0-x86_64.zip")
+    /// ```
+    public static fn fileName(_ archive: ProgramArchive, _ settings: ExportSettings, as form: ExportForm) -> String {
+        return form == .DiskImage ? "\(settings.shownName(for: archive.program)) \(archive.version).dmg" : "\(archive.program)-\(archive.version)-\(archive.machine)\(form.ending)"
+    }
+
+    var name: String => settings.shownName(for: archive.program)
+    var image: String => WholePath.joined(staging, "image")
+    var app: String => WholePath.joined(image, "\(name).app")
+    var root: String => WholePath.joined(image, "\(archive.program)-\(archive.version)-\(archive.machine)")
+    var iconSet: String => WholePath.joined(staging, "Icon.iconset")
+
+    var icon: String => settings.icon.trimmed()
+    var hasIcon: Bool => !icon.isEmpty
+    var isIconMade: Bool => hasIcon && icon.lowercased().hasSuffix(".icns")
+
+    // A path of the settings: the project's, unless it is a whole one.
+    fn source(_ path: String) -> String => WholePath.isAbsolute(path) ? path : WholePath.joined(archive.project, path)
+
+    // ---- The files -----------------------------------------------------------
+
+    public fn prepare() throws(IoError) {
+        let staged = FilePath(staging)
+        if Directory.exists(staged) {
+            try Directory.remove(staged, recursive: true)
+        }
+
+        match form {
+            case .DiskImage => try prepareApp()
+            case .Tarball   => try prepareTree()
+            case .Zip       => try prepareFolder()
+        }
+    }
+
+    fn prepareApp() throws(IoError) {
+        let contents = FilePath(app).appending("Contents")
+        let inside = contents.appending("Resources")
+        try Directory.create(contents.appending("MacOS"), recursive: true)
+        try Directory.create(inside, recursive: true)
+        try File.copy(from: FilePath(archive.programPath), to: contents.appending("MacOS").appending(archive.program))
+        let program = (try? File.readBytes(FilePath(archive.programPath))) ?? []
+        let information = BundleFiles.information(program: archive.program, name: name, identifier: settings.identifier(for: archive.program), version: archive.version, minimumSystem: MachOFile.minimumSystem(of: program), hasIcon: hasIcon)
+        try File.write(contents.appending("Info.plist"), information)
+        if isIconMade {
+            try File.copy(from: FilePath(source(icon)), to: inside.appending(BundleFiles.iconName))
+        } else if hasIcon {
+            // Said here, where the commands would only say what they lack.
+            _ = try File.metadata(FilePath(source(icon)))
+            try Directory.create(FilePath(iconSet), recursive: true)
+        }
+
+        try copyResources(to: inside)
+        try File.createSymlink(at: FilePath(image).appending("Applications"), to: FilePath("/Applications"))
+    }
+
+    fn prepareTree() throws(IoError) {
+        let base = FilePath(root)
+        try Directory.create(base.appending("bin"), recursive: true)
+        let program = base.appending("bin").appending(archive.program)
+        try File.copy(from: FilePath(archive.programPath), to: program)
+        try File.setPermissions(program, FilePermissions(mode: 0o755))
+        let entries = base.appending("share").appending("applications")
+        try Directory.create(entries, recursive: true)
+        try File.write(entries.appending("\(archive.program).desktop"), BundleFiles.desktop(program: archive.program, name: name, hasIcon: hasIcon))
+        if hasIcon {
+            let icons = base.appending("share/icons/hicolor/512x512/apps")
+            try Directory.create(icons, recursive: true)
+            try File.copy(from: FilePath(source(icon)), to: icons.appending("\(archive.program).png"))
+        }
+
+        if !settings.resourcePaths.isEmpty {
+            let shared = base.appending("share").appending(archive.program)
+            try Directory.create(shared, recursive: true)
+            try copyResources(to: shared)
+        }
+    }
+
+    fn prepareFolder() throws(IoError) {
+        let base = FilePath(root)
+        try Directory.create(base, recursive: true)
+        try File.copy(from: FilePath(archive.programPath), to: base.appending(WholePath.name(archive.file)))
+        try copyResources(to: base)
+    }
+
+    fn copyResources(to folder: FilePath) throws(IoError) {
+        for path in settings.resourcePaths {
+            let from = FilePath(source(path))
+            let to = folder.appending(WholePath.name("\(from)"))
+            if Directory.exists(from) {
+                try Directory.copy(from: from, to: to)
+            } else {
+                try File.copy(from: from, to: to)
+            }
+        }
+    }
+
+    // ---- The commands --------------------------------------------------------
+
+    public var steps: ExportStep[] {
+        get {
+            if form != .DiskImage {
+                return []
+            }
+
+            var made: ExportStep[] = []
+            if hasIcon && !isIconMade {
+                for size in [16, 32, 128, 256, 512] {
+                    made.append(ExportStep("Drawing the icon", ["sips", "-z", "\(size)", "\(size)", source(icon), "--out", WholePath.joined(iconSet, "icon_\(size)x\(size).png")]))
+                    made.append(ExportStep("Drawing the icon", ["sips", "-z", "\(size * 2)", "\(size * 2)", source(icon), "--out", WholePath.joined(iconSet, "icon_\(size)x\(size)@2x.png")]))
+                }
+
+                made.append(ExportStep("Making the icon", ["iconutil", "-c", "icns", iconSet, "-o", WholePath.joined(app, "Contents/Resources/\(BundleFiles.iconName)")]))
+            }
+
+            let signs = !settings.identity.isEmpty
+            made.append(ExportStep("Signing the app", signs ? ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", settings.identity, app] : ["codesign", "--force", "--sign", "-", app]))
+            made.append(ExportStep("Checking the signature", ["codesign", "--verify", "--strict", app]))
+            made.append(ExportStep("Making the disk image", ["hdiutil", "create", "-volname", name, "-srcfolder", image, "-ov", "-format", "UDZO", target]))
+            if signs {
+                made.append(ExportStep("Signing the disk image", ["codesign", "--force", "--timestamp", "--sign", settings.identity, target]))
+                let profile = settings.notaryProfile.trimmed()
+                if !profile.isEmpty {
+                    made.append(ExportStep("Waiting for Apple to notarise it", ["xcrun", "notarytool", "submit", target, "--keychain-profile", profile, "--wait"]))
+                    made.append(ExportStep("Stapling the notarisation", ["xcrun", "stapler", "staple", target]))
+                }
+            }
+
+            return made
+        }
+    }
+
+    // ---- The package ---------------------------------------------------------
+
+    /// Packs what the commands have not.
+    public fn finish() throws(IoError) {
+        match form {
+            case .DiskImage => { }
+            case .Tarball   => try Tar.create(FilePath(target), from: FilePath(image))
+            case .Zip       => try zip()
+        }
+    }
+
+    fn zip() throws(IoError) {
+        let file = try File.open(FilePath(target), options: .writing)
+        let writer = ZipWriter(file)
+        for try one in try Directory.walk(FilePath(image)) {
+            if one.isFile {
+                let inside = WholePath.inside("\(one.path)", of: image) ?? one.name
+                try writer.add(inside.replacing("\\", with: "/"), try File.readBytes(one.path))
+            }
+        }
+
+        try writer.finish()
+    }
+}

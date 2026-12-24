@@ -1,0 +1,88 @@
+@component OrganizerWindow
+@tag organizer-view
+@param archives: Archives
+@param crashes: CrashList
+@event tabChosen: String
+@event crashOpened: CrashRow
+<!-- The Organizer: the archives by program with one's notes and what it is
+     exported with, and the crashes by where they were, a tab each. -->
+<style>
+    :host { @apply flex flex-col w-[900px] h-[540px] text-[12px]; }
+    organizer-tabs { @apply flex justify-center shrink-0 pb-3; }
+    organizer-page { @apply grow min-h-0; }
+    organizer-page.on { @apply flex; }
+    organizer-page.off { @apply hidden; }
+    organizer-list { @apply flex flex-col shrink-0 w-[270px] min-h-0 border-r border-line; }
+    organizer-rows { @apply flex flex-col w-[262px]; }
+</style>
+<organizer-tabs>
+    <SegmentedControl value="@tab" on:chosen="@chooseTab">
+        <Segment value="archives" label="Archives"/>
+        <Segment value="crashes" label="Crashes"/>
+    </SegmentedControl>
+</organizer-tabs>
+<organizer-page class="@archivesClass">
+    @if (listed.isEmpty) {
+        <Empty title="No Archives">Product ▸ Archive… builds a program for release and keeps it here.</Empty>
+    } else {
+        <organizer-list>
+            <ScrollView class="grow min-h-0">
+                <organizer-rows>
+                    @for (var each in listed) {
+                        <OrganizerRow key="@(each.id)" row="@each" isChosen="@isShown(each)" on:chosen="@chooseArchive"/>
+                    }
+                </organizer-rows>
+            </ScrollView>
+        </organizer-list>
+        <ArchivePane archives="@archives"/>
+    }
+</organizer-page>
+<organizer-page class="@crashesClass">
+    @if (reports.isEmpty) {
+        <Empty title="@emptyTitle">@emptyText</Empty>
+    } else {
+        <organizer-list>
+            <ScrollView class="grow min-h-0">
+                <organizer-rows>
+                    @for (var each in reports) {
+                        <OrganizerRow key="@(each.id)" row="@each" isChosen="@isShown(each)" on:chosen="@chooseCrash"/>
+                    }
+                </organizer-rows>
+            </ScrollView>
+        </organizer-list>
+        <CrashPane crashes="@crashes" on:opened="@openCrash"/>
+    }
+</organizer-page>
+
+@code {
+    var tab: String => archives.tab.value
+    var archivesClass: String => tab == "archives" ? "on" : "off"
+    var crashesClass: String => tab == "crashes" ? "on" : "off"
+
+    var listed: OrganizerEntry[] => OrganizerEntry.archives(archives.all.value)
+    var reports: OrganizerEntry[] => OrganizerEntry.crashes(crashes.groups.value)
+    var emptyTitle: String => crashes.isRead.value ? "No Crashes" : "Reading…"
+    var emptyText: String => crashes.isRead.value ? "macOS has no crash report of this project's programs, or of those archived. Those of Linux and Windows are not read yet." : ""
+
+    fn isShown(_ row: OrganizerEntry) -> Bool => !row.isTitle && (row.id == archives.chosen.value || row.id == (crashes.chosen.value?.file ?? ""))
+
+    fn chooseTab(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        tabChosen(event.args.value)
+    }
+
+    fn chooseArchive(_ id: String) {
+        archives.choose(id)
+    }
+
+    fn chooseCrash(_ id: String) {
+        for group in crashes.groups.peek() {
+            if let report = group.reports.first(where: { $0.file == id }) {
+                crashes.choose(report)
+            }
+        }
+    }
+
+    fn openCrash(_ row: CrashRow) {
+        crashOpened(row)
+    }
+}

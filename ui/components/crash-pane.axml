@@ -1,0 +1,43 @@
+@component CrashPane
+@tag crash-pane
+@param crashes: CrashList
+@event opened: CrashRow
+<!-- The crash chosen in the Organizer: why the program stopped, whose build
+     it was, and the calls it was in, the innermost first; one of this
+     computer's files opens at its line. -->
+<style>
+    :host { @apply flex flex-col grow min-w-0 min-h-0 pl-4 gap-1; }
+    crash-title { @apply shrink-0 text-[15px] font-semibold truncate; }
+    crash-note { @apply shrink-0 text-[11px] text-muted; }
+    crash-rows { @apply flex flex-col pt-2 w-[600px]; }
+</style>
+<crash-title>@title</crash-title>
+<crash-note>@detail</crash-note>
+<crash-note>@said</crash-note>
+<ScrollView class="grow min-h-0">
+    <crash-rows>
+        @for (var row in rows) {
+            <CrashRowItem row="@row" on:chosen="@open"/>
+        }
+    </crash-rows>
+</ScrollView>
+
+@code {
+    var report: CrashReport? => crashes.chosen.value
+    var title: String => report?.reason ?? ""
+    var said: String => crashes.said.value
+    var rows: CrashRow[] => crashes.rows.value
+    var detail: String {
+        get {
+            guard let one = report else {
+                return ""
+            }
+
+            return "\(one.program)\(one.version.isEmpty ? "" : " \(one.version)"), \(one.date), \(one.system), \(one.signal)"
+        }
+    }
+
+    fn open(_ row: CrashRow) {
+        opened(row)
+    }
+}

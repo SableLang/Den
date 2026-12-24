@@ -1,0 +1,30 @@
+module Den
+
+import Den.Workspace
+
+// A call of a crash in the Organizer: the function, its place, and whether
+// that can be opened.
+@derive(Equatable)
+struct CrashRow: Sendable {
+    var function: String
+    var detail: String
+    var file: String = ""
+    var line: Int = 0
+    var opens: Bool = false
+    var isProgram: Bool = true
+
+    // One whose line is not known.
+    init(_ call: CrashFrame) {
+        function = call.function.isEmpty ? "a function with no name" : call.function
+        detail = call.image
+        isProgram = call.isProgram
+    }
+
+    init(_ place: CrashPlace, opens: Bool, in image: String) {
+        function = place.function
+        detail = place.file.isEmpty ? image : "\(WholePath.name(place.file)):\(place.line)"
+        file = place.file
+        line = place.line
+        self.opens = opens
+    }
+}

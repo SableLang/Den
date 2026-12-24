@@ -11,6 +11,7 @@ import Sable.Text
 /// scheme.environmentFile = ".env"
 /// scheme.before = [SchemeStep(kind: .Shell, "make assets"), SchemeStep(kind: .Scheme, "migrate", stopsOnFailure: false)]
 /// scheme.together = ["server", "client"]
+/// scheme.export.name = "Server"
 /// assert(SchemeFile.read(SchemeFile.written([scheme])) == [scheme])
 /// assert(SchemeFile.read("<<<<<<< HEAD") == none && SchemeFile.read("[]") == none)
 /// ```
@@ -49,6 +50,10 @@ public enum SchemeFile {
             members.append(member("together", array(scheme.together.map { text($0) })))
         }
 
+        if scheme.export != ExportSettings() {
+            members.append(member("export", scheme.export.json))
+        }
+
         return object(members)
     }
 
@@ -68,6 +73,7 @@ public enum SchemeFile {
         scheme.before = steps(each, "before")
         scheme.after = steps(each, "after")
         scheme.together = itemsOf(field(each, "together") ?? .Null).map { asText($0) ?? "" }.filter { !$0.isEmpty }
+        scheme.export = .read(field(each, "export") ?? .Null)
         return scheme
     }
 

@@ -1,0 +1,45 @@
+module Den
+
+import Den.Workspace
+
+// A row of the Organizer's lists: a program or a place that crashed, as a
+// title, and under it an archive or a report, by its folder or file.
+@derive(Equatable)
+struct OrganizerEntry: Sendable {
+    var id: String
+    var title: String
+    var detail: String
+    var isTitle: Bool = false
+
+    init(_ id: String, _ title: String, _ detail: String, isTitle: Bool = false) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.isTitle = isTitle
+    }
+
+    // The archives, newest first, under each program, that of the newest
+    // first.
+    static fn archives(_ all: ProgramArchive[]) -> OrganizerEntry[] {
+        var made: OrganizerEntry[] = []
+        var programs: String[] = []
+        for archive in all where !programs.contains(archive.program) {
+            programs.append(archive.program)
+            let own = all.filter { $0.program == archive.program }.toArray()
+            made.append(OrganizerEntry("program \(archive.program)", archive.program, "\(own.count)", isTitle: true))
+            made.append(contentsOf: own.map { OrganizerEntry($0.folder, "\($0.version)  \($0.system)", "\($0.date.prefix(16))") })
+        }
+
+        return made
+    }
+
+    static fn crashes(_ groups: CrashGroup[]) -> OrganizerEntry[] {
+        var made: OrganizerEntry[] = []
+        for group in groups {
+            made.append(OrganizerEntry("place \(group.program) \(group.place)", group.place.isEmpty ? group.program : group.place, "\(group.reports.count) of \(group.program)", isTitle: true))
+            made.append(contentsOf: group.reports.map { OrganizerEntry($0.file, $0.reason, "\($0.date.prefix(16))") })
+        }
+
+        return made
+    }
+}

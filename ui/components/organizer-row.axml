@@ -1,0 +1,29 @@
+@component OrganizerRow
+@tag organizer-row
+@param row: OrganizerEntry
+@param isChosen: Bool
+@event chosen: String
+<!-- A row of the Organizer's lists: a title, or an archive or a crash with
+     its date. -->
+<style>
+    :host { @apply flex shrink-0 h-[26px] px-1; }
+    row-title { @apply flex items-end grow min-w-0 gap-2 px-2 pb-1 font-semibold; }
+    row-body { @apply flex items-center grow min-w-0 gap-2 px-3 rounded-md; }
+    row-body:hover { @apply bg-hover; }
+    row-body.chosen { @apply bg-row; }
+    row-name { @apply grow min-w-0 truncate text-fg; }
+    row-detail { @apply shrink-0 text-[11px] text-muted; }
+</style>
+@if (row.isTitle) {
+    <row-title use:help="@(row.title)"><row-name>@(row.title)</row-name><row-detail>@(row.detail)</row-detail></row-title>
+} else {
+    <row-body class="@classes" on:click="@choose"><row-name>@(row.title)</row-name><row-detail>@(row.detail)</row-detail></row-body>
+}
+
+@code {
+    var classes: String => isChosen ? "chosen" : ""
+
+    fn choose() {
+        chosen(row.id)
+    }
+}

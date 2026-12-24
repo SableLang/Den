@@ -51,6 +51,10 @@ public struct Scheme: Sendable {
     /// its own.
     public var together: String[] = []
 
+    /// What its program is called and signed with as an archive of it is
+    /// exported.
+    public var export: ExportSettings = ExportSettings()
+
     /// Whether it is kept in the project, to be committed (`SchemeFile`).
     public var isShared: Bool = false
 
@@ -124,6 +128,19 @@ public struct Scheme: Sendable {
         made.together = together.map { $0 == old ? new : $0 }
         made.before = before.map { renamed($0) }
         made.after = after.map { renamed($0) }
+        return made
+    }
+
+    /// It as it is archived: built for release, unless its profile is another
+    /// than the one to develop with; one program of it, alone.
+    ///
+    /// ```sable
+    /// assert(Scheme(program: "").archived(program: "den").buildOptions == ["--release", "--bin", "den"])
+    /// ```
+    public fn archived(program wanted: String) -> Scheme {
+        var made = self
+        made.program = wanted
+        made.profile = profile == "dev" || profile.isEmpty ? "release" : profile
         return made
     }
 

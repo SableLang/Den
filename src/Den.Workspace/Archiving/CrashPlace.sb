@@ -1,0 +1,74 @@
+module Den.Workspace
+
+/// Where a frame of a crash is in the sources, as `atos` says it with the
+/// program's debug information.
+///
+/// ```sable
+/// let said = ["Crasher.pick (in crasher) (/p/src/main.sb:6)", "sable.Crasher.main (in crasher) (/p/src/main.sb:12)", "", "main (in crasher) + 12", ""]
+/// let all = CrashPlace.read(said)
+/// assert(all.count == 2 && all[0].map { $0.function } == ["Crasher.pick", "Crasher.main"])
+/// assert(all[0][0].file == "/p/src/main.sb" && all[0][0].line == 6)
+/// assert(all[1][0].file == "" && all[1][0].function == "main")
+/// ```
+@derive(Equatable, Debug)
+public struct CrashPlace: Sendable {
+    public var function: String
+
+    /// The file and its line, from 1; empty where nothing says.
+    public var file: String = ""
+    public var line: Int = 0
+
+    public init(_ function: String) {
+        self.function = function
+    }
+
+    /// The command that says it, for places in a program's file from where
+    /// it begins, `debug` being its debug information (a `.dSYM`).
+    ///
+    /// ```sable
+    /// let made = CrashPlace.command(debug: "/a/tool.dSYM", machine: "arm64", offsets: [2567])
+    /// assert(made == ["atos", "-i", "-fullPath", "-arch", "arm64", "-o", "/a/tool.dSYM", "-l", "0x100000000", "0x100000a07"])
+    /// ```
+    public static fn command(debug: String, machine: String, offsets: Int[]) -> String[] {
+        var made = ["atos", "-i", "-fullPath", "-arch", machine, "-o", debug, "-l", "0x100000000"] as String[]
+        made.append(contentsOf: offsets.map { "0x\($0 + 0x1_0000_0000:x)" })
+        return made
+    }
+
+    /// For each place asked, the function there and those it was put into by
+    /// the compiler, the innermost first.
+    public static fn read(_ lines: String[]) -> CrashPlace[][] {
+        var made: CrashPlace[][] = []
+        var one: CrashPlace[] = []
+        for line in lines {
+            if line.trimmed().isEmpty {
+                if !one.isEmpty {
+                    made.append(one)
+                    one = []
+                }
+            } else {
+                one.append(place(line))
+            }
+        }
+
+        if !one.isEmpty {
+            made.append(one)
+        }
+
+        return made
+    }
+
+    static fn place(_ line: String) -> CrashPlace {
+        let parts = line.split(" (in ").map { String($0) }.toArray()
+        var made = CrashPlace(CrashFrame.plain(parts[0]))
+        if parts.count > 1, line.hasSuffix(")"), let said = line.split(") (").last {
+            let ends = said.dropLast(1).split(":")
+            if ends.count > 1, let number = try? Int.parse("\(ends[ends.count - 1])") {
+                made.line = number
+                made.file = ends.dropLast(1).map { String($0) }.joined(separator: ":")
+            }
+        }
+
+        return made
+    }
+}

@@ -1,0 +1,127 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+import Sable.Text
+
+/// A crash as macOS writes it (`~/Library/Logs/DiagnosticReports/*.ips`): a
+/// line of JSON on the report, then the report as JSON.
+///
+/// ```sable
+/// let body = "{\"procName\": \"tool\", \"captureTime\": \"2026-12-24 11:33:41.8655 +0100\", \"exception\": {\"type\": \"EXC_CRASH\", \"signal\": \"SIGABRT\"}, \"faultingThread\": 0, \"threads\": [{\"frames\": [{\"imageOffset\": 5, \"symbol\": \"abort\", \"imageIndex\": 1}, {\"imageOffset\": 9, \"symbol\": \"sable_trap_at\", \"imageIndex\": 0}, {\"imageOffset\": 2568, \"symbol\": \"sable.Tool.main\", \"imageIndex\": 0}]}], \"usedImages\": [{\"uuid\": \"4c4c\", \"arch\": \"arm64\", \"name\": \"tool\"}, {\"name\": \"libc\"}]}"
+/// let one = CrashReport.read("{\"app_version\": \"1.2\", \"incident_id\": \"A\"}\n\(body)", file: "/r/a.ips")!
+/// assert(one.program == "tool" && one.version == "1.2" && one.date == "2026-12-24 11:33:41" && one.uuid == "4c4c")
+/// assert(one.isTrap && one.reason == "Stopped by a trap")
+/// assert(one.shown.map { $0.function } == ["Tool.main"] && one.shown[0].lookedUp == 2567)
+/// assert(CrashReport.read("no report", file: "") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct CrashReport: Sendable {
+    /// The report's file, which no other has.
+    public var file: String
+
+    public var program: String
+    public var version: String = ""
+    public var date: String = ""
+    public var system: String = ""
+    public var machine: String = ""
+
+    /// The number of the build that crashed (`MachOFile.uuid`).
+    public var uuid: String = ""
+
+    /// The system's own word for it: "SIGSEGV".
+    public var signal: String = ""
+
+    /// What the thread that crashed was doing, the innermost first.
+    public var frames: CrashFrame[] = []
+
+    init(file: String, program: String) {
+        self.file = file
+        self.program = program
+    }
+
+    /// Whether a report's file is of one of the programs, by its name, which
+    /// is the program's and the time.
+    ///
+    /// ```sable
+    /// assert(CrashReport.isOf(["my-tool"], "my-tool-2026-12-24-113341.ips") && !CrashReport.isOf(["my"], "my-tool-2026-12-24-113341.000.ips"))
+    /// ```
+    public static fn isOf(_ programs: String[], _ name: String) -> Bool {
+        guard name.hasSuffix(".ips") else {
+            return false
+        }
+
+        return programs.contains(where: { program in
+            let rest = name.hasPrefix("\(program)-") ? String(name.dropFirst(program.count + 1)) : ""
+            return rest.split("-").count == 4 && (rest.utf8Bytes().first.map({ $0 >= 48 && $0 <= 57 }) ?? false)
+        })
+    }
+
+    public static fn read(_ written: String, file: String) -> CrashReport? {
+        guard let end = written.firstIndex(of: "\n"), let head = try? parse(String(written[..<end])), let body = try? parse(String(written[end...])) else {
+            return none
+        }
+
+        let program = SchemeFile.word(body, "procName")
+        if program.isEmpty {
+            return none
+        }
+
+        var made = CrashReport(file: file, program: program)
+        made.version = SchemeFile.word(head, "app_version")
+        made.system = SchemeFile.word(head, "os_version")
+        made.date = String(SchemeFile.word(body, "captureTime").prefix(19))
+        made.signal = field(body, "exception").map { SchemeFile.word($0, "signal") } ?? ""
+        let images = itemsOf(field(body, "usedImages") ?? .Null)
+        let own = images.firstIndex(where: { SchemeFile.word($0, "name") == program }) ?? 0
+        if own < images.count {
+            made.uuid = SchemeFile.word(images[own], "uuid").lowercased()
+            made.machine = SchemeFile.word(images[own], "arch")
+        }
+
+        let threads = itemsOf(field(body, "threads") ?? .Null)
+        let faulting = number(body, "faultingThread")
+        if faulting < threads.count {
+            for frame in itemsOf(field(threads[faulting], "frames") ?? .Null) {
+                let at = number(frame, "imageIndex")
+                var one = CrashFrame(SchemeFile.word(frame, "symbol"), in: at < images.count ? SchemeFile.word(images[at], "name") : "", offset: number(frame, "imageOffset"), isProgram: at == own)
+                one.isCall = !made.frames.isEmpty
+                made.frames.append(one)
+            }
+        }
+
+        return made
+    }
+
+    static fn number(_ value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+
+    // The last of Sable's own calls that stop a program, from the innermost.
+    var trap: Int? => frames.lastIndex(where: { $0.isProgram && ["sable_trap_at", "sable_trap", "trap_report", "stop_with", "stop_trapped"].contains($0.function) })
+
+    public var isTrap: Bool => trap != none
+
+    /// The calls worth showing: a trap's without what Sable stops a program
+    /// with.
+    public var shown: CrashFrame[] => trap.map { frames.dropFirst($0 + 1).toArray() } ?? frames
+
+    /// The program's own call it crashed in.
+    public var place: CrashFrame? => shown.first(where: { $0.isProgram }) ?? shown.first
+
+    /// Why it stopped. The report has no trap's message
+    /// (Rikarin/Sable#2008).
+    public var reason: String {
+        get {
+            if isTrap {
+                return "Stopped by a trap"
+            }
+
+            return match signal {
+                case "SIGSEGV", "SIGBUS" => "Used memory that is not its own"
+                case "SIGABRT"           => "Aborted"
+                case "SIGILL", "SIGTRAP" => "Ran an instruction it may not"
+                case "SIGKILL"           => "Ended by the system"
+                case ""                  => "Crashed"
+                case _                   => "Crashed by \(signal)"
+            }
+        }
+    }
+}

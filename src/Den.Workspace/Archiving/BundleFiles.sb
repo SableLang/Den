@@ -1,0 +1,37 @@
+module Den.Workspace
+
+/// The files that tell a system what a program is: macOS's `Info.plist`, and
+/// Linux's desktop file.
+public enum BundleFiles {
+    /// ```sable
+    /// let made = BundleFiles.information(program: "tool", name: "A & B", identifier: "org.a.b", version: "1.2.0-beta", minimumSystem: "13.0", hasIcon: true)
+    /// assert(made.contains("<key>CFBundleExecutable</key>\n    <string>tool</string>"))
+    /// assert(made.contains("<string>A &amp; B</string>") && made.contains("<string>1.2.0</string>") && made.contains("CFBundleIconFile"))
+    /// ```
+    public static fn information(program: String, name: String, identifier: String, version: String, minimumSystem: String, hasIcon: Bool) -> String {
+        // The system's versions are numbers alone.
+        let number = version.split("+").first.flatMap { $0.split("-").first }.map { String($0) } ?? version
+        var keys = [
+            ("CFBundleExecutable", program), ("CFBundleIdentifier", identifier), ("CFBundleName", name), ("CFBundleDisplayName", name),
+            ("CFBundlePackageType", "APPL"), ("CFBundleInfoDictionaryVersion", "6.0"), ("CFBundleShortVersionString", number), ("CFBundleVersion", number),
+            ("LSMinimumSystemVersion", minimumSystem),
+        ].filter { !$0.1.isEmpty }.toArray()
+        if hasIcon {
+            keys.append(("CFBundleIconFile", iconName))
+        }
+
+        let lines = keys.map { "    <key>\($0.0)</key>\n    <string>\(escaped($0.1))</string>\n" }.joined(separator: "")
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\(lines)    <key>NSHighResolutionCapable</key>\n    <true/>\n</dict>\n</plist>\n"
+    }
+
+    static let iconName: String = "Icon.icns"
+
+    static fn escaped(_ text: String) -> String => text.replacing("&", with: "&amp;").replacing("<", with: "&lt;").replacing(">", with: "&gt;")
+
+    /// ```sable
+    /// assert(BundleFiles.desktop(program: "tool", name: "My Tool", hasIcon: false) == "[Desktop Entry]\nType=Application\nName=My Tool\nExec=tool\nTerminal=false\n")
+    /// ```
+    public static fn desktop(program: String, name: String, hasIcon: Bool) -> String {
+        return "[Desktop Entry]\nType=Application\nName=\(name.replacing("\n", with: " "))\nExec=\(program)\n\(hasIcon ? "Icon=\(program)\n" : "")Terminal=false\n"
+    }
+}

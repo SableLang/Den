@@ -1,0 +1,73 @@
+module Den
+
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// Product ▸ Archive… and Window ▸ Organizer: the sheet (`ArchiveMaker`), the
+// archives with their exports (`Archives`), and the crashes (`CrashList`).
+extension DenApp {
+    fn registerArchives() {
+        let app = self
+        command("archive", "Archive…", "Product", when: { app.hasPackages && app.isIdle() }) { app.archiveMaker.begin() }
+        command("organizer", "Organizer", "Window") { app.openOrganizer(tab: "archives") }
+        command("crashes", "Crashes", "Window") { app.openOrganizer(tab: "crashes") }
+    }
+
+    fn openOrganizer(tab: String) {
+        archives.open()
+        showOrganizer(tab)
+    }
+
+    fn showOrganizer(_ tab: String) {
+        archives.tab.value = tab
+        if tab == "crashes" {
+            crashes.load()
+        }
+    }
+
+    fn openCrash(_ row: CrashRow) {
+        archives.isOpen.value = false
+        open(row.file, line: row.line, column: 1)
+    }
+
+    fn wireArchives(dataFolder: FilePath) {
+        let app = self
+        let folder = dataFolder.appending("archives")
+        archives.folder = folder
+        archiveMaker.folder = folder
+        archiveMaker.saves = { app.savedToRun() }
+        archiveMaker.flags = { app.buildFlags }
+        archiveMaker.changed = {
+            app.documents?.check()
+            app.schemes.describe()
+        }
+
+        archiveMaker.made = { archive in
+            app.archives.show(archive)
+            app.repository.refresh()
+        }
+
+        // The scheme it was made of, where its project is open.
+        archives.kept = { archive, settings in
+            let schemes = app.schemes
+            if archive.project == "\(app.project.root)", var scheme = schemes.all.first(where: { $0.name == archive.scheme }) {
+                scheme.export = settings
+                schemes.keep(scheme)
+            }
+        }
+
+        archives.confirm = { title, message, then in app.confirm(title, message, "Delete", then) }
+        archives.reveal = { path in _ = app.application?.platform.showInFileManager([FilePath(path)]) }
+        archives.chooseFile = { name, then in
+            var options = FileDialogOptions()
+            options.title = "Export"
+            options.suggestedFileName = name
+            app.dialogs?.saveFile(options) { chosen in
+                if let path = chosen {
+                    then(path)
+                }
+            }
+        }
+    }
+}

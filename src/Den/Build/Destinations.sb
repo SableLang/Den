@@ -23,6 +23,9 @@ final class Destinations: ProjectPart {
         self.sable = sable
     }
 
+    // This computer's own triple; empty until it was asked.
+    var host: String = ""
+
     var current: Destination => .named(schemes.settings.destination, in: all.peek())
 
     fn choose(_ destination: Destination) {
@@ -43,7 +46,9 @@ final class Destinations: ProjectPart {
     fn look() {
         let destinations = self
         sable.run(["target", "list", "--message-format", "json"]) { _, lines in
-            destinations.all.value = Destination.all(BuildTarget.read(lines))
+            let targets = BuildTarget.read(lines)
+            destinations.host = targets.first(where: { $0.isHost }).map { $0.triple } ?? ""
+            destinations.all.value = Destination.all(targets)
             destinations.show()
         }
     }

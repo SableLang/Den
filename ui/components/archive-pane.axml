@@ -1,0 +1,157 @@
+@component ArchivePane
+@tag archive-pane
+@param archives: Archives
+<!-- The archive chosen in the Organizer: what it was made of, its notes,
+     and what it is exported with. What is typed is kept with the archive
+     and its scheme. -->
+<style>
+    :host { @apply flex flex-col grow min-w-0 min-h-0; }
+    pane-body { @apply flex flex-col gap-2 pl-4 pr-3 pb-3 w-[610px]; }
+    pane-title { @apply shrink-0 text-[15px] font-semibold; }
+    pane-line { @apply flex items-center shrink-0 gap-2; }
+    pane-label { @apply flex shrink-0 justify-end text-muted; width: 92px; }
+    pane-value { @apply grow min-w-0 truncate; }
+    pane-value.warning { @apply text-warning; }
+    pane-heading { @apply shrink-0 pt-2 font-semibold; }
+    pane-note { @apply shrink-0 text-[11px] text-muted; padding-left: 100px; }
+    pane-note.problem { @apply text-danger; }
+    pane-bar { @apply flex items-center shrink-0 gap-2 pl-4 pr-1 pt-3; }
+    pane-status { @apply grow min-w-0 text-[11px] text-muted truncate; }
+    pane-status.failed { @apply text-danger; }
+</style>
+<ScrollView class="grow min-h-0">
+    <pane-body>
+        <pane-title>@title</pane-title>
+        <pane-line><pane-label>Made</pane-label><pane-value>@made</pane-value></pane-line>
+        <pane-line><pane-label>Commit</pane-label><pane-value class="@commitClass" use:help="@commit">@commit</pane-value></pane-line>
+        <pane-line><pane-label>Debugging</pane-label><pane-value class="@debugClass" use:help="@debugHelp">@debug</pane-value></pane-line>
+        <pane-line><pane-label>Notes</pane-label><TextArea class="grow h-[70px]" placeholder="What is new in it" bind:value="@archives.notes" on:blur="@keep"/></pane-line>
+        <pane-heading>Export</pane-heading>
+        @if (canExport) {
+            <pane-line><pane-label>Name</pane-label><TextBox class="grow" placeholder="@program" bind:value="@archives.name"/></pane-line>
+            @if (isMac) {
+                <pane-line><pane-label>Identifier</pane-label><TextBox class="grow" placeholder="@identifier" bind:value="@archives.identifier"/></pane-line>
+            }
+            <pane-line><pane-label>Icon</pane-label><TextBox class="grow" placeholder="icon/app.png, from the project's folder" bind:value="@archives.icon"/></pane-line>
+            <pane-line><pane-label>Files</pane-label><TextBox class="grow" placeholder="assets, LICENSE: what goes in it beside the program" bind:value="@archives.resources"/></pane-line>
+            @if (isMac) {
+                <pane-line>
+                    <pane-label>Signed by</pane-label>
+                    <Select class="grow" value="@signerChoice" on:chosen="@sign">
+                        <Option value="nobody" label="Nobody: it opens on this Mac"/>
+                        @for (var each in signers) {
+                            <Option value="@each" label="@each"/>
+                        }
+                    </Select>
+                </pane-line>
+                @if (isSigned) {
+                    <pane-line><pane-label>Notarise as</pane-label><TextBox class="grow" placeholder="A profile of xcrun notarytool store-credentials" bind:value="@archives.notaryProfile"/></pane-line>
+                }
+            }
+            <pane-note class="@noteClass">@note</pane-note>
+        } else {
+            <pane-note>@cannotText</pane-note>
+        }
+    </pane-body>
+</ScrollView>
+<pane-bar>
+    <Button label="Show in Finder" on:click="@showIt"/>
+    <Button label="Delete…" isDisabled="@isBusy" on:click="@remove"/>
+    <pane-status class="@statusClass" use:help="@status">@status</pane-status>
+    @if (canExport) {
+        <Button label="Export…" variant="Primary" isDisabled="@cannot" on:click="@export"/>
+    }
+</pane-bar>
+
+@code {
+    var archive: ProgramArchive? => archives.all.value.first(where: { $0.folder == archives.chosen.value })
+    var program: String => archive?.program ?? ""
+    var title: String => "\(program) \(archive?.version ?? "")"
+    var made: String => "\(archive?.date ?? ""), \(archive?.profile ?? ""), for \(archive?.triple ?? "")"
+
+    var commit: String {
+        get {
+            guard let one = archive, !one.commit.isEmpty else {
+                return "None: the project is in no repository"
+            }
+
+            return "\(one.commit.prefix(10))\(one.tag.isEmpty ? "" : ", tagged \(one.tag)")\(one.hasChanges ? ", with changes that are not in it" : "")"
+        }
+    }
+
+    var commitClass: String => archive?.hasChanges ?? false ? "warning" : ""
+    var hasDebug: Bool => !(archive?.debugFile.isEmpty ?? true)
+    var debug: String => hasDebug ? "Its crashes are read by file and line" : (isMac ? "None: its crashes have no lines" : "What is in the program itself")
+    var debugClass: String => !hasDebug && isMac ? "warning" : ""
+    var debugHelp: String => hasDebug || !isMac ? "" : "package.sb turns it on for the next: profiles: [.release(debug: true)]"
+
+    var form: ExportForm? => archive.flatMap { ExportForm.of($0) }
+    var isMac: Bool => form == .DiskImage
+    var canExport: Bool => form?.isMadeHere ?? false
+    var cannotText: String => form == none ? "A program for \(archive?.system ?? "") cannot be exported yet: its file is in the archive." : "Only a Mac makes an app: export it there."
+    var identifier: String => ExportSettings().identifier(for: program)
+    var signer: String => archives.identity.value
+    var signerChoice: String => signer.isEmpty ? "nobody" : signer
+    var signers: String[] {
+        get {
+            var names = archives.identities.value.map { $0.name }.toArray()
+            if !signer.isEmpty && !names.contains(signer) {
+                names.append(signer)
+            }
+
+            return names
+        }
+    }
+
+    var isSigned: Bool => !signer.isEmpty
+    var isBusy: Bool => archives.isExporting.value
+    var problem: String => archives.settings.problem(program: program) ?? ""
+    var cannot: Bool => isBusy || !problem.isEmpty
+    var noteClass: String => problem.isEmpty ? "" : "problem"
+    var status: String => archives.status.value
+    var statusClass: String => archives.hasFailed.value ? "failed" : ""
+
+    // What it will be, and what another computer will say of it.
+    var note: String {
+        get {
+            if !problem.isEmpty {
+                return problem
+            }
+
+            let what = "It becomes \(form?.title ?? "")."
+            if !isMac {
+                return what
+            }
+
+            if signer.isEmpty {
+                return "\(what) Another Mac refuses it until it is signed\(archives.identities.value.isEmpty ? "; this Mac's keychain has no identity to sign with." : ".")"
+            }
+
+            if !SigningIdentity.opensAnywhere(signer) {
+                return "\(what) Other Macs open only what a Developer ID Application identity signed."
+            }
+
+            return archives.notaryProfile.value.trimmed().isEmpty ? "\(what) Another Mac warns of it until it is notarised." : "\(what) It is sent to Apple to be notarised, which takes minutes."
+        }
+    }
+
+    fn sign(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        archives.identity.value = event.args.value == "nobody" ? "" : event.args.value
+    }
+
+    fn keep() {
+        archives.keepNotes()
+    }
+
+    fn showIt() {
+        archives.showInFinder()
+    }
+
+    fn remove() {
+        archives.remove()
+    }
+
+    fn export() {
+        archives.export()
+    }
+}

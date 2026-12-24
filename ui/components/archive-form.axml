@@ -1,0 +1,73 @@
+@component ArchiveForm
+@tag archive-form
+@param maker: ArchiveMaker
+@event made
+<!-- What an archive is made of (ArchiveMaker): the program and where it is
+     for, its version, notes, and whether its commit is tagged. What is
+     missing is said here, before anything is built. -->
+<style>
+    :host { @apply flex flex-col gap-3 text-[12px]; width: 480px; }
+    form-line { @apply flex items-center shrink-0 gap-2; }
+    form-label { @apply flex shrink-0 justify-end text-muted; width: 80px; }
+    form-value { @apply grow min-w-0 truncate; }
+    form-options { @apply flex flex-col shrink-0 gap-2; padding-left: 88px; }
+    form-note { @apply shrink-0 text-muted; padding-left: 88px; }
+    form-note.warning { @apply text-warning; }
+    form-note.problem { @apply text-danger; }
+</style>
+<form-line>
+    <form-label>Program</form-label>
+    <form-value>@program</form-value>
+</form-line>
+<form-line>
+    <form-label>Version</form-label>
+    <TextBox class="grow" placeholder="1.0.0" bind:value="@maker.version" on:submit="@make"/>
+</form-line>
+<form-line>
+    <form-label>Notes</form-label>
+    <TextArea class="grow h-[90px]" placeholder="What is new in it" bind:value="@maker.notes"/>
+</form-line>
+@if (hasCommit) {
+    <form-options>
+        <CheckBox label="@tagLabel" bind:isChecked="@maker.tags"/>
+    </form-options>
+}
+@if (!warning.isEmpty) {
+    <form-note class="warning">@warning</form-note>
+}
+<form-note class="@noteClass">@note</form-note>
+<form-line class="justify-end">
+    <Button label="Cancel" on:click="@leave"/>
+    <Button label="Archive" variant="Primary" isDisabled="@cannot" on:click="@make"/>
+</form-line>
+
+@code {
+    var program: String => "\(maker.program.value), for \(maker.place.value)"
+    var typed: String => maker.version.value.trimmed()
+    var isChanged: Bool => typed != maker.before
+    var hasCommit: Bool => !maker.commit.value.isEmpty
+    var tagLabel: String => isChanged ? "Commit the version in package.sb, and tag it v\(typed)" : "Tag the commit v\(typed)"
+
+    var problem: String => !maker.problem.value.isEmpty ? maker.problem.value : (ManifestVersion.isVersion(typed) ? "" : "A version is three numbers: 1.2.0, or 1.2.0-beta.1")
+    var cannot: Bool => !problem.isEmpty
+    var noteClass: String => cannot ? "problem" : ""
+
+    var warning: String {
+        get {
+            let count = maker.changes.value
+            return hasCommit && count > 0 ? "\(count) \(count == 1 ? "file has" : "files have") changes that are not in commit \(maker.commit.value), and will be in the program." : ""
+        }
+    }
+
+    var note: String => cannot ? problem : "Built for release and kept in the Organizer, with its debug information where package.sb asks for it.\(isChanged ? " package.sb is given version \(typed)." : "")"
+
+    fn make() {
+        if !cannot {
+            made()
+        }
+    }
+
+    fn leave() {
+        maker.isOpen.value = false
+    }
+}

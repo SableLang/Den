@@ -1,0 +1,134 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The Organizer's crashes: the system's reports of the project's programs
+// and of those archived, grouped by where they crashed. One chosen has its
+// lines looked up in the debug information of the archive it is of.
+final class CrashList: ProjectPart {
+    var project: Project
+    let archives: Archives
+    let commands: Commands = Commands()
+
+    let groups: Signal<CrashGroup[]> = Signal([])
+    let isRead: Signal<Bool> = Signal(false)
+
+    // The one shown, and its calls, with their places as they come.
+    let chosen: Signal<CrashReport?> = Signal(none)
+    let rows: Signal<CrashRow[]> = Signal([])
+
+    // What is said of its lines: whose they are, or why there are none.
+    let said: Signal<String> = Signal("")
+
+    let done: ConcurrentQueue<CrashReport[]> = ConcurrentQueue()
+
+    // How many reports are read, the newest.
+    let most: Int = 200
+
+    init(project: Project, archives: Archives) {
+        self.project = project
+        self.archives = archives
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        groups.value = []
+        isRead.value = false
+        chosen.value = none
+        rows.value = []
+    }
+
+    fn close() {
+        commands.stop()
+    }
+
+    // ---- The reports ---------------------------------------------------------
+
+    // Reads them, off the frame loop. Only macOS's are.
+    fn load() {
+        let programs = [project.programs, archives.all.peek().map { $0.program }.toArray()].flatMap { $0 }.toArray()
+        let folder = FilePath(HomeFolder.path ?? "/").appending("Library/Logs/DiagnosticReports")
+        let done = self.done
+        let most = self.most
+        _ = Task.spawn {
+            var found = ((try? Directory.list(folder)) ?? []).filter { CrashReport.isOf(programs, $0) }.toArray()
+            found = found.sorted { CrashList.time($0) > CrashList.time($1) }
+            var made: CrashReport[] = []
+            for name in found.prefix(most) {
+                let file = folder.appending(name)
+                if let text = try? File.read(file), let report = CrashReport.read(text, file: "\(file)") {
+                    made.append(report)
+                }
+            }
+
+            done.enqueue(made)
+        }
+    }
+
+    // A report's name from its date on.
+    static fn time(_ name: String) -> String => name.split("-").suffix(4).joined(separator: "-")
+
+    fn poll() {
+        commands.poll()
+        while let found = done.dequeue() {
+            groups.value = CrashGroup.of(found)
+            isRead.value = true
+            if chosen.peek() == none, let first = groups.peek().first?.reports.first {
+                choose(first)
+            }
+        }
+    }
+
+    // ---- The one shown -------------------------------------------------------
+
+    fn archive(of report: CrashReport) -> ProgramArchive? => report.uuid.isEmpty ? none : archives.all.peek().first(where: { $0.uuid == report.uuid })
+
+    fn choose(_ report: CrashReport) {
+        commands.stop()
+        chosen.value = report
+        rows.value = report.shown.map { CrashRow($0) }
+        guard let archive = archive(of: report) else {
+            said.value = "No archive is of this build, so its calls have no lines"
+            return
+        }
+
+        let build = "\(archive.program) \(archive.version), archived \(archive.date)"
+        if archive.debugFile.isEmpty {
+            said.value = "\(build). It has no debug information, so its calls have no lines: package.sb turns that on by profiles: [.release(debug: true)]"
+            return
+        }
+
+        said.value = build
+        let calls = report.shown
+        let own = calls.filter { $0.isProgram }.toArray()
+        if own.isEmpty {
+            return
+        }
+
+        let list = self
+        commands.run(CrashPlace.command(debug: archive.debugPath, machine: report.machine, offsets: own.map { $0.lookedUp }), in: archive.folder) { succeeded, lines in
+            let places = CrashPlace.read(lines)
+            if !succeeded || places.count != own.count {
+                list.said.value = "\(build). atos could not look its lines up: \(lines.last ?? "it said nothing")"
+                return
+            }
+
+            var made: CrashRow[] = []
+            var at = 0
+            for call in calls {
+                if call.isProgram {
+                    made.append(contentsOf: places[at].map { CrashRow($0, opens: !$0.file.isEmpty && File.exists(FilePath($0.file)), in: call.image) })
+                    at += 1
+                } else {
+                    made.append(CrashRow(call))
+                }
+            }
+
+            list.rows.value = made
+        }
+    }
+}
