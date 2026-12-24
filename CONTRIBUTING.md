@@ -59,13 +59,12 @@ sable check --deny-warnings
 ```
 
 ```bash
-python3 -I tools/test-core.py
+sable test --doc
 ```
 
-That is `sable test --doc` for the core modules alone, which is all the tests
-and doc examples are of; on the whole package it builds the application first,
-and takes over 20 GB ([#231](https://github.com/SableLang/Den/issues/231)). It
-takes the same options (`--filter`, say), and `SABLE` names the command.
+The tests and doc examples are the core modules', but the application is
+built with them: a first run takes about four minutes and 12 GB, and
+`--filter` runs some of them.
 
 ```bash
 sable fmt
