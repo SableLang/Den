@@ -1,0 +1,156 @@
+module Den.Workspace
+
+/// A page of the documentation as Markdown: the declaration, what is
+/// written of it, and its members by kind, each with its summary. A link
+/// goes to `doc:` and an id.
+///
+/// ```sable
+/// let page = DocPage.markdown(of: "A/Box", in: DocLibrary.example)
+/// assert(page.hasPrefix("# Box\n\n```sable\nclass Box: Debug\n```\n\nHolds one, till [`take`](<doc:A/Box/take>)."))
+/// assert(page.contains("## Methods\n\n- [`fn take()`](<doc:A/Box/take>)") && page.contains("**Conforms to** `Debug`"))
+/// assert(DocPage.target(of: "doc:A/Box") == "A/Box" && DocPage.target(of: "https://a.b") == none)
+/// assert(DocPage.markdown(of: "gone", in: DocLibrary.example) == "")
+/// ```
+public enum DocPage {
+    static let scheme: String = "doc:"
+
+    /// The kinds of members, in the order a page lists them, and what each
+    /// is titled.
+    static let groups: (String, String[])[] = [
+        ("Protocols", ["protocol"]),
+        ("Classes", ["class"]),
+        ("Structures", ["struct", "type", "union"]),
+        ("Enumerations", ["enum"]),
+        ("Type Aliases", ["alias", "associatedtype"]),
+        ("Cases", ["case"]),
+        ("Initialisers", ["init"]),
+        ("Properties", ["var", "let"]),
+        ("Subscripts", ["subscript"]),
+        ("Methods", ["fn"]),
+        ("Operators", ["operator"]),
+    ]
+
+    /// The id a link goes to; none for a link to elsewhere.
+    public static fn target(of link: String) -> String? => link.hasPrefix(DocPage.scheme) ? String(link.dropFirst(DocPage.scheme.count)) : none
+
+    public static fn markdown(of id: String, in library: DocLibrary) -> String {
+        guard let symbol = library.symbol(id) else {
+            return ""
+        }
+
+        var parts = ["# \(symbol.isModule ? symbol.name : symbol.path)"] as String[]
+        if !symbol.isModule {
+            parts.append("```sable\n\(symbol.declaration)\n```")
+        }
+
+        let members = library.members(of: id)
+        if !symbol.text.isEmpty {
+            parts.append(DocPage.linked(symbol.text, from: symbol, in: library))
+        } else if !symbol.isModule {
+            parts.append("*Nothing is written of it.*")
+        }
+
+        if !symbol.conforms.isEmpty {
+            let named = symbol.conforms.map { DocPage.reference($0, near: symbol.moduleName, in: library) }
+            parts.append("**Conforms to** \(named.joined(separator: ", "))")
+        }
+
+        for (title, kinds) in DocPage.groups {
+            let listed = members.filter { kinds.contains($0.kind) }
+            if listed.isEmpty {
+                continue
+            }
+
+            // A module's functions are no type's methods.
+            parts.append("## \(title == "Methods" && symbol.isModule ? "Functions" : (title == "Properties" && symbol.isModule ? "Values" : title))")
+            let rows = (symbol.isModule ? listed.sorted(by: { a, b in a.name < b.name }) : listed).map { DocPage.row($0, of: symbol) }
+            parts.append(rows.joined(separator: "\n"))
+        }
+
+        return parts.joined(separator: "\n\n")
+    }
+
+    // A member in its owner's list: a type by its name, the rest by their
+    // declaration; one that another module's extension has says so.
+    static fn row(_ member: DocSymbol, of owner: DocSymbol) -> String {
+        let shown = member.isType ? member.name : member.declaration.splitWhitespace().joined(separator: " ")
+        let from = member.moduleName == owner.moduleName ? "" : " *in \(member.moduleName)*"
+        let summary = member.summary
+        return "- \(DocPage.link(shown, to: member.id))\(from)\(summary.isEmpty ? "" : "\\\n  \(summary)")"
+    }
+
+    static fn link(_ shown: String, to id: String) -> String {
+        // An operator may have what ends a link's address.
+        let address = id.replacing("%", with: "%25").replacing("<", with: "\\<").replacing(">", with: "\\>")
+        return "[`\(shown)`](<\(DocPage.scheme)\(address)>)"
+    }
+
+    // A type named by its id or its name alone, linked where it has a page.
+    static fn reference(_ named: String, near moduleName: String, in library: DocLibrary) -> String {
+        let found = library.symbol(named) ?? library.type(named: named, near: moduleName)
+        return found.map { DocPage.link($0.name, to: $0.id) } ?? "`\(named.split("/").last ?? "")`"
+    }
+
+    /// What is written, with each name in backquotes that has a page linked
+    /// to it: a member of the same type, or a type. Fenced code stays.
+    static fn linked(_ text: String, from symbol: DocSymbol, in library: DocLibrary) -> String {
+        let home = symbol.isType || symbol.isModule ? symbol.id : symbol.owner
+        let siblings = library.members(of: home)
+        var lines: String[] = []
+        var inFence = false
+        for line in text.split("\n") {
+            if line.trimmed().hasPrefix("```") {
+                inFence = !inFence
+            }
+
+            if inFence || !line.contains("`") || line.contains("](") || line.contains("``") {
+                lines.append(String(line))
+                continue
+            }
+
+            // Between backquotes is every second piece; an odd number of
+            // them goes on over the line's end, and is left.
+            let pieces = line.split("`").map { String($0) }
+            if pieces.count % 2 == 0 {
+                lines.append(String(line))
+                continue
+            }
+
+            var made = ""
+            for index in 0..<pieces.count {
+                if index % 2 == 0 {
+                    made += pieces[index]
+                } else if let found = DocPage.named(pieces[index], among: siblings, near: symbol, in: library) {
+                    made += DocPage.link(pieces[index], to: found.id)
+                } else {
+                    made += "`\(pieces[index])`"
+                }
+            }
+
+            lines.append(made)
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    // What a name in backquotes is: `peek`, `peek()`, `Signal`,
+    // `Signal.peek`, a module; none for the page's own.
+    static fn named(_ written: String, among siblings: DocSymbol[], near symbol: DocSymbol, in library: DocLibrary) -> DocSymbol? {
+        let bare = written.split("(").first.map { String($0) } ?? ""
+        let steps = bare.split(".").map { String($0) }
+        guard let first = steps.first, let last = steps.last, !last.isEmpty else {
+            return none
+        }
+
+        var found: DocSymbol? = none
+        if steps.count == 1 {
+            found = siblings.first(where: { $0.name == last }) ?? library.type(named: last, near: symbol.moduleName)
+        } else if let owner = library.type(named: first, near: symbol.moduleName), steps.count == 2 {
+            found = library.members(of: owner.id).first(where: { $0.name == last })
+        } else {
+            found = library.symbol(bare)
+        }
+
+        return found?.id == symbol.id ? none : found
+    }
+}

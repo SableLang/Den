@@ -137,6 +137,13 @@ public final class DenApp {
     let finder: FindNavigator
     let todos: TodoNavigator
     let diagrams: Diagrams
+
+    // The documentation, its element, and where that belongs while it is in
+    // no window of its own.
+    let documentation: DocumentationBrowser
+    var documentationHost: Element? = none
+    var documentationPlace: Element? = none
+    var documentationWindow: (any Anbu.Window)? = none
     let canvas: Canvas
     let packages: Packages
     let renaming: Renaming = Renaming()
@@ -355,6 +362,7 @@ public final class DenApp {
         finder = FindNavigator(project: opened)
         todos = TodoNavigator(project: opened)
         diagrams = Diagrams(project: opened)
+        documentation = DocumentationBrowser(project: opened, console: console)
         canvas = Canvas(project: opened)
         packages = Packages(project: opened, console: console)
         toolchains = Toolchains(project: opened, sable: sable, console: console)
@@ -368,7 +376,7 @@ public final class DenApp {
         fuzzing = Fuzzing(project: opened, console: console)
         headers = HeaderBinder(sable: sable, console: console)
         compiled = CompiledCode(project: opened, console: console)
-        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, compiled, navigator, repository]
+        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, scratches, notebooks, requests, profiler, benchmarks, fuzzing, compiled, navigator, repository]
     }
 
     // Where the view's source is, for `--hot-reload` to read: the `ui` folder
@@ -482,7 +490,7 @@ public final class DenApp {
         palette.follow()
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -492,6 +500,8 @@ public final class DenApp {
 
         welcomeHost = scope.element(named: "welcomeHost")
         welcomePlace = welcomeHost?.parent
+        documentationHost = scope.element(named: "documentationHost")
+        documentationPlace = documentationHost?.parent
         wire(scope, document)
         host.reportUtilities()
         if hotReload {
@@ -618,6 +628,7 @@ public final class DenApp {
         wireCompiled()
 
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
+        wireDocumentation(dataFolder: platform.fileSystem.dataDirectory)
         wireWelcome(document)
         guard let first = startingProject(named: folderNamed || !firstFile.isEmpty) else {
             showWelcome()
@@ -818,6 +829,7 @@ public final class DenApp {
             view.icons = icons
             view.keepsPlaceholders = true
             wireVim(view)
+            wireDocumentation(view)
 
             let app = self
             EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
@@ -1170,7 +1182,7 @@ public final class DenApp {
     // id; `>text`, which chooses in the palette by what is typed; or `=text`
     // and `<text`, a line typed under the console where the program is
     // stopped and while it runs; `@120x80`, the pointer put at a point of
-    // the window, `!120x80`, a press there, `!Shift+120x80`, one with a key held,
+    // the window, `!120x80`, a press there, `!Shift+120x80`, one with a key held (Meta and Alt too),
     // `!Right+120x80`, one with the right button, `!120x80>200x80`, a drag, `~text`, text typed, and
     // `^Ctrl+S`, keys pressed, as key bindings write them: with a canvas
     // open, once it shows something.
@@ -1240,7 +1252,7 @@ public final class DenApp {
             places = String(places.dropFirst(6))
         }
 
-        for (name, key) in [("Shift+", Anbu.Input.KeyModifiers.Shift), ("Meta+", Anbu.Input.KeyModifiers.Meta)] {
+        for (name, key) in [("Shift+", Anbu.Input.KeyModifiers.Shift), ("Meta+", Anbu.Input.KeyModifiers.Meta), ("Alt+", Anbu.Input.KeyModifiers.Alt)] {
             if places.hasPrefix(name) {
                 held = key
                 places = String(places.dropFirst(name.count))

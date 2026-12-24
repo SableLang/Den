@@ -1,0 +1,62 @@
+module Den
+
+import Den.Workspace
+
+// A row beside the documentation's page: a package, a module or a type in
+// it, a page marked, or one the search found.
+struct DocumentationRow {
+    var id: String = ""
+    var title: String = ""
+
+    // Under the title or after it: where a page found is, a version.
+    var detail: String = ""
+
+    // "package" and "title" open no page.
+    var kind: String = ""
+    var depth: Int = 0
+    var isOpen: Bool = false
+    var canOpen: Bool = false
+
+    static fn found(_ symbol: DocSymbol) -> DocumentationRow {
+        return DocumentationRow { id: symbol.id, title: symbol.path, detail: symbol.isModule ? "" : symbol.moduleName, kind: symbol.kind }
+    }
+
+    // The outline: the pages marked, then each package with its modules, and
+    // the types in those opened.
+    static fn outline(_ library: DocLibrary, bookmarks: String[], open: String[]) -> DocumentationRow[] {
+        var rows: DocumentationRow[] = []
+        let marked = bookmarks.compactMap { library.symbol($0) }
+        if !marked.isEmpty {
+            rows.append(DocumentationRow { title: "Bookmarks", kind: "title" })
+            for symbol in marked {
+                rows.append(.found(symbol))
+            }
+        }
+
+        for package in library.packages {
+            rows.append(DocumentationRow { title: package.name, detail: package.version, kind: "title" })
+            for name in package.modules {
+                let types = package.members(of: name).filter { $0.isType }.sorted(by: { a, b in a.name < b.name })
+                let isOpen = open.contains(name)
+                rows.append(DocumentationRow { id: name, title: name, kind: "module", isOpen: isOpen, canOpen: !types.isEmpty })
+                if isOpen {
+                    for type in types {
+                        rows.append(DocumentationRow { id: type.id, title: type.name, kind: type.kind, depth: 1 })
+                    }
+                }
+            }
+        }
+
+        return rows
+    }
+
+    // The letter that stands for its kind, and what colours it.
+    var letter: String => kind == "title" ? "" : (kind == "module" ? "M" : (kind == "fn" ? "F" : (kind == "protocol" ? "P" : String(kind.prefix(1)).uppercased())))
+
+    var tone: String => match kind {
+        case "module"                                                                          => "module"
+        case "struct", "class", "enum", "protocol", "union", "type", "alias", "associatedtype" => "type"
+        case "fn", "init", "operator", "subscript"                                             => "call"
+        default                                                                                => "value"
+    }
+}

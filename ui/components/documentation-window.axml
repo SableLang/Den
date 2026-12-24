@@ -1,0 +1,153 @@
+@component DocumentationWindow
+@tag documentation-view
+@param docs: DocumentationBrowser
+@param query: String
+@event chosen: String
+@event followed: String
+@event marked
+@event wentBack
+@event wentForward
+@event refreshed
+@event closed
+<!-- The documentation: the search and the outline on the left, the page on
+     the right under its path. What is searched for is found as it is
+     typed, and Enter opens the first. Which modules are open is kept here. -->
+<style>
+    :host { @apply flex grow min-w-0 min-h-0 bg-surface text-fg; }
+    doc-side { @apply flex flex-col shrink-0 w-[290px] min-h-0 bg-side border-r border-line; }
+    doc-search { @apply flex shrink-0 p-2; }
+    doc-side virtualizing-panel { @apply grow min-h-0; --row-height: 24px; }
+    doc-main { @apply flex flex-col grow min-w-0 min-h-0 bg-editor; }
+    doc-bar { @apply flex items-center shrink-0 h-10 px-3 gap-1 bg-bar border-b border-line; }
+    doc-path { @apply grow min-w-0 px-2 text-[12px] text-muted overflow-hidden whitespace-nowrap text-ellipsis; }
+    doc-said { @apply shrink-0 max-w-[340px] px-2 text-[11px] text-muted overflow-hidden whitespace-nowrap text-ellipsis; }
+    doc-bar tool-button.off { opacity: 0.35; }
+    doc-bar tool-button.on icon { @apply text-accent; }
+    markdown-view { @apply px-8 py-6 text-[13px]; max-width: 860px; }
+</style>
+<doc-side>
+    <doc-search><SearchBox class="grow" placeholder="Search by name or text" bind:value="@query" on:submit="@openFirst"/></doc-search>
+    @if (rows.isEmpty) {
+        <Empty title="@emptyTitle"></Empty>
+    }
+    <VirtualizingPanel rowCount="@(rows.count)">
+        <template slot="item" let:index>
+            <DocumentationItem row="@(row(at: index))" isChosen="@(isShown(at: index))" on:chosen="@choose" on:toggled="@toggle"/>
+        </template>
+    </VirtualizingPanel>
+</doc-side>
+<doc-main>
+    <doc-bar>
+        <tool-button class="@backClass" on:click="@goBack" use:help="Back"><Icon name="chevron-left"/></tool-button>
+        <tool-button class="@forwardClass" on:click="@goForward" use:help="Forward"><Icon name="chevron-right"/></tool-button>
+        <doc-path>@path</doc-path>
+        <doc-said use:help="@said">@said</doc-said>
+        <tool-button class="@markClass" on:click="@markIt" use:help="@markHelp"><Icon name="@markIcon"/></tool-button>
+        <tool-button on:click="@refresh" use:help="Read the project's documentation again"><Icon name="refresh"/></tool-button>
+        @if (!isApart) {
+            <tool-button on:click="@close" use:help="Close"><Icon name="close"/></tool-button>
+        }
+    </doc-bar>
+    @if (markdown.isEmpty) {
+        <Empty title="Documentation">The standard library, this project and what it depends on. Search, or choose a module.</Empty>
+    }
+    <ScrollView ref="@scroller" class="grow min-h-0">
+        <MarkdownView ref="@page" markdown="@markdown"/>
+    </ScrollView>
+</doc-main>
+
+@code {
+    var scroller: ScrollView? = none
+    var page: MarkdownView? = none
+    var opened: String[] = []
+
+    var library: DocLibrary => docs.library.value
+    var shown: String => docs.history.value.current
+    var markdown: String => DocPage.markdown(of: shown, in: library)
+    var isSearching: Bool => !docs.query.value.trimmed().isEmpty
+    var rows: DocumentationRow[] => isSearching ? library.search(docs.query.value).map { DocumentationRow.found($0) } : DocumentationRow.outline(library, bookmarks: docs.bookmarks.value, open: opened)
+    var emptyTitle: String => isSearching ? "Nothing Found" : ""
+    var said: String => docs.said.value
+    var isApart: Bool => docs.isApart
+
+    var path: String {
+        get {
+            guard let symbol = library.symbol(shown) else {
+                return ""
+            }
+
+            let home = "\(library.package(of: shown)) › \(symbol.moduleName)"
+            return symbol.isModule ? home : "\(home) › \(symbol.path.replacing(".", with: " › "))"
+        }
+    }
+
+    var backClass: String => docs.history.value.canGoBack ? "" : "off"
+    var forwardClass: String => docs.history.value.canGoForward ? "" : "off"
+    var isMarked: Bool => docs.bookmarks.value.contains(shown)
+    var markClass: String => isMarked ? "on" : ""
+    var markIcon: String => isMarked ? "bookmark" : "bookmark-outline"
+    var markHelp: String => isMarked ? "Remove the bookmark" : "Bookmark this page"
+
+    fn appeared(_ link: MarkupCodeLink) {
+        if let view = page {
+            let follow = followed
+            EventRouter.addHandler(CodeLinkOpenedEvent.self, on: view) { _, event in
+                event.handled = true
+                follow(event.args.target)
+            }
+        }
+
+        let view = scroller
+        docs.turned = { view?.scrollTop = 0 }
+    }
+
+    // A row past the end, of a search that finds fewer, shows nothing until
+    // the panel parks it.
+    fn row(at index: any Any) -> DocumentationRow {
+        let place = index as! Int
+        return place < rows.count ? rows[place] : DocumentationRow()
+    }
+
+    fn isShown(at index: any Any) -> Bool {
+        let row = row(at: index)
+        return !row.id.isEmpty && row.id == shown
+    }
+
+    fn choose(_ id: String) {
+        chosen(id)
+    }
+
+    fn toggle(_ id: String) {
+        if opened.contains(id) {
+            opened.removeAll(where: { $0 == id })
+        } else {
+            opened.append(id)
+        }
+    }
+
+    fn openFirst() {
+        if let first = rows.first(where: { !$0.id.isEmpty }) {
+            chosen(first.id)
+        }
+    }
+
+    fn goBack() {
+        wentBack()
+    }
+
+    fn goForward() {
+        wentForward()
+    }
+
+    fn markIt() {
+        marked()
+    }
+
+    fn refresh() {
+        refreshed()
+    }
+
+    fn close() {
+        closed()
+    }
+}

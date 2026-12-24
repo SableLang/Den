@@ -1,0 +1,48 @@
+module Den.Workspace
+
+/// What the language server says a name is (its hover): the declaration,
+/// and the module or type it is in, by which its page is found.
+///
+/// ```sable
+/// let said = DocName.read("```sable\nfn peek() -> T\n```\n\nin `Anbu.Reactive.Signal`\n\n---\n\nThe value.", name: "peek")!
+/// assert(said.container == "Anbu.Reactive.Signal" && said.declaration == "fn peek() -> T" && said.name == "peek")
+/// assert(DocName.read("```sable\nlet found: Int\n```", name: "found")!.container == "")
+/// assert(DocName.read("", name: "x") == none && DocName.read("in `A`", name: "") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct DocName: Sendable {
+    public var name: String
+    public var container: String
+    public var declaration: String
+
+    public init(name: String, container: String, declaration: String = "") {
+        self.name = name
+        self.container = container
+        self.declaration = declaration
+    }
+
+    public static fn read(_ hover: String, name: String) -> DocName? {
+        if hover.trimmed().isEmpty || name.isEmpty {
+            return none
+        }
+
+        var container = ""
+        var declared: String[] = []
+        var inFence = false
+        for line in hover.split("\n") {
+            if line == "---" {
+                break
+            }
+
+            if line.hasPrefix("```") {
+                inFence = !inFence
+            } else if inFence {
+                declared.append(String(line))
+            } else if line.hasPrefix("in `") {
+                container = String(line.dropFirst(4)).split("`").first.map { String($0) } ?? ""
+            }
+        }
+
+        return DocName(name: name, container: container, declaration: declared.joined(separator: "\n"))
+    }
+}

@@ -284,7 +284,14 @@ A scheme can also have:
 - **Toolchains** (Window ▸ Toolchains…): the newest Sable versions there are
   to install, and any other by its number; pin and remove them; Linux
   sysroots, and the build cache.
-- **Documentation** (⌃⇧⌘D): `sable doc`, opened in the browser.
+- **Documentation** (⇧⌘0): the standard library, your project and every package
+  it depends on, in a window of its own, at the versions the project uses and
+  without a network. Search by name (`signal.peek`) or by what the text says;
+  go back and forward, and bookmark pages. In the editor, ⌥-double-click a
+  name, or press Show Documentation in its hover or in the Navigate menu, and
+  its page opens. The first time, Den asks `sable doc` for each package, a few
+  seconds each; after that only your own is read again. ⌃⇧⌘D writes your
+  project's documentation as HTML and opens it in the browser.
 
 ### Debugging
 
@@ -542,7 +549,7 @@ sable run --release -- <folder> [options]
   `issues`, …).
 - `--do <commands>`: commands to run once the window is open, by their ids,
   with commas between (`build`, `test`, …); `@120x80` points there, `!120x80`
-  presses there (`!Right+120x80` with the right button), `!120x80>200x80` drags, `~text` types and `^Ctrl+S` presses keys.
+  presses there (`!Right+120x80` with the right button, `!Alt+120x80` with ⌥ held), `!120x80>200x80` drags, `~text` types and `^Ctrl+S` presses keys.
 - `--hot-reload`: read Den's own markup and stylesheets again as they are
   saved, for working on Den.
 - `--ui-capture <folder> --ui-frames N --ui-size WxH`: draw with no window and
@@ -565,6 +572,11 @@ Each has an issue with what it will take.
 - **Diagrams** ([#102](https://github.com/SableLang/Den/issues/102)): a
   type's members, call graphs, dragging nodes, and a diagram of the code
   you pick.
+- **Documentation** ([#96](https://github.com/SableLang/Den/issues/96)): the
+  members of arrays, which `sable doc` leaves out
+  ([Rikarin/Sable#1791](https://github.com/Rikarin/Sable/issues/1791)); guides,
+  such as Sable's book; running an example; and your comments redrawn as you
+  write them.
 - **Snippets:** dragging one into the editor
   ([#156](https://github.com/SableLang/Den/issues/156)) and postfix templates
   ([#158](https://github.com/SableLang/Den/issues/158)).

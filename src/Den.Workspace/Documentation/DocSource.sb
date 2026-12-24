@@ -1,0 +1,141 @@
+module Den.Workspace
+
+/// A package whose documentation is wanted, and how `sable doc` is asked
+/// for it: the standard library, a member of the project, or a dependency.
+///
+/// ```sable
+/// let std = DocSource.standard("sable 0.25.0 (89a9)")
+/// assert(std.arguments(to: "/o") == ["doc", "--std", "--json", "--out", "/o"] && std.key == "standard-sable-0.25.0--89a9-" && !std.changes)
+/// let own = DocSource.member("app", version: "0.1.0", folder: "/p/app")
+/// assert(own.arguments(to: "/o") == ["doc", "--json", "--out", "/o"] && own.changes && own.folder == "/p/app")
+/// ```
+///
+/// A dependency's checkout is not written in, so it is documented from a
+/// folder of links to what it has, `linked`; one that is a member of a
+/// workspace from the workspace's folder:
+///
+/// ```sable
+/// var ui = ResolvedPackage(name: "ui", version: "0.1.0", directory: "/c/Platform-1/abc/packages/ui")
+/// ui.commit = "abc"
+/// let source = DocSource.dependency(ui)
+/// assert(source.linked == "/c/Platform-1/abc" && source.member == "ui" && source.key == "ui-0.1.0-abc")
+/// assert(source.arguments(to: "/o") == ["doc", "--json", "--out", "/o", "-p", "ui"])
+/// ```
+@derive(Equatable, Debug)
+public struct DocSource: Sendable {
+    /// The package's name, which its documentation is listed under.
+    public var name: String
+    public var version: String = ""
+
+    /// The folder's name its documentation is kept in.
+    public var key: String
+
+    /// Where `sable doc` is run; empty where in the links to `linked`.
+    public var folder: String = ""
+    public var linked: String = ""
+
+    /// The workspace's member it is, for `-p`; empty for a package alone.
+    public var member: String = ""
+
+    /// Whether it may be otherwise than when it was last documented: the
+    /// project's own, or a dependency in a folder.
+    public var changes: Bool = false
+    public var isStandard: Bool = false
+
+    init(name: String, key: String) {
+        self.name = name
+        self.key = DocSource.plain(key)
+    }
+
+    /// What the standard library is listed under.
+    public static let standardName: String = "Standard Library"
+
+    /// The standard library, of the toolchain that says it is `version`.
+    public static fn standard(_ version: String) -> DocSource {
+        var made = DocSource(name: DocSource.standardName, key: "standard-\(version)")
+        made.isStandard = true
+        let words = version.splitWhitespace()
+        made.version = words.count > 1 ? String(words[1]) : ""
+        return made
+    }
+
+    /// A member of the project.
+    public static fn member(_ name: String, version: String, folder: String) -> DocSource {
+        var made = DocSource(name: name, key: "project-\(folder)")
+        made.version = version
+        made.folder = folder
+        made.changes = true
+        return made
+    }
+
+    public static fn dependency(_ package: ResolvedPackage) -> DocSource {
+        var made = DocSource(name: package.name, key: "\(package.name)-\(package.version)\(package.commit.isEmpty ? "" : "-\(package.commit)")")
+        made.version = package.version
+        made.linked = package.directory
+        let below = package.commit.isEmpty ? [] : package.directory.split("/\(package.commit)/")
+        if below.count == 2 {
+            made.linked = "\(below[0])/\(package.commit)"
+            made.member = package.name
+        }
+
+        if package.commit.isEmpty && package.source != "registry" {
+            made.key = DocSource.plain("folder-\(package.directory)")
+            made.changes = true
+        }
+
+        return made
+    }
+
+    /// Everything a project's documentation is made of: the standard
+    /// library, its members, its dependencies.
+    ///
+    /// ```sable
+    /// let tree = PackageTree.read("{\"root\": \"/p\", \"members\": [{\"name\": \"p\", \"directory\": \"/p\"}], \"packages\": [{\"name\": \"p\", \"source\": \"member\", \"directory\": \"/p\"}, {\"name\": \"a\", \"source\": \"registry\", \"version\": \"1.0.0\", \"directory\": \"/c/a\"}]}")!
+    /// assert(DocSource.all(of: tree, toolchain: "sable 1").map { $0.name } == [DocSource.standardName, "p", "a"])
+    /// assert(DocSource.all(of: none, toolchain: "sable 1").count == 1)
+    /// ```
+    public static fn all(of tree: PackageTree?, toolchain: String) -> DocSource[] {
+        var made = [DocSource.standard(toolchain)]
+        for member in tree?.members ?? [] {
+            made.append(.member(member.name, version: member.version, folder: member.directory))
+        }
+
+        for package in tree?.resolved ?? [] where package.source != "member" {
+            made.append(.dependency(package))
+        }
+
+        return made
+    }
+
+    /// The name of the folder of links to its checkout, which the members of
+    /// a workspace share.
+    public var linksKey: String => DocSource.plain(linked)
+
+    /// The arguments that write its `symbols.json` into a folder.
+    public fn arguments(to folder: String) -> String[] {
+        var made = ["doc"] as String[]
+        if isStandard {
+            made.append("--std")
+        }
+
+        made.append(contentsOf: ["--json", "--out", folder])
+        if !member.isEmpty {
+            made.append(contentsOf: ["-p", member])
+        }
+
+        return made
+    }
+
+    /// What of a checkout is not linked: what `sable doc` writes beside a
+    /// package, and the lock, which is the project's.
+    public static fn isLinked(_ name: String) -> Bool => name != "target" && name != "sable.lock" && name != ".git"
+
+    static fn plain(_ name: String) -> String {
+        var made = ""
+        for character in name {
+            made += character.isLetter || character.isDigit || character == '.' ? "\(character)" : "-"
+        }
+
+        return made
+    }
+}

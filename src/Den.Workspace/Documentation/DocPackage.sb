@@ -1,0 +1,114 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// A package's documentation as `sable doc --json` wrote it
+/// (`symbols.json`): its modules, their types and members, and what each is
+/// a member of, found by id and by name.
+///
+/// ```sable
+/// let written = """
+///     {"formatVersion": "1", "modules": [{"name": "A", "doc": "Boxes."}],
+///      "symbols": [{"id": "A/Box", "kind": "class", "name": "Box", "module": "A", "signature": "public class Box: Debug", "doc": "Holds one."},
+///                  {"id": "A/Box/take", "kind": "fn", "name": "take", "module": "A", "signature": "public fn take()", "doc": ""}],
+///      "relationships": [{"kind": "memberOf", "source": "A/Box/take", "target": "A/Box"},
+///                        {"kind": "conformsTo", "source": "A/Box", "target": "Debug"}]}
+///     """
+/// let package = DocPackage.read(written, name: "boxes", version: "1.0.0")!
+/// assert(package.modules == ["A"] && package.symbol("A/Box")!.conforms == ["Debug"])
+/// assert(package.members(of: "A").map { $0.name } == ["Box"] && package.members(of: "A/Box").map { $0.id } == ["A/Box/take"])
+/// assert(DocPackage.read("no JSON", name: "", version: "") == none)
+/// ```
+public struct DocPackage: Sendable {
+    public let name: String
+    public let version: String
+
+    /// Its modules' names, in order.
+    public private(set) var modules: String[] = []
+
+    /// Its modules, types and members; and beside each what the search looks
+    /// in: its qualified name and its text, in small letters.
+    public private(set) var symbols: DocSymbol[] = []
+    var paths: String[] = []
+    var texts: String[] = []
+
+    // Each symbol's place by its id, and the places of what is a member of
+    // each id, one of another package's too, which an extension here is of.
+    var places: [String: Int] = [:]
+    var members: [String: Int[]] = [:]
+
+    // The types, by name.
+    var types: [String: Int[]] = [:]
+
+    init(name: String, version: String) {
+        self.name = name
+        self.version = version
+    }
+
+    public static fn read(_ written: String, name: String, version: String) -> DocPackage? {
+        guard let said = try? parse(written), let listed = field(said, "symbols") else {
+            return none
+        }
+
+        var made = DocPackage(name: name, version: version)
+        var owners: [String: String] = [:]
+        var conforms: [String: String[]] = [:]
+        for each in itemsOf(field(said, "relationships") ?? .Null) {
+            let source = PackageTree.word(each, "source")
+            let target = PackageTree.word(each, "target")
+            if PackageTree.word(each, "kind") == "conformsTo" {
+                conforms[source, default: []].append(target)
+            } else {
+                owners[source] = target
+            }
+        }
+
+        for each in itemsOf(field(said, "modules") ?? .Null) {
+            let moduleName = PackageTree.word(each, "name")
+            made.modules.append(moduleName)
+            made.add(DocSymbol(moduleName: moduleName, text: PackageTree.word(each, "doc")))
+        }
+
+        made.modules.sort()
+        for each in itemsOf(listed) {
+            let id = PackageTree.word(each, "id")
+            let moduleName = PackageTree.word(each, "module")
+            var symbol = DocSymbol(
+                id: id,
+                kind: PackageTree.word(each, "kind"),
+                name: PackageTree.word(each, "name"),
+                moduleName: moduleName,
+                signature: PackageTree.word(each, "signature"),
+                text: PackageTree.word(each, "doc"),
+                owner: owners[id] ?? moduleName
+            )
+            symbol.conforms = conforms[id] ?? []
+            made.add(symbol)
+        }
+
+        return made
+    }
+
+    mutating fn add(_ symbol: DocSymbol) {
+        let place = symbols.count
+        symbols.append(symbol)
+        paths.append((symbol.isModule ? symbol.name : "\(symbol.moduleName).\(symbol.path)").lowercased())
+        texts.append(symbol.text.lowercased())
+        places[symbol.id] = place
+        if !symbol.owner.isEmpty {
+            members[symbol.owner, default: []].append(place)
+        }
+
+        if symbol.isType {
+            types[symbol.name, default: []].append(place)
+        }
+    }
+
+    public fn symbol(_ id: String) -> DocSymbol? => places[id].map { symbols[$0] }
+
+    /// What is a member of a module or a type, in the order written.
+    public fn members(of id: String) -> DocSymbol[] => (members[id] ?? []).map { symbols[$0] }
+
+    /// The types of a name.
+    public fn types(named name: String) -> DocSymbol[] => (types[name] ?? []).map { symbols[$0] }
+}

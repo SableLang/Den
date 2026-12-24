@@ -1,0 +1,43 @@
+module Den
+
+import Den.Workspace
+import Sable.IO
+
+// A folder that is a dependency's checkout but for what `sable doc` writes
+// beside a package: a link to each thing the checkout has, or a copy where
+// the system makes no link, and a copy of the project's lock, so that the
+// package is built with what the project uses, and nothing is fetched. A
+// workaround, SableLang/Den#244, for Rikarin/Sable#1790.
+enum DocumentationLinks {
+    // What kept it from being made; empty where it was.
+    static fn make(_ folder: FilePath, to checkout: FilePath, lock: FilePath) -> String {
+        do {
+            try Directory.create(folder, recursive: true)
+            for name in try Directory.list(checkout) where DocSource.isLinked(name) {
+                let link = folder.appending(name)
+                let target = checkout.appending(name)
+                if File.exists(link) || Directory.exists(link) {
+                    continue
+                }
+
+                do {
+                    try File.createSymlink(at: link, to: target)
+                } catch {
+                    if Directory.exists(target) {
+                        try Directory.copy(from: target, to: link)
+                    } else {
+                        try File.copy(from: target, to: link)
+                    }
+                }
+            }
+
+            if File.exists(lock) {
+                try File.copy(from: lock, to: folder.appending("sable.lock"))
+            }
+
+            return ""
+        } catch {
+            return "\(error)"
+        }
+    }
+}

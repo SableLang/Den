@@ -1,0 +1,397 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The documentation window (Help ▸ Documentation): the standard library's
+// pages, the project's own and its dependencies', as `sable doc --json`
+// writes them, searched as typed. What was written is kept in Den's data
+// folder and read from there the next time: the standard library's by the
+// toolchain's version, a dependency's by its commit or version; the
+// project's own is shown as it was and written again. Nothing is fetched.
+// A page is made by DocPage, and its view is DocumentationWindow.
+//
+// A dependency is documented from a folder of links to its checkout, with
+// the project's lock beside them: a workaround, SableLang/Den#244, for
+// Rikarin/Sable#1790, as `sable doc` documents no dependency.
+final class DocumentationBrowser: ProjectPart {
+    var project: Project
+    let console: Console
+    let commands: Commands = Commands()
+
+    let isOpen: Signal<Bool> = Signal(false)
+    let query: Signal<String> = Signal("")
+    let library: Signal<DocLibrary> = Signal(DocLibrary(), in: .shared, equals: (a, b) => false)
+    let history: Signal<DocHistory> = Signal(DocHistory(), in: .shared, equals: (a, b) => false)
+
+    // The ids of the pages marked, in the order they were.
+    let bookmarks: Signal<String[]> = Signal([])
+
+    // What is being written or could not be; empty where all is there.
+    let said: Signal<String> = Signal("")
+
+    // Where what is written is kept; none until Den's data folder is known.
+    var folder: FilePath? = none
+
+    // What is still to be written, what is being, and what was read or
+    // linked by a task; and how many tasks and commands are under way.
+    var waiting: DocSource[] = []
+    var writing: DocSource? = none
+    let done: ConcurrentQueue<DocumentationStep> = ConcurrentQueue()
+    var reading: Int = 0
+    var problems: String[] = []
+
+    // The packages' names, in the order they are listed.
+    var names: String[] = []
+
+    // Which loading it is, so that a late answer of another project is left.
+    var number: Int = 0
+
+    // What was loaded, or that nothing was.
+    var loaded: PackageTree? = none
+    var isLoaded: Bool = false
+
+    // Asked for before its package was read; and that the last asked for has
+    // no page.
+    var wanted: DocName? = none
+    var missed: String = ""
+
+    // Told to show the window, to open a page of the web, and that another
+    // page is shown.
+    var present: () -> Void = { }
+
+    // Whether it is in a window of its own, which has its own way to close.
+    var isApart: Bool = false
+    var browse: (String) -> Void = { _ in }
+    var turned: () -> Void = { }
+
+    init(project: Project, console: Console) {
+        self.project = project
+        self.console = console
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        forget()
+        history.value = DocHistory()
+        if isOpen.peek() {
+            load()
+        }
+    }
+
+    // Ends what it has running, telling nobody.
+    fn close() {
+        commands.stop()
+        waiting = []
+        writing = none
+        isLoaded = false
+    }
+
+    fn forget() {
+        close()
+        number += 1
+        reading = 0
+        problems = []
+        missed = ""
+        wanted = none
+        loaded = none
+        library.value = DocLibrary()
+        said.value = ""
+    }
+
+    // ---- The window ----------------------------------------------------------
+
+    fn open() {
+        present()
+        isOpen.value = true
+        // The toolchain may have described the package since, or again.
+        if !isLoaded || loaded != project.tree {
+            load()
+        }
+    }
+
+    // The page of a name in the editor; where there is none yet, once what
+    // it is in was read.
+    fn open(_ name: DocName) {
+        wanted = name
+        open()
+        find()
+    }
+
+    fn find() {
+        guard let name = wanted else {
+            return
+        }
+
+        if let found = library.peek().find(name) {
+            wanted = none
+            query.value = ""
+            go(found.id)
+        } else if !isBusy {
+            wanted = none
+            query.value = name.name
+            missed = "No page for \(name.container.isEmpty ? "" : "\(name.container).")\(name.name)"
+            say()
+        } else {
+            say()
+        }
+    }
+
+    var isBusy: Bool => reading > 0 || writing != none || !waiting.isEmpty || commands.isBusy
+
+    // ---- The pages -----------------------------------------------------------
+
+    fn go(_ id: String) {
+        missed = ""
+        say()
+        var pages = history.peek()
+        pages.open(id)
+        history.value = pages
+        turned()
+    }
+
+    fn back() {
+        var pages = history.peek()
+        _ = pages.back()
+        history.value = pages
+        turned()
+    }
+
+    fn forward() {
+        var pages = history.peek()
+        _ = pages.forward()
+        history.value = pages
+        turned()
+    }
+
+    // A link on a page: another page, or one of the web's.
+    fn follow(_ target: String) {
+        if let id = DocPage.target(of: target) {
+            go(id)
+        } else {
+            browse(target)
+        }
+    }
+
+    // Marks the page shown, or takes the mark off.
+    fn mark() {
+        let id = history.peek().current
+        if id.isEmpty {
+            return
+        }
+
+        var kept = bookmarks.peek()
+        if kept.contains(id) {
+            kept.removeAll(where: { $0 == id })
+        } else {
+            kept.append(id)
+        }
+
+        bookmarks.value = kept
+        guard let folder = self.folder else {
+            return
+        }
+
+        do {
+            try Directory.create(folder, recursive: true)
+            try File.write(folder.appending("bookmarks.txt"), kept.joined(separator: "\n"))
+        } catch {
+            console.write("The documentation's bookmarks could not be kept: \(error)", kind: "error")
+        }
+    }
+
+    // Where it keeps what it writes, and the pages marked there.
+    fn keep(in data: FilePath) {
+        let kept = data.appending("documentation")
+        folder = kept
+        bookmarks.value = ((try? File.readLines(kept.appending("bookmarks.txt"))) ?? []).filter { !$0.isEmpty }
+    }
+
+    // ---- Reading and writing ---------------------------------------------------
+
+    // Everything the project uses, that kept read, and the rest written.
+    fn load() {
+        let name = wanted
+        forget()
+        wanted = name
+        loaded = project.tree
+        isLoaded = true
+        reading = 1
+        said.value = "Reading…"
+        let browser = self
+        let mine = number
+        commands.run(["sable", "--version"], in: "\(project.root)") { succeeded, lines in
+            if browser.number != mine {
+                return
+            }
+
+            browser.reading -= 1
+            if !succeeded {
+                browser.problems.append("sable did not answer")
+                browser.say()
+                return
+            }
+
+            let sources = DocSource.all(of: browser.project.tree, toolchain: lines.first ?? "")
+            browser.names = sources.map { $0.name }
+            for source in sources {
+                browser.read(source)
+            }
+
+            browser.say()
+        }
+    }
+
+    // The project's own, and dependencies in folders, written again.
+    fn refresh() {
+        if isBusy {
+            return
+        }
+
+        load()
+    }
+
+    fn output(of source: DocSource) -> FilePath? => folder?.appending(source.key)
+
+    // What was kept of a package, off the frame loop. `again` is after it was
+    // written.
+    fn read(_ source: DocSource, again: Bool = false) {
+        guard let output = output(of: source) else {
+            return
+        }
+
+        reading += 1
+        let done = self.done
+        let mine = number
+        _ = Task.spawn {
+            let written = (try? File.read(output.appending("symbols.json"))) ?? ""
+            let package = written.isEmpty ? none : DocPackage.read(written, name: source.name, version: source.version)
+            done.enqueue(DocumentationStep { number: mine, source: source, package: package, isWritten: again, isLinked: false })
+        }
+    }
+
+    fn poll() {
+        if isOpen.peek() && isLoaded && loaded == none && project.tree != none {
+            load()
+        }
+
+        commands.poll()
+        while let step = done.dequeue() {
+            if step.number != number {
+                continue
+            }
+
+            reading -= 1
+            if step.isLinked {
+                write(step.source, in: step.problem)
+            } else {
+                took(step)
+            }
+        }
+
+        next()
+    }
+
+    fn took(_ step: DocumentationStep) {
+        if let package = step.package {
+            var all = library.peek()
+            all.put(package)
+            all.arrange(names)
+            library.value = all
+        } else if step.isWritten {
+            problems.append("sable doc wrote nothing of \(step.source.name)")
+        }
+
+        if !step.isWritten && (step.package == none || step.source.changes) {
+            waiting.append(step.source)
+        }
+
+        find()
+        say()
+    }
+
+    // The next package written, one at a time: what is not there yet before
+    // what is only written again.
+    fn next() {
+        if writing != none || reading > 0 || waiting.isEmpty {
+            return
+        }
+
+        let missing = library.peek().packages.map { $0.name }
+        let at = waiting.firstIndex(where: { !missing.contains($0.name) }) ?? 0
+        let source = waiting.remove(at: at)
+        writing = source
+        say()
+        if source.linked.isEmpty {
+            write(source, in: "")
+            return
+        }
+
+        guard let folder = self.folder else {
+            return
+        }
+
+        reading += 1
+        let done = self.done
+        let mine = number
+        let lock = FilePath(project.tree?.root ?? "\(project.root)").appending("sable.lock")
+        let links = folder.appending("links").appending(source.linksKey)
+        _ = Task.spawn {
+            let problem = DocumentationLinks.make(links, to: FilePath(source.linked), lock: lock)
+            done.enqueue(DocumentationStep { number: mine, source: source, package: none, isWritten: false, isLinked: true, problem: problem })
+        }
+    }
+
+    // Runs `sable doc`, unless its links could not be made.
+    fn write(_ source: DocSource, in problem: String) {
+        guard let output = output(of: source), let folder = self.folder, problem.isEmpty else {
+            writing = none
+            problems.append("\(source.name): \(problem)")
+            find()
+            say()
+            return
+        }
+
+        var place = source.folder.isEmpty ? "\(project.root)" : source.folder
+        if !source.linked.isEmpty {
+            place = "\(folder.appending("links").appending(source.linksKey))"
+        }
+
+        var command = ["sable"] as String[]
+        command.append(contentsOf: source.arguments(to: "\(output)"))
+        let browser = self
+        let mine = number
+        commands.run(command, in: place, output: false) { succeeded, lines in
+            if browser.number != mine {
+                return
+            }
+
+            browser.writing = none
+            if succeeded {
+                browser.read(source, again: true)
+            } else {
+                let why = lines.first(where: { $0.hasPrefix("error") }) ?? lines.last ?? "it failed"
+                browser.problems.append("\(source.name): \(why)")
+                browser.console.write("sable doc wrote no documentation of \(source.name): \(why)", kind: "warning")
+                browser.find()
+            }
+
+            browser.say()
+        }
+    }
+
+    // What is said beside the page's path.
+    fn say() {
+        if let source = writing {
+            let left = waiting.count
+            said.value = "Reading \(source.name)…\(left == 0 ? "" : " \(left) more")"
+        } else if isBusy {
+            said.value = "Reading…"
+        } else {
+            said.value = missed.isEmpty ? (problems.first ?? "") : missed
+        }
+    }
+}

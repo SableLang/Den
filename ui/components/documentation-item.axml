@@ -1,0 +1,50 @@
+@component DocumentationItem
+@tag documentation-item
+@param row: DocumentationRow
+@param isChosen: Bool
+@event chosen: String
+@event toggled: String
+<!-- A row beside the documentation's page: a title, or a page with the
+     letter of its kind; a module's arrow shows the types in it. -->
+<style>
+    :host { @apply flex h-[24px] px-2; }
+    item-title { @apply flex items-end grow min-w-0 gap-2 px-1 pb-0.5 text-[11px] font-semibold text-muted; }
+    item-body { @apply flex items-center grow min-w-0 gap-1.5 px-1 rounded-md text-[12px]; }
+    item-body.nested { @apply pl-6; }
+    item-body:hover { @apply bg-hover; }
+    item-body.chosen { @apply bg-row; }
+    item-arrow { @apply w-4 h-4 shrink-0 flex items-center justify-center text-muted; }
+    item-arrow.hidden { @apply hidden; }
+    item-arrow icon { @apply w-3 h-3; }
+    item-letter { @apply w-4 h-4 shrink-0 flex items-center justify-center rounded text-[10px] font-semibold; color: var(--den-badge-text); background-color: var(--den-badge-snippet); }
+    item-letter.type { background-color: var(--den-badge-type); }
+    item-letter.call { background-color: var(--den-badge-call); }
+    item-letter.value { background-color: var(--den-badge-value); }
+    item-name { @apply shrink-0 max-w-full text-fg overflow-hidden whitespace-nowrap text-ellipsis; }
+    item-detail { @apply grow min-w-0 text-[11px] text-muted overflow-hidden whitespace-nowrap text-ellipsis; }
+</style>
+@if (isTitle) {
+    <item-title><item-name>@(row.title)</item-name><item-detail>@(row.detail)</item-detail></item-title>
+} else if (!row.id.isEmpty) {
+    <item-body class="@classes" on:click="@choose" use:help="@(row.id)">
+        <item-arrow class="@arrowClass" on:click.stop="@toggle"><Icon name="@arrow"/></item-arrow>
+        <item-letter class="@(row.tone)">@(row.letter)</item-letter>
+        <item-name>@(row.title)</item-name>
+        <item-detail>@(row.detail)</item-detail>
+    </item-body>
+}
+
+@code {
+    var isTitle: Bool => row.kind == "title"
+    var classes: String => "\(isChosen ? "chosen" : "") \(row.depth > 0 ? "nested" : "")"
+    var arrow: String => row.isOpen ? "chevron-down" : "chevron-right"
+    var arrowClass: String => row.canOpen ? "" : "hidden"
+
+    fn choose() {
+        chosen(row.id)
+    }
+
+    fn toggle() {
+        toggled(row.id)
+    }
+}

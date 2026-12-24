@@ -1,0 +1,56 @@
+module Den.Workspace
+
+/// The pages looked at, to go back and forward through.
+///
+/// ```sable
+/// var history = DocHistory()
+/// history.open("A")
+/// history.open("B")
+/// history.open("B")
+/// assert(history.back() == "A" && !history.canGoBack && history.forward() == "B")
+/// _ = history.back()
+/// history.open("C")
+/// assert(history.current == "C" && !history.canGoForward && history.back() == "A")
+/// ```
+public struct DocHistory: Sendable {
+    var pages: String[] = []
+    var at: Int = -1
+
+    public init() { }
+
+    /// The id of the page shown; empty before the first.
+    public var current: String => at >= 0 ? pages[at] : ""
+
+    public var canGoBack: Bool => at > 0
+
+    public var canGoForward: Bool => at + 1 < pages.count
+
+    /// Another page, after the one shown: those that came after it go.
+    public mutating fn open(_ id: String) {
+        if id == current {
+            return
+        }
+
+        pages = pages.prefix(at + 1).map { $0 }
+        pages.append(id)
+        at = pages.count - 1
+    }
+
+    /// The page before, or the one shown where there is none.
+    public mutating fn back() -> String {
+        if canGoBack {
+            at -= 1
+        }
+
+        return current
+    }
+
+    /// The page gone back from.
+    public mutating fn forward() -> String {
+        if canGoForward {
+            at += 1
+        }
+
+        return current
+    }
+}

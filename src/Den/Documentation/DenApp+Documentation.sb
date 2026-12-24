@@ -1,0 +1,132 @@
+module Den
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Den.Workspace
+import Platform
+import Platform.Ui
+import Sable.Drawing
+import Sable.IO
+import Sable.Time
+
+// The documentation window: its commands, its place in a window of its own,
+// and the ways to it from the editor. The pages are DocumentationBrowser's.
+extension DenApp {
+    // What a hover's link to the documentation goes to.
+    static var documentationLink: String => "den:documentation"
+
+    fn registerDocumentation() {
+        let app = self
+        command("documentation", "Documentation", "Help", "Ctrl+Shift+Number0") { app.documentation.open() }
+        atCaret("showDocumentation", "Show Documentation", "") { support, at, document in
+            app.showDocumentation(at: at, in: document, support)
+        }
+    }
+
+    fn wireDocumentation(dataFolder: FilePath) {
+        let app = self
+        documentation.keep(in: dataFolder)
+        documentation.present = { app.showDocumentationWindow() }
+        documentation.browse = { target in
+            if !(app.application?.platform.openUrl(target) ?? false) {
+                app.console.write("The browser could not be opened at \(target)", kind: "warning")
+            }
+        }
+    }
+
+    // The page of the name at a place, as the language server has it.
+    fn showDocumentation(at position: TextPosition, in document: OpenDocument, _ support: LanguageSupport) {
+        let app = self
+        support.docName(at: position, in: document) { found in
+            if let name = found {
+                app.documentation.open(name)
+            } else {
+                app.console.write("No name at the caret with documentation", kind: "info")
+            }
+        }
+    }
+
+    // A press of the editor with Option (Alt) twice in a place shows the
+    // name's page. The first has put a caret there, which the page's takes
+    // away again; and a hover's link to the page.
+    fn wireDocumentation(_ view: CodeEditor) {
+        let app = self
+        var pressed: (F32, F32, Duration)? = none
+        EventRouter.addHandler(PointerEvent.self, on: view, strategy: .Tunnel) { _, event in
+            let args = event.args
+            if args.phase != .Down {
+                return
+            }
+
+            guard args.button == .Primary && args.modifiers == .Alt else {
+                pressed = none
+                return
+            }
+
+            guard let (x, y, at) = pressed, (args.x - x).abs() <= 4 && (args.y - y).abs() <= 4 && args.timestamp - at <= .milliseconds(500) else {
+                pressed = (args.x, args.y, args.timestamp)
+                return
+            }
+
+            pressed = none
+            event.handled = true
+            guard let shown = app.showing, let support = app.language else {
+                return
+            }
+
+            let place = view.toPosition(x: args.x, y: args.y)
+            view.selections = [CodeSelection(anchor: place, caret: place)]
+            app.showDocumentation(at: place, in: shown, support)
+        }
+
+        EventRouter.addHandler(CodeLinkOpenedEvent.self, on: view) { _, event in
+            event.handled = true
+            if event.args.target != DenApp.documentationLink {
+                app.documentation.browse(event.args.target)
+            } else if let name = app.language?.hovered {
+                app.documentation.open(name)
+            }
+        }
+    }
+
+    // ---- The window ----------------------------------------------------------
+
+    // In a window of its own, beside the project's; where there can be only
+    // one, or a picture is taken of the project's (`--ui-capture`), over the
+    // project.
+    fn showDocumentationWindow() {
+        if let shown = documentationWindow {
+            shown.focus()
+            return
+        }
+
+        guard let application = self.application, let host = documentationHost, application.document.canOpenWindows, !options.isOffscreen else {
+            return
+        }
+
+        let main = application.host.mainWindow.bounds
+        let width: F32 = 1040
+        let height: F32 = 720
+        var request = WindowRequest(title: "Documentation", bounds: RectF(x: main.x + (main.width - width) / 2, y: main.y + (main.height - height) / 2, width: width, height: height))
+        request.isResizable = true
+        guard let opened = application.document.openWindow(request) else {
+            return
+        }
+
+        let app = self
+        opened.surface.windowCloseRequested = { app.closeDocumentation() }
+        opened.surface.root.append(host)
+        documentationWindow = opened
+        documentation.isApart = true
+    }
+
+    fn closeDocumentation() {
+        documentation.isOpen.value = false
+        if let apart = documentationWindow, let host = documentationHost {
+            documentationWindow = none
+            documentationPlace?.append(host)
+            apart.close()
+        }
+    }
+}

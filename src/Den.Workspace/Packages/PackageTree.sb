@@ -37,7 +37,7 @@ import Sable.Serialize.Json
 /// assert(broken.members.isEmpty && broken.isWorkspace && broken.problems.map { $0.folder } == ["/w/a", "/w/gone"])
 /// assert(broken.problems[0].reason == "package.sb, line 10: expected an expression" && broken.problems[0].line == 10)
 /// assert(broken.problems[1].reason == "member 'gone' has no package.sb" && broken.problems[1].line == 0)
-/// assert(broken.packages == ["Anbu": "anbu", "Anbu.Text": "anbu"])
+/// assert(broken.packages == ["Anbu": "anbu", "Anbu.Text": "anbu"] && broken.resolved.map { $0.name } == ["anbu"])
 /// ```
 ///
 /// A workspace of two members, as `sable tree --json` wrote it:
@@ -70,6 +70,9 @@ public struct PackageTree: Sendable {
 
     /// The package each module of the packages it uses is of.
     public var packages: [String: String] = [:]
+
+    /// Those packages, the members among them, each once.
+    public var resolved: ResolvedPackage[] = []
 
     public init() { }
 
@@ -128,6 +131,10 @@ public struct PackageTree: Sendable {
         }
 
         for each in itemsOf(field(said, "packages") ?? .Null) {
+            var package = ResolvedPackage(name: word(each, "name"), version: word(each, "version"), directory: word(each, "directory"))
+            package.source = word(each, "source")
+            package.commit = word(each, "commit")
+            tree.resolved.append(package)
             for listing in itemsOf(field(each, "modules") ?? .Null) {
                 tree.packages[asText(listing) ?? word(listing, "name")] = word(each, "name")
             }

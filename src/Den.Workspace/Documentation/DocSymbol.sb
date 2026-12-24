@@ -1,0 +1,84 @@
+module Den.Workspace
+
+/// A page of the documentation: a module, a type or a member, as `sable
+/// doc --json` lists it, with what it is a member of.
+///
+/// ```sable
+/// let peek = DocSymbol(id: "A/Box/peek", kind: "fn", name: "peek", moduleName: "A", signature: "public fn peek() -> T", text: "The value.\nNo more.\n\nMore.", owner: "A/Box")
+/// assert(peek.declaration == "fn peek() -> T" && peek.summary == "The value. No more." && !peek.isType)
+/// assert(DocSymbol(moduleName: "A.B", text: "").id == "A.B")
+/// ```
+@derive(Equatable, Debug)
+public struct DocSymbol: Sendable {
+    /// `Anbu.Reactive/Signal/peek`; a module's is its name.
+    public var id: String
+
+    /// "module", or what the declaration begins with: "class", "fn", "case".
+    public var kind: String
+    public var name: String
+    public var moduleName: String
+    public var signature: String
+
+    /// Its doc comment, Markdown; empty where it has none.
+    public var text: String
+
+    /// What it is a member of: a type's id, or its module's; empty for a
+    /// module.
+    public var owner: String
+
+    /// The ids of what it conforms to, or their names alone where they are
+    /// of another package.
+    public var conforms: String[] = []
+
+    public init(id: String, kind: String, name: String, moduleName: String, signature: String, text: String, owner: String) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.moduleName = moduleName
+        self.signature = signature
+        self.text = text
+        self.owner = owner
+    }
+
+    /// A module's own page.
+    public init(moduleName: String, text: String) {
+        self.init(id: moduleName, kind: "module", name: moduleName, moduleName: moduleName, signature: "module \(moduleName)", text: text, owner: "")
+    }
+
+    public var isModule: Bool => kind == "module"
+
+    /// Whether it is a type, or a protocol, which has members.
+    public var isType: Bool => ["struct", "class", "enum", "protocol", "union", "type"].contains(kind)
+
+    /// Its declaration without `public`, which every one here is.
+    public var declaration: String => signature.hasPrefix("public ") ? String(signature.dropFirst(7)) : signature
+
+    /// Its name after its types': `Signal.peek`.
+    public var path: String {
+        get {
+            if isModule || !id.hasPrefix("\(moduleName)/") {
+                return name
+            }
+
+            // An operator may have a slash in its own name.
+            return owner.isEmpty || owner == moduleName || !owner.contains("/") ? name : "\(owner.split("/", maxSplits: 1).last ?? "").\(name)".replacing("/", with: ".")
+        }
+    }
+
+    /// The first paragraph of what is written of it, on a line.
+    public var summary: String {
+        get {
+            var lines: String[] = []
+            for line in text.split("\n") {
+                let words = line.trimmed()
+                if words.isEmpty || words.hasPrefix("```") {
+                    break
+                }
+
+                lines.append(String(words))
+            }
+
+            return lines.joined(separator: " ")
+        }
+    }
+}

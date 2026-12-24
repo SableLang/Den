@@ -1,0 +1,190 @@
+module Den.Workspace
+
+/// The documentation there is: the standard library's, the project's own
+/// and its dependencies', each a package, searched and followed as one.
+///
+/// ```sable
+/// let library = DocLibrary.example
+/// assert(library.symbol("A/Box/take")!.path == "Box.take" && library.package(of: "A/Box") == "boxes")
+/// assert(library.find(DocName(name: "take", container: "A.Box", declaration: "fn take(all: Bool)"))!.id == "A/Box/take-2")
+/// assert(library.find(DocName(name: "Box", container: "A"))!.id == "A/Box")
+/// assert(library.find(DocName(name: "gone", container: "A.Box")) == none)
+/// ```
+///
+/// By name first, then in the text:
+///
+/// ```sable
+/// let library = DocLibrary.example
+/// assert(library.search("box").map { $0.id } == ["A/Box", "A/Box/take", "A/Box/take-2", "A/open"])
+/// assert(library.search("box.take").first!.id == "A/Box/take" && library.search("lid").map { $0.id } == ["A/open"])
+/// assert(library.search(" ").isEmpty)
+/// ```
+public struct DocLibrary: Sendable {
+    public private(set) var packages: DocPackage[] = []
+
+    /// How many a search finds at most.
+    public static let limit: Int = 200
+
+    public init() { }
+
+    /// A small one, for examples.
+    public static var example: DocLibrary {
+        get {
+            var made = DocLibrary()
+            made.put(DocPackage.read("""
+                {"modules": [{"name": "A", "doc": ""}],
+                 "symbols": [{"id": "A/Box", "kind": "class", "name": "Box", "module": "A", "signature": "public class Box: Debug", "doc": "Holds one, till `take`."},
+                             {"id": "A/Box/take", "kind": "fn", "name": "take", "module": "A", "signature": "public fn take()", "doc": ""},
+                             {"id": "A/Box/take-2", "kind": "fn", "name": "take", "module": "A", "signature": "public fn take(all: Bool)", "doc": ""},
+                             {"id": "A/open", "kind": "fn", "name": "open", "module": "A", "signature": "public fn open()", "doc": "Lifts a box's lid."}],
+                 "relationships": [{"kind": "memberOf", "source": "A/Box/take", "target": "A/Box"},
+                                   {"kind": "memberOf", "source": "A/Box/take-2", "target": "A/Box"},
+                                   {"kind": "conformsTo", "source": "A/Box", "target": "Debug"}]}
+                """, name: "boxes", version: "1.0.0")!)
+            return made
+        }
+    }
+
+    /// Adds a package, in the place of the one of its name.
+    public mutating fn put(_ package: DocPackage) {
+        if let at = packages.firstIndex(where: { $0.name == package.name }) {
+            packages[at] = package
+        } else {
+            packages.append(package)
+        }
+    }
+
+    /// The packages in the order of these names, whichever was read first.
+    ///
+    /// ```sable
+    /// var library = DocLibrary.example
+    /// library.put(DocPackage.read("{\"symbols\": []}", name: "std", version: "")!)
+    /// library.arrange(["std", "gone", "boxes"])
+    /// assert(library.packages.map { $0.name } == ["std", "boxes"])
+    /// ```
+    public mutating fn arrange(_ names: String[]) {
+        packages = names.compactMap { name in
+            packages.first(where: { $0.name == name })
+        }
+    }
+
+    public fn symbol(_ id: String) -> DocSymbol? {
+        for package in packages {
+            if let found = package.symbol(id) {
+                return found
+            }
+        }
+
+        return none
+    }
+
+    /// The name of the package an id is of; empty where none has it.
+    public fn package(of id: String) -> String => packages.first(where: { $0.symbol(id) != none })?.name ?? ""
+
+    /// What is a member of a module or type, extensions' of other packages
+    /// last.
+    public fn members(of id: String) -> DocSymbol[] {
+        var found: DocSymbol[] = []
+        let home = package(of: id)
+        for package in packages where package.name == home {
+            found.append(contentsOf: package.members(of: id))
+        }
+
+        for package in packages where package.name != home {
+            found.append(contentsOf: package.members(of: id))
+        }
+
+        return found
+    }
+
+    /// The one type of a name, a module's own before others'; none where
+    /// several have it and none is of the module.
+    public fn type(named name: String, near moduleName: String = "") -> DocSymbol? {
+        var found: DocSymbol[] = []
+        for package in packages {
+            found.append(contentsOf: package.types(named: name))
+        }
+
+        if found.count == 1 {
+            return found[0]
+        }
+
+        return found.first(where: { $0.moduleName == moduleName }) ?? found.first(where: { $0.id == "Sable.Core/\(name)" })
+    }
+
+    /// The page of a name as the language server has it: of those of that
+    /// name in the container, the one declared alike, or else the first.
+    public fn find(_ name: DocName) -> DocSymbol? {
+        if name.container.isEmpty {
+            return symbol(name.name)
+        }
+
+        var owner = name.container
+        if symbol(owner) == none {
+            // The longest module the container begins with, and the types
+            // after it.
+            var moduleName = ""
+            for package in packages {
+                for each in package.modules where name.container.hasPrefix("\(each).") && each.count > moduleName.count {
+                    moduleName = each
+                }
+            }
+
+            if moduleName.isEmpty {
+                return symbol("\(name.container).\(name.name)")
+            }
+
+            owner = "\(moduleName)/\(String(name.container.dropFirst(moduleName.count + 1)).replacing(".", with: "/"))"
+        }
+
+        let named = members(of: owner).filter { $0.name == name.name }
+        let wanted = DocLibrary.squeezed(name.declaration)
+        return named.first(where: { DocLibrary.squeezed($0.declaration) == wanted })
+            ?? named.first
+            // One an extension in another module has.
+            ?? symbol("\(owner)/\(name.name)")
+            ?? symbol("\(name.container).\(name.name)")
+    }
+
+    // A declaration as it is compared: without spaces, and what an
+    // accessor's braces say.
+    static fn squeezed(_ declaration: String) -> String {
+        let bare = declaration.split("{").first.map { String($0) } ?? ""
+        return bare.splitWhitespace().joined(separator: "")
+    }
+
+    /// What has every word: in its name, those named so before those whose
+    /// name begins so, before those with it anywhere in their qualified
+    /// name; then those with every word in their text. Types come before
+    /// members, and short names before long ones.
+    public fn search(_ query: String) -> DocSymbol[] {
+        let words = query.lowercased().replacing(".", with: " ").splitWhitespace().map { String($0) }
+        guard let last = words.last else {
+            return []
+        }
+
+        var found: DocHit[] = []
+        for index in 0..<packages.count {
+            let package = packages[index]
+            for place in 0..<package.symbols.count {
+                let path = package.paths[place]
+                let isNamed = words.allSatisfy { path.contains($0) }
+                if !isNamed && !words.allSatisfy({ package.texts[place].contains($0) }) {
+                    continue
+                }
+
+                let symbol = package.symbols[place]
+                var rank = 8
+                if isNamed {
+                    let name = symbol.name.lowercased()
+                    rank = name == last ? 0 : (name.hasPrefix(last) ? 2 : (name.contains(last) ? 4 : 6))
+                }
+
+                found.append(DocHit { package: index, place: place, rank: rank + (symbol.isType || symbol.isModule ? 0 : 1), length: path.count })
+            }
+        }
+
+        found.sort(by: { a, b in a.isBefore(b) })
+        return found.prefix(DocLibrary.limit).map { packages[$0.package].symbols[$0.place] }
+    }
+}
