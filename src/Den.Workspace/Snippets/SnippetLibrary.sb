@@ -7,11 +7,12 @@ module Den.Workspace
 /// let mine = Snippet(name: "My guard", shortcut: "guard", language: "sable", place: .Statement, body: "guard $1 else { return }", source: .User)
 /// let library = SnippetLibrary(user: [mine])
 /// assert(library.all.filter { $0.shortcut == "guard" && $0.language == "sable" }.map { $0.name } == ["My guard"])
-/// assert(library.offered(language: "Sable", place: .Statement).contains(where: { $0.shortcut == "for" }))
-/// assert(!library.offered(language: "Sable", place: .Declaration).contains(where: { $0.shortcut == "guard" }))
+/// assert(library.offered(language: "Sable", places: [.Statement]).contains(where: { $0.shortcut == "for" }))
+/// assert(!library.offered(language: "Sable", places: [.Declaration]).contains(where: { $0.shortcut == "guard" }))
 /// let model = Snippet(name: "Model", shortcut: "sb", place: .File, body: "module $MODULE", source: .Project)
-/// assert(SnippetLibrary(user: [mine], project: [model]).templates == [model] && !SnippetLibrary(project: [model]).offered(language: "Sable", place: .Declaration).contains(model))
-/// assert(library.offered(language: "AXML", place: .Declaration).contains(where: { $0.shortcut == "@code" }))
+/// assert(SnippetLibrary(user: [mine], project: [model]).templates == [model] && !SnippetLibrary(project: [model]).offered(language: "Sable", places: [.Declaration]).contains(model))
+/// assert(library.offered(language: "Sable", places: [.Attribute]).map { $0.shortcut } == ["@derive", "flags", "test"])
+/// assert(library.offered(language: "AXML", places: [.Declaration]).contains(where: { $0.shortcut == "@code" }))
 /// ```
 @derive(Equatable, Debug)
 public struct SnippetLibrary: Sendable {
@@ -42,8 +43,10 @@ public struct SnippetLibrary: Sendable {
         }
     }
 
-    /// Those a file of a language offers at a kind of place.
-    public fn offered(language: String, place: SnippetPlace) -> Snippet[] => all.filter { $0.applies(language: language, place: place) }
+    /// Those a file of a language offers at a place that is of some kinds.
+    public fn offered(language: String, places: SnippetPlace[]) -> Snippet[] => all.filter { each in
+        places.contains(where: { each.applies(language: language, place: $0) })
+    }
 
     /// The file templates, the user's and the project's, by their names.
     public var templates: Snippet[] => all.filter { $0.place == .File }
@@ -65,6 +68,7 @@ public struct SnippetLibrary: Sendable {
         Snippet(name: "Import", shortcut: "import", language: "sable", place: .Declaration, summary: "A module's names, in this file", body: "import ${1:Sable.IO}"),
         Snippet(name: "Function", shortcut: "fn", language: "sable", place: .Declaration, summary: "A function", body: "fn ${1:name}(${2}) {\n\t$0\n}"),
         Snippet(name: "Test case", shortcut: "test", language: "sable", place: .Declaration, summary: "A test, as sable test runs it", body: "@test\nfn ${1:itDoesWhatItSays}() {\n\texpect(${2:true})$0\n}"),
+        Snippet(name: "Derive", shortcut: "@derive", language: "sable", place: .Attribute, summary: "What the compiler writes for a type", body: "@derive(${1:Equatable, Debug})"),
         Snippet(name: "Match", shortcut: "match", language: "sable", place: .Statement, summary: "A value matched against its cases", body: "match ${1:value} {\n\tcase ${2:.First} => $3\n\tcase _ => $0\n}"),
         Snippet(name: "Guard", shortcut: "guard", language: "sable", place: .Statement, summary: "Leaves where a condition fails", body: "guard ${1:condition} else {\n\treturn$0\n}"),
         Snippet(name: "If", shortcut: "if", language: "sable", place: .Statement, summary: "What is done where a condition holds", body: "if ${1:condition} {\n\t$0\n}"),

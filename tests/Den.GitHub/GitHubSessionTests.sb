@@ -24,12 +24,12 @@ async fn pollingGoesOnAfterTheClientWasReplacedUnderARequest() {
     session.begin(now: start)
     session.client.get("https://api.github.com/runs") { told.append($0.text) }
     let old = session.client
-    expect(!session.isDue(whileRunning: true, now: start + Duration.seconds(600)))
+    expect(!session.isDue(whileRunning: true, now: start + .seconds(600)))
 
     // gh has answered: signed in.
     session.use(token: "given", through: github("new"))
     expect(session.client.isSignedIn && !old.isBusy)
-    expect(session.isDue(whileRunning: true, now: start + Duration.seconds(15)))
+    expect(session.isDue(whileRunning: true, now: start + .seconds(15)))
     session.begin(now: start)
     session.client.get("https://api.github.com/runs") { told.append($0.text) }
     await session.client.wait()
@@ -40,7 +40,7 @@ async fn pollingGoesOnAfterTheClientWasReplacedUnderARequest() {
     }
 
     expect(told == ["new"])
-    expect(session.isDue(whileRunning: true, now: start + Duration.seconds(15)))
+    expect(session.isDue(whileRunning: true, now: start + .seconds(15)))
 }
 
 @test
@@ -48,8 +48,8 @@ fn itIsAskedMoreOftenWhileACheckRuns() {
     let session = GitHubSession()
     let start = Instant.now()
     session.begin(now: start)
-    expect(!session.isDue(whileRunning: true, now: start + Duration.seconds(14)))
-    expect(session.isDue(whileRunning: true, now: start + Duration.seconds(15)))
-    expect(!session.isDue(whileRunning: false, now: start + Duration.seconds(119)))
-    expect(session.isDue(whileRunning: false, now: start + Duration.seconds(120)))
+    expect(!session.isDue(whileRunning: true, now: start + .seconds(14)))
+    expect(session.isDue(whileRunning: true, now: start + .seconds(15)))
+    expect(!session.isDue(whileRunning: false, now: start + .seconds(119)))
+    expect(session.isDue(whileRunning: false, now: start + .seconds(120)))
 }

@@ -1,20 +1,10 @@
 module Den.Workspace
 
-/// Why a member of a workspace is not what `sable tree` lists: its folder
-/// is not there, or its manifest has an error. Shown in the member's place.
-///
-/// ```sable
-/// let broken = MemberProblem.of(failure: [
-///     "error: /w/app/package.sb:10:1: S1002: expected an expression but found 'end of file'",
-/// ])!
-/// assert(broken.folder == "/w/app" && broken.line == 10)
-/// assert(broken.reason == "package.sb, line 10: expected an expression but found 'end of file'")
-/// assert(MemberProblem.of(failure: ["error: no such thing"]) == none)
-///
-/// let manifest = WorkspaceManifest("let workspace = Workspace { members: [\"core\", \"gone\", \"p/*\"] }")
-/// let missing = MemberProblem.missing(of: manifest, in: "/w", where: { $0 == "/w/core/package.sb" })
-/// assert(missing.map { $0.folder } == ["/w/gone"] && missing[0].reason == "not there")
-/// ```
+import Sable.Serialize.Json
+
+/// Why a member of a workspace could not be read, as `sable tree --json`
+/// says it (`PackageTree.problems`): its folder is not there, or its manifest
+/// has an error. Shown in the member's place.
 @derive(Equatable, Debug)
 public struct MemberProblem: Sendable {
     /// The member's folder, whole.
@@ -22,7 +12,7 @@ public struct MemberProblem: Sendable {
 
     public var reason: String
 
-    /// The manifest's line the error is at; 0 for none.
+    /// The line the error is at in the member's `package.sb`; 0 for none.
     public var line: Int = 0
 
     public init(folder: String, reason: String) {
@@ -30,49 +20,16 @@ public struct MemberProblem: Sendable {
         self.reason = reason
     }
 
-    /// A workaround until `sable tree --json` lists a broken member
-    /// (Rikarin/Sable#1204, SableLang/Den#107).
-    ///
-    /// The manifest's error that `sable tree` failed with
-    /// (`error: <path>/package.sb:<line>:<column>: <code>: <message>`); none
-    /// where it failed for another reason.
-    public static fn of(failure lines: String[]) -> MemberProblem? {
-        for line in lines {
-            // A path with a colon in it is not read, but for a drive's.
-            var parts = line.split(":").map { String($0) }
-            if parts.count > 2 && WholePath.isWindows("\(parts[1].trimmed()):\(parts[2])") {
-                parts[1] = "\(parts[1]):\(parts[2])"
-                parts.remove(at: 2)
-            }
-
-            guard line.hasPrefix("error: "), parts.count >= 6, WholePath.slashed(parts[1].trimmed()).hasSuffix("/package.sb"), let number = try? Int.parse(parts[2]) else {
-                continue
-            }
-
-            let path = parts[1].trimmed()
-            var problem = MemberProblem(folder: String(path.dropLast(11)), reason: "")
-            problem.line = number
-            let message = parts[5...].toArray().joined(separator: ":").trimmed()
-            problem.reason = "package.sb, line \(number): \(message)"
-            return problem
+    static fn read(_ error: JsonValue, in folder: String) -> MemberProblem {
+        let message = PackageTree.word(error, "message")
+        var made = MemberProblem(folder: folder, reason: message)
+        let line = field(error, "line").flatMap { asInteger($0, as: Int.self) } ?? 0
+        // One that is not there is said of the workspace's file.
+        if line > 0 && WholePath.name(PackageTree.word(error, "file")) == "package.sb" {
+            made.line = line
+            made.reason = "package.sb, line \(line): \(message)"
         }
 
-        return none
-    }
-
-    /// The members a workspace names that have no package where it says:
-    /// those `sable tree` leaves out without a word. A workaround until it
-    /// says so (Rikarin/Sable#1205, SableLang/Den#107).
-    public static fn missing(of manifest: WorkspaceManifest, in root: String, where exists: (String) -> Bool) -> MemberProblem[] {
-        var found: MemberProblem[] = []
-        for member in manifest.named {
-            let parts = WorkspaceManifest.parts(member)
-            let folder = parts.isEmpty ? root : WholePath.joined(root, parts.joined(separator: "/"))
-            if !exists(WholePath.joined(folder, "package.sb")) {
-                found.append(MemberProblem(folder: folder, reason: "not there"))
-            }
-        }
-
-        return found
+        return made
     }
 }

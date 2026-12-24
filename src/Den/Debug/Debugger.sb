@@ -166,9 +166,8 @@ final class Debugger: ProjectPart {
         return programs.contains(scheme.program) ? scheme.program : programs.first
     }
 
-    // Where the toolchain puts a program it has built, which it does not say
-    // (Rikarin/Sable#1176, SableLang/Den#35).
-    fn built(_ name: String, by scheme: Scheme) -> FilePath => project.root.appending("target").appending(scheme.outputFolder).appending(ProgramFile.name(name))
+    // Where a scheme's program is, as the build before said.
+    fn built(_ name: String, by scheme: Scheme) -> String => builder.programsBuilt["\(scheme.builtProfile)/\(name)"] ?? ""
 
     // The folder a scheme's program starts in.
     fn folder(of scheme: Scheme) -> String => scheme.folder.isEmpty ? "\(project.root)" : "\(project.root.appending(scheme.folder))"
@@ -180,7 +179,7 @@ final class Debugger: ProjectPart {
         finished = then
         begin(all.map { scheme, name, environment in
             (all.count > 1 ? scheme.name : name, DebugLaunch(
-                program: "\(self.built(name, by: scheme))",
+                program: self.built(name, by: scheme),
                 arguments: ShellWords.split(scheme.arguments),
                 environment: environment,
                 workingDirectory: self.folder(of: scheme)
@@ -218,12 +217,19 @@ final class Debugger: ProjectPart {
         begin(DebugLaunch(attachTo: process), called: name)
     }
 
-    // Looks at what a program that crashed left.
+    // Looks at what a program that crashed left, once a build has said where
+    // the program is.
     fn open(core: String) {
         let scheme = schemes.current
-        if let name = program(of: scheme) {
-            begin(DebugLaunch(core: core, of: "\(built(name, by: scheme))"), called: name)
+        guard let name = program(of: scheme) else {
+            return
         }
+
+        builder.start(.build(scheme.buildOptions), then: [weak self] { succeeded in
+            if succeeded, let debugger = self {
+                debugger.begin(DebugLaunch(core: core, of: debugger.built(name, by: scheme)), called: name)
+            }
+        })
     }
 
     // Runs a command for what it prints.
@@ -252,7 +258,7 @@ final class Debugger: ProjectPart {
                     ready[at].1.formatters = formatters
                 }
             } else {
-                self?.console.write("Values are shown as the debugger has them, without Sable's formatters: \(lines.last ?? "sable debug failed")", kind: "warning")
+                self?.console.write("Values are shown as the debugger has them, without Sable's formatters, and breakpoints stop whatever their conditions say: \(lines.last ?? "sable debug failed")", kind: "warning")
             }
 
             self?.connect(ready)
@@ -413,21 +419,15 @@ final class Debugger: ProjectPart {
         return made
     }
 
-    // A file as the program's debug information names it: the standard
-    // library's are in the compiler, and named from no folder.
+    // A file as the program's debug information names it: one of the standard
+    // library's by its end, as there are two copies of it, the debugger's and
+    // the language server's.
     static fn source(_ path: String) -> String {
         if let file = PackageFile.of(path), file.package == "Sable" {
             return "lib/\(file.path)"
         }
 
-        return library(path).map { "lib/\($0)" } ?? path
-    }
-
-    // Where in the standard library a path of the debugger's is.
-    static fn library(_ path: String) -> String? {
-        var frame = DebugFrame(id: 0, name: "")
-        frame.path = path
-        return frame.library
+        return path
     }
 
     fn send() {

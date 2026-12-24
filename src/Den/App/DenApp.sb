@@ -110,8 +110,8 @@ public final class DenApp {
     var welcomePlace: Element? = none
     var welcomeWindow: (any Anbu.Window)? = none
 
-    // That window, left and not yet closed (`closeLeftWindow`).
-    var leftWindow: (any Anbu.Window)? = none
+    // The menu of a project in its list, opened last.
+    var recentRowMenu: ContextMenu? = none
 
     // File ▸ Open Recent, and whether --navigator chose the navigator.
     var recentMenu: Menu? = none
@@ -351,7 +351,7 @@ public final class DenApp {
         changeMarks = ChangeMarks(repository: repository)
         navigator = ProjectNavigator(project: opened, icons: icons)
         fileActions = FileActions(navigator: navigator, project: opened)
-        moduleMoves = ModuleMoves(project: opened)
+        moduleMoves = ModuleMoves()
         finder = FindNavigator(project: opened)
         todos = TodoNavigator(project: opened)
         diagrams = Diagrams(project: opened)
@@ -709,7 +709,7 @@ public final class DenApp {
         }
 
         toolBar = scope.element(named: "toolBar")
-        application.showTitleBar(welcomeFills ? none : toolBar)
+        application.showTitleBar(welcomeFills ? welcomeHost : toolBar)
     }
 
     // The controls, with Den's icons, the advanced controls, the documents'
@@ -1351,7 +1351,6 @@ public final class DenApp {
         }
 
         welcome.poll()
-        closeLeftWindow()
         followRecent()
 
         github.poll()

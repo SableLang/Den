@@ -1,73 +1,87 @@
 module Den
 
+import Den.Toolchain
 import Den.Workspace
 import Sable.IO
 
-// Sable files moved to another module's folder: their `module` lines offered
-// to follow, with what else then has to change.
+// Sable files moved to another module's folder: what the language server
+// changes with that, offered and made.
 extension DenApp {
     fn wireModuleMoves() {
         let app = self
-        moduleMoves.found = { moved, plan in app.offerModule(plan, of: moved) }
+        moduleMoves.server = { app.language?.server }
+        moduleMoves.gaveUp = { app.console.write("The language server took too long to say what changes with the move: module lines and imports stay as they are", kind: "warning") }
+        fileActions.willMove = { pairs, go in
+            // As they are typed, not as they are saved.
+            for document in app.documents?.items ?? [] where app.language?.serves(document) ?? false {
+                app.language?.tell(document)
+            }
+
+            app.moduleMoves.ask(pairs, go)
+        }
+
         fileActions.moved = { pairs in app.moved(pairs) }
-        fileActions.work.setModule = { path, old, new in app.setModule(of: path, from: old, to: new) }
+        fileActions.work.takeBackEdits = { record in app.takeBackEdits(record) }
         fileActions.work.setPaths = { pairs, manifest in app.setPaths(pairs, in: manifest) }
     }
 
-    fn offerModule(_ plan: ModuleMove, of moved: (String, String)[]) {
-        // Taken back, or moved on, while it was worked out.
+    fn offerModule(of moved: (String, String)[]) {
+        let edits = moduleMoves.take(for: moved)
+        if edits.isEmpty {
+            return
+        }
+
+        let made = MoveEdits.make(edits, moved: moved, read: { path in self.textNow(path) }, isReadOnly: { path in self.isReadOnly(path) })
+        if !made.problems.isEmpty {
+            console.write("Module lines and imports were not changed with the move: \(made.problems.joined(separator: "; "))", kind: "warning")
+            return
+        }
+
+        let gone = moved.map { $0.1 }
+        let own = made.changes.filter { gone.contains($0.0) }
+        let others = made.changes.filter { !gone.contains($0.0) }
+        let name = own.count == 1 ? WholePath.name(own[0].0) : "\(own.count) Files"
+        let unit = own.first.map { ModuleGraph.module(of: $0.1) } ?? ""
+        var message = "\(own.count == 1 ? "It goes" : "They go") to module \(unit), as the other files in the folder are of, with the imports it needs."
+        if !others.isEmpty {
+            message += "\n\nImports change in \(DenApp.listed(others.map { project.shortened($0.0) }))."
+        }
+
+        if !made.madePublic.isEmpty {
+            message += "\n\nMade public, as another module uses it:\n\(DenApp.listed(made.madePublic, separator: "\n"))"
+        }
+
+        let app = self
+        confirm("Change \(name) to Module \(unit)?", message, "Change Module") { app.changeModule(made, to: unit, of: moved) }
+    }
+
+    // Some of a list, and how many more there are.
+    static fn listed(_ all: String[], separator: String = ", ") -> String {
+        return all.count <= 6 ? all.joined(separator: separator) : "\(all.prefix(5).joined(separator: separator))\(separator)and \(all.count - 5) more"
+    }
+
+    fn changeModule(_ made: MoveEdits, to unit: String, of moved: (String, String)[]) {
+        // Taken back, or moved on, while it was asked.
         if !fileActions.work.isLast(moved: moved) {
             return
         }
 
-        let app = self
-        let count = plan.paths.count
-        let name = count == 1 ? (FilePath(plan.paths[0]).fileName ?? "") : "\(count) Files"
-        let folder = FilePath(plan.paths[0]).parent?.fileName ?? ""
-        var message = "\(count == 1 ? "It says it is" : "They say they are") of module \(plan.left.joined(separator: ", ")), and the other files in \(folder) are of module \(plan.name)."
-        if !plan.needs.isEmpty {
-            let shown = plan.needs.prefix(6).map { "\(app.project.shortened($0.0)): \($0.1)" }
-            message += "\n\nThen also to change, by the names they use:\n\(shown.joined(separator: "\n"))"
-            if plan.needs.count > 6 {
-                message += "\nand \(plan.needs.count - 6) more, which the console will list"
-            }
-        }
-
-        confirm("Change \(name) to Module \(plan.name)?", message, "Change Module") { app.changeModule(plan, of: moved) }
+        let record = write(made.changes)
+        fileActions.work.keep(edits: record, moved: moved)
+        console.write("Module \(unit) now, with the imports it needs: \(record.paths.map { project.shortened($0) }.joined(separator: ", ")). Undo in the project navigator takes this and the move back")
     }
 
-    fn changeModule(_ plan: ModuleMove, of moved: (String, String)[]) {
-        var changed: (String, String)[] = []
-        for path in plan.paths {
-            guard let text = textNow(path) else {
-                continue
-            }
-
-            let old = ModuleGraph.imports(in: text).0
-            if setModule(of: path, from: old, to: plan.name) {
-                changed.append((path, old))
-            }
-        }
-
-        if changed.isEmpty {
-            return
-        }
-
-        fileActions.work.keep(modules: changed, now: plan.name, moved: moved)
-        console.write("\(changed.map { FilePath($0.0).fileName ?? $0.0 }.joined(separator: ", ")): module \(plan.name) now. Undo in the project navigator takes this and the move back")
-        for (path, what) in plan.needs {
-            console.write("\(project.shortened(path)): \(what)", kind: "warning")
-        }
-    }
-
-    // Changes a file's `module` line, in its tab where it is open, saved
-    // where it had nothing unsaved; whether it did: not where the line says
-    // another than `old`.
-    fn setModule(of path: String, from old: String, to new: String) -> Bool {
-        guard let text = textNow(path), ModuleGraph.imports(in: text).0 == old, let after = ModuleMove.changed(text, to: new) else {
+    // Puts back the texts changed with a move; whether it did: not where one
+    // has been edited since.
+    fn takeBackEdits(_ record: RenameRecord) -> Bool {
+        if record.state(now: { path in self.textNow(path) }) != .Standing {
             return false
         }
 
-        return put(after, in: path)
+        for (path, why) in restore(record) {
+            console.write("\(project.shortened(path)) could not be written, and stays as it is: \(why)", kind: "error")
+        }
+
+        return true
     }
 }

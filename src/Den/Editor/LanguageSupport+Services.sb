@@ -85,15 +85,35 @@ extension LanguageSupport {
         services.codeActions = { buffer, query, reply in support.offerActions(buffer, query, reply) }
         services.completionTriggerCharacters = LanguageSupport.wordCharacters
         services.completion = { buffer, query, reply in
-            let more = support.moreCompletions?(buffer, query.position) ?? []
-            support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, _ in
-                var list = support.completions(in: answer)
-                list.items.append(contentsOf: more)
-                return list
+            support.places(at: query.position, in: buffer) { places in
+                if reply.isCancelled {
+                    return
+                }
+
+                let more = support.moreCompletions?(buffer, query.position, places) ?? []
+                support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, _ in
+                    var list = support.completions(in: answer)
+                    list.items.append(contentsOf: more)
+                    return list
+                }
             }
         }
 
         services.resolveCompletion = { buffer, query, reply in support.fill(buffer, query.item, reply) }
+    }
+
+    // The kinds of place a position is, for the snippets offered there.
+    fn places(at position: TextPosition, in buffer: CodeBuffer, _ then: @escaping (SnippetPlace[]) -> Void) {
+        guard let document = document(of: buffer), let running = server else {
+            then(SnippetPlace.all)
+            return
+        }
+
+        tell(document)
+        running.request("sable/placeKind", whereIs(position, in: document)) { answer in
+            let kind = BuildMessage.text(of: answer ?? .Null, "kind")
+            then(kind.isEmpty ? SnippetPlace.all : SnippetPlace.of(kind: kind, statements: BuildMessage.flag(of: answer ?? .Null, "statements")))
+        }
     }
 
     // What the program being debugged holds under a place, as Markdown; empty

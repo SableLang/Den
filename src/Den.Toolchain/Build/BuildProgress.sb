@@ -1,23 +1,37 @@
 module Den.Toolchain
 
+import Sable.Serialize.Json
+
 /// How far a command of the toolchain has got, as `--message-format json`
-/// says it: what it does (`build`), how many of how many, and the unit it is
-/// on (`checking`, `bin den/den`).
+/// says it: what it does (`build`), how many steps of how many, the unit it
+/// is on (`bin den/den`), and the phase of it with its own count.
 ///
 /// ```sable
-/// let early = BuildProgress(what: "build", done: 3, total: 15, unit: "checking")
-/// assert(early.fraction == 0.2 && early.said == "3 of 15 · checking")
-/// // The count can pass its total (Rikarin/Sable#1415): the unit alone.
-/// let over = BuildProgress(what: "build", done: 529, total: 15, unit: "bin den/den, clang 4")
-/// assert(over.fraction == 1 && over.isPastTotal && over.said == "bin den/den, clang 4")
+/// let early = BuildProgress(what: "build", done: 3, total: 15, unit: "den")
+/// assert(early.fraction == 0.2 && early.isCounted && early.said == "3 of 15 · den")
+/// var phase = BuildProgress(what: "build", done: 0, total: 3, unit: "den")
+/// phase.phase = "check"
+/// phase.phaseDone = 40
+/// phase.phaseTotal = 80
+/// assert(phase.said == "0 of 3 · den, check 40 of 80" && phase.fraction == 0.5 / 3)
+/// phase.total = 0
+/// assert(!phase.isCounted && phase.said == "den, check 40 of 80")
 /// assert(BuildProgress(what: "build", done: 0, total: 0, unit: "").said == "")
 /// ```
 @derive(Equatable, Debug)
 public struct BuildProgress: Sendable {
     public var what: String
     public var done: Int
+
+    /// How many there are; 0 where it is not known yet.
     public var total: Int
     public var unit: String
+
+    /// What is done to the unit ("check"), and how many files, bodies or
+    /// functions of how many; 0 where it counts none.
+    public var phase: String = ""
+    public var phaseDone: Int = 0
+    public var phaseTotal: Int = 0
 
     public init(what: String, done: Int, total: Int, unit: String) {
         self.what = what
@@ -26,21 +40,39 @@ public struct BuildProgress: Sendable {
         self.unit = unit
     }
 
-    /// Whether the count has passed what it counts to, which makes the count
-    /// say nothing.
-    public var isPastTotal: Bool => total > 0 && done > total
+    static fn read(_ said: JsonValue) -> BuildProgress {
+        var made = BuildProgress(what: BuildMessage.text(of: said, "what"), done: BuildMessage.count(of: said, "done"), total: BuildMessage.count(of: said, "total"), unit: BuildMessage.text(of: said, "unit"))
+        made.phase = BuildMessage.text(of: said, "phase")
+        made.phaseDone = BuildMessage.count(of: said, "phaseDone")
+        made.phaseTotal = BuildMessage.count(of: said, "phaseTotal")
+        return made
+    }
 
-    /// How far, from 0 to 1; full once the count passes its total.
-    public var fraction: F32 => total <= 0 ? 0 : (isPastTotal ? 1 : F32(done) / F32(total))
+    public var isCounted: Bool => total > 0
+
+    /// How far, from 0 to 1: the steps done, and of the one it is on, what
+    /// its phase has done.
+    public var fraction: F32 {
+        get {
+            if total <= 0 {
+                return 0
+            }
+
+            let within = phaseTotal > 0 && done < total ? F32(phaseDone) / F32(phaseTotal) : 0
+            return (F32(done) + within) / F32(total)
+        }
+    }
 
     /// What the activity view says under the command's name.
     public var said: String {
         get {
-            if total <= 0 || isPastTotal {
-                return unit
+            let counted = phaseTotal > 0 ? "\(phase) \(phaseDone) of \(phaseTotal)" : phase
+            let on = [unit, counted].filter { !$0.isEmpty }.joined(separator: ", ")
+            if total <= 0 {
+                return on
             }
 
-            return unit.isEmpty ? "\(done) of \(total)" : "\(done) of \(total) · \(unit)"
+            return on.isEmpty ? "\(done) of \(total)" : "\(done) of \(total) · \(on)"
         }
     }
 }

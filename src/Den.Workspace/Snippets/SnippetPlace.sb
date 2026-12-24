@@ -1,13 +1,15 @@
 module Den.Workspace
 
 /// Where a snippet applies: anywhere, where a statement goes (in a
-/// function's body), or where a declaration goes (a file's top, a type's
-/// body); or as a new file, whole (`FileTemplate`).
+/// function's body), where a declaration goes (a file's top, a type's
+/// body), or where an attribute does (after an `@` before a declaration); or
+/// as a new file, whole (`FileTemplate`).
 @derive(Equatable, Debug)
 public enum SnippetPlace: Sendable {
     Anywhere
     Statement
     Declaration
+    Attribute
     File
 
     /// Its name in a snippet's file and the library.
@@ -17,6 +19,7 @@ public enum SnippetPlace: Sendable {
                 case .Anywhere    => "anywhere"
                 case .Statement   => "statement"
                 case .Declaration => "declaration"
+                case .Attribute   => "attribute"
                 case .File        => "file"
             }
         }
@@ -28,57 +31,32 @@ public enum SnippetPlace: Sendable {
             case "anywhere", "" => .Anywhere
             case "statement"    => .Statement
             case "declaration"  => .Declaration
+            case "attribute"    => .Attribute
             case "file"         => .File
             case _              => none
         }
     }
 
-    /// The kind of place the caret is in, from the text before it: inside
-    /// a type's braces or none, a declaration's; inside a function's or a
-    /// statement's, a statement's. Strings and comments are skipped.
-    // Workaround: sable lsp says nothing of the kind of a place
-    // (Rikarin/Sable#1411), so it is read from the text; undone by
-    // SableLang/Den#161.
+    /// Every place in a file, for one no language server tells the place of.
+    public static let all: SnippetPlace[] = [.Anywhere, .Statement, .Declaration, .Attribute]
+
+    /// The places a caret is at, of the kind the language server says
+    /// (`sable/placeKind`); none where no code goes. `statements` is whether
+    /// the file runs statements at its top.
     ///
     /// ```sable
-    /// assert(SnippetPlace.at(before: "") == .Declaration)
-    /// assert(SnippetPlace.at(before: "struct A {\n    ") == .Declaration)
-    /// assert(SnippetPlace.at(before: "struct A {\n    fn b() {\n        ") == .Statement)
-    /// assert(SnippetPlace.at(before: "fn b() {\n    let s = \"{\" // }\n    ") == .Statement)
-    /// assert(SnippetPlace.at(before: "fn b() {\n}\n") == .Declaration)
-    /// assert(SnippetPlace.at(before: "fn b() {\n    let q = '{'\n}\n") == .Declaration)
-    /// assert(SnippetPlace.at(before: "@code {\n    ") == .Declaration)
+    /// assert(SnippetPlace.of(kind: "typeMembers") == [.Declaration] && SnippetPlace.of(kind: "statement") == [.Statement])
+    /// assert(SnippetPlace.of(kind: "file", statements: true) == [.Declaration, .Statement])
+    /// assert(SnippetPlace.of(kind: "expression") == [.Anywhere] && SnippetPlace.of(kind: "comment").isEmpty)
     /// ```
-    public static fn at(before text: String) -> SnippetPlace {
-        // The line each open brace is on, the last innermost.
-        var openers: String[] = []
-        var reader = SourceReader()
-        for line in text.lines() {
-            let kinds = reader.read(line)
-            for (at, each) in line.toArray().enumerated() where kinds[at] == .Code {
-                if each == '{' {
-                    openers.append(line)
-                } else if each == '}' && !openers.isEmpty {
-                    openers.removeLast()
-                }
-            }
+    public static fn of(kind: String, statements: Bool = false) -> SnippetPlace[] {
+        return match kind {
+            case "file"                                  => statements ? [.Declaration, .Statement] : [.Declaration]
+            case "typeMembers"                           => [.Declaration]
+            case "statement"                             => [.Statement]
+            case "attribute"                             => [.Attribute]
+            case "comment", "string", "name", "disabled" => []
+            case _                                       => [.Anywhere]
         }
-
-        guard let opener = openers.last else {
-            return .Declaration
-        }
-
-        let words = opener.trimmed().split(" ").map { String($0) }
-        for word in words {
-            if ["struct", "class", "enum", "union", "protocol", "extension", "@code"].contains(word) {
-                return .Declaration
-            }
-
-            if ["fn", "init", "get", "set", "if", "for", "while", "match", "do", "else", "guard", "=>", "in"].contains(word) {
-                return .Statement
-            }
-        }
-
-        return .Statement
     }
 }

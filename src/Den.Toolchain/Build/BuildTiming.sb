@@ -1,48 +1,42 @@
 module Den.Toolchain
 
-/// A line of the table `sable build --timings` prints after a build: a
-/// phase with the time it took on the clock and on the processors and the
-/// memory at its end, or a count ("bodies checked"), or the peak memory.
-///
-/// Workaround (SableLang/Den#142, for Rikarin/Sable#1354): the table is read
-/// from its columns, as it is written only as text, and no unit's own time
-/// is in it.
+import Sable.Serialize.Json
+
+/// A part of what `sable build --timings` says of a build: a phase with the
+/// time it took on the clock and on the processors and the memory at its
+/// end, a unit compiled with its time on the clock, a count ("bodies
+/// checked"), or the peak memory.
 ///
 /// ```sable
-/// let read = BuildTiming.read([
-///     "   Compiling memprog v0.1.0 (.)",
-///     "     Timings                                         wall         cpu      peak",
-///     "                pass: version-loops                  32.7 ms     84.0 ms    267 MB",
-///     "                link                                722.4 ms    804.9 ms    327 MB",
-///     "                bodies checked                          1",
-///     "                peak memory                           327 MB",
-/// ])
-/// assert(read.count == 4 && read[0].name == "pass: version-loops" && read[0].wall == 32.7 && read[0].cpu == 84.0)
-/// assert(read[0].memory == "267 MB" && read[0].isTimed && read[1].wallText == "722 ms")
-/// assert(read[2].name == "bodies checked" && read[2].count == 1 && !read[2].isTimed)
-/// assert(read[3].name == "peak memory" && read[3].memory == "327 MB" && !read[3].isTimed)
-/// assert(BuildTiming.read(["no table here"]).isEmpty)
-/// var long = read[1]
-/// long.wall = 2154.1
-/// assert(long.wallText == "2.15 s")
+/// let line = "{\"type\":\"timings\",\"phases\":[{\"name\":\"link\",\"milliseconds\":722.4,\"processorMilliseconds\":804.9,\"peakBytes\":342884352}],\"counts\":[{\"name\":\"bodies checked\",\"count\":1}],\"units\":[{\"package\":\"den\",\"unit\":\"Den.Vim\",\"milliseconds\":2154.1,\"steps\":{\"sil\":2000.0,\"codegen\":154.1}},{\"package\":\"den\",\"unit\":null,\"milliseconds\":3.0,\"steps\":{}}],\"peakBytes\":342884352}"
+/// guard case .Timed(let read) = BuildMessage.read(line) else { fatalError("not timings") }
+/// assert(read.count == 5 && read[0].name == "link" && read[0].wall == 722.4 && read[0].cpu == 804.9)
+/// assert(read[0].memory == "327 MB" && read[0].kind == .Phase && read[0].wallText == "722 ms")
+/// assert(read[1].kind == .Unit && read[1].name == "den: Den.Vim" && read[1].wallText == "2.15 s" && read[1].steps == "sil 2.00 s, codegen 154 ms")
+/// assert(read[2].name == "den" && read[3].name == "bodies checked" && read[3].count == 1 && read[3].kind == .Count)
+/// assert(read[4].name == "peak memory" && read[4].memory == "327 MB" && read[4].kind == .Count)
 /// ```
 @derive(Equatable, Debug)
 public struct BuildTiming: Sendable {
     public var name: String
+    public var kind: BuildTimingKind
 
-    /// Milliseconds on the clock and on the processors, where it is timed.
+    /// Milliseconds on the clock, and a phase's on the processors.
     public var wall: F64 = 0
     public var cpu: F64 = 0
-    public var isTimed: Bool = false
 
-    /// The memory at its end ("267 MB"), or the peak; empty for a count.
+    /// The memory at a phase's end ("267 MB"), or the peak.
     public var memory: String = ""
 
     /// How many, for a count.
     public var count: Int? = none
 
-    public init(name: String) {
+    /// What a unit's time went to: "sil 2.00 s, codegen 154 ms".
+    public var steps: String = ""
+
+    public init(name: String, kind: BuildTimingKind) {
         self.name = name
+        self.kind = kind
     }
 
     /// Its time on the clock as a person reads it: milliseconds under a
@@ -61,62 +55,40 @@ public struct BuildTiming: Sendable {
         return milliseconds < 1 ? "<1 ms" : "\(Int(milliseconds.rounded())) ms"
     }
 
-    /// The table's lines, from those of a build: what comes after its
-    /// heading ("Timings … wall cpu peak").
-    public static fn read(_ lines: String[]) -> BuildTiming[] {
+    static fn megabytes(_ value: JsonValue) -> String => "\(BuildMessage.count(of: value, "peakBytes") / 1_048_576) MB"
+
+    static fn time(_ value: JsonValue, _ key: String) -> F64 => field(value, key).flatMap { asNumber($0) } ?? 0
+
+    /// What a `timings` message has: its phases, its units, its counts and
+    /// the peak memory.
+    static fn read(_ said: JsonValue) -> BuildTiming[] {
         var found: BuildTiming[] = []
-        var inTable = false
-        for line in lines {
-            let trimmed = line.trimmed()
-            if !inTable {
-                inTable = trimmed.hasPrefix("Timings") && trimmed.hasSuffix("peak")
-                continue
-            }
-
-            if let timing = BuildTiming.row(trimmed) {
-                found.append(timing)
-            }
+        for each in itemsOf(field(said, "phases") ?? .Null) {
+            var made = BuildTiming(name: BuildMessage.text(of: each, "name"), kind: .Phase)
+            made.wall = time(each, "milliseconds")
+            made.cpu = time(each, "processorMilliseconds")
+            made.memory = megabytes(each)
+            found.append(made)
         }
 
+        for each in itemsOf(field(said, "units") ?? .Null) {
+            let package = BuildMessage.text(of: each, "package")
+            let unit = BuildMessage.text(of: each, "unit")
+            var made = BuildTiming(name: unit.isEmpty ? package : "\(package): \(unit)", kind: .Unit)
+            made.wall = time(each, "milliseconds")
+            made.steps = membersOf(field(each, "steps") ?? .Null).map { "\($0.key) \(duration(asNumber($0.value) ?? 0))" }.joined(separator: ", ")
+            found.append(made)
+        }
+
+        for each in itemsOf(field(said, "counts") ?? .Null) {
+            var made = BuildTiming(name: BuildMessage.text(of: each, "name"), kind: .Count)
+            made.count = BuildMessage.count(of: each, "count")
+            found.append(made)
+        }
+
+        var peak = BuildTiming(name: "peak memory", kind: .Count)
+        peak.memory = megabytes(said)
+        found.append(peak)
         return found
-    }
-
-    // A row: its name, then two spaces or more, then its values, each a
-    // number and maybe a unit.
-    static fn row(_ trimmed: String) -> BuildTiming? {
-        let columns = trimmed.split("  ").map { String($0).trimmed() }.filter { !$0.isEmpty }
-        guard columns.count >= 2 else {
-            return none
-        }
-
-        var made = BuildTiming(name: columns[0])
-        let values = columns.dropFirst(1).map { $0 }
-        var times: F64[] = []
-        for value in values where value.hasSuffix(" ms") {
-            if let time = try? F64.parse(String(value.dropLast(3)).trimmed()) {
-                times.append(time)
-            }
-        }
-
-        let memory = values.first(where: { $0.hasSuffix(" MB") || $0.hasSuffix(" GB") || $0.hasSuffix(" KB") })
-        if times.count == 2 {
-            made.wall = times[0]
-            made.cpu = times[1]
-            made.isTimed = true
-            made.memory = memory ?? ""
-            return made
-        }
-
-        if values.count == 1, let number = try? Int.parse(values[0]) {
-            made.count = number
-            return made
-        }
-
-        if values.count == 1, let memory {
-            made.memory = memory
-            return made
-        }
-
-        return none
     }
 }

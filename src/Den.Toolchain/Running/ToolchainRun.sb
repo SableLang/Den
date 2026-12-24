@@ -38,11 +38,30 @@ public final class ToolchainRun {
         start(program, arguments, in: folder, given)
     }
 
-    fn start(_ program: String, _ arguments: String[], in folder: String, _ environment: String[]) {
+    /// Starts a line as the system's shell runs it at a prompt: a scheme's
+    /// step. What it writes is a program's.
+    public init(step line: String, in folder: String, environment: String[] = []) {
+        #if os(windows)
+        let shell = ("cmd.exe", ["/D", "/S", "/C"], "\"chcp 65001 >nul & \(line)\"")
+        #else
+        let shell = ("/bin/sh", ["-c", line], "")
+        #endif
+        command = ToolchainCommand("Step", "Running a step", [line])
+        isProgram = true
+        start(shell.0, shell.1, line: shell.2, in: folder, environment)
+    }
+
+    // `line`, where there is one, is the rest of the command line on Windows,
+    // passed as it is.
+    fn start(_ program: String, _ arguments: String[], line: String = "", in folder: String, _ environment: String[]) {
         let events = self.events
         let input = self.input
         let isProgram = self.isProgram
         var made = Command(program).arguments(arguments).workingDirectory(folder).stdin(isProgram ? .Piped : .Null).stdout(.Piped).stderr(.Piped)
+        if !line.isEmpty {
+            made = made.rawArgument(line)
+        }
+
         for each in environment {
             let name = each.split("=")[0]
             made = made.environment(name, String(each.dropFirst(name.count + 1)))

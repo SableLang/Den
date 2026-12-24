@@ -15,7 +15,7 @@ Windows build but are less tried.
 
 You need:
 
-- **Sable 0.24.0**, from the installer (`~/.sable/bin/sable`). A project that
+- **Sable 0.25.0**, from the installer (`~/.sable/bin/sable`). A project that
   pins another version offers to install it.
 - **git**, for Source Control.
 - **lldb-dap**, for debugging: it comes with Xcode's command line tools on a
@@ -184,8 +184,8 @@ with no more than that.
   Renaming a file named after its type (`Shape.sb`) offers to rename the type
   too, wherever it is used: both are previewed, made and undone as one.
   A Sable file moved to another module's folder offers to change its `module`
-  line, and says which imports and `public`s are then missing: those you add
-  yourself. ⌘Z takes the line and the move back together.
+  line, the imports of every file that needs it, and what has to be `public`
+  for that. ⌘Z takes all of it and the move back together.
   Moving or renaming a file or folder that `package.sb` or `workspace.sb`
   names (a target's `path:`, the readme) shows you where, and offers to
   update it; ⌘Z takes that back too.
@@ -281,8 +281,9 @@ A scheme can also have:
   function or test under the caret.
 - **Packages:** add from the registry, update and remove dependencies; New
   Package (⇧⌘N); workspaces (`workspace.sb`) open as one project.
-- **Toolchains** (Window ▸ Toolchains…): install, pin and remove Sable
-  versions, Linux sysroots, and the build cache.
+- **Toolchains** (Window ▸ Toolchains…): the newest Sable versions there are
+  to install, and any other by its number; pin and remove them; Linux
+  sysroots, and the build cache.
 - **Documentation** (⌃⇧⌘D): `sable doc`, opened in the browser.
 
 ### Debugging
@@ -290,9 +291,9 @@ A scheme can also have:
 Debug (⇧⌘R) builds the program and starts it under the debugger.
 
 - **Breakpoints:** click beside a line number, or ⌘\. A click on one turns it
-  off and on; Edit Breakpoint gives it a condition, hits to ignore, a message
-  to log instead of stopping, a thread, or a group. The Breakpoints navigator
-  lists them.
+  off and on; Edit Breakpoint gives it a condition in Sable (`names.count > 2`),
+  hits to ignore, a message to log instead of stopping, a thread, or a group.
+  The Breakpoints navigator lists them.
 - **Stopped:** the line and why are shown in the editor, with what its names
   hold. The variables can be opened and changed; the console evaluates, and
   takes lldb's own commands after `lldb`.
@@ -563,8 +564,7 @@ Each has an issue with what it will take.
   ([#93](https://github.com/SableLang/Den/issues/93)).
 - **Diagrams** ([#102](https://github.com/SableLang/Den/issues/102)): a
   type's members, call graphs, dragging nodes, and a diagram of the code
-  you pick; a module's imports are read from its files, so one under a
-  feature that is off still shows.
+  you pick.
 - **Snippets:** dragging one into the editor
   ([#156](https://github.com/SableLang/Den/issues/156)) and postfix templates
   ([#158](https://github.com/SableLang/Den/issues/158)).

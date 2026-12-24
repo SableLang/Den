@@ -247,12 +247,11 @@ extension DenApp {
             }
 
             let text = lines.joined(separator: "\n")
-            let tab: OpenDocument
-            if let there = documents.items.first(where: { $0.isDisassembly }) {
-                there.take(text)
-                tab = there
+            let there = documents.items.first(where: { $0.isDisassembly })
+            let tab = there ?? OpenDocument(path: "", title: "Disassembly.s", text: text)
+            if there != none {
+                tab.take(text)
             } else {
-                tab = OpenDocument(path: "", title: "Disassembly.s", text: text)
                 tab.isGenerated = true
                 tab.isDisassembly = true
                 documents.add(tab)
@@ -367,34 +366,10 @@ extension DenApp {
         showInstructions(select: false)
 
         let place = TextPosition(line: frame.line - 1, column: 0)
-        guard let library = frame.library else {
-            let path = debugger.now(frame.path)
-            documents.open(path)
-            if documents.active?.path == "\(FilePath(path).absolute().lexicallyNormalized())" {
-                reveal(place)
-            }
-
-            return
-        }
-
-        // The language server's copy, where it has written one.
-        let copy = Environment.temporaryDirectory.appending("sable-lsp").appending("lib").appending("lib").appending(library)
-        if File.exists(copy) {
-            documents.open("\(copy)")
+        let path = debugger.now(frame.path)
+        documents.open(path)
+        if documents.active?.path == "\(FilePath(path).absolute().lexicallyNormalized())" {
             reveal(place)
-            return
-        }
-
-        let app = self
-        let index = debugger.session?.chosen ?? 0
-        debugger.session?.source(ofFrame: index) { text in
-            if text.isEmpty {
-                app.console.write("The debugger has no text of \(library)", kind: "warning")
-                return
-            }
-
-            documents.show(generated: text, called: WholePath.name(library), at: frame.path)
-            app.reveal(place)
         }
     }
 

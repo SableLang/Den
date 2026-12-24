@@ -4,6 +4,15 @@ import Sable.Serialize.Json
 
 /// A breakpoint as a session is given it: at a line of a file, or where a
 /// function starts.
+///
+/// A condition goes in a comment lldb sees nothing in, for Sable's plugin to
+/// read: C, which lldb reads, may mean another thing by it.
+///
+/// ```sable
+/// var one = DebugBreakpoint(1, path: "/p/a.sb", line: 4)
+/// one.condition = "box.items.count > 2"
+/// assert(render(one.json).contains("1 // sable: box.items.count > 2"))
+/// ```
 @derive(Equatable, Debug)
 public struct DebugBreakpoint: Sendable {
     /// What its owner knows it by, above 0.
@@ -16,7 +25,7 @@ public struct DebugBreakpoint: Sendable {
     /// The function's whole name, as the debugger has it.
     public var function: String = ""
 
-    /// It stops only where this holds, as lldb reads it; empty for always.
+    /// It stops only where this holds, as Sable reads it; empty for always.
     public var condition: String = ""
 
     /// It stops only from this many times on, as lldb reads it; empty for
@@ -46,7 +55,7 @@ public struct DebugBreakpoint: Sendable {
     public var json: JsonValue {
         get {
             var members = [function.isEmpty ? member("line", integer(line)) : member("name", text(function))]
-            for (key, value) in [("condition", condition), ("hitCondition", hitCount), ("logMessage", message)] {
+            for (key, value) in [("condition", condition.isEmpty ? "" : "1 // sable: \(condition)"), ("hitCondition", hitCount), ("logMessage", message)] {
                 if !value.isEmpty && (key != "logMessage" || function.isEmpty) {
                     members.append(member(key, text(value)))
                 }

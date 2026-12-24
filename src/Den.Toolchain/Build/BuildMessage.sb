@@ -14,7 +14,10 @@ import Sable.Serialize.Json
 /// let going = BuildMessage.read("{\"type\":\"progress\",\"what\":\"build\",\"done\":1,\"total\":2,\"unit\":\"checking\"}")
 /// if case .Progress(let progress) = going { assert(progress.said == "1 of 2 · checking") } else { assert(false) }
 /// let made = BuildMessage.read("{\"type\":\"artifact\",\"kind\":\"executable\",\"name\":\"den\",\"path\":\"/p/target/dev/den\",\"profile\":\"dev\"}")
-/// if case .Made(let path, let kind) = made { assert(path == "/p/target/dev/den" && kind == "executable") } else { assert(false) }
+/// if case .Made(let path, let kind, let name) = made { assert(path == "/p/target/dev/den" && kind == "executable" && name == "dev/den") } else { assert(false) }
+/// let timed = BuildMessage.read("{\"type\":\"timings\",\"phases\":[],\"counts\":[],\"units\":[],\"peakBytes\":1048576}")
+/// if case .Timed(let timings) = timed { assert(timings.count == 1) } else { assert(false) }
+/// if case .Noted = BuildMessage.read("{\"type\":\"step\",\"step\":\"parse\"}") { } else { assert(false) }
 /// let said = BuildMessage.read("hello")
 /// if case .Output(let text) = said { assert(text == "hello") } else { assert(false) }
 /// ```
@@ -26,8 +29,16 @@ public union BuildMessage: Sendable {
     /// How far it has got.
     Progress(progress: BuildProgress)
 
-    /// What it made: an executable, a library, with its path.
-    Made(path: String, kind: String)
+    /// What it made: an executable, a library, with its path, and what it is
+    /// known by, its profile and its name.
+    Made(path: String, kind: String, name: String)
+
+    /// What each part of a build took (`--timings`).
+    Timed(timings: BuildTiming[])
+
+    /// What Den has nothing to show for: a step begun or ended, the cache
+    /// looked into.
+    Noted
 
     /// A diagnostic at a place in a file.
     Found(issue: Issue)
@@ -51,11 +62,23 @@ public union BuildMessage: Sendable {
         }
 
         if kind == "progress" {
-            return .Progress(progress: BuildProgress(what: text(of: value, "what"), done: count(of: value, "done"), total: count(of: value, "total"), unit: text(of: value, "unit")))
+            return .Progress(progress: .read(value))
         }
 
         if kind == "artifact" {
-            return .Made(path: text(of: value, "path"), kind: text(of: value, "kind"))
+            return .Made(path: text(of: value, "path"), kind: text(of: value, "kind"), name: "\(text(of: value, "profile"))/\(text(of: value, "name"))")
+        }
+
+        if kind == "output" {
+            return .Output(text: text(of: value, "text"))
+        }
+
+        if kind == "timings" {
+            return .Timed(timings: BuildTiming.read(value))
+        }
+
+        if kind == "step" || kind == "cache" {
+            return .Noted
         }
 
         if kind != "diagnostic" {
@@ -81,6 +104,21 @@ public union BuildMessage: Sendable {
 
     /// A member's text; empty for one that is not there or no text.
     public static fn text(of value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+
+    /// A member that is true or false; false for one that is not there.
+    public static fn flag(of value: JsonValue, _ key: String) -> Bool => field(value, key).flatMap { asBool($0) } ?? false
+
+    /// The objects of a type among the lines of `--message-format json`.
+    static fn objects(_ lines: String[], of type: String) -> JsonValue[] {
+        var found: JsonValue[] = []
+        for line in lines where line.hasPrefix("{") {
+            if let value = try? parse(line), text(of: value, "type") == type {
+                found.append(value)
+            }
+        }
+
+        return found
+    }
 
     static fn count(of value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
 

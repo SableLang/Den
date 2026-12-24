@@ -35,18 +35,20 @@ final class ProjectMaker {
         problem.value = ""
         isMaking.value = true
         making = project
-        guard let arguments = project.arguments else {
-            finish(wish, then)
+        do {
+            try project.begin()
+        } catch {
+            fail("\(project.path) could not be made: \(error)")
             return
         }
 
         var command = ["sable"] as String[]
-        command.append(contentsOf: arguments)
-        commands.run(command, in: project.folder, then: [weak self] { succeeded, lines in
+        command.append(contentsOf: project.arguments)
+        commands.run(command, in: project.place, then: [weak self] { succeeded, lines in
             if succeeded {
                 self?.finish(wish, then)
             } else {
-                self?.fail(lines.last(where: { !$0.trimmed().isEmpty }) ?? "sable new failed, and did not say why")
+                self?.fail(lines.last(where: { !$0.trimmed().isEmpty }) ?? "sable failed, and did not say why")
             }
         })
     }

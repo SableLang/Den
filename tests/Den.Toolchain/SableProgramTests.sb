@@ -1,7 +1,7 @@
 module SableProgramTests
 
-// SableProgram, SableInstaller, ProgramFile and ShellStep (Den.Toolchain): the
-// sable that is installed, installing it, a program's file and a scheme's step, as Windows has them and
+// SableProgram, SableInstaller and ProgramFile (Den.Toolchain): the sable that
+// is installed, installing it, and a program's file, as Windows has them and
 // as the others do.
 
 import Den.Toolchain
@@ -43,13 +43,4 @@ fn theInstallerIsTakenWholeBeforeItIsRun() {
 @test
 fn aProgramEndsInExeOnWindowsAlone() {
     expect(ProgramFile.name("brk", onWindows: true) == "brk.exe" && ProgramFile.name("brk", onWindows: false) == "brk")
-}
-
-@test
-fn aStepIsWrittenWithItsQuotes() {
-    let folder = home([])
-    let path = try! ShellStep.write("mkdir \"new folder\"", in: folder.path)
-    expect(path.hasPrefix("target\\den\\step-") && !path.contains(" "))
-    let name = path.split("\\").last ?? ""
-    expect((try! File.read(folder.path.appending("target/den/\(name)"))).contains("\r\nmkdir \"new folder\"\r\n"))
 }

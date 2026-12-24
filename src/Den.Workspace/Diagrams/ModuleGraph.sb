@@ -3,28 +3,24 @@ module Den.Workspace
 import Sable.IO
 
 /// The project's modules and what each imports, for Diagrams ▸ Module
-/// Dependencies: a node for each module of each member, and for each
-/// package imported, its modules folded into one by the first part of
-/// their names; an edge from a module to each it imports.
-///
-/// Workaround: what a module imports is read from its files' `import`
-/// lines, and a package's modules are told by the first part of their
-/// names, as `sable tree --json` says neither (Rikarin/Sable#1420); undone
-/// by #163.
+/// Dependencies, as `sable tree --json` says them: a node for each module of
+/// each member, and for each package imported, its modules as one; an edge
+/// from a module to each it imports.
 ///
 /// ```sable
-/// let files = [
-///     ("/p/src/App/App.sb", "module App\n\nimport Core\nimport Anbu.Controls\nimport Sable.IO\n"),
-///     ("/p/src/App/View.sb", "module App\nimport Core.Text\n"),
-///     ("/p/src/Core/Core.sb", "module Core\n"),
-///     ("/p/src/Core/Text.sb", "module Core.Text\nimport Core\n"),
-/// ]
-/// let graph = ModuleGraph.make(files, modules: ["App": "app", "Core": "app", "Core.Text": "app"])
-/// assert(graph.nodes.map { $0.name } == ["App", "Core", "Core.Text", "Anbu"])
-/// assert(graph.nodes[0].path == "/p/src/App/App.sb" && graph.nodes[3].kind == "package")
-/// assert(graph.edges.map { "\(graph.nodes[$0.0].name)>\(graph.nodes[$0.1].name)" } == ["App>Core", "App>Anbu", "App>Core.Text", "Core.Text>Core"])
+/// let tree = PackageTree.read("""
+///     {"root": "/p", "members": [{"name": "app", "directory": "/p",
+///       "targets": [{"kind": "binary", "name": "app", "path": "/p/src/main.sb", "module": "Main", "imports": ["App"]}],
+///       "modules": [{"name": "App", "imports": ["Core", "Core.Text", "Anbu.Controls", "Sable.IO"]},
+///                   {"name": "Core", "imports": []}, {"name": "Core.Text", "imports": ["Core"]}]}],
+///      "packages": [{"name": "anbu", "modules": [{"name": "Anbu.Controls", "imports": []}]}]}
+///     """)!
+/// let graph = ModuleGraph.make(tree, files: ["App": "/p/src/App/App.sb"])
+/// assert(graph.nodes.map { $0.name } == ["App", "Core", "Core.Text", "Main", "anbu"])
+/// assert(graph.nodes[0].path == "/p/src/App/App.sb" && graph.nodes[3].path == "/p/src/main.sb" && graph.nodes[4].kind == "package")
+/// assert(graph.edges.map { "\(graph.nodes[$0.0].name)>\(graph.nodes[$0.1].name)" } == ["App>Core", "App>Core.Text", "App>anbu", "Core.Text>Core", "Main>App"])
 /// assert(graph.cycles.isEmpty)
-/// let withStandard = ModuleGraph.make(files, modules: ["App": "app", "Core": "app", "Core.Text": "app"], standard: true)
+/// let withStandard = ModuleGraph.make(tree, files: [:], standard: true)
 /// assert(withStandard.nodes.last!.name == "Sable" && withStandard.nodes.last!.kind == "standard")
 /// ```
 public struct ModuleGraph: Sendable {
@@ -37,84 +33,32 @@ public struct ModuleGraph: Sendable {
 
     public fn index(of name: String) -> Int? => nodes.firstIndex(where: { $0.name == name })
 
-    /// The module a file's text declares, and what it imports, in order:
-    /// its `module` line and its `import` lines (`public import` too).
-    ///
-    /// ```sable
-    /// let (name, imports) = ModuleGraph.imports(in: "// a note\nmodule Den.Vim\n\nimport Sable.Text\npublic import Den.Workspace\n\nfn a() { let import = 1 }\n")
-    /// assert(name == "Den.Vim" && imports == ["Sable.Text", "Den.Workspace"])
-    /// ```
-    public static fn imports(in text: String) -> (String, String[]) {
-        var name = ""
-        var imports: String[] = []
-        for line in text.lines() {
-            var words = "\(line)".trimmed().split(" ").filter { !$0.isEmpty }
-            if words.first == "public" {
-                words.remove(at: 0)
-            }
-
-            if words.count < 2 {
-                continue
-            }
-
-            if words[0] == "module" && name.isEmpty {
-                name = words[1]
-            } else if words[0] == "import" {
-                imports.append(words[1])
-            }
-        }
-
-        return (name, imports)
-    }
-
-    /// The graph of some files' texts, by path, of the modules given with
-    /// their members: a module in no member given is left out, and what
-    /// it imports is a module given or, folded by its first name, a
-    /// package; the standard library (`Sable`) only where asked.
-    public static fn make(_ files: (String, String)[], modules: [String: String], standard: Bool = false) -> ModuleGraph {
+    /// The graph of a project's modules, each with the file it is opened at;
+    /// the standard library (`Sable`) only where asked.
+    public static fn make(_ tree: PackageTree, files: [String: String], standard: Bool = false) -> ModuleGraph {
         var graph = ModuleGraph()
-        var read: (String, String, String[])[] = []
-        for (path, text) in files {
-            let (name, imports) = ModuleGraph.imports(in: text)
-            if modules[name] != none {
-                read.append((path, name, imports))
+        var imports: [String: String[]] = [:]
+        for member in tree.members {
+            for (name, imported) in member.imports where graph.index(of: name) == none {
+                graph.nodes.append(ModuleNode(name: name, kind: "module", member: member.name, path: member.programModules[name] ?? files[name] ?? ""))
+                imports[name] = imported
             }
         }
 
-        // The modules first, by name, each opened at its index file.
-        var names: String[] = []
-        for (name, _) in modules {
-            names.append(name)
-        }
-
-        for name in names.sorted() {
-            let mine = read.filter { $0.1 == name }
-            if mine.isEmpty {
-                continue
-            }
-
-            let last = name.split(".").last ?? name
-            let index = mine.first(where: { FilePath($0.0).fileName == "\(last).sb" }) ?? mine[0]
-            graph.nodes.append(ModuleNode(name: name, kind: "module", member: modules[name] ?? "", path: index.0))
-        }
-
-        for (_, name, imports) in read {
-            guard let from = graph.index(of: name) else {
-                continue
-            }
-
-            for imported in imports {
+        graph.nodes.sort(by: { $0.name < $1.name })
+        for (from, node) in graph.nodes.enumerated() {
+            for imported in imports[node.name] ?? [] {
                 var to = graph.index(of: imported)
                 if to == none {
-                    let first = imported.split(".")[0]
-                    let kind = first == "Sable" ? "standard" : "package"
-                    if kind == "standard" && !standard {
+                    let isStandard = tree.packages[imported] == none && imported.split(".")[0] == "Sable"
+                    if isStandard && !standard {
                         continue
                     }
 
-                    to = graph.index(of: first)
+                    let name = tree.packages[imported] ?? "\(imported.split(".")[0])"
+                    to = graph.nodes.firstIndex(where: { !$0.isModule && $0.name == name })
                     if to == none {
-                        graph.nodes.append(ModuleNode(name: first, kind: kind))
+                        graph.nodes.append(ModuleNode(name: name, kind: isStandard ? "standard" : "package"))
                         to = graph.nodes.count - 1
                     }
                 }
@@ -128,24 +72,37 @@ public struct ModuleGraph: Sendable {
         return graph
     }
 
-    /// The graph of a project's modules, as `sable tree --json` lists them
-    /// by member, read from the `.sb` files under each member's `src`.
+    /// The graph of a project's modules, the file each is opened at looked
+    /// for under its member's `src`: the one named after it, else its first.
     public static fn read(_ tree: PackageTree, standard: Bool = false) -> ModuleGraph {
-        var modules: [String: String] = [:]
-        var files: (String, String)[] = []
+        var files: [String: String] = [:]
         for member in tree.members {
-            for name in member.modules {
-                modules[name] = member.name
-            }
-
             for file in Project.files(in: FilePath(member.directory).appending("src")) where file.path.hasSuffix(".sb") {
-                if let text = try? File.read(FilePath(file.path)) {
-                    files.append((file.path, text))
+                guard let text = try? File.read(FilePath(file.path)) else {
+                    continue
+                }
+
+                let name = ModuleGraph.module(of: text)
+                if files[name] == none || file.name == "\(name.split(".").last ?? name).sb" {
+                    files[name] = file.path
                 }
             }
         }
 
-        return .make(files, modules: modules, standard: standard)
+        return .make(tree, files: files, standard: standard)
+    }
+
+    /// The module a file's text says it is of; empty for none.
+    ///
+    /// ```sable
+    /// assert(ModuleGraph.module(of: "// a note\nmodule Den.Vim\n\nimport Sable.Text\n") == "Den.Vim")
+    /// ```
+    public static fn module(of text: String) -> String {
+        for line in text.lines() where line.hasPrefix("module ") {
+            return "\(line)".trimmed().split(" ").filter { !$0.isEmpty }.map { String($0) }[1]
+        }
+
+        return ""
     }
 
     /// The edges that are in a cycle, by position: those whose end leads

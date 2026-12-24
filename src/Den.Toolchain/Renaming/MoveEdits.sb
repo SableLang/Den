@@ -1,0 +1,68 @@
+module Den.Toolchain
+
+import Den.Workspace
+
+/// What the language server changes with Sable files moved to another
+/// module's folder (`workspace/willRenameFiles`): their `module` lines, the
+/// imports of theirs and of what uses them, and what is made public for it.
+/// It is asked while the files are where they were, and the edits are made
+/// once they are moved, so they are of the files' new paths here.
+///
+/// ```sable
+/// let line = { (at: Int) in ServerRange(start: ServerPlace(line: at, unit: 0), end: ServerPlace(line: at + 1, unit: 0)) }
+/// let texts = ["/p/B/Pair.sb": "module A\n\nfn half() { }\n", "/p/A/Use.sb": "module A\n\nhalf()\n"]
+/// let edits = [
+///     ServerEdit(path: "/p/A/Pair.sb", range: line(0), text: "module B\n"),
+///     ServerEdit(path: "/p/A/Pair.sb", range: line(2), text: "public fn half() { }\n", annotation: "access"),
+///     ServerEdit(path: "/p/A/Use.sb", range: line(1), text: "\nimport B\n\n"),
+/// ]
+/// let made = MoveEdits.make(edits, moved: [("/p/A/Pair.sb", "/p/B/Pair.sb")], read: { texts[$0] }, isReadOnly: { _ in false })
+/// assert(made.problems.isEmpty && made.changes.map { $0.0 } == ["/p/B/Pair.sb", "/p/A/Use.sb"])
+/// assert(made.changes.map { $0.1 } == ["module B\n\npublic fn half() { }\n", "module A\n\nimport B\n\nhalf()\n"])
+/// assert(made.madePublic == ["public fn half()"])
+/// let stale = MoveEdits.make(edits, moved: [], read: { _ in "" }, isReadOnly: { $0.hasSuffix("Use.sb") })
+/// assert(stale.problems == ["Pair.sb changed since the server was asked", "Use.sb is read-only"])
+/// ```
+public struct MoveEdits: Sendable {
+    /// Each file's path and its text once changed.
+    public var changes: (String, String)[] = []
+
+    /// The declarations made public, each its first line.
+    public var madePublic: String[] = []
+
+    /// What stops it: it is made whole or not at all.
+    public var problems: String[] = []
+
+    public static fn make(_ edits: ServerEdit[], moved: (String, String)[], read: (String) -> String?, isReadOnly: (String) -> Bool) -> MoveEdits {
+        var made = MoveEdits()
+        var paths: String[] = []
+        for edit in edits where !paths.contains(edit.path) {
+            paths.append(edit.path)
+        }
+
+        for path in paths {
+            let now = moved.first(where: { $0.0 == path })?.1 ?? path
+            let name = WholePath.name(now)
+            if isReadOnly(now) {
+                made.problems.append("\(name) is read-only")
+                continue
+            }
+
+            guard let text = read(now), let after = RenameFile.applied(edits.filter { $0.path == path }, to: text) else {
+                made.problems.append("\(name) changed since the server was asked")
+                continue
+            }
+
+            made.changes.append((now, after))
+        }
+
+        // Annotated, for the user to know of: it is seen from outside after.
+        for edit in edits where !edit.annotation.isEmpty {
+            for line in edit.text.lines() where line.trimmed().hasPrefix("public ") {
+                made.madePublic.append((line.split("{").first.map { String($0) } ?? line).trimmed())
+            }
+        }
+
+        return made
+    }
+}

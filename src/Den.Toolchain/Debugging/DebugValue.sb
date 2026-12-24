@@ -21,6 +21,10 @@ public struct DebugValue: Sendable {
     /// one with none.
     public var reference: Int = 0
 
+    /// How many parts Sable's plugin says it has, where that read it: they are
+    /// asked for by its expression.
+    public var count: Int = 0
+
     /// What evaluates to it; empty where nothing does.
     public var expression: String = ""
 
@@ -48,6 +52,16 @@ public struct DebugValue: Sendable {
         }
     }
 
+    /// Whether it has parts to show.
+    public var hasParts: Bool => reference > 0 || count > 0
+
+    /// Read as the protocol writes it, or as Sable's plugin does
+    /// (`sable-eval`).
+    ///
+    /// ```sable
+    /// let read = DebugValue.read(try! parse("{\"name\":\"items\",\"expression\":\"box.items\",\"type\":\"Int[]\",\"value\":\"count = 3\",\"count\":3}"))
+    /// assert(read.name == "items" && read.expression == "box.items" && read.shown == "count = 3" && read.hasParts)
+    /// ```
     static fn read(_ said: JsonValue) -> DebugValue {
         var made = DebugValue(
             name: BuildMessage.text(of: said, "name"),
@@ -55,47 +69,10 @@ public struct DebugValue: Sendable {
             value: BuildMessage.text(of: said, field(said, "result") != none ? "result" : "value")
         )
         made.reference = ServerRange.number(said, "variablesReference")
-        made.expression = BuildMessage.text(of: said, "evaluateName")
+        made.count = ServerRange.number(said, "count")
+        made.expression = BuildMessage.text(of: said, field(said, "expression") != none ? "expression" : "evaluateName")
         made.memory = BuildMessage.text(of: said, "memoryReference")
         made.declaration = ServerRange.number(said, "declarationLocationReference")
         return made
-    }
-
-    /// What Sable's formatters printed of an expression, for people to read:
-    /// `(Int) total = 3`, or `(Int) 3`; none for an error.
-    ///
-    /// ```sable
-    /// let read = DebugValue.read(printed: "((Int) -> Int) names.count = 3\n", of: "names.count")
-    /// assert(read?.type == "(Int) -> Int" && read?.value == "3")
-    /// assert(DebugValue.read(printed: "(Int) 3\n", of: "a.b")?.value == "3")
-    /// assert(DebugValue.read(printed: "error: no name x", of: "x") == none)
-    /// ```
-    public static fn read(printed said: String, of expression: String) -> DebugValue? {
-        let text = said.trimmed()
-        if !text.hasPrefix("(") {
-            return none
-        }
-
-        var depth = 0
-        var type = ""
-        var rest = ""
-        var isPast = false
-        for character in text {
-            if isPast {
-                rest += "\(character)"
-                continue
-            }
-
-            depth += character == '(' ? 1 : (character == ')' ? -1 : 0)
-            if depth == 0 {
-                isPast = true
-            } else if !(depth == 1 && type.isEmpty && character == '(') {
-                type += "\(character)"
-            }
-        }
-
-        rest = rest.trimmed()
-        let named = "\(expression) = "
-        return DebugValue(name: expression, type: type, value: rest.hasPrefix(named) ? String(rest.dropFirst(named.count)) : rest)
     }
 }

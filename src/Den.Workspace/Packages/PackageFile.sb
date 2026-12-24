@@ -8,6 +8,7 @@ module Den.Workspace
 /// let file = PackageFile.of("/Users/me/.sable/cache/git/checkouts/Anbu-fef33b/409221/src/Document.sb")
 /// assert(file?.package == "Anbu")
 /// assert(file?.path == "src/Document.sb")
+/// assert(PackageFile.of("/Users/me/.sable/sources/cd88f1/lib/Sable.Core/Array.sb")?.path == "Sable.Core/Array.sb")
 /// assert(PackageFile.of("/Users/me/Den/src/main.sb") == none)
 /// ```
 @derive(Equatable, Debug)
@@ -34,7 +35,12 @@ public struct PackageFile: Sendable {
                 return PackageFile(package: name.joined(separator: "-"), path: rest(of: parts, from: at + 3))
             }
 
-            // …/sable-lsp/lib/lib/…
+            // …/.sable/sources/<hash>/lib/Sable.Core/…, the debugger's
+            if parts[at] == "sources" && at + 4 < parts.count && parts[at + 2] == "lib" && parts[at + 3].hasPrefix("Sable.") {
+                return PackageFile(package: "Sable", path: rest(of: parts, from: at + 3))
+            }
+
+            // …/sable-lsp/lib/lib/…, the language server's
             if parts[at] == "sable-lsp" && at + 3 < parts.count {
                 return PackageFile(package: "Sable", path: rest(of: parts, from: at + 3))
             }

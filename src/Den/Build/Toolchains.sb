@@ -8,16 +8,14 @@ import Sable.IO
 // The Toolchains window: the Sable toolchains on this computer, which is the
 // default and which the project pins; installing one, making it the
 // default, pinning it and removing it; the sysroots for building for Linux;
-// and the build cache. Every change is a `sable` command. Which toolchains
-// there are to install cannot be asked yet (Rikarin/Sable#1178), so a
-// version is typed.
+// and the build cache. Every change is a `sable` command.
 final class Toolchains: ProjectPart {
     var project: Project
     let sable: SableCommands
     let console: Console
 
     // The window is open, and its page, as the commands that open it say;
-    // the toolchains as last read, and each one's size on disk, by version;
+    // the toolchains as last read, the versions there are to install, and each one's size on disk, by version;
     // the sysroots there are; what `sable cache list` said, once read; the
     // version typed to install, cleared once it is; and the last command's
     // state. The window (ToolchainsWindow) works out what it shows from
@@ -25,8 +23,9 @@ final class Toolchains: ProjectPart {
     let isOpen: Signal<Bool> = Signal(false)
     let tab: Signal<String> = Signal("toolchains")
     let installed: Signal<InstalledToolchain[]> = Signal([])
+    let offered: Signal<String[]> = Signal([])
     let sizes: Signal<[String: String]> = Signal([:])
-    let targets: Signal<SysrootTarget[]> = Signal([])
+    let targets: Signal<BuildTarget[]> = Signal([])
     let cache: Signal<String[]> = Signal([])
     let isCacheRead: Signal<Bool> = Signal(false)
     let version: Signal<String> = Signal("")
@@ -82,7 +81,7 @@ final class Toolchains: ProjectPart {
     fn list() {
         let toolchains = self
         status.value = "Reading the toolchains…"
-        sable.run(["toolchain", "list"], in: folder) { succeeded, lines in
+        sable.run(["toolchain", "list", "--message-format", "json"], in: folder) { succeeded, lines in
             toolchains.status.value = ""
             if !succeeded && lines.isEmpty {
                 toolchains.problem.value = SableProgram.advice
@@ -91,6 +90,13 @@ final class Toolchains: ProjectPart {
 
             toolchains.installed.value = InstalledToolchain.read(lines)
             toolchains.measure()
+        }
+
+        // Asked of the releases, so it may take a while, or not be told.
+        sable.run(["toolchain", "list", "--available", "--message-format", "json"], in: folder) { succeeded, lines in
+            if succeeded {
+                toolchains.offered.value = InstalledToolchain.offered(lines)
+            }
         }
     }
 
@@ -195,12 +201,12 @@ final class Toolchains: ProjectPart {
 
     fn listTargets() {
         let toolchains = self
-        sable.run(["target", "list"], in: folder) { _, lines in
-            toolchains.targets.value = SysrootTarget.read(lines)
+        sable.run(["target", "list", "--message-format", "json"], in: folder) { _, lines in
+            toolchains.targets.value = BuildTarget.read(lines).filter { $0.hasSysroot }
         }
     }
 
-    fn add(_ target: SysrootTarget) {
+    fn add(_ target: BuildTarget) {
         let toolchains = self
         runs?(ToolchainCommand("Add \(target.triple)", "Adding the sysroot for \(target.triple)", ["target", "add", target.triple])) { _ in
             toolchains.listTargets()
@@ -208,7 +214,7 @@ final class Toolchains: ProjectPart {
         }
     }
 
-    fn removeTarget(_ target: SysrootTarget) {
+    fn removeTarget(_ target: BuildTarget) {
         let toolchains = self
         confirm("Remove the sysroot for \(target.triple)? Building for it downloads it again.") {
             toolchains.sable.run(["target", "remove", target.triple], in: toolchains.folder) { _, _ in
@@ -249,6 +255,10 @@ final class Toolchains: ProjectPart {
 
     fn installWanted() {
         install()
+    }
+
+    fn installOffered(_ version: String) {
+        install(version)
     }
 
     fn installPinned(_ row: ToolchainRow) {

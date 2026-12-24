@@ -215,7 +215,7 @@ extension DenApp {
         let destination = destinations.current
         if !destination.isReady {
             layout.debugAreaShown.value = true
-            console.write("Building for \(destination.name) needs \(destination.missing), \(destination.help)\(destination.addsSysroot ? " (Choose Destination… adds it)" : "")", kind: "error")
+            console.write("Building for \(destination.name) needs \(destination.missing)\(destination.addsSysroot ? " (Choose Destination… adds it)" : "")", kind: "error")
             return
         }
 
@@ -255,10 +255,8 @@ extension DenApp {
                 continue
             }
 
-            var target = SysrootTarget(triple: destination.triple)
-            target.detail = destination.detail
             items.append(PaletteItem { title: "Add the Sysroot for \(destination.name)…", detail: "sable target add \(destination.triple)", icon: "download", run: {
-                toolchains.add(target)
+                toolchains.add(BuildTarget(triple: destination.triple))
             } })
         }
 

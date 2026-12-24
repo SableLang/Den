@@ -27,10 +27,9 @@ public final class FileWork {
     /// it, and is told the choice, and whether it is for the rest too.
     public var ask: (FileTransferItem, Int, @escaping (FileCollision, Bool) -> Void) -> Void = { _, _, _ in }
 
-    /// Changes a file's `module` line, from one to another, and the paths of
-    /// files moved in a manifest; and takes a rename back. Each says whether
-    /// it did.
-    public var setModule: (String, String, String) -> Bool = { _, _, _ in false }
+    /// Changes the paths of files moved in a manifest; takes back the texts
+    /// changed with a move; and a rename. Each says whether it did.
+    public var takeBackEdits: (RenameRecord) -> Bool = { _ in false }
     public var setPaths: ((String, String)[], String) -> Bool = { _, _ in false }
     public var undoRename: (RenameRecord) -> Bool = { _ in false }
 
@@ -288,12 +287,11 @@ public final class FileWork {
     /// Whether the last step is the move of these files.
     public fn isLast(moved pairs: (String, String)[]) -> Bool => steps.last.map { ($0.kind == .Moved || $0.kind == .Renamed) && $0.pairs == pairs } ?? false
 
-    /// That files moved had their `module` line changed, for Undo to take
-    /// back with the move.
-    public fn keep(modules: (String, String)[], now name: String, moved pairs: (String, String)[]) {
+    /// The texts changed with files moved, their modules and imports, for
+    /// Undo to take back with the move.
+    public fn keep(edits: RenameRecord, moved pairs: (String, String)[]) {
         if isLast(moved: pairs) {
-            steps[steps.count - 1].modules = modules
-            steps[steps.count - 1].moduleNow = name
+            steps[steps.count - 1].rename = edits
         }
     }
 
@@ -339,10 +337,8 @@ public final class FileWork {
                 folders.append(contentsOf: putBack(step.trashed))
             }
             case .Moved => {
-                for (path, old) in step.modules {
-                    if !setModule(path, step.moduleNow, old) {
-                        log("\(FileWork.name(of: path)) no longer says module \(step.moduleNow), so its module line stays", "warning")
-                    }
+                if let record = step.rename, !takeBackEdits(record) {
+                    log("A file changed with \(step.title) has changed since, so the module lines and imports stay", "warning")
                 }
 
                 for (from, to) in step.pairs.reversed() {

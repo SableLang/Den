@@ -61,7 +61,7 @@ final class Snippets {
         userTemplates = HomeFolder.path.map { SnippetFolder(FilePath($0).appending(".den/templates"), source: .User) }
         let snippets = self
         services.completionTriggerCharacters = "\(LanguageSupport.wordCharacters)@"
-        services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.offered(in: buffer, at: query.position))) }
+        services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.offered(in: buffer, at: query.position, SnippetPlace.all))) }
         read()
     }
 
@@ -124,19 +124,14 @@ final class Snippets {
         services.completionTriggerCharacters = asTyped ? "\(LanguageSupport.wordCharacters)@" : ""
     }
 
-    fn offered(in buffer: CodeBuffer, at position: TextPosition) -> CompletionItem[] => isOffered ? items(in: buffer, at: position) : []
+    fn offered(in buffer: CodeBuffer, at position: TextPosition, _ places: SnippetPlace[]) -> CompletionItem[] => isOffered ? items(in: buffer, at: position, places) : []
 
     // The snippets a file offers where the caret is, as completion items:
-    // by their shortcut, at the kind of place it is. An `@` typed before the
+    // by their shortcut, of the kinds of place it is. An `@` typed before the
     // word is not put in twice.
-    fn items(in buffer: CodeBuffer, at position: TextPosition) -> CompletionItem[] {
+    fn items(in buffer: CodeBuffer, at position: TextPosition, _ places: SnippetPlace[]) -> CompletionItem[] {
         if position.line >= buffer.lines.count {
             return []
-        }
-
-        var before = ""
-        for index in 0..<position.line {
-            before += "\(buffer.lines[index])\n"
         }
 
         let line = "\(buffer.lines[position.line])".toArray().map { String([$0]) }
@@ -147,10 +142,8 @@ final class Snippets {
         }
 
         let typedAt = start > 0 && line[start - 1] == "@"
-        before += line[0..<(typedAt ? start - 1 : start)].toArray().joined(separator: "")
-        let at = SnippetPlace.at(before: before)
         var made: CompletionItem[] = []
-        for snippet in library.peek().offered(language: shownLanguage, place: at) {
+        for snippet in library.peek().offered(language: shownLanguage, places: places) {
             let bare = snippet.shortcut.hasPrefix("@") ? String(snippet.shortcut.dropFirst(1)) : snippet.shortcut
             let text = typedAt && snippet.body.hasPrefix("@") ? String(snippet.body.dropFirst(1)) : snippet.body
             let shown = "```\(snippet.language)\n\(snippet.plain)\n```"

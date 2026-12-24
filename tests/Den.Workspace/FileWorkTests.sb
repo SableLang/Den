@@ -199,3 +199,22 @@ fn aReplaceThatFailsLeavesTheOneThere() {
     expect(desk.read("src/a.sb") == "old" && desk.read("lib/a.sb") == "new")
     expect(desk.open[desk.path("src/a.sb")] == "unsaved" && desk.work.steps.isEmpty)
 }
+
+@test
+fn theTextsChangedWithAMoveAreTakenBackWithIt() {
+    let desk = Desk()
+    desk.write("src/a.sb", "module A")
+    let (from, to) = (desk.path("src/a.sb"), desk.path("lib/a.sb"))
+    var takenBack: RenameRecord[] = []
+    desk.work.takeBackEdits = { record in
+        takenBack.append(record)
+        return true
+    }
+
+    desk.work.transfer([from], into: desk.path("lib"), copying: false)
+    var record = RenameRecord()
+    record.add(to, before: "module A", after: "module B")
+    desk.work.keep(edits: record, moved: [(from, to)])
+    _ = desk.work.undo()
+    expect(takenBack == [record] && desk.read("src/a.sb") == "module A" && desk.read("lib/a.sb") == none)
+}

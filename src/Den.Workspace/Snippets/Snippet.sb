@@ -41,9 +41,11 @@ public struct Snippet: Sendable {
     /// its place.
     public var key: String => place == .File ? "file/\(name.lowercased())" : "\(language)/\(shortcut)"
 
-    /// Whether it is offered in a file of a language, at a kind of place.
+    /// Whether it is offered in a file of a language, at a kind of place: a
+    /// declaration that begins with an attribute is one's place too.
     public fn applies(language wanted: String, place at: SnippetPlace) -> Bool {
-        return (language.isEmpty || language == wanted.lowercased()) && (place == .Anywhere || place == at)
+        let fits = place == .Anywhere || place == at || (at == .Attribute && place == .Declaration && body.hasPrefix("@"))
+        return (language.isEmpty || language == wanted.lowercased()) && fits
     }
 
     /// A selection as a snippet's text: the indentation all its lines

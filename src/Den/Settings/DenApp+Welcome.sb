@@ -138,17 +138,14 @@ extension DenApp {
             return
         }
 
-        // Put in its window and placed by hand, where a ContextMenu would open
-        // in the main one: a workaround, SableLang/Den#236, for
-        // SableLang/Anbu#1160.
-        let ground = welcomeWindow?.surface.root ?? document.root
-        for each in ground.children.toArray() where each.hasClass("recent-menu") {
-            ground.remove(each)
+        // The last one goes, from whichever window it was in.
+        if let last = recentRowMenu {
+            last.parent?.remove(last)
         }
 
         let app = self
         let row = place.row
-        let menu = Menu("context-menu", classes: ["recent-menu"])
+        let menu = ContextMenu()
         if row.isMissing {
             DenApp.item(in: menu, "Locate…") { app.locate(row.path) }
         } else {
@@ -164,12 +161,8 @@ extension DenApp {
         menu.addSeparator()
         DenApp.item(in: menu, row.isPinned ? "Unpin" : "Pin to Top") { app.memory.relist { $0.pin(row.path, !row.isPinned) } }
         DenApp.item(in: menu, "Remove from List") { app.memory.forget(row.path) }
-        ground.append(menu)
-        menu.show()
-        let size = menu.bounds
-        let x = (welcomeWindow?.surface.width ?? document.width) - size.width
-        let y = (welcomeWindow?.surface.height ?? document.height) - size.height
-        menu.moveTo(PointF(x: place.x < x ? place.x : x, y: place.y < y ? place.y : y))
+        recentRowMenu = menu
+        menu.show(atX: place.x, y: place.y, in: document, on: welcomeWindow?.surface)
     }
 
     // One that is gone, looked for where the person says it is, and opened.
@@ -387,7 +380,7 @@ extension DenApp {
         }
 
         application?.document.root.addClass("welcoming")
-        application?.showTitleBar(none)
+        application?.showTitleBar(welcomeHost)
         guard let window = application?.window else {
             return
         }
@@ -417,13 +410,18 @@ extension DenApp {
         let height = F32(DenApp.welcomeSize.y)
         var request = WindowRequest(title: "Welcome to Den", bounds: RectF(x: main.x + (main.width - width) / 2, y: main.y + (main.height - height) / 2, width: width, height: height))
         request.isResizable = false
-        guard let opened = application.document.openWindow(request) else {
+        application.host.titleBar = .DrawnCompact
+        let made = application.document.openWindow(request)
+        application.host.titleBar = .System
+        guard let opened = made else {
             return false
         }
 
         let app = self
         opened.surface.windowCloseRequested = { app.leaveWelcome() }
         opened.surface.root.append(host)
+        // Its empty parts drag it.
+        (opened as? PlatformUiWindow)?.showTitleBar(host)
         welcomeWindow = opened
         return true
     }
@@ -449,17 +447,6 @@ extension DenApp {
         return false
     }
 
-    // Once a frame: the window the welcome window was in, closed once what
-    // left it is over. A drop's handler that closes the window dropped on
-    // ends the program: a workaround, SableLang/Den#237, for
-    // SableLang/Anbu#1009.
-    fn closeLeftWindow() {
-        if let left = leftWindow {
-            leftWindow = none
-            left.close()
-        }
-    }
-
     fn leaveWelcome() {
         if !welcome.isShown.peek() {
             return
@@ -469,7 +456,7 @@ extension DenApp {
         if let apart = welcomeWindow, let host = welcomeHost {
             welcomeWindow = none
             welcomePlace?.append(host)
-            leftWindow = apart
+            apart.close()
             return
         }
 

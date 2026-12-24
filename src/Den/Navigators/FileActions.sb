@@ -66,6 +66,9 @@ final class FileActions {
     // the file is named after too.
     var renamesType: ((String, String, @escaping () -> Void) -> Bool)? = none
 
+    // Told of files to be moved, from and to, and what to do then.
+    var willMove: (((String, String)[], @escaping () -> Void) -> Void)? = none
+
     // Told of files moved or renamed, from and to.
     var moved: (((String, String)[]) -> Void)? = none
     var followed: ((String, String) -> Void)? = none
@@ -404,6 +407,20 @@ final class FileActions {
     // Files moved or copied into a folder: what collides asked about, Replace
     // (to the trash), Keep Both or Skip, for one or all the rest.
     fn transfer(_ sources: String[:], into folder: String, copying: Bool) {
+        if !copying, let first = willMove {
+            let all = sources.toArray()
+            let actions = self
+            first(FileTransfer.plan(sources, into: folder, copying: false, exists: FileWork.exists).items.map { ($0.from, $0.to) }) {
+                actions.carry(all[0...], into: folder, copying: false)
+            }
+
+            return
+        }
+
+        carry(sources, into: folder, copying: copying)
+    }
+
+    fn carry(_ sources: String[:], into folder: String, copying: Bool) {
         let actions = self
         work.transfer(sources, into: folder, copying: copying) { finished in
             var folders: String[] = []

@@ -251,28 +251,11 @@ public final class DebugSession {
     }
 
     // In the runtime's trap: asks what was wrong, and shows the program's own
-    // frame. A trap's call does not return, so what is after it has no line,
-    // and the adapter looks there (Rikarin/Sable#1173, SableLang/Den#32): the
-    // line is asked of the instruction before.
+    // frame.
     fn trapped() {
-        let outer = frames[1]
         evaluate("(const char*)$arg1", in: frames[0].id, context: "watch", [weak self] (told) => {
             let said = told.flatMap { DebugSession.quoted($0.value) } ?? ""
-            let why = DebugStop(reason: said.isEmpty ? "Trapped" : said, isFatal: true)
-            if outer.hasSource {
-                self?.settle(why)
-                return
-            }
-
-            self?.command("image lookup -v -a \(outer.address)-1", in: outer.id) { found in
-                if let place = DebugFrame.place(inLookup: found), let session = self, session.frames.count > 1 {
-                    session.frames[1].path = place.0
-                    session.frames[1].line = place.1
-                    session.frames[1].column = place.2
-                }
-
-                self?.settle(why)
-            }
+            self?.settle(DebugStop(reason: said.isEmpty ? "Trapped" : said, isFatal: true))
         })
     }
 
@@ -350,10 +333,18 @@ public final class DebugSession {
         }
     }
 
-    /// The variables of a scope, or the parts of one.
-    /// From the `first` on, and `count` at most.
-    public fn values(of reference: Int, from first: Int = 0, atMost count: Int = 200, _ then: @escaping (DebugValue[]) -> Void) {
-        ask("variables", object([member("variablesReference", integer(reference)), member("start", integer(first)), member("count", integer(count))])) { answer in
+    /// The parts of a value, from the `first` on, and `count` at most: by its
+    /// reference, or for one Sable's plugin read, by its expression.
+    public fn parts(of value: DebugValue, from first: Int = 0, atMost count: Int = 200, _ then: @escaping (DebugValue[]) -> Void) {
+        if value.reference == 0 {
+            if let at = frame, value.count > first {
+                readSable(value.expression, in: at.id, from: first, atMost: count) { _, parts, _ in then(parts) }
+            }
+
+            return
+        }
+
+        ask("variables", object([member("variablesReference", integer(value.reference)), member("start", integer(first)), member("count", integer(count))])) { answer in
             then(itemsOf(field(answer, "variables") ?? .Null).map { DebugValue.read($0) })
         }
     }
@@ -367,10 +358,10 @@ public final class DebugSession {
     }
 
     /// Evaluates an expression in the frame chosen: none, with why, where it
-    /// cannot be. lldb reads C++, which Sable's fields and arithmetic look
-    /// like; for what it cannot read Sable's formatters are asked, whose
-    /// answer is text with nothing to open (Rikarin/Sable#1174,
-    /// SableLang/Den#33).
+    /// cannot be. lldb reads it as C++, which calls, writes and gives a
+    /// variable whose parts can be changed; what that gives nothing to open
+    /// for, or cannot read, is asked of Sable's plugin, as the same words may
+    /// be another thing in C++ (`name == "ann"` compares addresses).
     public fn evaluate(_ expression: String, context: String = "watch", _ then: @escaping (DebugValue?, String) -> Void) {
         guard let at = frame else {
             then(none, "The program is not stopped")
@@ -378,15 +369,36 @@ public final class DebugSession {
         }
 
         evaluate(expression, in: at.id, context: context, [weak self] (found) => {
-            if let value = found {
+            if let value = found, value.reference > 0 {
                 then(value, "")
                 return
             }
 
-            self?.command("sable-expr \(expression)", in: at.id) { printed in
-                let read = DebugValue.read(printed: printed, of: expression)
-                then(read, read == none ? DebugSession.brief(printed) : "")
+            self?.readSable(expression, in: at.id, from: 0, atMost: 0) { read, _, why in
+                var value = read ?? found
+                value?.memory = found?.memory ?? ""
+                then(value, value == none ? why : "")
             }
+        })
+    }
+
+    // Asks Sable's plugin for an expression: its value, the parts of it asked
+    // for, and why there is none.
+    fn readSable(_ expression: String, in frame: Int, from first: Int, atMost count: Int, _ then: @escaping (DebugValue?, DebugValue[], String) -> Void) {
+        let asked = stops
+        command("sable-eval --start \(first) --count \(count) \(expression)", in: frame, [weak self] (written) => {
+            if self?.stops != asked {
+                return
+            }
+
+            // What lldb has to say comes before it.
+            guard let line = written.trimmed().lines().last, let said = try? parse(line), field(said, "expression") != none else {
+                then(none, [], DebugSession.brief(written))
+                return
+            }
+
+            let why = BuildMessage.text(of: said, "error")
+            then(why.isEmpty ? .read(said) : none, itemsOf(field(said, "children") ?? .Null).map { DebugValue.read($0) }, why)
         })
     }
 
@@ -686,53 +698,5 @@ public final class DebugSession {
             let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
             then(answer.succeeded && !said.contains(where: { !(field($0, "verified").flatMap { asBool($0) } ?? false) }))
         }
-    }
-
-    // ---- The library's source ---------------------------------------------------
-
-    /// The text of the file a frame is in, for one of the standard library's:
-    /// the debug information carries it, and the adapter does not give it
-    /// out. lldb prints it around a frame, numbered, when it is told to
-    /// print that many lines (Rikarin/Sable#1188, SableLang/Den#34).
-    public fn source(ofFrame index: Int, _ then: @escaping (String) -> Void) {
-        if index >= frames.count {
-            return
-        }
-
-        let asked = stops
-        let id = frames[index].id
-        command("settings set stop-line-count-before 100000") { _ in }
-        command("settings set stop-line-count-after 100000") { _ in }
-        command("frame select \(index)", in: id, [weak self] (said) => {
-            if self?.stops == asked {
-                then(DebugSession.source(inListing: said))
-            }
-        })
-
-        command("settings clear stop-line-count-before") { _ in }
-        command("settings clear stop-line-count-after") { _ in }
-    }
-
-    /// The lines of a listing of lldb's, without their numbers.
-    ///
-    /// ```sable
-    /// let listing = "frame #0: 0x1 p`f at a.sb:2:5\n   1   \tfn f() {\n-> 2   \t    g()\n    \t    ^\n   3   \t}\n"
-    /// assert(DebugSession.source(inListing: listing) == "fn f() {\n    g()\n}")
-    /// ```
-    public static fn source(inListing said: String) -> String {
-        var lines: String[] = []
-        for line in said.lines() {
-            let parts = line.split("\t")
-            if parts.count < 2 {
-                continue
-            }
-
-            let number = parts[0].hasPrefix("->") ? String(parts[0].dropFirst(2)).trimmed() : parts[0].trimmed()
-            if (try? Int.parse(number)) != none {
-                lines.append(String(line.dropFirst(parts[0].count + 1)))
-            }
-        }
-
-        return lines.joined(separator: "\n")
     }
 }

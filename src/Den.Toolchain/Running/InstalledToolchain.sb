@@ -1,23 +1,19 @@
 module Den.Toolchain
 
+import Sable.Serialize.Json
+
 /// A toolchain on this computer, as `sable toolchain list` says it: its
 /// version, whether it is the one that ran, the default, and the one the
-/// project pins, and its folder. Read from text until the list is JSON
-/// (Rikarin/Sable#1176).
+/// project pins, and its folder.
 ///
 /// ```sable
 /// let listed = InstalledToolchain.read([
-///     "0.19.0 (this one, default)",
-///     "0.17.0  /Users/me/.sable/toolchains/0.17.0",
-///     "0.18.0 (pinned here)  /Users/me/.sable/toolchains/0.18.0",
-///     "99.0.0 (pinned by /p/sable-toolchain, not installed)",
+///     "{\"type\":\"toolchain\",\"version\":\"0.25.0\",\"directory\":\"/t/0.25.0\",\"installed\":true,\"running\":true,\"default\":true,\"pinned\":false}",
+///     "{\"type\":\"toolchain\",\"version\":\"99.0.0\",\"directory\":null,\"installed\":false,\"running\":false,\"default\":false,\"pinned\":true}",
 /// ])
-/// assert(listed.map { $0.version } == ["0.19.0", "0.17.0", "0.18.0", "99.0.0"])
-/// assert(listed[3].isPinned && !listed[3].isInstalled && listed[2].isInstalled)
-/// assert(listed[3].said == "pinned here, not installed")
-/// assert(listed[0].isRunning && listed[0].isDefault && !listed[0].isPinned && listed[0].folder == "")
-/// assert(listed[2].isPinned && listed[2].folder == "/Users/me/.sable/toolchains/0.18.0")
-/// assert(listed[1].said == "" && listed[0].said == "default" && listed[2].said == "pinned here")
+/// assert(listed.map { $0.version } == ["0.25.0", "99.0.0"] && listed[0].folder == "/t/0.25.0")
+/// assert(listed[0].isRunning && listed[0].isDefault && !listed[0].isPinned && listed[0].said == "default")
+/// assert(!listed[1].isInstalled && listed[1].folder == "" && listed[1].said == "pinned here, not installed")
 /// assert(InstalledToolchain.read(["error: something"]).isEmpty)
 /// ```
 @derive(Equatable, Debug)
@@ -28,39 +24,41 @@ public struct InstalledToolchain: Sendable {
     public var isPinned: Bool = false
     public var isInstalled: Bool = true
 
-    /// Its folder; empty where the list does not say it (the one that ran).
+    /// Its folder; empty where it is not installed.
     public var folder: String = ""
 
     public init(version: String) {
         self.version = version
     }
 
-    /// The lines of `sable toolchain list`; a line that is no toolchain's is
-    /// left out.
+    /// The lines of `sable toolchain list --message-format json`; one that
+    /// is no toolchain's is left out.
     public static fn read(_ lines: String[]) -> InstalledToolchain[] {
-        var found: InstalledToolchain[] = []
-        for line in lines {
-            let trimmed = line.trimmed()
-            guard let first = trimmed.split(" ").first.map({ String($0) }), InstalledToolchain.isVersion(first) else {
-                continue
-            }
-
-            var made = InstalledToolchain(version: first)
-            var rest = String(trimmed.dropFirst(first.count)).trimmed()
-            if rest.hasPrefix("("), let close = rest.firstIndex(of: ")") {
-                let marks = String(rest[rest.index(after: rest.startIndex)..<close])
-                made.isRunning = marks.contains("this one")
-                made.isDefault = marks.contains("default")
-                made.isPinned = marks.contains("pinned")
-                made.isInstalled = !marks.contains("not installed")
-                rest = String(rest[rest.index(after: close)...]).trimmed()
-            }
-
-            made.folder = rest
-            found.append(made)
+        return BuildMessage.objects(lines, of: "toolchain").map { said in
+            var made = InstalledToolchain(version: BuildMessage.text(of: said, "version"))
+            made.isRunning = BuildMessage.flag(of: said, "running")
+            made.isDefault = BuildMessage.flag(of: said, "default")
+            made.isPinned = BuildMessage.flag(of: said, "pinned")
+            made.isInstalled = BuildMessage.flag(of: said, "installed")
+            made.folder = BuildMessage.text(of: said, "directory")
+            return made
         }
+    }
 
-        return found
+    /// The versions that can be installed here and are not, the newest first,
+    /// of the lines of `sable toolchain list --available`.
+    ///
+    /// ```sable
+    /// let offered = InstalledToolchain.offered([
+    ///     "{\"type\":\"toolchain\",\"version\":\"0.25.0\",\"installed\":true}",
+    ///     "{\"type\":\"release\",\"version\":\"0.26.0\",\"build\":true,\"installed\":false}",
+    ///     "{\"type\":\"release\",\"version\":\"0.25.0\",\"build\":true,\"installed\":true}",
+    ///     "{\"type\":\"release\",\"version\":\"0.1.0\",\"build\":false,\"installed\":false}",
+    /// ])
+    /// assert(offered == ["0.26.0"])
+    /// ```
+    public static fn offered(_ lines: String[]) -> String[] {
+        return BuildMessage.objects(lines, of: "release").filter { BuildMessage.flag(of: $0, "build") && !BuildMessage.flag(of: $0, "installed") }.map { BuildMessage.text(of: $0, "version") }
     }
 
     /// Whether a word is a version: numbers with dots between, and what a

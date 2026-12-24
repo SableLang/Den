@@ -4,25 +4,18 @@ module Den.Toolchain
 /// another machine's target (`sable build --target`), with what it still
 /// needs on this one, said where it is chosen.
 ///
-/// What each needs is what `sable` looks for: the Linux sysroots
-/// `sable target list` lists (`SysrootTarget`); for the rest, what was
-/// found on this computer, by the names in `Destination.needs`.
-/// Workaround (SableLang/Den#141, for Rikarin/Sable#1176 and
-/// Rikarin/Sable#1337): `sable target list` lists only the Linux sysroots,
-/// as text, so the rest is looked for as `sable` looks.
-///
 /// ```sable
-/// let linux = SysrootTarget.read(["x86_64-unknown-linux-gnu  Ubuntu 22.04 (jammy), glibc 2.35  not installed"])
-/// let all = Destination.all(sysroots: linux, found: ["simulator"])
+/// var linux = BuildTarget(triple: "x86_64-unknown-linux-gnu")
+/// linux.release = "Ubuntu 22.04"
+/// linux.isBuildable = false
+/// linux.missing = ["a Linux sysroot"]
+/// var host = BuildTarget(triple: "aarch64-apple-macos")
+/// host.isHost = true
+/// let all = Destination.all([host, BuildTarget(triple: "arm64-apple-ios-simulator"), linux, BuildTarget(triple: "riscv64-new")])
+/// assert(all.map { $0.name } == ["This Computer", "iOS Simulator", "Linux (x86_64)", "riscv64-new"])
 /// assert(all[0].isThisComputer && all[0].isReady && all[0].buildOptions == [])
-/// let simulator = all.first(where: { $0.triple == "arm64-apple-ios-simulator" })!
-/// assert(simulator.isReady && simulator.buildOptions == ["--target", "arm64-apple-ios-simulator"])
-/// let android = all.first(where: { $0.triple == "aarch64-linux-android" })!
-/// assert(!android.isReady && android.missing.contains("NDK"))
-/// let ubuntu = all.first(where: { $0.triple == "x86_64-unknown-linux-gnu" })!
-/// assert(ubuntu.missing == "its sysroot" && ubuntu.help.contains("sable target add"))
-/// assert(!ubuntu.isReady && ubuntu.addsSysroot && ubuntu.detail == "Ubuntu 22.04 (jammy), glibc 2.35")
-/// assert(Destination.named("", in: all).name == "This Computer")
+/// assert(all[1].isReady && all[1].buildOptions == ["--target", "arm64-apple-ios-simulator"])
+/// assert(!all[2].isReady && all[2].missing == "a Linux sysroot" && all[2].addsSysroot)
 /// assert(Destination.named("no-such-triple", in: all).isThisComputer)
 /// ```
 @derive(Equatable, Debug)
@@ -34,13 +27,9 @@ public struct Destination: Sendable {
     public var name: String
     public var icon: String
 
-    /// What it is built as, beside its name: a sysroot's system.
-    public var detail: String = ""
-
-    /// What this computer lacks to build for it, in a few words, and
-    /// where it is looked for; empty where nothing is.
+    /// What this computer lacks to build for it, as `sable` says it; empty
+    /// where nothing is.
     public var missing: String = ""
-    public var help: String = ""
 
     /// Whether `sable target add` makes what it lacks.
     public var addsSysroot: Bool = false
@@ -51,61 +40,62 @@ public struct Destination: Sendable {
         self.icon = icon
     }
 
+    public static let thisComputer: Destination = Destination(triple: "", name: "This Computer", icon: "laptop")
+
     public var isThisComputer: Bool => triple.isEmpty
     public var isReady: Bool => missing.isEmpty
 
     /// What `sable build` is given for it.
     public var buildOptions: String[] => triple.isEmpty ? [] : ["--target", triple]
 
-    /// What each of the destinations not given by a sysroot needs, by the
-    /// name `found` gives when this computer has it, and where it is looked
-    /// for.
-    public static let needs: [String: (String, String)] = [
-        "windows": ("a Windows SDK", "in ~/.sable/sysroots/x86_64-pc-windows-msvc, laid out as `xwin splat --use-winsysroot-style` makes it"),
-        "wasi": ("wasi-libc", "from wasi-sdk (WASI_SDK_PATH, /opt/wasi-sdk) or Homebrew's wasi-libc"),
-        "simulator": ("Xcode's iOS Simulator SDK", "which `xcrun --sdk iphonesimulator` finds"),
-        "ndk": ("Android's NDK", "in ANDROID_NDK_HOME, or in Android Studio's SDK (ANDROID_HOME, ~/Library/Android/sdk)"),
-    ]
-
-    /// Every destination, this computer first; `found` names what this
-    /// computer has of `needs`.
-    public static fn all(sysroots: SysrootTarget[], found: String[]) -> Destination[] {
-        var made = [Destination(triple: "", name: "This Computer", icon: "laptop")]
-        made.append(Destination(triple: "x86_64-apple-darwin", name: "Intel Mac", icon: "laptop"))
-        for sysroot in sysroots {
-            var linux = Destination(triple: sysroot.triple, name: "Linux (\(sysroot.triple.split("-").first.map { String($0) } ?? ""))", icon: "monitor")
-            linux.detail = sysroot.detail
-            linux.addsSysroot = true
-            if !sysroot.isInstalled {
-                linux.missing = "its sysroot"
-                linux.help = "which `sable target add \(sysroot.triple)` downloads"
+    /// Every destination, of the targets `sable` lists, this computer first.
+    public static fn all(_ targets: BuildTarget[]) -> Destination[] {
+        var made = [thisComputer]
+        for target in targets where !target.isHost {
+            let (name, icon) = called(target.triple)
+            var one = Destination(triple: target.triple, name: name, icon: icon)
+            if !target.isBuildable {
+                one.missing = target.missing.isEmpty ? "what sable does not say" : target.missing.joined(separator: ", and ")
+                one.addsSysroot = target.hasSysroot && !target.isInstalled
             }
 
-            made.append(linux)
+            made.append(one)
         }
 
-        made.append(needing("windows", found, Destination(triple: "x86_64-pc-windows-msvc", name: "Windows", icon: "monitor")))
-        made.append(needing("wasi", found, Destination(triple: "wasm32-wasi", name: "WASI", icon: "console")))
-        made.append(needing("wasi", found, Destination(triple: "wasm32-browser", name: "Browser", icon: "web")))
-        made.append(needing("simulator", found, Destination(triple: "arm64-apple-ios-simulator", name: "iOS Simulator", icon: "cellphone")))
-        made.append(needing("ndk", found, Destination(triple: "aarch64-linux-android", name: "Android (ARM64)", icon: "cellphone")))
-        made.append(needing("ndk", found, Destination(triple: "x86_64-linux-android", name: "Android (x86_64)", icon: "cellphone")))
         return made
     }
 
-    static fn needing(_ need: String, _ found: String[], _ destination: Destination) -> Destination {
-        var made = destination
-        if !found.contains(need) {
-            made.missing = needs[need]?.0 ?? need
-            made.help = needs[need]?.1 ?? ""
+    // What a triple is called, and its icon; the triple itself for one Den
+    // has no name for.
+    static fn called(_ triple: String) -> (String, String) {
+        let places = [
+            "wasm32-wasi": ("WASI", "console"),
+            "wasm32-wasip1-threads": ("WASI (threads)", "console"),
+            "wasm32-wasip2": ("WASI 0.2", "console"),
+            "wasm32-browser": ("Browser", "web"),
+            "aarch64-apple-ios": ("iPhone", "cellphone"),
+            "arm64-apple-ios-simulator": ("iOS Simulator", "cellphone"),
+            "aarch64-apple-macos": ("Apple Silicon Mac", "laptop"),
+            "x86_64-apple-macos": ("Intel Mac", "laptop"),
+        ]
+        if let known = places[triple] {
+            return known
         }
 
-        return made
+        let machine = triple.split("-").first.map { String($0) } ?? triple
+        let shown = machine == "aarch64" ? "ARM64" : machine
+        for (ending, name, icon) in [("-linux-android", "Android", "cellphone"), ("-linux-gnu", "Linux", "monitor"), ("-windows-msvc", "Windows", "monitor")] {
+            if triple.hasSuffix(ending) {
+                return ("\(name) (\(shown))", icon)
+            }
+        }
+
+        return (triple, "monitor")
     }
 
     /// The destination of a triple, kept with the project; this computer
     /// for one there is not.
     public static fn named(_ triple: String, in all: Destination[]) -> Destination {
-        return all.first(where: { $0.triple == triple }) ?? all.first(where: { $0.isThisComputer }) ?? Destination(triple: "", name: "This Computer", icon: "laptop")
+        return all.first(where: { $0.triple == triple }) ?? thisComputer
     }
 }

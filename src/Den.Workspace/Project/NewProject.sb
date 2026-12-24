@@ -65,22 +65,29 @@ public struct NewProject: Sendable {
         return exists(path) ? "\(WholePath.name(folder)) has a folder or file named \(name) already" : none
     }
 
-    /// What `sable new` is run with, in `folder`; none for a workspace,
-    /// which it cannot make.
-    public var arguments: String[]? => match kind {
-        case .Workspace => none
+    /// What `sable` is run with to make it, in `place`.
+    public var arguments: String[] => match kind {
+        case .Workspace => ["workspace", "init"]
         case .Library   => ["new", name, "--lib"]
         case _          => ["new", name, "--bin"]
     }
 
-    /// Writes what `sable new` does not: a workspace, which it does not make
-    /// (Rikarin/Sable#1206), and an Anbu application's window, over the
-    /// program it made.
+    /// The folder `sable` makes it in: a workspace's is its own, which is
+    /// made first (`begin`).
+    public var place: String => kind == .Workspace ? path : folder
+
+    /// Makes the folder `sable` is run in, where that is its own.
+    public fn begin() throws {
+        if kind == .Workspace {
+            try Directory.create(FilePath(path))
+        }
+    }
+
+    /// Writes what `sable` does not: what git ignores in a workspace, and an
+    /// Anbu application's window, over the program it made.
     public fn finish() throws {
         match kind {
             case .Workspace => {
-                try Directory.create(FilePath(path))
-                try File.write(FilePath(WholePath.joined(path, "workspace.sb")), WorkspaceManifest.made(members: []))
                 try File.write(FilePath(WholePath.joined(path, ".gitignore")), "/target\n")
             }
             case .Application => {

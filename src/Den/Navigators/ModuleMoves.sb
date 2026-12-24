@@ -1,48 +1,79 @@
 module Den
 
+import Den.Toolchain
 import Den.Workspace
-import Sable.Concurrency
 import Sable.IO
+import Sable.Serialize.Json
+import Sable.Time
 
-// Works out what Sable files moved to another folder are to change
-// (`ModuleMove`): it reads the project's Sable files, so off the frame loop.
+// Asks the language server what changes with Sable files moved to another
+// folder, before they are, as it reads them where they are: the move waits
+// for its answer, though not for long.
 final class ModuleMoves: ProjectPart {
-    var project: Project
-    let read: ConcurrentQueue<(String, (String, String)[], ModuleMove?)> = ConcurrentQueue()
+    // How long a move waits: a server just started reads the project first.
+    static let patience: Duration = .seconds(5)
 
-    // Given what was moved and what it is to change, where it is anything.
-    var found: (((String, String)[], ModuleMove) -> Void)? = none
+    var server: () -> LanguageServer? = { none }
 
-    init(project: Project) {
-        self.project = project
+    // The move waiting: what it was asked as, since when, and what goes on.
+    var question: Int = 0
+    var since: Instant = .now()
+    var then: (() -> Void)? = none
+
+    // What the server said of the files last asked of, from and to.
+    var asked: (String, String)[] = []
+    var edits: ServerEdit[] = []
+
+    // Told when the server did not answer in time.
+    var gaveUp: (() -> Void)? = none
+
+    fn show(_ opened: Project) { }
+
+    // A move that waits is not made: its project is closed.
+    fn close() {
+        then = none
+        edits = []
     }
 
-    fn show(_ opened: Project) {
-        project = opened
-    }
-
-    // Nothing to end: files being read are let finish.
-    fn close() { }
-
-    // Files moved, from and to.
-    fn look(at moved: (String, String)[]) {
-        let files = moved.filter { $0.1.hasSuffix(".sb") && FilePath($0.0).parent != FilePath($0.1).parent }
-        if files.isEmpty {
+    // Files are to be moved, from and to: `go` once they can be.
+    fn ask(_ pairs: (String, String)[], _ go: @escaping () -> Void) {
+        edits = []
+        asked = pairs.filter { $0.1.hasSuffix(".sb") && FilePath($0.0).parent != FilePath($0.1).parent }
+        guard !asked.isEmpty, then == none, let running = server(), running.isRunning else {
+            go()
             return
         }
 
-        let root = project.root
-        let read = self.read
-        _ = Task.spawn {
-            read.enqueue(("\(root)", moved, .read(files, root: root)))
-        }
+        then = go
+        since = .now()
+        let files = asked.map { object([member("oldUri", .Text(value: FileUri.of($0.0))), member("newUri", .Text(value: FileUri.of($0.1)))]) }
+        question = running.request("workspace/willRenameFiles", object([member("files", array(files))]), [weak self] (answer) => {
+            self?.edits = ServerEdit.all(inWorkspaceEdit: answer ?? .Null)
+            self?.go()
+        })
+    }
+
+    fn go() {
+        let next = then
+        then = none
+        next?()
     }
 
     fn poll() {
-        while let (root, moved, made) = read.dequeue() {
-            if let plan = made, root == "\(project.root)" {
-                found?(moved, plan)
-            }
+        if then != none && Instant.now() - since > ModuleMoves.patience {
+            server()?.cancel(question)
+            gaveUp?()
+            go()
         }
+    }
+
+    // The edits of files moved, once: none where not all that was asked of
+    // was moved where it was to be.
+    fn take(for moved: (String, String)[]) -> ServerEdit[] {
+        let found = edits
+        edits = []
+        return asked.allSatisfy { each in
+            moved.contains(where: { $0.0 == each.0 && $0.1 == each.1 })
+        } ? found : []
     }
 }

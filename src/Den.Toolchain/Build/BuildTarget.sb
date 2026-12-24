@@ -1,0 +1,54 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A target `sable target list` names: whether this computer can build for
+/// it, what it lacks where it cannot, and the sysroot `sable target add`
+/// makes for it, where that makes one.
+///
+/// ```sable
+/// let listed = BuildTarget.read([
+///     "{\"type\":\"target\",\"triple\":\"aarch64-apple-macos\",\"release\":null,\"state\":\"not installed\",\"host\":true,\"buildable\":true,\"missing\":[]}",
+///     "{\"type\":\"target\",\"triple\":\"x86_64-unknown-linux-gnu\",\"release\":\"Ubuntu 22.04\",\"state\":\"not installed\",\"host\":false,\"buildable\":false,\"missing\":[{\"name\":\"linuxSysroot\",\"message\":\"a Linux sysroot\"}]}",
+/// ])
+/// assert(listed.count == 2 && listed[0].isHost && listed[0].isBuildable && !listed[0].hasSysroot)
+/// assert(listed[1].hasSysroot && !listed[1].isInstalled && listed[1].release == "Ubuntu 22.04")
+/// assert(listed[1].missing == ["a Linux sysroot"])
+/// ```
+@derive(Equatable, Debug)
+public struct BuildTarget: Sendable {
+    public var triple: String
+
+    /// What the sysroot `sable` makes for it is made of; empty where it makes
+    /// none.
+    public var release: String = ""
+
+    /// Whether that sysroot is there.
+    public var isInstalled: Bool = false
+
+    /// Whether it is this computer.
+    public var isHost: Bool = false
+    public var isBuildable: Bool = true
+
+    /// What building for it still needs, each as `sable` says it.
+    public var missing: String[] = []
+
+    public init(triple: String) {
+        self.triple = triple
+    }
+
+    public var hasSysroot: Bool => !release.isEmpty
+
+    /// The lines of `sable target list --message-format json`.
+    public static fn read(_ lines: String[]) -> BuildTarget[] {
+        return BuildMessage.objects(lines, of: "target").map { said in
+            var made = BuildTarget(triple: BuildMessage.text(of: said, "triple"))
+            made.release = BuildMessage.text(of: said, "release")
+            made.isInstalled = BuildMessage.text(of: said, "state") == "installed"
+            made.isHost = BuildMessage.flag(of: said, "host")
+            made.isBuildable = BuildMessage.flag(of: said, "buildable")
+            made.missing = itemsOf(field(said, "missing") ?? .Null).map { BuildMessage.text(of: $0, "message") }
+            return made
+        }
+    }
+}

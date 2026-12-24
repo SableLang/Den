@@ -23,6 +23,23 @@ import Sable.Serialize.Json
 /// assert(PackageTree.read("no JSON") == none)
 /// ```
 ///
+/// A member that cannot be read is apart, with why (`problems`):
+///
+/// ```sable
+/// let broken = PackageTree.read("""
+///     {"root": "/w", "members": [
+///       {"name": "a", "directory": "/w/a", "manifest": "/w/a/package.sb", "targets": [], "modules": [], "dependencies": [],
+///        "error": {"file": "/w/a/package.sb", "line": 10, "column": 1, "code": "S1002", "message": "expected an expression"}},
+///       {"name": "gone", "directory": "/w/gone", "manifest": "/w/gone/package.sb", "targets": [], "modules": [], "dependencies": [],
+///        "error": {"file": "/w/workspace.sb", "line": 4, "column": 5, "code": "S0001", "message": "member 'gone' has no package.sb"}}],
+///      "packages": [{"name": "anbu", "modules": [{"name": "Anbu", "imports": []}, "Anbu.Text"]}]}
+///     """)!
+/// assert(broken.members.isEmpty && broken.isWorkspace && broken.problems.map { $0.folder } == ["/w/a", "/w/gone"])
+/// assert(broken.problems[0].reason == "package.sb, line 10: expected an expression" && broken.problems[0].line == 10)
+/// assert(broken.problems[1].reason == "member 'gone' has no package.sb" && broken.problems[1].line == 0)
+/// assert(broken.packages == ["Anbu": "anbu", "Anbu.Text": "anbu"])
+/// ```
+///
 /// A workspace of two members, as `sable tree --json` wrote it:
 ///
 /// ```sable
@@ -48,13 +65,20 @@ public struct PackageTree: Sendable {
     public var root: String = ""
     public var members: PackageMember[] = []
 
+    /// The members that could not be read, or are not there.
+    public var problems: MemberProblem[] = []
+
+    /// The package each module of the packages it uses is of.
+    public var packages: [String: String] = [:]
+
     public init() { }
 
     /// What `sable tree --json` wrote; none where it is no such thing.
     ///
     /// ```sable
     /// let written = "{\"root\": \"/p\", \"members\": [{\"name\": \"p\", \"modules\": [\"A\", {\"name\": \"B\", \"imports\": [\"A\"]}]}]}"
-    /// assert(PackageTree.read(written)?.members[0].modules == ["A", "B"])
+    /// let member = PackageTree.read(written)!.members[0]
+    /// assert(member.modules == ["A", "B"] && member.imports == ["A": [], "B": ["A"]])
     /// ```
     public static fn read(_ written: String) -> PackageTree? {
         guard let said = try? parse(written), let listed = field(said, "members") else {
@@ -64,14 +88,30 @@ public struct PackageTree: Sendable {
         var tree = PackageTree()
         tree.root = word(said, "root")
         for each in itemsOf(listed) {
+            if let error = field(each, "error"), field(error, "message") != none {
+                tree.problems.append(.read(error, in: word(each, "directory")))
+                continue
+            }
+
             var member = PackageMember(name: word(each, "name"))
             member.version = word(each, "version")
             member.directory = word(each, "directory")
             member.manifest = word(each, "manifest")
             // A module is its name, or since Sable 0.25 its name and imports.
-            member.modules = itemsOf(field(each, "modules") ?? .Null).map { asText($0) ?? word($0, "name") }
+            for listing in itemsOf(field(each, "modules") ?? .Null) {
+                let name = asText(listing) ?? word(listing, "name")
+                member.modules.append(name)
+                member.imports[name] = words(listing, "imports")
+            }
+
             for target in itemsOf(field(each, "targets") ?? .Null) {
                 member.targets.append(PackageTarget(kind: word(target, "kind"), name: word(target, "name"), path: word(target, "path")))
+                // A program's own listing, which is none of the library's.
+                let own = word(target, "module")
+                if !own.isEmpty && member.imports[own] == none {
+                    member.programModules[own] = word(target, "path")
+                    member.imports[own] = words(target, "imports")
+                }
             }
 
             for needed in itemsOf(field(each, "dependencies") ?? .Null) {
@@ -87,16 +127,22 @@ public struct PackageTree: Sendable {
             tree.members.append(member)
         }
 
+        for each in itemsOf(field(said, "packages") ?? .Null) {
+            for listing in itemsOf(field(each, "modules") ?? .Null) {
+                tree.packages[asText(listing) ?? word(listing, "name")] = word(each, "name")
+            }
+        }
+
         return tree
     }
 
     /// Whether it has more than one member, or none at its root: a
     /// workspace's.
-    public var isWorkspace: Bool => members.count != 1 || members[0].directory != root
+    public var isWorkspace: Bool => members.count + problems.count != 1 || (members.first?.directory ?? problems[0].folder) != root
 
     /// The package's name; empty for a workspace, which is named by its
     /// folder.
-    public var name: String => isWorkspace ? "" : members[0].name
+    public var name: String => isWorkspace ? "" : (members.first?.name ?? "")
 
     /// Every member's programs, in order.
     public var programs: String[] {
@@ -124,6 +170,8 @@ public struct PackageTree: Sendable {
 
         return found
     }
+
+    static fn words(_ value: JsonValue, _ key: String) -> String[] => itemsOf(field(value, key) ?? .Null).compactMap { asText($0) }
 
     static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
 }

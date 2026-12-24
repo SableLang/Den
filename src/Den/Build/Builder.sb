@@ -28,9 +28,7 @@ final class Builder: ProjectPart {
     let state: Signal<String> = Signal("idle")
 
     // How far the command has got, from 0 to 1, as the toolchain says it:
-    // a bar while it works, busy until it has given a count, which sable
-    // gives only once it has checked the program, and for a program only
-    // (Rikarin/Sable#1418).
+    // a bar while it works, busy until it has given a count.
     let fraction: Signal<F32> = Signal(0)
     let hasProgress: Signal<Bool> = Signal(false)
     let isCounted: Signal<Bool> = Signal(false)
@@ -58,6 +56,15 @@ final class Builder: ProjectPart {
 
     // The tests of the run, as each ended, kept with its report.
     var ran: TestResult[] = []
+
+    // What the last build made, each with its kind, and what a build with a
+    // timing summary said each phase and unit took.
+    var made: (String, String)[] = []
+    var timings: BuildTiming[] = []
+
+    // Where each program built last is, by its profile and its name
+    // (`dev/den`), as the build said.
+    var programsBuilt: [String: String] = [:]
 
     // Told of a test of a past run chosen in the Reports navigator.
     var testChosen: ((TestResult) -> Void)? = none
@@ -133,6 +140,7 @@ final class Builder: ProjectPart {
         }
 
         begin(command.progress, then, clear: clear)
+        made = []
         if command.touchesPackage && !keepsIssues {
             issues.begin(in: project.root)
         }
@@ -143,22 +151,32 @@ final class Builder: ProjectPart {
         began?(run)
     }
 
-    // Runs a program that was built, `name` being what it is called; or, as
-    // `step`, a scheme's step, which is its line.
-    fn start(program: String, arguments: String[], called name: String, in folder: String, environment: String[] = [], step: String = "", clear: Bool = false, then: ((Bool) -> Void)? = none) {
+    // Runs a scheme's step, a line as the system's shell takes it.
+    fn start(step line: String, in folder: String, environment: String[], clear: Bool, then: @escaping (Bool) -> Void) {
         if !isFree() {
             return
         }
 
-        begin(step.isEmpty ? "Running" : "Running a step of", then, clear: clear)
-        self.step = step
+        begin("Running a step of", then, clear: clear)
+        step = line
+        hasProgress.value = false
+        write("$ \(line)", "tool")
+        let run = ToolchainRun(step: line, in: folder, environment: environment)
+        running = run
+        began?(run)
+    }
+
+    // Runs a program that was built, `name` being what it is called.
+    fn start(program: String, arguments: String[], called name: String, in folder: String, environment: String[] = [], then: ((Bool) -> Void)? = none) {
+        if !isFree() {
+            return
+        }
+
+        begin("Running", then, clear: false)
         // A program running is no build: no bar.
         hasProgress.value = false
         var shown = [name] as String[]
-        if step.isEmpty {
-            shown.append(contentsOf: arguments)
-        }
-
+        shown.append(contentsOf: arguments)
         write("$ \(shown.joined(separator: " "))", "tool")
         let run = ToolchainRun(program: program, arguments: arguments, called: name, in: folder, environment: environment)
         running = run
@@ -212,6 +230,7 @@ final class Builder: ProjectPart {
         passed = 0
         failed = 0
         ran = []
+        timings = []
         self.then = then
     }
 
@@ -299,9 +318,18 @@ final class Builder: ProjectPart {
             case .Progress(let progress) => {
                 detail.value = progress.said
                 fraction.value = progress.fraction
-                isCounted.value = progress.total > 0
+                isCounted.value = progress.isCounted
             }
-            case .Made(let path, let kind) => written.append("Made the \(kind) \(path)", "tool")
+            case .Made(let path, let kind, let name) => {
+                made.append((path, kind))
+                if kind == "executable" {
+                    programsBuilt[name] = path
+                }
+
+                written.append("Made the \(kind) \(path)", "tool")
+            }
+            case .Timed(let all) => timings = all
+            case .Noted          => { }
             case .Found(let issue) => {
                 issues.add(issue)
                 write("\(issue.place): \(issue.severity.className): \(issue.message)", issue.severity.className)
@@ -337,7 +365,7 @@ final class Builder: ProjectPart {
 
     fn finish(_ run: ToolchainRun, _ succeeded: Bool) {
         running = none
-        close(run.isProgram ? (step.isEmpty ? "Run" : "Step") : run.command.name, succeeded, timed: !run.isProgram && run.command.arguments.contains("--timings"))
+        close(run.isProgram ? (step.isEmpty ? "Run" : "Step") : run.command.name, succeeded)
         ended?(run, succeeded)
         next(succeeded)
     }
@@ -350,7 +378,7 @@ final class Builder: ProjectPart {
     }
 
     // Says how what was run ended, and keeps its report.
-    fn close(_ name: String, _ succeeded: Bool, timed: Bool = false) {
+    fn close(_ name: String, _ succeeded: Bool) {
         hasProgress.value = false
         let outcome: BuildOutcome = stopped ? .Stopped : (succeeded ? .Succeeded : .Failed)
         let seconds = (Instant.now() - started).totalNanoseconds / 1_000_000_000
@@ -364,7 +392,6 @@ final class Builder: ProjectPart {
         count += 1
         var all = reports.peek()
         let lines = written.all
-        let timings = timed ? BuildTiming.read(lines.map { $0.0 }) : []
         all.insert(BuildReport { name: name, outcome: outcome, time: time, seconds: seconds, lines: lines, number: count, timings: timings, tests: ran }, at: 0)
         while all.count > kept {
             all.removeLast()

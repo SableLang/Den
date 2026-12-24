@@ -177,27 +177,7 @@ extension DenApp {
             return
         }
 
-        var record = RenameRecord()
-        for (path, after) in plan.changes {
-            let before = textNow(path) ?? ""
-            if let open = opened(path) {
-                let wasSaved = !open.dirty.peek()
-                rewrite(open, after)
-                if wasSaved {
-                    _ = documents?.write(open)
-                }
-            } else {
-                do {
-                    try WholeFile.write(after, in: path)
-                } catch {
-                    console.write("\(path) could not be written: \(error); the files before it are renamed, Undo takes them back", kind: "error")
-                    break
-                }
-            }
-
-            record.add(path, before: before, after: after)
-        }
-
+        var record = write(plan.changes)
         if let moving = plan.moving, moving.isChosen, fileActions.work.move(moving.from, to: moving.to) {
             for index in 0..<record.paths.count where record.paths[index] == moving.from {
                 record.paths[index] = moving.to
@@ -219,6 +199,33 @@ extension DenApp {
         }
 
         console.write("\(plan.said). \(isShown ? "Undo takes it all back" : "Undo in the project navigator takes it all back")")
+    }
+
+    // Writes files' new texts: an open one in its tab, saved where it had
+    // nothing unsaved, another without one; what was written, to undo.
+    fn write(_ changes: (String, String)[]) -> RenameRecord {
+        var record = RenameRecord()
+        for (path, after) in changes {
+            let before = textNow(path) ?? ""
+            if let open = opened(path) {
+                let wasSaved = !open.dirty.peek()
+                rewrite(open, after)
+                if wasSaved {
+                    _ = documents?.write(open)
+                }
+            } else {
+                do {
+                    try WholeFile.write(after, in: path)
+                } catch {
+                    console.write("\(path) could not be written: \(error); the files before it are changed, Undo takes them back", kind: "error")
+                    break
+                }
+            }
+
+            record.add(path, before: before, after: after)
+        }
+
+        return record
     }
 
     // Puts a text in an open file, not saved: by the editor where it shows
@@ -295,17 +302,9 @@ extension DenApp {
             renaming.record = none
         }
 
-        let refused = record.putBack(now: now) { path, before in self.putBack(before, in: path) }
+        let refused = restore(record)
         for (path, why) in refused {
             console.write("\(project.shortened(path)) could not be written, and keeps the new name: \(why)", kind: "error")
-        }
-
-        // Saved again where the rename saved them.
-        for index in 0..<record.paths.count {
-            let path = record.paths[index]
-            if let open = opened(path), (try? File.read(FilePath(path))) == record.afters[index] {
-                _ = documents?.write(open)
-            }
         }
 
         var isMovedBack = true
@@ -324,6 +323,20 @@ extension DenApp {
         }
 
         return true
+    }
+
+    // Puts back the texts of a record that are still as it left them, saved
+    // again where it saved them; the files it could not, and why.
+    fn restore(_ record: RenameRecord) -> (String, String)[] {
+        let refused = record.putBack(now: { path in self.textNow(path) }) { path, before in self.putBack(before, in: path) }
+        for index in 0..<record.paths.count {
+            let path = record.paths[index]
+            if let open = opened(path), (try? File.read(FilePath(path))) == record.afters[index] {
+                _ = documents?.write(open)
+            }
+        }
+
+        return refused
     }
 
     // A file's text as it was before a rename: in its tab, or written; why it

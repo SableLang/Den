@@ -6,7 +6,9 @@
 <!-- A command that has ended; pressed, its lines are shown again. A build
      with a timing summary unfolds into its phases, slowest first, each
      with its time on the clock, and on the processors and the memory at its
-     end in its tooltip; then what it counted and its peak memory. A run of
+     end in its tooltip; then each unit compiled, slowest first, with what
+     its time went to in its tooltip; then what it counted and its peak
+     memory. A run of
      tests unfolds into its tests, the failed first, each pressed to show
      how it went then. -->
 <style>
@@ -74,16 +76,21 @@
         let help: String
     }
 
-    // The phases timed, slowest first; then the counts and the peak.
+    // The phases, slowest first, and so the units; then the counts and the
+    // peak.
     var timings: Timing[] {
         get {
             var made: Timing[] = []
-            let timed = report.timings.filter { $0.isTimed }.sorted(by: { a, b in a.wall > b.wall })
-            for each in timed {
+            let timed = report.timings.sorted(by: { a, b in a.wall > b.wall })
+            for each in timed where each.kind == .Phase {
                 made.append(Timing(name: each.name, wall: each.wallText, help: "\(each.name): \(each.wallText) on the clock, \(each.cpuText) on the processors, \(each.memory) in use at its end"))
             }
 
-            for each in report.timings where !each.isTimed {
+            for each in timed where each.kind == .Unit {
+                made.append(Timing(name: each.name, wall: each.wallText, help: each.steps.isEmpty ? each.name : "\(each.name): \(each.steps)"))
+            }
+
+            for each in report.timings where each.kind == .Count {
                 made.append(Timing(name: each.name, wall: each.count.map { "\($0)" } ?? each.memory, help: each.name))
             }
 

@@ -54,10 +54,6 @@ has its commands and what the editor shows.
 
 ## The commands
 
-Run `sable` by its full path (`~/.sable/bin/sable`): one found on the path
-gets another build id, and the two take each other's cache for another
-compiler's ([Rikarin/Sable#1410](https://github.com/Rikarin/Sable/issues/1410)).
-
 ```bash
 sable check --deny-warnings
 ```

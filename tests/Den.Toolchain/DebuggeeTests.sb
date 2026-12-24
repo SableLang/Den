@@ -163,19 +163,16 @@ fn aBreakpointIsWhereAnyProgramPlacedIt() {
 
 // ---- Ending ----------------------------------------------------------------------------
 
-// Workaround: `Duration.seconds`, as `start + .seconds(n)` does not compile
-// (Rikarin/Sable#1427); undone with SableLang/Den#171.
-
 @test
 fn oneAskedToEndIsOverdueOnceItsPatienceIsOut() {
     let (program, wire) = running([])
     let start = Instant.now()
     program.end(detaching: false, at: start, patience: .seconds(3))
     expect(wire.commands.contains("disconnect") || wire.commands.contains("terminate"))
-    expect(!program.isOverdue(at: start + Duration.seconds(2)))
-    expect(program.isOverdue(at: start + Duration.seconds(3)))
+    expect(!program.isOverdue(at: start + .seconds(2)))
+    expect(program.isOverdue(at: start + .seconds(3)))
     // Once.
-    expect(!program.isOverdue(at: start + Duration.seconds(4)) && program.deadline == none)
+    expect(!program.isOverdue(at: start + .seconds(4)) && program.deadline == none)
 }
 
 @test
@@ -184,7 +181,7 @@ fn oneAskedTwiceIsDueAtOnce() {
     let start = Instant.now()
     program.end(detaching: true, at: start, patience: .seconds(20))
     let asked = wire.commands.count
-    program.end(detaching: true, at: start + Duration.seconds(1), patience: .seconds(20))
+    program.end(detaching: true, at: start + .seconds(1), patience: .seconds(20))
     expect(wire.commands.count == asked)
-    expect(program.isOverdue(at: start + Duration.seconds(1)))
+    expect(program.isOverdue(at: start + .seconds(1)))
 }

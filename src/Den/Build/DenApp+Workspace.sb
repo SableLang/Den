@@ -2,16 +2,15 @@ module Den
 
 import Anbu
 import Anbu.Controls
+import Den.Toolchain
 import Den.Workspace
 import Platform
 import Platform.Ui
 import Sable.IO
 
-// A workspace's members made, added and taken out, and a workspace made.
-// `sable new` adds what it makes to the members itself; nothing in `sable`
-// adds a folder or takes one out, or makes a workspace, so Den edits
-// `workspace.sb` (`WorkspaceManifest`), and the toolchain is asked again: a
-// workaround until it can (Rikarin/Sable#1206, SableLang/Den#107).
+// A workspace's members made, added and taken out, and a workspace made, by
+// `sable new` and `sable workspace`; the toolchain is then asked again what
+// the project is.
 extension DenApp {
     fn registerWorkspace() {
         let app = self
@@ -62,13 +61,8 @@ extension DenApp {
             return
         }
 
-        guard File.exists(FilePath(folder).appending("package.sb")) else {
-            console.write("\(folder) has no package.sb: File ▸ New Package Here makes one in a project of its own", kind: "error")
-            return
-        }
-
         let inside = project.shortened(folder)
-        edit(saying: "\(inside) is a member of \(project.name)") { $0.lists(inside) ? $0 : $0.adding(inside) }
+        workspace(["add", inside], saying: "\(inside) is a member of \(project.name)")
     }
 
     // The member selected taken out of the list, its folder left as it is.
@@ -78,15 +72,6 @@ extension DenApp {
         }
 
         let inside = project.shortened(selected.entry.path)
-        guard let text = try? File.read(project.root.appending("workspace.sb")) else {
-            return
-        }
-
-        if !WorkspaceManifest(text).members.contains(inside) && !WorkspaceManifest(text).members.contains("./\(inside)") {
-            console.write("\(inside) is a member by a pattern in workspace.sb (\(WorkspaceManifest(text).members.joined(separator: ", "))): move its folder out, or edit the pattern", kind: "warning")
-            return
-        }
-
         let app = self
         var options = MessageBoxOptions()
         options.title = "Remove from Workspace"
@@ -94,43 +79,33 @@ extension DenApp {
         options.buttons = .OkCancel
         dialogs?.message(options) { answer in
             if answer == .Ok {
-                app.edit(saying: "\(inside) is no longer a member of \(app.project.name)") { manifest in
-                    manifest.removing(inside).flatMap { $0.text == manifest.text ? $0.removing("./\(inside)") : $0 }
-                }
+                app.workspace(["remove", inside], saying: "\(inside) is no longer a member of \(app.project.name)")
             }
         }
     }
 
-    // `workspace.sb` written again, as a change makes it, and the toolchain
-    // asked what the project is now.
-    fn edit(saying done: String, _ change: (WorkspaceManifest) -> WorkspaceManifest?) {
-        let file = project.root.appending("workspace.sb")
-        guard let text = try? File.read(file) else {
-            console.write("\(project.root) has no workspace.sb to read", kind: "error")
-            return
-        }
-
-        guard let changed = change(WorkspaceManifest(text)) else {
-            console.write("workspace.sb has no list of members Den can read (members: [\"…\"]): edit it by hand", kind: "error")
-            return
-        }
-
-        if changed.text == text {
-            console.write(done, kind: "info")
-            return
-        }
-
-        if documents?.items.contains(where: { $0.path == "\(file)" && $0.dirty.peek() }) ?? false {
+    // `sable workspace` run at its top: not while `workspace.sb` has changes
+    // that would be written over the ones it makes.
+    fn workspace(_ arguments: String[], saying done: String) {
+        let file = "\(project.root.appending("workspace.sb"))"
+        if documents?.items.contains(where: { $0.path == file && $0.dirty.peek() }) ?? false {
             console.write("workspace.sb has changes that are not saved: save them first", kind: "error")
             return
         }
 
-        do {
-            try File.write(file, changed.text)
-            console.write(done, kind: "info")
-            schemes.describe()
-        } catch {
-            console.write("workspace.sb could not be written: \(error)", kind: "error")
+        let app = self
+        var command = ["workspace"] as String[]
+        command.append(contentsOf: arguments)
+        sable.run(command, in: "\(project.root)") { succeeded, lines in
+            if succeeded {
+                app.console.write(done, kind: "info")
+                app.schemes.describe()
+                return
+            }
+
+            for line in lines where !line.trimmed().isEmpty {
+                app.console.write(line, kind: "error")
+            }
         }
     }
 
@@ -163,19 +138,19 @@ extension DenApp {
             return
         }
 
-        let members = File.exists(folder.appending("package.sb")) ? ["."] : []
-        do {
-            try File.write(file, WorkspaceManifest.made(members: members))
-        } catch {
-            console.write("workspace.sb could not be written in \(folder): \(error)", kind: "error")
-            return
-        }
+        let app = self
+        sable.run(["workspace", "init"], in: "\(folder)") { succeeded, lines in
+            if !succeeded {
+                app.console.write("\(folder) could not be made a workspace: \(lines.last(where: { !$0.trimmed().isEmpty }) ?? SableProgram.advice)", kind: "error")
+                return
+            }
 
-        console.write("\(folder.fileName ?? "\(folder)") is a workspace: File ▸ New Package in Workspace adds a package to it", kind: "info")
-        if hasProject && "\(folder)" == "\(project.root)" {
-            show(Project("\(folder)"))
-        } else {
-            switchTo(Project("\(folder)"))
+            app.console.write("\(folder.fileName ?? "\(folder)") is a workspace: File ▸ New Package in Workspace adds a package to it", kind: "info")
+            if app.hasProject && "\(folder)" == "\(app.project.root)" {
+                app.show(Project("\(folder)"))
+            } else {
+                app.switchTo(Project("\(folder)"))
+            }
         }
     }
 

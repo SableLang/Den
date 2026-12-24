@@ -11,8 +11,10 @@ import Sable.Testing
 fn aWorkspaceIsMadeAndTakenAway() {
     let folder = try! Temp.directory(startingWith: "den-new-")
     let project = NewProject(.Workspace, name: "all", folder: "\(folder.path)")
+    expect(project.arguments == ["workspace", "init"] && project.place == project.path)
+    try! project.begin()
     try! project.finish()
-    expect(WorkspaceManifest(try! File.read(FilePath(project.path).appending("workspace.sb"))).members.isEmpty)
+    expect(File.exists(FilePath(project.path).appending(".gitignore")))
     expect(project.problem(exists: { Directory.exists(FilePath($0)) }) != none)
     project.undo()
     expect(!Directory.exists(FilePath(project.path)))

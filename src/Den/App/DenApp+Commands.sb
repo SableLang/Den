@@ -14,16 +14,10 @@ import Sable.IO
 // each once, under an id. The keys are Xcode's where it has one; `Ctrl` is
 // Command on a Mac (`KeyChord.forPlatform`).
 extension DenApp {
-    // Written apart from the one with `when`, not a default of it, which a
-    // trailing closure would go to: a workaround (Rikarin/Sable#1428,
-    // SableLang/Den#172).
-    fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", _ run: @escaping () -> Void) {
-        command(id, title, category, chord, when: { true }, run)
-    }
-
-    // One that can be run only while `when` says so: its menus' items and
-    // its key are off otherwise, and while a question is asked.
-    fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", when: @escaping () -> Bool, _ run: @escaping () -> Void) {
+    // A command; given `when`, one that can be run only while it says so: its
+    // menus' items and its key are off otherwise, and while a question is
+    // asked.
+    fn command(_ id: String, _ title: String, _ category: String, _ chord: String = "", when: @escaping () -> Bool = { true }, _ run: @escaping () -> Void) {
         let made = EditorCommand(id, title: title, run: run)
         made.category = category
         let app = self

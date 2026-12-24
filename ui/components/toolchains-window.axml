@@ -8,13 +8,14 @@
 @event removed: ToolchainRow
 @event pinnedInstalled: ToolchainRow
 @event installed
-@event targetAdded: SysrootTarget
-@event targetRemoved: SysrootTarget
+@event versionInstalled: String
+@event targetAdded: BuildTarget
+@event targetRemoved: BuildTarget
 @event pruned
 @event cleaned
 <!-- The Toolchains window: the Sable toolchains on this computer, each with
-     its size, and a version typed to install; the sysroots for building for
-     Linux; and the build cache, a tab each. The version typed is the
+     its size, the versions there are to install, or one typed; the
+     sysroots for building for Linux; and the build cache, a tab each. The version typed is the
      parent's (`bind:version`), which clears it once it is installed. -->
 <style>
     :host { @apply flex flex-col w-[680px] h-[440px]; }
@@ -42,7 +43,10 @@
     <toolchains-bar class="flex items-center gap-2 pt-2">
         <TextBox class="w-32" placeholder="Version: 0.19.0" bind:value="@version" on:submit="@install"/>
         <Button label="Install" on:click="@install"/>
-        <toolchains-note class="grow truncate text-[11px] text-muted">Which versions there are cannot be asked yet: type one.</toolchains-note>
+        @for (var each in offered) {
+            <OfferedVersion version="@each" on:chosen="@installOffered"/>
+        }
+        <toolchains-space class="grow"/>
         <toolchains-status class="text-[11px] text-muted">@status</toolchains-status>
     </toolchains-bar>
 </toolchains-page>
@@ -86,7 +90,10 @@
         }
     }
 
-    var targets: SysrootTarget[] => toolchains.targets.value
+    // The newest of the versions that are not here.
+    var offered: String[] => toolchains.offered.value.prefix(4).toArray()
+
+    var targets: BuildTarget[] => toolchains.targets.value
 
     // The cache as `sable cache list` said it, and how much of it another
     // toolchain built.
@@ -137,11 +144,15 @@
         installed()
     }
 
-    fn addTarget(_ target: SysrootTarget) {
+    fn installOffered(_ version: String) {
+        versionInstalled(version)
+    }
+
+    fn addTarget(_ target: BuildTarget) {
         targetAdded(target)
     }
 
-    fn removeTarget(_ target: SysrootTarget) {
+    fn removeTarget(_ target: BuildTarget) {
         targetRemoved(target)
     }
 

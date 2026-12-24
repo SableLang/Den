@@ -5,6 +5,7 @@ module ToolchainRunTests
 
 import Den.Toolchain
 import Sable.Concurrency
+import Sable.IO
 import Sable.Testing
 
 // Every event of a run, waited for.
@@ -22,6 +23,44 @@ async fn events(of run: ToolchainRun) -> ToolchainEvent[] {
             case _        => return all
         }
     }
+}
+
+// The lines a step wrote, and whether it went well.
+async fn stepped(_ line: String, in folder: FilePath) -> (String[], Bool) {
+    var lines: String[] = []
+    var isWell = false
+    for event in await events(of: ToolchainRun(step: line, in: "\(folder)")) {
+        match event {
+            case .Said(.Output(let text)) => lines.append(text.trimmed())
+            case .Ended(let succeeded)    => isWell = succeeded
+            case _                        => { }
+        }
+    }
+
+    return (lines, isWell)
+}
+
+// A scheme's Shell step means what it means typed at a prompt
+// (SableLang/Den#224), in a folder with a space in its name too.
+@test(timeout: .seconds(60))
+fn aStepWithQuotesDoesWhatWasTyped() async {
+    let folder = try! Temp.directory(startingWith: "den step ")
+    #if os(windows)
+    let line = "mkdir \"new folder\" && echo \"a & b\" é> \"new folder\\said.txt\" && for %i in (1 2) do @echo %i"
+    #else
+    let line = "mkdir \"new folder\" && echo '\"a & b\" é' > \"new folder/said.txt\" && for i in 1 2; do echo $i; done"
+    #endif
+    let (lines, succeeded) = await stepped(line, in: folder.path)
+    expect(succeeded && lines == ["1", "2"], "\(lines)")
+    let said = try? File.read(folder.path.appending("new folder").appending("said.txt"))
+    expect(said?.trimmed() == "\"a & b\" é", said ?? "nothing was written")
+}
+
+@test(timeout: .seconds(60))
+fn aStepThatFailsSaysSo() async {
+    let folder = try! Temp.directory(startingWith: "den-step-")
+    let (_, succeeded) = await stepped("exit 3", in: folder.path)
+    expect(!succeeded)
 }
 
 #if !os(windows)

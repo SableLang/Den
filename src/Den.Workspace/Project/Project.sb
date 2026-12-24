@@ -15,9 +15,9 @@ public final class Project {
     /// until it has answered, and where it is no package.
     public var tree: PackageTree? = none
 
-    /// The members of a workspace that are not what the toolchain lists:
-    /// not there, or with an error in their manifest.
-    public var problems: MemberProblem[] = []
+    /// The members of a workspace that could not be read: not there, or with
+    /// an error in their manifest.
+    public var problems: MemberProblem[] => tree?.problems ?? []
 
     /// Opens a folder. One that is not there is an empty project.
     public init(_ path: String) {
@@ -50,17 +50,6 @@ public final class Project {
             }
 
             return none
-        }
-    }
-
-    /// The members its `workspace.sb` names that have no package there.
-    public var missing: MemberProblem[] {
-        get {
-            guard isWorkspace, let text = try? File.read(root.appending("workspace.sb")) else {
-                return []
-            }
-
-            return MemberProblem.missing(of: WorkspaceManifest(text), in: "\(root)", where: { File.exists(FilePath($0)) })
         }
     }
 
