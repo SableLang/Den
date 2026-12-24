@@ -5,9 +5,12 @@ import Platform.Terminal
 import Platform.Terminal.System
 import Sable.Concurrency
 import Sable.IO
-import Sable.Interop
 import Sable.Process
 import Sable.Time
+
+#if !os(windows)
+import Sable.Interop
+#endif
 
 // A shell in a pseudoterminal of the system's. Tasks of its own read it,
 // write to it and wait for its end; the frame loop only takes what they
@@ -41,7 +44,7 @@ final class PlatformTerminal: TerminalConnection {
     // https://github.com/SableLang/Den/issues/247.
     static fn spawn(_ command: Command, in terminal: Pseudoterminal) throws -> Child {
         #if os(windows)
-        throw IoError.Unsupported(path: "a pseudoterminal")
+        throw IoError.Unsupported("a pseudoterminal")
         #else
         let end = try File.open(terminal.device ?? "", options: OpenOptions { read: true, write: true }).takeDescriptor()
         return try command.terminal(Int(end.descriptor)).spawn()
