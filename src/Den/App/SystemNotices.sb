@@ -1,0 +1,49 @@
+module Den
+
+import Platform
+import Sable.Concurrency
+
+// What Den tells through the system's notification center. It is posted in a
+// task, as the system may first ask the user; why it could not be is said
+// once, where the user did not refuse it themself.
+final class SystemNotices {
+    // The number of each kind, by which a press is known: a newer one takes
+    // the place of the one before.
+    static let checks: Int = 1
+
+    let refusals: ConcurrentQueue<String> = ConcurrentQueue()
+    var hasSaid: Bool = false
+
+    // The system's center, once there is a window, and who is told why
+    // nothing was posted.
+    var center: () -> Notifications? = { none }
+    var failed: (String) -> Void = { _ in }
+
+    init() { }
+
+    fn post(_ title: String, body: String, id: Int) {
+        guard let notifications = center() else {
+            return
+        }
+
+        let refusals = self.refusals
+        _ = Task.spawn {
+            do {
+                try await notifications.post(Notification(id: id, title: title, body: body))
+            } catch {
+                if error != .Refused {
+                    refusals.enqueue(error.description())
+                }
+            }
+        }
+    }
+
+    fn poll() {
+        while let why = refusals.dequeue() {
+            if !hasSaid {
+                hasSaid = true
+                failed(why)
+            }
+        }
+    }
+}

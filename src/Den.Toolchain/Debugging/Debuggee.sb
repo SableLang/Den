@@ -60,6 +60,9 @@ public final class Debuggee {
     var partial: String = ""
     var partialKind: String = "output"
 
+    // The bytes of a character its terminal has not given the rest of.
+    var begun: U8[] = []
+
     public init(name: String, _ launch: DebugLaunch, over wire: any DebugWire) {
         self.name = name
         session = DebugSession(launch, over: wire)
@@ -198,6 +201,44 @@ public final class Debuggee {
         }
 
         return made
+    }
+
+    /// What it wrote in its terminal, as bytes that may end within a
+    /// character: that one is taken with the rest of it.
+    ///
+    /// ```sable
+    /// let program = Debuggee(name: "api", DebugLaunch(program: "/p/api"), over: NoDebugger())
+    /// let bytes = "žluť\r\n".utf8.toArray()
+    /// assert(program.take(bytes[..<1].toArray()).isEmpty)
+    /// assert(program.take(bytes[1...].toArray()).map { $0.0 } == ["žluť"])
+    /// ```
+    public fn take(_ bytes: U8[]) -> (String, String)[] {
+        begun.append(contentsOf: bytes)
+        let whole = Debuggee.whole(begun)
+        let text = begun[..<whole].toArray().toString()
+        begun = begun[whole...].toArray()
+        return take(text, "output")
+    }
+
+    // How many of the bytes are of characters all there: a character's first
+    // byte says how many it has, four at most.
+    static fn whole(_ bytes: U8[]) -> Int {
+        var back = 1
+        while back <= 3 && back <= bytes.count {
+            let byte = bytes[bytes.count - back]
+            if byte >= 0xC0 {
+                let length = byte >= 0xF0 ? 4 : (byte >= 0xE0 ? 3 : 2)
+                return length > back ? bytes.count - back : bytes.count
+            }
+
+            if byte < 0x80 {
+                return bytes.count
+            }
+
+            back += 1
+        }
+
+        return bytes.count
     }
 
     /// The line it has not ended, as it stops or ends.

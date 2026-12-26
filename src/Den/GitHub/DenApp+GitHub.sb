@@ -45,17 +45,27 @@ extension DenApp {
             app.issues.publish()
         }
 
-        // No system notification can be posted yet (SableLang/Platform#146, workaround #128):
-        // the console says it, and the window asks for attention.
+        notices.center = { app.application?.platform.notifications }
+        notices.failed = { why in app.console.write(why, kind: "info") }
+        // The console says it, and so does the system, whichever application
+        // is in front: a press on that shows the checks (`DenApp.heard`).
         github.notice = { said in
             app.console.write(said, kind: said.hasSuffix("failed") ? "error" : "info")
-            app.application?.window.requestAttention()
+            app.notices.post(said, body: app.project.name, id: SystemNotices.checks)
         }
 
         github.openLink = { url in
             if !(app.application?.platform.openUrl(url) ?? false) {
                 app.console.write("The browser could not be opened at \(url)", kind: "warning")
             }
+        }
+    }
+
+    // A notification of Den's was pressed, which has brought the window
+    // forward.
+    fn pressed(notice id: Int) {
+        if id == SystemNotices.checks && github.base != none {
+            github.open()
         }
     }
 

@@ -25,6 +25,23 @@ public struct DebugLaunch: Sendable {
     /// The core file to look at.
     public var core: String = ""
 
+    /// The device of the terminal a program started has as its input and its
+    /// output (`/dev/ttys004`); empty for one of the debugger's own, whose
+    /// output the adapter tells and whose input nothing reaches.
+    ///
+    /// lldb is told it, where the protocol would have the adapter ask for a
+    /// terminal (`runInTerminal`): that has the program started by a copy of
+    /// the adapter and attaches to it, which a Mac refuses for Xcode's.
+    ///
+    /// ```sable
+    /// import Sable.Serialize.Json
+    ///
+    /// var launch = DebugLaunch(program: "/p/target/dev/p")
+    /// launch.terminal = "/dev/ttys004"
+    /// assert(render(launch.json).contains("settings set target.input-path /dev/ttys004"))
+    /// ```
+    public var terminal: String = ""
+
     /// Sable's formatters, as `sable debug --write-plugin` wrote them; empty
     /// for none.
     public var formatters: String = ""
@@ -59,6 +76,12 @@ public struct DebugLaunch: Sendable {
             var before = [text("settings set target.load-script-from-symbol-file false")]
             if !formatters.isEmpty {
                 before.append(text("command script import \"\(formatters)\""))
+            }
+
+            if command == "launch" && !terminal.isEmpty {
+                for each in ["input", "output", "error"] {
+                    before.append(text("settings set target.\(each)-path \(terminal)"))
+                }
             }
 
             var members = [member("initCommands", array(before))]

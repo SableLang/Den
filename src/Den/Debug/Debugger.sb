@@ -324,11 +324,8 @@ final class Debugger: ProjectPart {
             }
         }
 
-        session.ended = [weak self, weak program] { code, reason in
-            if let one = program {
-                self?.over(one, code, reason)
-            }
-        }
+        // It is over once what it wrote last has been read (`poll`).
+        session.ended = [weak program] { code, reason in program?.ending = (code, reason, .now()) }
 
         program.debuggee.start(wanted(of: program))
     }
@@ -584,6 +581,7 @@ final class Debugger: ProjectPart {
     }
 
     fn halted(_ program: DebuggedProgram, _ stop: DebugStop) {
+        read(program)
         flush(program)
         let stays = rules.stopped(at: stop.breakpoints, among: breakpoints.items)
         if stays.count != breakpoints.items.count {
@@ -630,7 +628,7 @@ final class Debugger: ProjectPart {
         let ended = code.map { "\(name) ended with exit code \($0)" } ?? "\(name) is no longer debugged"
         console.write(ended, kind: code == 0 || code == none ? "tool" : "warning")
         program.tab?.write(ended, code == 0 || code == none ? "tool" : "warning")
-        program.adapter.stop()
+        program.stop()
         programs = programs.filter { $0 !== program }
         if programs.isEmpty {
             breakpoints.dropPassing()
@@ -682,6 +680,15 @@ final class Debugger: ProjectPart {
         }
     }
 
+    // What it wrote in its terminal.
+    fn read(_ program: DebuggedProgram) {
+        if let bytes = program.terminal?.take(), !bytes.isEmpty {
+            for (line, kind) in program.debuggee.take(bytes) {
+                write(program, line, kind)
+            }
+        }
+    }
+
     fn flush(_ program: DebuggedProgram) {
         for (line, kind) in program.debuggee.flush() {
             write(program, line, kind)
@@ -692,11 +699,17 @@ final class Debugger: ProjectPart {
         chores.poll()
         let live = programs
         for each in live {
+            read(each)
             each.adapter.poll()
             if each.debuggee.isOverdue(at: .now()) {
                 // It did not end when it was asked to.
                 each.adapter.stop()
                 each.session.lost("\(each.name) was ended, as it did not answer")
+            }
+
+            if let ended = each.ending, each.isDone(at: .now()) {
+                each.ending = none
+                over(each, ended.code, ended.why)
             }
         }
 
@@ -719,8 +732,9 @@ final class Debugger: ProjectPart {
         finished = none
         let all = programs
         for each in all {
-            each.adapter.stop()
+            each.stop()
             each.session.lost("\(each.name) was ended")
+            over(each, each.ending?.code, each.ending?.why ?? "")
         }
     }
 
@@ -728,7 +742,7 @@ final class Debugger: ProjectPart {
     fn close() {
         chores.stop()
         for each in programs {
-            each.adapter.stop()
+            each.stop()
         }
     }
 
@@ -769,7 +783,11 @@ final class Debugger: ProjectPart {
                 }
             })
         } else if current.state == .Running {
-            current.write("\(line)\n")
+            if let terminal = program?.terminal {
+                terminal.write("\(line)\n")
+            } else {
+                write(program, "\(program?.name ?? "It") takes no input here: \(current.launch.isAttached ? "it was started elsewhere, and its input is there" : "Den has no terminal to give it on this system")", "warning")
+            }
         } else if !wanted.isEmpty {
             write(program, "> \(wanted)", "tool")
             current.evaluate(wanted, context: "watch", [weak self] { found, why in

@@ -386,6 +386,8 @@ what can be got back.
 **GitHub:** where the remote is on GitHub, the toolbar shows the branch's pull
 request and how its checks went. The Checks window lists the runs, jobs, steps
 and logs, and reruns or cancels them; a failed job's errors become issues.
+When the checks end, the system shows a notification, and a click on it opens
+the Checks window; on a Mac that takes Den as an application (`Den.app`).
 Create Pull Request, Open on GitHub and Copy Link to Line are in the menu. Sign
 in through `gh`, or with a token kept in the system's keychain.
 

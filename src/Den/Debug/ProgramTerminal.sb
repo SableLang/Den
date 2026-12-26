@@ -1,0 +1,80 @@
+module Den
+
+import Platform.Terminal.System
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+// The terminal of a program being debugged: a pseudoterminal of the
+// system's, whose device lldb starts the program on (`DebugLaunch.terminal`).
+// What is typed under the console is typed here, and what the program writes
+// is read here. Tasks read and write; the frame loop takes what they left.
+// It stays open as the program is started again.
+final class ProgramTerminal {
+    static let waiting: Int = 128
+
+    // How long nothing is to have come once the program has ended, for what
+    // it wrote last to have been read.
+    static let settling: Duration = .milliseconds(60)
+
+    let device: String
+    let terminal: Pseudoterminal
+    let output: Channel<U8[]> = Channel(capacity: ProgramTerminal.waiting)
+    let input: Channel<String> = Channel()
+    var heard: Instant = .now()
+
+    // Throws where the system has none with a name for lldb to open: on
+    // Windows.
+    init() throws(IoError) {
+        let opened = try Pseudoterminal.open()
+        guard let named = opened.device else {
+            throw .Unsupported("a terminal with a name")
+        }
+
+        terminal = opened
+        device = named
+        let output = self.output
+        let input = self.input
+        _ = Task.spawn {
+            while let bytes = try? await opened.read(), !bytes.isEmpty {
+                await output.send(bytes)
+            }
+
+            output.close()
+        }
+
+        _ = Task.spawn {
+            while let text = await input.receive() {
+                try? await opened.write(text)
+            }
+        }
+    }
+
+    // What has been read since the last time.
+    fn take() -> U8[] {
+        var all: U8[] = []
+        while let bytes = output.tryReceive() {
+            all.append(contentsOf: bytes)
+        }
+
+        if !all.isEmpty {
+            heard = .now()
+        }
+
+        return all
+    }
+
+    fn write(_ text: String) {
+        input.trySend(text)
+    }
+
+    fn close() {
+        input.close()
+        terminal.close()
+        let output = self.output
+        _ = Task.spawn {
+            // Nobody takes these any more.
+            while await output.receive() != none { }
+        }
+    }
+}

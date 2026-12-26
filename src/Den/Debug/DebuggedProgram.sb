@@ -1,6 +1,7 @@
 module Den
 
 import Den.Toolchain
+import Sable.Time
 
 // One program being debugged in the window: what is decided of it
 // (`Debuggee`), the adapter under it, and its tab. The debugger has several
@@ -12,9 +13,39 @@ final class DebuggedProgram {
     // Its own console; none for one alone, which writes in Den's.
     let tab: RunningProgram?
 
+    // Its terminal; none for one that was there before, or a core file, and
+    // where the system gives none.
+    let terminal: ProgramTerminal?
+
+    // How it ended, while what it wrote last is still being read, and when.
+    var ending: (code: Int?, why: String, at: Instant)? = none
+
     init(name: String, _ launch: DebugLaunch, tab: RunningProgram? = none) {
         self.tab = tab
-        debuggee = Debuggee(name: name, launch, over: adapter)
+        let opened = launch.command == "launch" ? try? ProgramTerminal() : none
+        terminal = opened
+        var made = launch
+        made.terminal = opened?.device ?? ""
+        debuggee = Debuggee(name: name, made, over: adapter)
+    }
+
+    // Whether it has ended and all it wrote has been read.
+    fn isDone(at now: Instant) -> Bool {
+        guard let ended = ending else {
+            return false
+        }
+
+        guard let shown = terminal else {
+            return true
+        }
+
+        return now - (shown.heard > ended.at ? shown.heard : ended.at) >= ProgramTerminal.settling
+    }
+
+    // Ends its adapter at once, and the program with it.
+    fn stop() {
+        adapter.stop()
+        terminal?.close()
     }
 
     var name: String => debuggee.name
