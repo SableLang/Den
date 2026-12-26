@@ -450,10 +450,12 @@ public final class DenApp {
         var desktop = DesktopUiApplication.platformOptions(options)
         desktop.quitsWithLastWindow = false
         let code = DesktopUiApplication.run(options, desktop: desktop)
-        // However it ended: a program waits for the tasks that read what
-        // it started.
+        // However it ended, by `quit` or not: a program waits for the tasks
+        // that read what it started.
         closeInbox()
         closeParts()
+        // A connection kept open has a task reading it.
+        github.close()
         welcome.maker.close()
         welcome.setup.cancel()
         language?.stop()
@@ -1176,7 +1178,6 @@ public final class DenApp {
 
         builder.stop()
         language?.stop()
-        github.close()
         memory.keepWindow()
         themes.write()
         closing = true

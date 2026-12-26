@@ -45,6 +45,10 @@ public final class GitHubClient {
     var waitingUrls: [Int: String] = [:]
     var next: Int = 0
 
+    // The requests' tasks, ended with the client, and whether it is closed.
+    var tasks: [Int: Task<()>] = [:]
+    let closed: Atomic<Bool> = Atomic(false)
+
     // Each address's last answer: its ETag and text. `kept` has the
     // addresses, the one used last at the end, and `held` how many bytes the
     // answers have.
@@ -71,13 +75,19 @@ public final class GitHubClient {
         http = HttpClient(pipeline, timeout: .seconds(30))
     }
 
-    /// Closes the connections kept open, and with them the requests still
-    /// waiting on them, which are told nothing any more: as another takes
-    /// its place, or the application quits.
+    /// Ends the requests still waiting, which are told nothing any more, and
+    /// closes the connections: as another takes its place, or the
+    /// application quits.
     public fn close() {
         waiting = [:]
         waitingUrls = [:]
         expected = [:]
+        closed.store(true)
+        for (_, task) in tasks {
+            task.cancel()
+        }
+
+        tasks = [:]
         connections?.closeConnections()
     }
 
@@ -126,7 +136,17 @@ public final class GitHubClient {
         let done = self.done
         let content = body
         let sent = headers
-        _ = Task.spawn {
+        let closed = self.closed
+        let connections = self.connections
+        tasks[id] = Task.spawn {
+            // A connection it opened as the client was closed is kept, and
+            // its reader keeps the program from ending.
+            defer {
+                if closed.load() {
+                    connections?.closeConnections()
+                }
+            }
+
             var answer = GitHubAnswer()
             var tag = ""
             var left = ""
@@ -156,6 +176,7 @@ public final class GitHubClient {
         var any = false
         while let (id, given, etag, left) = done.dequeue() {
             any = true
+            tasks[id] = none
             if let count = try? Int.parse(left) {
                 remaining = count
             }

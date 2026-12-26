@@ -4,6 +4,7 @@ module GitHubSessionTests
 // request under way (SableLang/Den#178).
 
 import Den.GitHub
+import HeldRequests
 import Sable.Concurrency
 import Sable.Net.Http
 import Sable.Testing
@@ -52,4 +53,29 @@ fn itIsAskedMoreOftenWhileACheckRuns() {
     expect(session.isDue(whileRunning: true, now: start + .seconds(15)))
     expect(!session.isDue(whileRunning: false, now: start + .seconds(119)))
     expect(session.isDue(whileRunning: false, now: start + .seconds(120)))
+}
+
+@test
+async fn closingEndsARequestUnderWay() {
+    let session = GitHubSession()
+    let held = HeldHandler()
+    var told = 0
+    session.use(token: none, through: held)
+    session.client.get("https://api.github.com/runs") { _ in told += 1 }
+    while held.asked.load() == 0 {
+        try? await Task.sleep(for: .milliseconds(1))
+    }
+
+    session.close()
+    // Were it left waiting, this would not end, nor would Den.
+    while held.ended.load() == 0 {
+        try? await Task.sleep(for: .milliseconds(1))
+    }
+
+    for _ in 0..<20 {
+        try? await Task.sleep(for: .milliseconds(1))
+        session.poll()
+    }
+
+    expect(told == 0 && !session.client.isBusy)
 }

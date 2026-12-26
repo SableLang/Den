@@ -1,0 +1,24 @@
+module HeldRequests
+
+import Sable.Concurrency
+import Sable.Net.Http
+import Sable.Time
+
+// Answers nothing until the request is cancelled.
+@immutable
+public final class HeldHandler: HttpHandler {
+    public let asked: Atomic<Int> = Atomic(0)
+    public let ended: Atomic<Int> = Atomic(0)
+
+    public init() { }
+
+    public fn send(_ request: HttpRequest) async throws(HttpError) -> HttpResponse {
+        asked.store(1)
+        while !Task.isCanceled {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+
+        ended.store(1)
+        throw .Canceled
+    }
+}
