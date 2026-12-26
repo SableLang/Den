@@ -19,6 +19,7 @@
 @event committed
 @event committedAndPushed
 @event branchesToggled
+@event fetched
 @event continued
 @event skipped
 @event aborted
@@ -99,6 +100,9 @@
     @if (hasHistoryOf) {
         <history-of class="flex items-center shrink-0 gap-1.5 px-3 py-1 text-[11px] text-muted"><Icon name="clock-outline"/><history-title class="grow">@historyOf</history-title><source-mode on:click="@showHistory">All</source-mode></history-of>
     }
+    @if (hasTracking) {
+        <history-of class="flex items-center shrink-0 gap-1.5 px-3 py-1 text-[11px] text-muted"><history-title class="grow truncate" use:help="@trackingTitle">@trackingTitle</history-title><tracking-text class="shrink-0">@trackingText</tracking-text><tool-button class="small" on:click="@fetch" use:help="Fetch: ask the remotes for what is new"><Icon name="refresh"/></tool-button></history-of>
+    }
     <ScrollView class="grow min-h-0 py-1">
         @for (var entry in commits) {
             <CommitItem row="@entry" on:chosen="@chooseCommit"/>
@@ -118,7 +122,7 @@
     }
     <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
         <SearchBox class="filter grow" placeholder="Filter by subject, author or commit" bind:value="@filter"/>
-        <tool-button class="small all-branches @allBranches" on:click="@toggleAllBranches" use:help="Every branch, or the one checked out"><Icon name="source-branch"/></tool-button>
+        <tool-button class="small all-branches @allBranches" on:click="@toggleAllBranches" use:help="Every branch, here and on the remotes, or the one checked out with its upstream"><Icon name="source-branch"/></tool-button>
     </nav-filter>
 }
 @if (isBusy) {
@@ -256,6 +260,13 @@
 
     var hasHistoryOf: Bool => !historyOf.isEmpty
 
+    // The branch beside its upstream, over the history of everything.
+    var tracking: GitTracking => GitTracking(git.status.value, git.branches.value)
+    var hasTracking: Bool => !hasHistoryOf && !tracking.said.isEmpty
+    var trackingTitle: String => tracking.upstream.isEmpty ? tracking.branch : "\(tracking.branch) → \(tracking.upstream)"
+    // How far apart they are is over it already.
+    var trackingText: String => tracking.ahead + tracking.behind > 0 ? "" : tracking.said
+
     // The commits the filter finds, each with its lane where nothing is
     // filtered; the one chosen marked.
     var commits: CommitRow[] {
@@ -265,14 +276,16 @@
             let wanted = filter.lowercased()
             let drawn = wanted.isEmpty && git.historyFile.value.isEmpty
             let graph = GitGraph.rows(history)
+            let branches = git.branches.value
+            let sides = git.historyFile.value.isEmpty ? GitTracking.sides(of: history, upstream: tracking.upstream) : [:]
             let now = UtcDateTime.now().unixMilliseconds / 1000
             var made: CommitRow[] = []
             for (at, each) in history.enumerated() {
-                if !wanted.isEmpty && !"\(each.subject) \(each.author) \(each.id) \(each.refs.joined(separator: " "))".lowercased().contains(wanted) {
+                if !wanted.isEmpty && !"\(each.subject) \(each.author) \(each.id) \(each.refs.map { $0.replacing("refs/heads/", with: "").replacing("refs/remotes/", with: "").replacing("refs/tags/", with: "") }.joined(separator: " "))".lowercased().contains(wanted) {
                     continue
                 }
 
-                made.append(CommitRow(id: each.id, graph: drawn ? graph[at] : GitGraph.alone, subject: each.subject, detail: "\(each.author) · \(GitCommit.age(each.time, now: now)) · \(each.short)", refs: each.refs.map { $0.replacing("HEAD -> ", with: "") }.joined(separator: ", "), isChosen: each.id == picked))
+                made.append(CommitRow(id: each.id, graph: drawn ? graph[at] : GitGraph.alone, subject: each.subject, detail: "\(each.author) · \(GitCommit.age(each.time, now: now)) · \(each.short)", labels: GitLabel.of(each.refs, branches), side: sides[each.id], isChosen: each.id == picked))
             }
 
             return made
@@ -395,6 +408,10 @@
 
     fn toggleAllBranches() {
         branchesToggled()
+    }
+
+    fn fetch() {
+        fetched()
     }
 
     fn continueIt() {

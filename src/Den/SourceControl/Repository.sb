@@ -43,6 +43,7 @@ final class Repository: ProjectPart {
     let operation: Signal<String> = Signal("")
     let root: Signal<String> = Signal("")
     let status: Signal<GitStatus> = Signal(GitStatus())
+    let branches: Signal<GitBranch[]> = Signal([])
 
     // "changes", "history" or "compared", which the commands choose too.
     let mode: Signal<String> = Signal("changes")
@@ -53,8 +54,7 @@ final class Repository: ProjectPart {
     let amends: Signal<Bool> = Signal(false)
     let signsOff: Signal<Bool> = Signal(false)
 
-    // How far the branch is from its upstream, for the toolbar and the
-    // navigator: "↑1 ↓2".
+    // How far the branch is from its upstream, for the navigator: "↑1 ↓2".
     let sync: Signal<String> = Signal("")
 
     // What runs that the user asked for, and whether anything does.
@@ -313,7 +313,14 @@ final class Repository: ProjectPart {
         let known = repositories.filter { $0.exists }
         count.value = known.count
         place.value = (known.firstIndex(where: { $0 === repository }) ?? 0) + 1
+        // A history shown is asked for again where a commit or a ref is another.
+        let moved = self.status.peek().commit != status.commit || branches.peek() != repository.branches
         self.status.value = status
+        branches.value = repository.branches
+        if moved && mode.peek() == "history" {
+            reloadHistory()
+        }
+
         sync.value = !repository.exists || status.upstream.isEmpty ? "" : [status.ahead > 0 ? "↑\(status.ahead)" : "", status.behind > 0 ? "↓\(status.behind)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
@@ -680,16 +687,19 @@ final class Repository: ProjectPart {
 
     // ---- History -------------------------------------------------------
 
-    // The history again, as it was asked for: of the branch or all, of a
+    // The history again, as it was asked for: of the branch with what its
+    // upstream has more, or of every branch, here and on the remotes; of a
     // file, of some lines.
     fn reloadHistory() {
         guard let repository = git, repository.exists else {
             return
         }
 
-        var arguments = ["log", "--topo-order", "-z", GitCommit.format, "--max-count=\(historyLength)"]
+        var arguments = ["log", "--topo-order", "--decorate=full", "-z", GitCommit.format, "--max-count=\(historyLength)"]
         if allBranches.peek() {
-            arguments.append("--all")
+            arguments.append(contentsOf: ["--branches", "--remotes", "--tags", "HEAD"])
+        } else if historyArguments.isEmpty && !GitTracking(repository.status, repository.branches).upstream.isEmpty {
+            arguments.append(contentsOf: ["HEAD", "@{upstream}"])
         }
 
         arguments.append(contentsOf: historyArguments)

@@ -349,9 +349,16 @@ the console.
   or type in the result. Mark Resolved writes the file and stages it. ⌘S
   writes what you have so far, and you can go on with it later. Open as Text
   shows the file with git's markers.
-- **History:** the commits and their lanes, of the branch or all, filtered;
-  a commit's files, each compared with the commit before; a file's or a
-  selection's history.
+- **Pull and push** from the toolbar: beside the branch, a blue ↓ has how
+  many commits there are to pull and a green ↑ how many to push; press either to do it.
+  They are as of the last fetch: Settings ▸ Source Control can have Den fetch
+  by itself.
+- **History:** the commits and their lanes, of the branch together with its
+  branch on the remote, or of every branch, yours and the remotes', filtered.
+  ↑ marks a commit not pushed yet, ↓ one not pulled; over the list is how far
+  the two are apart, and Fetch. `origin & main` is a branch that is the same
+  in both places, `topic ↑2 ↓1` one that is not. Also a commit's files, each
+  compared with the commit before, and a file's or a selection's history.
 - **Everything else** in the Source Control menu: pull, push and fetch;
   branches, merge and rebase (said first what they do); stashes, each to look
   at file by file; tags, to push and delete too, here or on a remote;

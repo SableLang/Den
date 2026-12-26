@@ -1,0 +1,108 @@
+module Den.SourceControl
+
+/// The branch checked out beside its upstream: what there is to pull and to
+/// push, as of the last fetch.
+///
+/// ```sable
+/// let status = GitStatus.read("# branch.oid 72113\u{0}# branch.head main\u{0}# branch.upstream origin/main\u{0}# branch.ab +2 -1\u{0}")
+/// let refs = GitBranch.read("refs/heads/main\u{1F}72113\u{1F}origin/main\u{1F}ahead 2, behind 1\u{1F}*\nrefs/remotes/origin/main\u{1F}6a2c\u{1F}\u{1F}\u{1F} \n")
+/// let tracking = GitTracking(status, refs)
+/// assert(tracking.canPull && tracking.canPush && tracking.said == "2 to push · 1 to pull")
+/// assert(tracking.pullHelp == "Pull 1 commit from origin/main" && tracking.pushHelp == "Push 2 commits to origin/main")
+/// ```
+///
+/// A branch with no upstream can be pushed where there is a remote:
+///
+/// ```sable
+/// let status = GitStatus.read("# branch.oid 72113\u{0}# branch.head topic\u{0}")
+/// let refs = GitBranch.read("refs/heads/topic\u{1F}72113\u{1F}\u{1F}\u{1F}*\nrefs/remotes/origin/main\u{1F}6a2c\u{1F}\u{1F}\u{1F} \n")
+/// assert(GitTracking(status, refs).canPush && GitTracking(status, refs).said == "On no remote yet")
+/// assert(!GitTracking(status, []).canPush && GitTracking(status, []).said == "")
+/// ```
+@derive(Equatable, Debug)
+public struct GitTracking: Sendable {
+    public var branch: String
+
+    /// Empty where it has none, or the remote has it no more.
+    public var upstream: String
+    public var ahead: Int
+    public var behind: Int
+    var hasRemote: Bool
+
+    public init(_ status: GitStatus, _ branches: GitBranch[]) {
+        let isThere = branches.contains(where: { !$0.isTag && $0.name == status.upstream })
+        branch = status.branch
+        upstream = isThere ? status.upstream : ""
+        ahead = isThere ? status.ahead : 0
+        behind = isThere ? status.behind : 0
+        hasRemote = branches.contains(where: { $0.isRemote })
+    }
+
+    /// Whether it is a branch a remote could have and has not.
+    public var isUnpublished: Bool => !branch.isEmpty && upstream.isEmpty && hasRemote
+
+    public var canPull: Bool => behind > 0
+    public var canPush: Bool => ahead > 0 || isUnpublished
+
+    public var said: String {
+        get {
+            if upstream.isEmpty {
+                return isUnpublished ? "On no remote yet" : ""
+            }
+
+            let parts = [ahead > 0 ? "\(ahead) to push" : "", behind > 0 ? "\(behind) to pull" : ""].filter { !$0.isEmpty }
+            return parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
+        }
+    }
+
+    public var pullHelp: String => "Pull \(GitTracking.counted(behind)) from \(upstream)"
+    public var pushHelp: String => isUnpublished ? "Push \(branch), which is on no remote yet" : "Push \(GitTracking.counted(ahead)) to \(upstream)"
+
+    static fn counted(_ count: Int) -> String => count == 1 ? "1 commit" : "\(count) commits"
+
+    /// The commits of a history that only the branch checked out or only its
+    /// upstream has, by their ids. The history is in topological order, as
+    /// `log --topo-order` gives it, with its refs in full: a commit comes
+    /// after all that are made on it, so one pass is enough.
+    ///
+    /// ```sable
+    /// let made = { (id: String, parents: String[], refs: String[]) in
+    ///     var commit = GitCommit(id: id)
+    ///     commit.parents = parents
+    ///     commit.refs = refs
+    ///     return commit
+    /// }
+    /// let history = [made("a", ["o"], ["HEAD -> refs/heads/main"]), made("b", ["o"], ["refs/remotes/origin/main"]), made("o", [], [])]
+    /// let sides = GitTracking.sides(of: history, upstream: "origin/main")
+    /// assert(sides.count == 2 && sides["a"]! == .Outgoing && sides["b"]! == .Incoming)
+    /// assert(GitTracking.sides(of: history, upstream: "").isEmpty)
+    /// ```
+    public static fn sides(of history: GitCommit[], upstream: String) -> [String: GitSide] {
+        var sides: [String: GitSide] = [:]
+        if upstream.isEmpty {
+            return sides
+        }
+
+        var here: [String: Bool] = [:]
+        var there: [String: Bool] = [:]
+        for commit in history {
+            let isHere = here[commit.id] != none || commit.refs.contains(where: { $0 == "HEAD" || $0.hasPrefix("HEAD -> ") })
+            let isThere = there[commit.id] != none || commit.refs.contains(where: { $0 == "refs/remotes/\(upstream)" || $0 == "refs/heads/\(upstream)" })
+            for parent in commit.parents {
+                if isHere {
+                    here[parent] = true
+                }
+
+                if isThere {
+                    there[parent] = true
+                }
+            }
+
+            if isHere != isThere {
+                sides[commit.id] = isHere ? .Outgoing : .Incoming
+            }
+        }
+
+        return sides
+    }
+}

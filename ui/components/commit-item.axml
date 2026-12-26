@@ -3,7 +3,7 @@
 @param row: CommitRow
 @event chosen: CommitRow
 <!-- A commit in the history: its lane, its subject and branches, who and
-     when. Pressed, it is chosen, its files shown under the list. -->
+     when, and an arrow where it is still to push or to pull. Pressed, it is chosen, its files shown under the list. -->
 <style>
     :host { @apply flex flex-col; }
 </style>
@@ -15,21 +15,34 @@
     </commit-graph>
     <commit-text class="flex flex-col min-w-0 grow">
         <commit-subject-line class="flex items-center gap-1.5 min-w-0">
-            @if (hasRefs) {
-                <commit-refs>@refs</commit-refs>
+            @for (var label in labels) {
+                <commit-ref class="@(label.kind)">@(label.text)</commit-ref>
+            }
+            @if (hasMore) {
+                <commit-ref class="remote">@more</commit-ref>
             }
             <row-title>@subject</row-title>
         </commit-subject-line>
         <row-detail>@detail</row-detail>
     </commit-text>
+    @if (isOutgoing) {
+        <commit-side class="outgoing" use:help="Not pushed"><Icon name="arrow-up"/></commit-side>
+    }
+    @if (isIncoming) {
+        <commit-side class="incoming" use:help="Not pulled"><Icon name="arrow-down"/></commit-side>
+    }
 </commit-row>
 
 @code {
     var cells: GitGraphCell[] => row.graph
     var subject: String => row.subject
     var detail: String => row.detail
-    var refs: String => row.refs
-    var hasRefs: Bool => !row.refs.isEmpty
+    // Two at most, as the subject is beside them; the rest are counted.
+    var labels: GitLabel[] => row.labels.prefix(2).toArray()
+    var hasMore: Bool => row.labels.count > 2
+    var more: String => "+\(row.labels.count - 2)"
+    var isOutgoing: Bool => row.side == .Outgoing
+    var isIncoming: Bool => row.side == .Incoming
     var classes: String => row.isChosen ? "commit chosen" : "commit"
 
     fn choose() {

@@ -1,0 +1,67 @@
+module Den.SourceControl
+
+/// A branch or a tag as a history writes it beside its commit. A branch and
+/// its upstream on one commit are one label, "origin & main"; a branch apart
+/// from its upstream says how far: "topic ↑2 ↓1".
+///
+/// ```sable
+/// let branches = GitBranch.read("refs/heads/main\u{1F}7\u{1F}origin/main\u{1F}\u{1F}*\nrefs/heads/topic\u{1F}7\u{1F}origin/topic\u{1F}ahead 2, behind 1\u{1F} \n")
+/// let labels = GitLabel.of(["HEAD -> refs/heads/main", "refs/remotes/origin/main", "refs/remotes/origin/HEAD", "refs/heads/topic", "tag: refs/tags/v1"], branches)
+/// assert(labels.map { $0.text } == ["origin & main", "topic ↑2 ↓1", "v1"])
+/// assert(labels.map { $0.kind } == ["current", "local", "tag"])
+/// assert(GitLabel.of(["refs/remotes/origin/main"], branches) == [GitLabel("origin/main", kind: "remote")])
+/// ```
+@derive(Equatable, Debug)
+public struct GitLabel: Sendable {
+    public var text: String
+
+    /// "current", "local", "remote" or "tag".
+    public var kind: String
+
+    public init(_ text: String, kind: String) {
+        self.text = text
+        self.kind = kind
+    }
+
+    /// A commit's labels, of its refs written in full (`--decorate=full`).
+    public static fn of(_ refs: String[], _ branches: GitBranch[]) -> GitLabel[] {
+        var remotes: String[] = []
+        for each in refs {
+            if each.hasPrefix("refs/remotes/") && !each.hasSuffix("/HEAD") {
+                remotes.append(String(each.dropFirst(13)))
+            }
+        }
+
+        var labels: GitLabel[] = []
+        var tags: GitLabel[] = []
+        for each in refs {
+            let isCurrent = each.hasPrefix("HEAD -> ")
+            let full = isCurrent ? String(each.dropFirst(8)) : each
+            if full == "HEAD" {
+                labels.append(GitLabel("HEAD", kind: "current"))
+            } else if full.hasPrefix("tag: refs/tags/") {
+                tags.append(GitLabel(String(full.dropFirst(15)), kind: "tag"))
+            } else if full.hasPrefix("refs/heads/") {
+                let name = String(full.dropFirst(11))
+                let branch = branches.first(where: { $0.kind == "local" && $0.name == name })
+                let upstream = branch?.upstream ?? ""
+                var text = name
+                if upstream.hasSuffix("/\(name)") && remotes.contains(upstream) {
+                    text = "\(String(upstream.dropLast(name.count + 1))) & \(name)"
+                    remotes = remotes.filter { $0 != upstream }.toArray()
+                } else if let track = branch?.track, track.contains("ahead") || track.contains("behind") {
+                    text = "\(name) \(track.replacing("ahead ", with: "↑").replacing("behind ", with: "↓").replacing(",", with: ""))"
+                }
+
+                labels.append(GitLabel(text, kind: isCurrent ? "current" : "local"))
+            }
+        }
+
+        for name in remotes {
+            labels.append(GitLabel(name, kind: "remote"))
+        }
+
+        labels.append(contentsOf: tags)
+        return labels
+    }
+}

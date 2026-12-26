@@ -1,0 +1,40 @@
+@component BranchSync
+@tag branch-sync
+@param git: Repository
+@event pulled
+@event pushed
+<!-- Beside the branch in the toolbar: an arrow down with the commits there
+     are to pull, an arrow up with those to push, each pressed to do it.
+     Neither is there where the two are the same. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-1; }
+</style>
+@if (canPull) {
+    <sync-button class="pull no-drag flex items-center gap-0.5 h-[22px] px-1.5 rounded-md text-[11px]" on:click="@pull" use:help="@pullHelp"><Icon name="arrow-down"/><sync-count>@behind</sync-count></sync-button>
+}
+@if (canPush) {
+    <sync-button class="push no-drag flex items-center gap-0.5 h-[22px] px-1.5 rounded-md text-[11px]" on:click="@push" use:help="@pushHelp"><Icon name="arrow-up"/><sync-count>@ahead</sync-count></sync-button>
+}
+
+@code {
+    var tracking: GitTracking => GitTracking(git.status.value, git.branches.value)
+    var canPull: Bool => tracking.canPull
+    var canPush: Bool => tracking.canPush
+    var behind: String => "\(tracking.behind)"
+    var ahead: String => tracking.isUnpublished ? "new" : "\(tracking.ahead)"
+    var pullHelp: String => tracking.pullHelp
+    var pushHelp: String => tracking.pushHelp
+
+    // Not twice: one that runs is left to end.
+    fn pull() {
+        if !git.isBusy.value {
+            pulled()
+        }
+    }
+
+    fn push() {
+        if !git.isBusy.value {
+            pushed()
+        }
+    }
+}
