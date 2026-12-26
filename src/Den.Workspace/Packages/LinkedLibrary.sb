@@ -1,0 +1,84 @@
+module Den.Workspace
+
+import Sable.Text
+
+/// A C library a package links, as its manifest names it in
+/// `linkedLibraries:`.
+///
+/// ```sable
+/// let shapes = LinkedLibrary(name: "my_shapes", folder: "c/lib")
+/// let bare = "let manifest = Package {\n    name: \"a\",\n    version: \"0.1.0\",\n    dependencies: [],\n}\n"
+/// let one = shapes.added(to: bare)!
+/// assert(one == bare.replacing("    dependencies", with: "    linkedLibraries: [\n        .library(\"my_shapes\", paths: [\"c/lib\"]),\n    ],\n    dependencies"))
+/// // Beside another, and once.
+/// let two = LinkedLibrary(name: "z").added(to: one)!
+/// assert(two == one.replacing("[\n        .library(\"my", with: "[\n        .library(\"z\"),\n        .library(\"my"))
+/// assert(shapes.added(to: two)! == two)
+/// assert(LinkedLibrary(name: "z").added(to: "    linkedLibraries: [.library(\"m\")],\n")! == "    linkedLibraries: [.library(\"z\"), .library(\"m\")],\n")
+/// assert(LinkedLibrary(name: "z").added(to: "    linkedLibraries: [],\n")! == "    linkedLibraries: [.library(\"z\")],\n")
+/// assert(shapes.added(to: "let manifest = Workspace { }") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct LinkedLibrary: Sendable {
+    /// As a linker takes it: `my_shapes` of `libmy_shapes.a`.
+    public var name: String
+
+    /// The folder it is in, from the package's; empty where the system has it.
+    public var folder: String
+
+    public init(name: String, folder: String = "") {
+        self.name = name
+        self.folder = folder
+    }
+
+    /// As the manifest has it.
+    public var written: String => folder.isEmpty ? ".library(\"\(name)\")" : ".library(\"\(name)\", paths: [\"\(folder)\"])"
+
+    /// Why it will not do; none where it will.
+    ///
+    /// ```sable
+    /// assert(LinkedLibrary(name: "my_shapes", folder: "c/lib").problem == none && LinkedLibrary(name: "stdc++").problem == none)
+    /// assert(LinkedLibrary(name: "c/lib/libz.a").problem != none && LinkedLibrary(name: "z", folder: "a\"b").problem != none)
+    /// ```
+    public var problem: String? {
+        get {
+            if name.contains(where: { !$0.isLetter && !$0.isDigit && !"_-+.".contains($0) }) {
+                return "\(name) is no library's name: my_shapes for libmy_shapes.a, its folder apart"
+            }
+
+            return folder.contains(where: { $0 == '"' || $0 == '\\' }) ? "The library's folder is written with / and no quotes" : none
+        }
+    }
+
+    /// The manifest with it in, unless a library of its name is; none where
+    /// there is no package to put it in.
+    public fn added(to manifest: String) -> String? {
+        if manifest.contains(".library(\"\(name)\"") {
+            return manifest
+        }
+
+        var lines = manifest.split("\n").map { String($0) }.toArray()
+        if let at = lines.firstIndex(where: { $0.trimmed().hasPrefix("linkedLibraries:") }) {
+            let parts = lines[at].split("[").map { String($0) }.toArray()
+            guard parts.count > 1 else {
+                return none
+            }
+
+            let rest = parts[1...].toArray().joined(separator: "[")
+            if rest.trimmed().isEmpty {
+                lines.insert("        \(written),", at: at + 1)
+            } else {
+                lines[at] = "\(parts[0])[\(written)\(rest.trimmed().hasPrefix("]") ? "" : ", ")\(rest)"
+            }
+
+            return lines.joined(separator: "\n")
+        }
+
+        guard let version = ManifestVersion.line(in: lines) else {
+            return none
+        }
+
+        lines.insert("    linkedLibraries: [\n        \(written),\n    ],", at: version + 1)
+        return lines.joined(separator: "\n")
+    }
+}

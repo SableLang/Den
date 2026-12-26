@@ -26,18 +26,18 @@ extension Debugger {
         })
     }
 
-    // A fuzz target run on one input. Workaround: sable fuzz builds nothing
-    // documented to debug (Rikarin/Sable#1222); its replayer, which
-    // --replay builds with debug information, is started with the input
-    // and the target's place in sable fuzz --list (SableLang/Den#131).
-    fn start(fuzz target: String, index: Int, input: String, environment: String[]) {
-        builder.start(.fuzz([target, "--replay", input], called: "Build \(target) to debug"), environment: environment, then: [weak self] { _ in
-            guard let debugger = self else {
-                return
-            }
+    // A fuzz target run on one input, in a program made of that target alone,
+    // which stops where the input fails.
+    fn start(fuzz target: String, input: String, environment: String[]) {
+        guard let place = folder else {
+            return
+        }
 
-            let replay = "\(debugger.project.root.appending("target").appending("fuzz").appending("build").appending(ProgramFile.name("replay")))"
-            debugger.begin(DebugLaunch(program: replay, arguments: [input], environment: ["SABLE_FUZZ_TARGET=\(index)"], workingDirectory: "\(debugger.project.root)"), called: target)
+        let harness = "\(place.appending("debug").appending(ProgramFile.name("fuzz")))"
+        builder.start(.fuzz([target, "--harness-out", harness, "-g"], called: "Build \(target) to debug"), environment: environment, then: [weak self] { succeeded in
+            if succeeded, let debugger = self {
+                debugger.begin(DebugLaunch(program: harness, arguments: [input], workingDirectory: "\(debugger.project.root)"), called: target)
+            }
         })
     }
 }

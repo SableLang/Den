@@ -22,6 +22,22 @@ extension DenApp {
         let app = self
         headers.written = { path in app.documents?.open(path) }
         headers.confirm = { question, then in app.confirm("Bindings from a C Header", question, "Replace", then) }
+        headers.saves = { app.savedToRun() }
+        headers.changed = {
+            app.documents?.check()
+            app.schemes.describe()
+        }
+    }
+
+    fn chooseLibraryFolder() {
+        let headers = self.headers
+        var options = FileDialogOptions()
+        options.title = "The folder the library is in"
+        dialogs?.openFolder(options) { chosen in
+            if let folder = chosen {
+                headers.choose(libraryFolder: "\(folder)")
+            }
+        }
     }
 
     fn chooseHeader() {

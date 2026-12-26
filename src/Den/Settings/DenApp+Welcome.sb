@@ -72,7 +72,7 @@ extension DenApp {
             if !event.handled && app.hasProject && !(welcome.isShown.peek() && app.isInWelcome(event.source)) && !event.args.files.isEmpty {
                 event.handled = true
                 for file in event.args.files {
-                    app.openGiven(file)
+                    app.openGiven("\(file)")
                 }
 
                 return
@@ -87,8 +87,8 @@ extension DenApp {
                 return
             }
 
-            let folder = Directory.exists(FilePath(dropped)) ? dropped : (FilePath(dropped).parent.map { "\($0)" } ?? dropped)
-            app.openFromWelcome(folder)
+            let folder = Directory.exists(dropped) ? dropped : (dropped.parent ?? dropped)
+            app.openFromWelcome("\(folder)")
         }
 
         // Den's icon, for the window's picture.
@@ -388,12 +388,12 @@ extension DenApp {
 
         // The project's size and place, for when it comes back; the welcome
         // window in the middle of where it was.
-        let size = window.clientSize
+        let size = window.size
         let place = window.position
         projectFrame = (place, size)
         var resized = window
         resized.isResizable = false
-        resized.clientSize = DenApp.welcomeSize
+        resized.size = DenApp.welcomeSize
         resized.position = Int2(place.x + (size.x - DenApp.welcomeSize.x) / 2, place.y + (size.y - DenApp.welcomeSize.y) / 2)
         resized.title = "Welcome to Den"
     }
@@ -468,7 +468,7 @@ extension DenApp {
         }
 
         window.isResizable = true
-        window.clientSize = size
+        window.size = size
         window.position = place
         window.title = project.name
     }
@@ -506,7 +506,7 @@ extension DenApp {
             projectFrame = (Int2(I32(left.x), I32(left.y)), Int2(I32(left.width), I32(left.height)))
             var window = application.window
             if !welcomeFills {
-                window.clientSize = projectFrame!.1
+                window.size = projectFrame!.1
                 window.position = projectFrame!.0
             }
         }
@@ -515,7 +515,7 @@ extension DenApp {
     // Once a frame: how the project's window is, remembered. A minimised or
     // full-screen one has no size of its own to go back to.
     fn keepWindow() {
-        guard sizesToScreen, hasProject, !welcomeFills, let window = application?.window, window.isVisible && !window.isMinimised && window.mode == .Windowed else {
+        guard sizesToScreen, hasProject, !welcomeFills, let window = application?.window, window.isVisible && !window.isMinimized && window.mode == .Windowed else {
             return
         }
 
@@ -525,7 +525,7 @@ extension DenApp {
         }
 
         let place = window.position
-        let size = window.clientSize
+        let size = window.size
         memory.keep(window: RecentWindow(x: Int(place.x), y: Int(place.y), width: Int(size.x), height: Int(size.y), parts: parts, navigator: layout.navigator.peek(), inspector: layout.inspector.peek()), of: project)
     }
 

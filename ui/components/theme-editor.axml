@@ -3,9 +3,8 @@
 @param themes: Themes
 <!-- The editor's theme in Settings ▸ Appearance, that of the appearance the
      window has: its name, a copy made, one imported, exported or deleted,
-     and its colours, the one pressed with its hue, saturation and lightness
-     and as it is written, which is where it is made to let what is under it
-     through (#rrggbbaa). Den's own are shown, and are copied to be
+     and its colours, the one pressed in a colour picker, which also has how
+     far it lets what is under it through and the colour as it is written. Den's own are shown, and are copied to be
      changed. A few words of code show them, as the window covers the
      editor. -->
 <style>
@@ -14,12 +13,10 @@
     theme-title { @apply grow min-w-0 text-[13px] text-fg; }
     theme-said { @apply text-[11px] text-warning; white-space: normal; overflow-wrap: break-word; }
     theme-colors { @apply flex flex-wrap py-2; }
-    theme-sliders { @apply flex flex-col gap-1.5 pt-3; }
+    theme-choice { @apply flex items-start gap-3 pt-3; }
     theme-sample { @apply flex flex-col px-3 py-2 rounded-md border border-line font-mono font-medium text-[12px]; }
     theme-code { @apply flex; white-space: pre; }
     theme-word.bold { font-weight: 700; }
-    theme-line { @apply flex items-center gap-3; }
-    theme-label { @apply w-20 shrink-0 text-[11px] text-muted; }
     theme-reset { @apply text-[11px] text-accent; }
 </style>
 <theme-head>
@@ -46,29 +43,15 @@
     <theme-code><theme-word class="as-text">    shape.</theme-word><theme-word class="as-property">width</theme-word><theme-word class="as-text"> * </theme-word><theme-word class="as-number">4</theme-word><theme-word class="as-text"> + </theme-word><theme-word class="as-function">count</theme-word><theme-word class="as-text">(</theme-word><theme-word class="as-string">"sides"</theme-word><theme-word class="as-text">)</theme-word></theme-code>
 </theme-sample>
 @if (isOwn) {
-    <theme-sliders>
-        <theme-line>
-            <theme-label>Colour</theme-label>
-            <TextBox class="w-28 font-mono" value="@written" change:value="@typeColor" on:submit="@keepColor" on:blur="@keepColor"/>
-            <theme-reset on:click="@resetColor" use:help="Den's own colour again">Reset</theme-reset>
-        </theme-line>
-        <theme-line><theme-label>Hue</theme-label><Slider class="grow" maximum="360" value="@hue" change:value="@turn"/></theme-line>
-        <theme-line><theme-label>Saturation</theme-label><Slider class="grow" maximum="100" value="@saturation" change:value="@saturate"/></theme-line>
-        <theme-line><theme-label>Lightness</theme-label><Slider class="grow" maximum="100" value="@lightness" change:value="@lighten"/></theme-line>
-    </theme-sliders>
+    <theme-choice>
+        <ColorPicker showsOpacity="true" value="@picked" change:value="@pick"/>
+        <theme-reset on:click="@resetColor" use:help="Den's own colour again">Reset</theme-reset>
+    </theme-choice>
 }
 
 @code {
     var chosen = "keyword"
     var typedName: String? = none
-    var typedColor: String? = none
-
-    // Where the sliders were left. A colour keeps no hue once it is grey,
-    // nor a saturation once it is black: while it is still the one they
-    // make, they stay where they are.
-    var heldHue: F64 = 0
-    var heldSaturation: F64 = 0
-    var heldLightness: F64 = 0
 
     var theme: EditorTheme? => themes.shown
     var isOwn: Bool => theme != none
@@ -88,16 +71,9 @@
 
     var part: ThemePart => ThemePart.named(chosen) ?? ThemePart.all[0]
     var color: ThemeColor => theme?.color(part) ?? part.byDefault(dark: themes.isDark)
-    var written: String => typedColor ?? color.written
-
-    var held: ThemeColor => ThemeColor.of(hue: heldHue, saturation: heldSaturation, lightness: heldLightness, alpha: color.alpha)
-    var places: (hue: F64, saturation: F64, lightness: F64) => held == color ? (hue: heldHue, saturation: heldSaturation, lightness: heldLightness) : color.parts
-    var hue: F32 => F32(places.hue)
-    var saturation: F32 => F32(places.saturation)
-    var lightness: F32 => F32(places.lightness)
+    var picked: Color => Color(r: F32(color.red) / 255, g: F32(color.green) / 255, b: F32(color.blue) / 255, a: F32(color.alpha) / 255)
 
     fn choose(_ name: String) {
-        typedColor = none
         chosen = name
     }
 
@@ -108,58 +84,15 @@
         }
     }
 
-    // A slider says its value as it is given one too: only a move of it
-    // changes the colour.
-    fn move(hue: F64, saturation: F64, lightness: F64) {
-        typedColor = none
-        heldHue = hue
-        heldSaturation = saturation
-        heldLightness = lightness
-        give(ThemeColor.of(hue: hue, saturation: saturation, lightness: lightness, alpha: color.alpha))
-    }
-
-    fn turn(_ value: F32) {
-        if value != hue {
-            move(hue: F64(value), saturation: places.saturation, lightness: places.lightness)
-        }
-    }
-
-    fn saturate(_ value: F32) {
-        if value != saturation {
-            move(hue: places.hue, saturation: F64(value), lightness: places.lightness)
-        }
-    }
-
-    fn lighten(_ value: F32) {
-        if value != lightness {
-            move(hue: places.hue, saturation: places.saturation, lightness: F64(value))
-        }
-    }
-
-    fn typeColor(_ typed: String) {
-        typedColor = typed
-    }
-
-    // What is no colour stays, to be put right.
-    fn keepColor() {
-        guard let typed = typedColor else {
-            return
-        }
-
-        guard let made = ThemeColor.read(typed) else {
-            themes.said.value = "\(typed) is no colour; one is written #rrggbb"
-            return
-        }
-
-        themes.said.value = ""
-        typedColor = none
-        if made != color {
+    // The picker says its value as it is given one too: only another colour
+    // changes the theme's.
+    fn pick(_ value: Color) {
+        if let made = ThemeColor.read(value.hex), made != color {
             give(made)
         }
     }
 
     fn resetColor() {
-        typedColor = none
         give(none)
     }
 
@@ -176,7 +109,6 @@
     }
 
     fn copy() {
-        typedColor = none
         typedName = none
         themes.copy()
     }
@@ -192,7 +124,6 @@
     }
 
     fn removeOne() {
-        typedColor = none
         typedName = none
         if let now = theme {
             themes.remove(now)

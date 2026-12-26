@@ -1,5 +1,7 @@
 module Den.Workspace
 
+import Sable.IO
+
 /// What a path says of where it is, for both ways one is written: with `/`,
 /// and as Windows does, from a drive (`C:\p`) or a share (`\\host\share`),
 /// where `\` parts it as `/` does and capitals are not told apart.
@@ -26,6 +28,18 @@ public enum WholePath {
     /// assert(WholePath.isAbsolute("/p") && WholePath.isAbsolute("C:\\p") && !WholePath.isAbsolute("src/a.sb"))
     /// ```
     public static fn isAbsolute(_ path: String) -> Bool => path.hasPrefix("/") || isWindows(path)
+
+    /// The path from the top, with no `.` or `..` in it, however it was
+    /// written: one from the working directory where it says no more. Where
+    /// that directory is gone, it is only tidied.
+    ///
+    /// ```sable
+    /// assert(WholePath.absolute("/p/src/../a.sb") == WholePath.absolute("/p/./a.sb") && WholePath.isAbsolute(WholePath.absolute("a.sb")))
+    /// ```
+    public static fn absolute(_ path: String) -> String {
+        let written = FilePath(path)
+        return "\(((try? written.absolute()) ?? written).lexicallyNormalized())"
+    }
 
     /// The path with `/` between its parts.
     ///

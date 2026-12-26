@@ -151,7 +151,7 @@ public final class DenApp {
     let snippets: Snippets = Snippets()
     let symbols: SymbolBrowser = SymbolBrowser()
     let destinations: Destinations
-    let github: GitHub
+    let github: GitHubSupport
     let repl: Repl
     let terminal: ShellTerminal
     let scratches: Scratches
@@ -312,7 +312,7 @@ public final class DenApp {
         options.title = "Den"
         options.titleBar = .DrawnCompact
         options.size = Int2(1440, 900)
-        options.organisation = "SableLang"
+        options.organization = "SableLang"
         options.application = "Den"
         options.installControlTheme = false
         options.ground = Color(r: 0.12, g: 0.12, b: 0.14)
@@ -374,7 +374,7 @@ public final class DenApp {
         packages = Packages(project: opened, console: console)
         toolchains = Toolchains(project: opened, sable: sable, console: console)
         destinations = Destinations(schemes: schemes, sable: sable)
-        github = GitHub(settings: settings, console: console)
+        github = GitHubSupport(settings: settings, console: console)
         repl = Repl(project: opened)
         terminal = ShellTerminal(project: opened)
         scratches = Scratches(project: opened, console: console)
@@ -424,7 +424,7 @@ public final class DenApp {
         let width = DenApp.share(of: area.width, least: 1200)
         let height = DenApp.share(of: area.height, least: 760)
         var placed = window
-        placed.clientSize = Int2(I32(width), I32(height))
+        placed.size = Int2(I32(width), I32(height))
         placed.position = Int2(I32(area.x + (area.width - width) / 2), I32(area.y + (area.height - height) / 2))
     }
 
@@ -485,7 +485,7 @@ public final class DenApp {
         registerCommands()
 
         let document = application.document
-        let host = UiFiles(root: uiRoot.absolute().lexicallyNormalized(), onDisk: readsUi, document: document, types: DenApp.elementTypes(icons: icons), console: console)
+        let host = UiFiles(root: FilePath(WholePath.absolute("\(uiRoot)")), onDisk: readsUi, document: document, types: DenApp.elementTypes(icons: icons), console: console)
         files = host
         host.components(Views.markupComponents())
         showIcon(in: window)
@@ -518,8 +518,6 @@ public final class DenApp {
         if hotReload {
             host.watch()
         }
-
-        DenApp.paintsOverlays(document)
 
         // A quit or a close of the window is refused while there is unsaved
         // work, and asked about instead.
@@ -677,18 +675,7 @@ public final class DenApp {
         let onMac = Sable.Core.Platform.operatingSystem == .MacOS
         do {
             let image = try Png.decode(onMac ? Resources.dockIcon() : Resources.icon()) as Image<Rgba8>
-            var pixels: U8[] = []
-            pixels.reserveCapacity(image.width * image.height * 4)
-            for y in 0..<image.height {
-                for pixel in image.row(y) {
-                    pixels.append(pixel.r)
-                    pixels.append(pixel.g)
-                    pixels.append(pixel.b)
-                    pixels.append(pixel.a)
-                }
-            }
-
-            window.setIcon(pixels, size: Int2(image.width as I32, image.height as I32))
+            window.setIcon(image)
         } catch {
             console.write("The icon could not be loaded: \(error)", kind: "warning")
         }
@@ -837,7 +824,6 @@ public final class DenApp {
             stepByButtons(document)
             wireRename(document)
             runScratchByKey(document)
-            commandsByEnter(document)
             caretMarks = CaretMarks(in: view)
             // Its completion rows show Den's lettered badges for the kinds.
             view.icons = icons
@@ -885,8 +871,8 @@ public final class DenApp {
         // its own scope.
         let area = (scope.element(named: "consoleArea") as? MarkupComponent)?.scope
         console.view = area?.element(named: "consoleView") as? ScrollView
-        if let host = area?.element(named: "terminalHost") {
-            wireTerminal(in: host)
+        if let view = area?.element(named: "terminalView") as? TerminalView {
+            wireTerminal(view)
         }
 
         palette.focus = { () in
@@ -1195,14 +1181,6 @@ public final class DenApp {
         themes.write()
         closing = true
         application?.stop()
-    }
-
-    // Draws again as a dialog or a menu opens or closes: it ran the passes
-    // itself, and Platform presents only what its own update drew
-    // (https://github.com/SableLang/Platform/issues/523; to undo:
-    // https://github.com/SableLang/Den/issues/246).
-    static fn paintsOverlays(_ document: Document) {
-        EventRouter.addHandler(OpenChangedEvent.self, on: document.root) { root, _ in root.invalidate(.Draw) }
     }
 
     // Does the next thing `--do` asked for, once it can be: a command, by its

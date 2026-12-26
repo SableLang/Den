@@ -21,7 +21,7 @@ import Sable.Time
 // otherwise, and when the branch or its commit changes. The token is gh's
 // (`gh auth token`, once the user has said to use it) or one pasted in and
 // kept in the system's keychain; with none, a public repository is read.
-final class GitHub {
+final class GitHubSupport {
     let settings: UserSettings
     let console: Console
 
@@ -239,7 +239,7 @@ final class GitHub {
             return
         }
 
-        if let saved = try? GitHub.store.load(account: remote.host), let text = try? String.fromUtf8(saved) {
+        if let saved = try? GitHubSupport.store.load(account: remote.host), let text = try? String.fromUtf8(saved) {
             use(text, from: "keychain")
         } else {
             use(none, from: "")
@@ -296,7 +296,7 @@ final class GitHub {
         }
 
         do {
-            try GitHub.store.save(given.utf8Bytes(), account: remote.host)
+            try GitHubSupport.store.save(given.utf8Bytes(), account: remote.host)
         } catch {
             console.write("The keychain would not keep the token (\(error.description())): it is used until Den quits", kind: "warning")
         }
@@ -307,7 +307,7 @@ final class GitHub {
 
     fn signOut() {
         if let remote = base {
-            try? GitHub.store.delete(account: remote.host)
+            try? GitHubSupport.store.delete(account: remote.host)
         }
 
         settings.set("github.useGh", "false")
@@ -428,7 +428,7 @@ final class GitHub {
         let elsewhere = run.commit != commit.peek() ? " (checked at \(String(run.commit.prefix(7))), not the commit checked out)" : ""
         var made: Issue[] = []
         for (_, code, message, path, line, column, isError) in said {
-            made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHub.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: WholePath.joined(root, path), line: line, column: column))
+            made.append(Issue(isError ? .Error : .Warning, code: code.isEmpty ? GitHubSupport.code : code, message: "CI, \(job.name): \(message)\(elsewhere)", file: WholePath.joined(root, path), line: line, column: column))
         }
 
         failed(made)
@@ -662,8 +662,8 @@ final class GitHub {
     fn send(_ draft: PullRequestDraft, to: GitHubRemote, from: GitHubRemote) {
         let headName = to.slug == from.slug ? branch.peek() : "\(from.owner):\(branch.peek())"
         let baseName = prBase.peek().trimmed().isEmpty ? defaultBranch : prBase.peek().trimmed()
-        let reviewers = GitHub.names(prReviewers.peek())
-        let labels = GitHub.names(prLabels.peek())
+        let reviewers = GitHubSupport.names(prReviewers.peek())
+        let labels = GitHubSupport.names(prLabels.peek())
         prNote.value = "Creating the pull request…"
         let github = self
         client.post("\(to.api)\(to.path("pulls"))", body: draft.json(head: headName, base: baseName)) { answer in

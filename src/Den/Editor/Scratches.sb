@@ -14,6 +14,10 @@ import Sable.Time
 final class Scratches: ProjectPart {
     static let limit: Duration = .seconds(30)
 
+    // The tag of what is sent before the first entry; an entry's is a line,
+    // from 1.
+    static let opening: Int = 0
+
     var project: Project
     let console: Console
 
@@ -83,10 +87,7 @@ final class Scratches: ProjectPart {
             return
         }
 
-        // Workaround: the package only where the file imports from it, as
-        // an entry takes about 5 s with it (Rikarin/Sable#1185); undone
-        // with SableLang/Den#134.
-        let package = (project.isPackage || project.isWorkspace) && ScratchEntry.importsPackage(entries)
+        let package = project.isPackage || project.isWorkspace
         let started = ReplSession(in: package ? "\(project.root)" : Scratches.folder, package: package)
         if started.isOver {
             console.write("The scratch file could not be run: \(started.refusal.isEmpty ? SableProgram.advice : started.refusal)", kind: "error")
@@ -96,6 +97,9 @@ final class Scratches: ProjectPart {
         session = started
         self.started = .now()
         console.write(package ? "Running \(WholePath.name(path)) in sable repl, with \(project.name)'s modules" : "Running \(WholePath.name(path)) in sable repl, with the standard library only", kind: "tool")
+        // Nothing, answered once the session is there: its package may take
+        // a while to compile, which is no entry's time.
+        started.send("", tag: Scratches.opening)
         for each in entries {
             started.send(each.text, tag: each.last + 1)
         }
@@ -115,6 +119,13 @@ final class Scratches: ProjectPart {
 
         var any = false
         while let line = running.next() {
+            // What the session said before the first entry: why its package
+            // does not compile.
+            if line.tag == Scratches.opening {
+                console.write(line.text, kind: line.isError ? "error" : "info")
+                continue
+            }
+
             said[line.tag, default: []].append(line.isValue ? line.shown : line.text.trimmed())
             // The limit is an entry's: each answer starts it again.
             started = .now()
@@ -127,8 +138,11 @@ final class Scratches: ProjectPart {
 
         if running.waiting == 0 || running.isOver {
             session = none
+            let isWhole = running.waiting == 0
             running.stop()
-            console.write("The scratch file ran", kind: "info")
+            console.write(isWhole ? "The scratch file ran" : "sable repl ended before the scratch file did: what it did not come to shows nothing", kind: isWhole ? "info" : "error")
+        } else if !running.finished.contains(Scratches.opening) {
+            started = .now()
         } else if Instant.now() - started > Scratches.limit {
             close()
             console.write("The scratch file was stopped: an entry ran longer than \(Scratches.limit.inSeconds) s; those after it show nothing", kind: "warning")

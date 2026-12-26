@@ -89,27 +89,4 @@ public struct ScratchEntry: Sendable {
 
         return found
     }
-
-    /// Whether entries import a module outside the standard library: only
-    /// then is the REPL given the package, which makes each entry several
-    /// times slower.
-    ///
-    /// ```sable
-    /// let plain = ScratchEntry.split(["import Sable.Collections", "let x = 1"])
-    /// assert(!ScratchEntry.importsPackage(plain))
-    /// assert(ScratchEntry.importsPackage(ScratchEntry.split(["import Shapes", "Shapes.unit"])))
-    /// ```
-    public static fn importsPackage(_ entries: ScratchEntry[]) -> Bool {
-        for entry in entries {
-            let text = entry.text.trimmed()
-            if text.hasPrefix("import ") {
-                let name = String(text.dropFirst("import ".count)).trimmed()
-                if name != "Sable" && !name.hasPrefix("Sable.") {
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
 }

@@ -2,10 +2,11 @@
 @tag bindings-form
 @param binder: HeaderBinder
 @event headerWanted
+@event folderWanted
 @event made
 <!-- What `sable bindgen` is asked of a C header (HeaderBinder): the module
-     and the file, what clang is given, how the library is called; checked as
-     it is typed. -->
+     and the file, what clang is given, how the library is called, and where
+     it is linked, its name and folder; checked as it is typed. -->
 <style>
     :host { @apply flex flex-col gap-3 text-[12px]; width: 560px; }
     form-line { @apply flex items-center shrink-0 gap-2; }
@@ -35,10 +36,21 @@
 <form-line>
     <form-label>The library is</form-label>
     <SegmentedControl value="@way" on:chosen="@chooseWay">
-        <Segment value="opened" label="Opened as the Program Runs"/>
         <Segment value="linked" label="Linked"/>
+        <Segment value="opened" label="Opened as the Program Runs"/>
     </SegmentedControl>
 </form-line>
+@if (way == "linked") {
+    <form-line>
+        <form-label>Library</form-label>
+        <TextBox class="grow" placeholder="None: it is the system's C library" bind:value="@binder.library" on:submit="@make"/>
+    </form-line>
+    <form-line>
+        <form-label>In</form-label>
+        <TextBox class="grow" placeholder="Where the system looks" bind:value="@binder.libraryFolder" on:submit="@make"/>
+        <Button label="Choose…" on:click="@chooseFolder"/>
+    </form-line>
+}
 <form-options>
     <CheckBox label="Bind what it includes from its folder too" bind:isChecked="@binder.bindsBeside"/>
     <CheckBox label="Only for this module, not public" bind:isChecked="@binder.isInternal"/>
@@ -72,9 +84,11 @@
                 return binder.failure.value
             }
 
-            return binder.opensAtRun.value
-                ? "Its functions are in \(binder.asked.table), made from the library's file. Works for any shared library."
-                : "Its functions are called by name. Only for the system's C library: a package cannot say yet which others to link."
+            if binder.opensAtRun.value {
+                return "Its functions are in \(binder.asked.table), made from the library's file. Works for any shared library."
+            }
+
+            return binder.asked.linked.map { "Its functions are called by name. package.sb is to link \($0.name)." } ?? "Its functions are called by name, from the system's C library."
         }
     }
 
@@ -84,6 +98,10 @@
 
     fn choose() {
         headerWanted()
+    }
+
+    fn chooseFolder() {
+        folderWanted()
     }
 
     fn make() {

@@ -14,7 +14,9 @@ final class HeaderBinder {
     let file: Signal<String> = Signal("")
     let clang: Signal<String> = Signal("")
     let bindsBeside: Signal<Bool> = Signal(true)
-    let opensAtRun: Signal<Bool> = Signal(true)
+    let opensAtRun: Signal<Bool> = Signal(false)
+    let library: Signal<String> = Signal("")
+    let libraryFolder: Signal<String> = Signal("")
     let isInternal: Signal<Bool> = Signal(false)
 
     // While it runs, and what went wrong the last time.
@@ -30,6 +32,11 @@ final class HeaderBinder {
     var written: (String) -> Void = { _ in }
     var confirm: (String, @escaping () -> Void) -> Void = { _, _ in }
 
+    // Whether what is open is saved, so that the manifest on disk is the
+    // one to add to; and told once it has been.
+    var saves: () -> Bool = { true }
+    var changed: () -> Void = { }
+
     init(sable: SableCommands, console: Console) {
         self.sable = sable
         self.console = console
@@ -42,6 +49,8 @@ final class HeaderBinder {
             made.clang = clang.value
             made.bindsBeside = bindsBeside.value
             made.opensAtRun = opensAtRun.value
+            made.library = library.value.trimmed()
+            made.libraryFolder = libraryFolder.value.trimmed()
             made.isInternal = isInternal.value
             return made
         }
@@ -58,13 +67,23 @@ final class HeaderBinder {
         moduleName.value = made.moduleName
         file.value = made.file
         bindsBeside.value = made.bindsBeside
+        library.value = made.library
+        libraryFolder.value = ""
         failure.value = ""
         isOpen.value = true
     }
 
+    // The package its file is in, whose manifest names the library.
+    var package: String => sable.project.tree?.member(holding: WholePath.joined(root, asked.path))?.directory ?? root
+
+    // The library's folder, chosen: from the package's where it is in it.
+    fn choose(libraryFolder folder: String) {
+        libraryFolder.value = WholePath.inside(folder, of: package) ?? folder
+    }
+
     fn make() {
         let wanted = asked
-        if isRunning.peek() || wanted.problem != none {
+        if isRunning.peek() || wanted.problem != none || (wanted.linked != none && !saves()) {
             return
         }
 
@@ -126,6 +145,31 @@ final class HeaderBinder {
             console.write("To call it, import Sable.Interop: let library = unsafe { \(wanted.table)(try DynamicLibrary.open(\"…\")) }, with the library's file")
         }
 
+        if let library = wanted.linked {
+            link(library)
+        }
+
         written(path)
+    }
+
+    // Names the library in the manifest of the package the file is in.
+    fn link(_ library: LinkedLibrary) {
+        let manifest = FilePath(WholePath.joined(package, "package.sb"))
+        guard let text = try? File.read(manifest), let made = library.added(to: text) else {
+            console.write("To link it, name it in \(manifest): linkedLibraries: [\(library.written)]", kind: "warning")
+            return
+        }
+
+        if made == text {
+            return
+        }
+
+        do {
+            try File.write(manifest, made)
+            console.write("\(sable.project.shortened("\(manifest)")) links \(library.name) now\(library.folder.isEmpty ? "" : ", from \(library.folder)")")
+            changed()
+        } catch {
+            console.write("\(manifest) could not be written: \(error)", kind: "error")
+        }
     }
 }

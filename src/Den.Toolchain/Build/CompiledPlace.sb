@@ -1,0 +1,57 @@
+module Den.Toolchain
+
+import Den.Workspace
+
+/// Where a function is compiled, which decides how `sable` is asked for it.
+/// `member` is a workspace's, empty in a package.
+@derive(Equatable, Debug)
+public union CompiledPlace: Sendable {
+    /// In a file that is a program of its own.
+    File(path: String)
+
+    /// In a package's library.
+    Library(member: String)
+
+    /// In one of a package's programs.
+    Program(name: String, member: String)
+
+    /// In a package's tests.
+    Tests(member: String)
+
+    /// Where a file of a project is compiled, by what its package builds; in
+    /// no package, alone.
+    ///
+    /// ```sable
+    /// var shapes = PackageMember(name: "shapes")
+    /// shapes.directory = "/p"
+    /// shapes.targets = [PackageTarget(kind: "library", name: "shapes", path: "/p/src/lib.sb"), PackageTarget(kind: "binary", name: "draw", path: "/p/src/bin/draw.sb"), PackageTarget(kind: "tests", name: "tests", path: "/p/tests")]
+    /// var tree = PackageTree()
+    /// tree.root = "/p"
+    /// tree.members = [shapes]
+    /// assert(CompiledPlace.of("/p/src/Box.sb", in: tree) == .Library(member: ""))
+    /// assert(CompiledPlace.of("/p/src/bin/draw.sb", in: tree) == .Program(name: "draw", member: ""))
+    /// assert(CompiledPlace.of("/p/tests/BoxTests.sb", in: tree) == .Tests(member: ""))
+    /// assert(CompiledPlace.of("/a.sb", in: none) == .File(path: "/a.sb"))
+    /// ```
+    public static fn of(_ path: String, in tree: PackageTree?) -> CompiledPlace {
+        guard let tree = tree, let member = tree.member(holding: path) else {
+            return .File(path: path)
+        }
+
+        let name = tree.isWorkspace ? member.name : ""
+        if member.targets.contains(where: { $0.kind == "tests" && WholePath.isBelow(path, $0.path) }) {
+            return .Tests(member: name)
+        }
+
+        if let program = member.targets.first(where: { $0.isProgram && $0.path == path }) {
+            return .Program(name: program.name, member: name)
+        }
+
+        // A program's other files, where the package has no library to hold them.
+        if !member.targets.contains(where: { $0.kind == "library" }), let program = member.programs.first {
+            return .Program(name: program, member: name)
+        }
+
+        return .Library(member: name)
+    }
+}

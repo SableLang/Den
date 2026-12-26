@@ -15,7 +15,7 @@ Windows build but are less tried.
 
 You need:
 
-- **Sable 0.25.0**, from the installer (`~/.sable/bin/sable`). A project that
+- **Sable 0.26.0**, from the installer (`~/.sable/bin/sable`). A project that
   pins another version offers to install it.
 - **git**, for Source Control.
 - **lldb-dap**, for debugging: it comes with Xcode's command line tools on a
@@ -173,10 +173,10 @@ with no more than that.
 - **Call a C library:** File ▸ Bindings from a C Header… writes a Sable file
   with what a header (`.h`) declares, and opens it. It takes the header
   selected or shown, else asks for one; then choose the module, the file,
-  and any `-I` and `-D` clang needs. The library is opened as the program
-  runs, or linked where it is the system's own. The console lists what could
-  not be bound. It asks before replacing a file. C only: no C++ or
-  Objective-C.
+  and any `-I` and `-D` clang needs. Say what the library is called and which
+  folder it is in, and `package.sb` links it; or have it opened as the program
+  runs. The console lists what could not be bound. It asks before replacing a
+  file. C only: no C++ or Objective-C.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
   Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
   navigator undoes the last of these, and puts back a file that was replaced.
@@ -277,8 +277,8 @@ A scheme can also have:
   goes, and Coverage, which shows in the editor what its inputs run and miss.
   Inputs are deleted only after asking.
 - **Memory** (⌘I): the heap by type, what keeps the most alive, and the tasks.
-- **Compiled code** (Product ▸ Compiled Code): the SIL or LLVM IR of the
-  function or test under the caret.
+- **Compiled code** (Product ▸ Compiled Code): the SIL, LLVM IR or assembly
+  of the function under the caret; of a test, its SIL or assembly.
 - **Archive** (Product ▸ Archive…): builds the scheme's program for release,
   for the destination chosen, and keeps it with its version, commit, date and
   your notes. Type another version to have it set in `package.sb`; tick the
@@ -467,10 +467,10 @@ Settings (⌘,) has a page for each part of Den, with a search across them.
 ⌘+ and ⌘− change the editor's font size. Beside the looks and the editor:
 
 - **Appearance** has the code's colours too. **Copy** makes a theme of your
-  own from the one shown: press a colour, then move its hue, saturation and
-  lightness, or type it (`#rrggbb`, or `#rrggbbaa` to let what is under it
-  through), and the editor follows at once; Reset gives it Den's own colour
-  again. Import… and Export… take a theme from a file and write it to one. A
+  own from the one shown: press a colour, then choose another in the colour
+  picker, its last strip for how far it lets what is under it through, or type
+  it (`#rrggbb`), and the editor follows at once; Reset gives it Den's own
+  colour again. Import… and Export… take a theme from a file and write it to one. A
   theme is for light or for dark, and you choose one for each.
 - **Completion and Help:** whether the list opens as you type or only with
   ⌃Space, whether it has snippets, and which help comes by itself.
@@ -642,9 +642,8 @@ Each has an issue with what it will take.
 - **Files that are not code** ([#95](https://github.com/SableLang/Den/issues/95)):
   a PDF's pages; a picture compared with its last commit; pictures from the
   web in a Markdown preview, whose words are shown instead.
-- **C libraries** ([#241](https://github.com/SableLang/Den/issues/241)):
-  linking one that is not the system's own, as a package cannot name it yet;
-  it is opened as the program runs instead.
+- **Compiled code:** the LLVM IR of a test, which `sable` does not print by
+  name ([Rikarin/Sable#6306](https://github.com/Rikarin/Sable/issues/6306)).
 - **HTTP requests** ([#234](https://github.com/SableLang/Den/issues/234)): bodies
   read from files, `{{$uuid}}` and its like, and descriptions in Swagger 2.
   Scripts, WebSocket and gRPC are not planned.

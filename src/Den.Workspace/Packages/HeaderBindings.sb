@@ -8,8 +8,10 @@ import Sable.Text
 /// ```sable
 /// var asked = HeaderBindings(header: "/c/my_shapes.h", moduleName: "MyShapes", file: "src/MyShapes.sb")
 /// asked.clang = "-I include -D 'NAME=a b'"
+/// asked.opensAtRun = true
 /// assert(asked.arguments(root: "/p") == ["bindgen", "/c/my_shapes.h", "-o", "/p/src/MyShapes.sb", "--module", "MyShapes", "--bind-from", "/c", "--dynamic", "MyShapesLibrary", "--", "-I", "include", "-D", "NAME=a b"])
 /// asked.opensAtRun = false
+/// assert(asked.linked! == LinkedLibrary(name: "my_shapes"))
 /// asked.bindsBeside = false
 /// asked.isInternal = true
 /// asked.clang = ""
@@ -35,9 +37,13 @@ public struct HeaderBindings: Sendable {
 
     /// Whether the library is opened as the program runs, its functions in a
     /// table (`table`); else each is a function the program is linked with.
-    /// Opened unless said, a workaround: a package cannot name a library to
-    /// link (Rikarin/Sable#1752, SableLang/Den#241).
-    public var opensAtRun: Bool = true
+    public var opensAtRun: Bool = false
+
+    /// The library linked, as a linker takes its name, and the folder it is
+    /// in, from the package's: no name for the system's C library, no folder
+    /// where the system has it.
+    public var library: String
+    public var libraryFolder: String = ""
 
     /// Whether the declarations are the module's own, not public.
     public var isInternal: Bool = false
@@ -47,6 +53,7 @@ public struct HeaderBindings: Sendable {
         self.moduleName = moduleName
         self.file = file
         bindsBeside = HeaderBindings.isAlone(header)
+        library = HeaderBindings.library(of: header)
     }
 
     // A folder called `include` may be the system's, with every header there
@@ -57,6 +64,20 @@ public struct HeaderBindings: Sendable {
         let parts = WholePath.slashed(path).split("/")
         return parts.count < 3 ? "/" : parts[0..<(parts.count - 1)].map { String($0) }.joined(separator: "/")
     }
+
+    /// What a header's library is most often called: as the header is.
+    ///
+    /// ```sable
+    /// assert(HeaderBindings.library(of: "/c/my_shapes.h") == "my_shapes" && HeaderBindings.library(of: "zlib.h") == "zlib")
+    /// ```
+    public static fn library(of header: String) -> String {
+        let name = WholePath.name(header)
+        return name.hasSuffix(".h") ? String(name.dropLast(2)) : name
+    }
+
+    /// What the package's manifest is to name; none where the library is
+    /// opened, or is the system's C library.
+    public var linked: LinkedLibrary? => opensAtRun || library.isEmpty ? none : LinkedLibrary(name: library, folder: WholePath.slashed(libraryFolder))
 
     /// A module's name made of a header's, as `sable bindgen` makes one.
     ///
@@ -119,7 +140,7 @@ public struct HeaderBindings: Sendable {
                 return "The file goes in the project: a path from its folder"
             }
 
-            return none
+            return linked?.problem
         }
     }
 

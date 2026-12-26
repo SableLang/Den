@@ -415,11 +415,16 @@ extension DenApp {
         keys.presetSource = { name in DenApp.preset(name, ofEditor: false) }
         if let file = keysFile {
             let (text, problem) = file.read()
+            var unread = problem
             if let given = text {
-                KeyMapYaml.read(given, into: keys)
+                do {
+                    try KeyMapYaml.read(given, into: keys)
+                } catch {
+                    unread = "\(error)"
+                }
             }
 
-            if let why = problem {
+            if let why = unread {
                 console.write("The key bindings in \(file.path) could not be read, and are left as they are: until that is put right none is in force, and none changed here is kept (\(why))", kind: "error")
             }
         }
