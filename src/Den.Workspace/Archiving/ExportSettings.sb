@@ -28,6 +28,12 @@ public struct ExportSettings: Sendable {
     public var icon: String = ""
     public var resources: String = ""
 
+    /// The C libraries it opens as it runs, which nothing built says: paths
+    /// with commas between, of every system it is exported for.
+    /// Typed by hand, a workaround (SableLang/Den#245) for
+    /// Rikarin/Sable#6308: no package can name them.
+    public var libraries: String = ""
+
     /// The identity of the keychain it is signed with; empty to sign it for
     /// this Mac alone.
     public var identity: String = ""
@@ -47,6 +53,36 @@ public struct ExportSettings: Sendable {
 
     public var resourcePaths: String[] => resources.split(",").map { String($0).trimmed() }.filter { !$0.isEmpty }.toArray()
 
+    /// The libraries of the system it is exported for, told by their names.
+    ///
+    /// ```sable
+    /// var settings = ExportSettings()
+    /// settings.libraries = "sdl/libSDL3.0.dylib, sdl/libSDL3.so.0, sdl/SDL3.dll"
+    /// assert(settings.libraryPaths(for: .DiskImage) == ["sdl/libSDL3.0.dylib"])
+    /// assert(settings.libraryPaths(for: .Tarball) == ["sdl/libSDL3.so.0"])
+    /// assert(settings.libraryPaths(for: .Zip) == ["sdl/SDL3.dll"])
+    /// assert(settings.problem(program: "tool") == none)
+    /// settings.libraries = "SDL3.framework"
+    /// assert(settings.problem(program: "tool") != none)
+    /// ```
+    public fn libraryPaths(for form: ExportForm) -> String[] => libraryNames.filter { ExportSettings.form(of: $0) == form }.toArray()
+
+    var libraryNames: String[] => libraries.split(",").map { String($0).trimmed() }.filter { !$0.isEmpty }.toArray()
+
+    // What a library goes in: `.dylib`, `.so` (`.so.0`) or `.dll`.
+    static fn form(of library: String) -> ExportForm? {
+        let name = WholePath.name(library).lowercased()
+        if name.hasSuffix(".dylib") {
+            return .DiskImage
+        }
+
+        if name.hasSuffix(".dll") {
+            return .Zip
+        }
+
+        return name.hasSuffix(".so") || name.contains(".so.") ? .Tarball : none
+    }
+
     /// What is wrong with them; none where nothing is.
     public fn problem(program: String) -> String? {
         let shown = shownName(for: program)
@@ -64,11 +100,15 @@ public struct ExportSettings: Sendable {
             return "Only a program signed with an identity can be notarised"
         }
 
+        if let other = libraryNames.first(where: { ExportSettings.form(of: $0) == none }) {
+            return "\(other) is no library: a .dylib, .so or .dll file"
+        }
+
         return none
     }
 
     /// Them as JSON, without what is empty.
-    public var json: JsonValue => object([("name", name), ("identifier", identifier), ("icon", icon), ("resources", resources), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { member($0.0, text($0.1)) })
+    public var json: JsonValue => object([("name", name), ("identifier", identifier), ("icon", icon), ("resources", resources), ("libraries", libraries), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { member($0.0, text($0.1)) })
 
     public static fn read(_ value: JsonValue) -> ExportSettings {
         var made = ExportSettings()
@@ -76,6 +116,7 @@ public struct ExportSettings: Sendable {
         made.identifier = SchemeFile.word(value, "identifier")
         made.icon = SchemeFile.word(value, "icon")
         made.resources = SchemeFile.word(value, "resources")
+        made.libraries = SchemeFile.word(value, "libraries")
         made.identity = SchemeFile.word(value, "identity")
         made.notaryProfile = SchemeFile.word(value, "notaryProfile")
         return made

@@ -41,6 +41,22 @@ public enum MachOFile {
         return "\(Int(file[at + 14])).\(Int(file[at + 13]))"
     }
 
+    /// The newer of two systems' versions; one that is empty is the older.
+    ///
+    /// ```sable
+    /// assert(MachOFile.newer("9.5", "13.0") == "13.0" && MachOFile.newer("13.2", "13.0") == "13.2")
+    /// assert(MachOFile.newer("", "13.0") == "13.0" && MachOFile.newer("13.0", "") == "13.0")
+    /// ```
+    public static fn newer(_ one: String, _ other: String) -> String {
+        let (left, right) = (parts(one), parts(other))
+        return left.0 != right.0 ? (left.0 > right.0 ? one : other) : (left.1 >= right.1 ? one : other)
+    }
+
+    static fn parts(_ version: String) -> (Int, Int) {
+        let numbers = version.split(".").map { (try? Int.parse(String($0))) ?? 0 }.toArray()
+        return (numbers.first ?? 0, numbers.count > 1 ? numbers[1] : 0)
+    }
+
     // Where a load command of a kind is.
     static fn command(_ kind: Int, in file: U8[]) -> Int? {
         guard file.count >= 32, number(file, at: 0) == 0xFEED_FACF else {

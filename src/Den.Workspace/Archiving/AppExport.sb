@@ -46,6 +46,31 @@ import Sable.IO.Archives
 /// assert(signed.steps.map { $0.command[0] } == ["codesign", "codesign", "hdiutil", "codesign", "xcrun", "xcrun"])
 /// assert(signed.steps[0].command.contains("runtime"))
 /// ```
+///
+/// The C libraries the program opens are put where it looks for them, and
+/// signed before the app they are in:
+///
+/// ```sable
+/// let temp = try! Temp.directory()
+/// for name in ["tool", "libSDL3.0.dylib", "SDL3.dll"] {
+///     try! File.write(temp.path.appending(name), name)
+/// }
+/// var archive = ProgramArchive(program: "tool", version: "1.0.0", date: "")
+/// archive.folder = "\(temp.path)"
+/// archive.project = "\(temp.path)"
+/// archive.file = "tool"
+/// archive.triple = "x86_64-pc-windows-msvc"
+/// var settings = ExportSettings()
+/// settings.libraries = "libSDL3.0.dylib, SDL3.dll"
+/// let staging = temp.path.appending("staging")
+/// try! AppExport(archive, settings, as: .Zip, to: "/o/tool.zip", staging: "\(staging)").prepare()
+/// assert(File.exists(staging.appending("image/tool-1.0.0-x86_64/SDL3.dll")))
+/// assert(!File.exists(staging.appending("image/tool-1.0.0-x86_64/libSDL3.0.dylib")))
+/// archive.triple = "aarch64-apple-macos"
+/// let app = AppExport(archive, settings, as: .DiskImage, to: "/o/Tool.dmg", staging: "/s")
+/// assert(app.steps[0].command == ["codesign", "--force", "--sign", "-", "/s/image/tool.app/Contents/Frameworks/libSDL3.0.dylib"])
+/// assert(app.steps[1].command.last == "/s/image/tool.app")
+/// ```
 public struct AppExport: Sendable {
     public let archive: ProgramArchive
     public let settings: ExportSettings
@@ -109,8 +134,15 @@ public struct AppExport: Sendable {
         try Directory.create(contents.appending("MacOS"), recursive: true)
         try Directory.create(inside, recursive: true)
         try File.copy(from: FilePath(archive.programPath), to: contents.appending("MacOS").appending(archive.program))
-        let program = (try? File.readBytes(FilePath(archive.programPath))) ?? []
-        let information = BundleFiles.information(program: archive.program, name: name, identifier: settings.identifier(for: archive.program), version: archive.version, minimumSystem: MachOFile.minimumSystem(of: program), hasIcon: hasIcon)
+        let libraries = contents.appending("Frameworks")
+        try copyLibraries(to: libraries)
+        // As new as the newest of the program and its libraries asks for.
+        var minimum = AppExport.minimumSystem(of: FilePath(archive.programPath))
+        for path in libraryPaths {
+            minimum = MachOFile.newer(minimum, AppExport.minimumSystem(of: libraries.appending(WholePath.name(path))))
+        }
+
+        let information = BundleFiles.information(program: archive.program, name: name, identifier: settings.identifier(for: archive.program), version: archive.version, minimumSystem: minimum, hasIcon: hasIcon)
         try File.write(contents.appending("Info.plist"), information)
         if isIconMade {
             try File.copy(from: FilePath(source(icon)), to: inside.appending(BundleFiles.iconName))
@@ -124,12 +156,15 @@ public struct AppExport: Sendable {
         try File.createSymlink(at: FilePath(image).appending("Applications"), to: FilePath("/Applications"))
     }
 
+    static fn minimumSystem(of file: FilePath) -> String => MachOFile.minimumSystem(of: (try? File.readBytes(file)) ?? [])
+
     fn prepareTree() throws(IoError) {
         let base = FilePath(root)
         try Directory.create(base.appending("bin"), recursive: true)
         let program = base.appending("bin").appending(archive.program)
         try File.copy(from: FilePath(archive.programPath), to: program)
         try File.setPermissions(program, FilePermissions(mode: 0o755))
+        try copyLibraries(to: base.appending("bin"))
         let entries = base.appending("share").appending("applications")
         try Directory.create(entries, recursive: true)
         try File.write(entries.appending("\(archive.program).desktop"), BundleFiles.desktop(program: archive.program, name: name, hasIcon: hasIcon))
@@ -150,7 +185,28 @@ public struct AppExport: Sendable {
         let base = FilePath(root)
         try Directory.create(base, recursive: true)
         try File.copy(from: FilePath(archive.programPath), to: base.appending(WholePath.name(archive.file)))
+        try copyLibraries(to: base)
         try copyResources(to: base)
+    }
+
+    var libraryPaths: String[] => settings.libraryPaths(for: form)
+
+    // Where a program looks for what it was shipped with: beside it, and in
+    // an app's `Contents/Frameworks`.
+    fn copyLibraries(to folder: FilePath) throws(IoError) {
+        if libraryPaths.isEmpty {
+            return
+        }
+
+        try Directory.create(folder, recursive: true)
+        for path in libraryPaths {
+            let to = folder.appending(WholePath.name(path))
+            try File.copy(from: FilePath(source(path)), to: to)
+            if form != .Zip {
+                // Homebrew's are read-only, which none can sign.
+                try File.setPermissions(to, FilePermissions(mode: 0o755))
+            }
+        }
     }
 
     fn copyResources(to folder: FilePath) throws(IoError) {
@@ -184,8 +240,20 @@ public struct AppExport: Sendable {
             }
 
             let signs = !settings.identity.isEmpty
-            made.append(ExportStep("Signing the app", signs ? ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", settings.identity, app] : ["codesign", "--force", "--sign", "-", app]))
-            made.append(ExportStep("Checking the signature", ["codesign", "--verify", "--strict", app]))
+            let signing = signs ? ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", settings.identity] : ["codesign", "--force", "--sign", "-"]
+            // What is inside first: the app's signature is over theirs, and
+            // one signed by another is not opened by a hardened program.
+            for path in libraryPaths {
+                let library = WholePath.name(path)
+                var command = signing
+                command.append(WholePath.joined(app, "Contents/Frameworks/\(library)"))
+                made.append(ExportStep("Signing \(library)", command))
+            }
+
+            var command = signing
+            command.append(app)
+            made.append(ExportStep("Signing the app", command))
+            made.append(ExportStep("Checking the signature", ["codesign", "--verify", "--deep", "--strict", app]))
             made.append(ExportStep("Making the disk image", ["hdiutil", "create", "-volname", name, "-srcfolder", image, "-ov", "-format", "UDZO", target]))
             if signs {
                 made.append(ExportStep("Signing the disk image", ["codesign", "--force", "--timestamp", "--sign", settings.identity, target]))
