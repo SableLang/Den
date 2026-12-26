@@ -10,6 +10,8 @@
     pane-title { @apply shrink-0 text-[15px] font-semibold; }
     pane-line { @apply flex items-center shrink-0 gap-2; }
     pane-label { @apply flex shrink-0 justify-end text-muted; width: 92px; }
+    pane-line.tall { @apply items-start; }
+    pane-line.tall pane-label { @apply pt-1.5; }
     pane-value { @apply grow min-w-0 truncate; }
     pane-value.warning { @apply text-warning; }
     pane-heading { @apply shrink-0 pt-2 font-semibold; }
@@ -32,9 +34,18 @@
             @if (isMac) {
                 <pane-line><pane-label>Identifier</pane-label><TextBox class="grow" placeholder="@identifier" bind:value="@archives.identifier"/></pane-line>
             }
-            <pane-line><pane-label>Icon</pane-label><TextBox class="grow" placeholder="icon/app.png, from the project's folder" bind:value="@archives.icon"/></pane-line>
-            <pane-line><pane-label>Files</pane-label><TextBox class="grow" placeholder="assets, LICENSE: what goes in it beside the program" bind:value="@archives.resources"/></pane-line>
-            <pane-line><pane-label>Libraries</pane-label><TextBox class="grow" placeholder="libSDL3.0.dylib, SDL3.dll: C libraries it opens, each for its system" bind:value="@archives.libraries"/></pane-line>
+            <pane-line>
+                <pane-label>Icon</pane-label>
+                <Select class="grow" value="@iconChoice" on:chosen="@chooseIcon">
+                    <Option value="none" label="None"/>
+                    @for (var each in icons) {
+                        <Option value="@each" label="@each"/>
+                    }
+                </Select>
+                <tool-button on:click="@askIcon" use:help="Another picture: a .png or .icns"><Icon name="folder-open-outline"/></tool-button>
+            </pane-line>
+            <pane-line class="tall"><pane-label>Files</pane-label><PathList class="grow" paths="@files" empty="What goes in it beside the program" takesFolders="@true" on:fileAsked="@askFile" on:folderAsked="@askFolder" on:removed="@removeFile"/></pane-line>
+            <pane-line class="tall"><pane-label>Libraries</pane-label><PathList class="grow" paths="@libraries" empty="C libraries it opens as it runs, each for its system" takesFolders="@false" on:fileAsked="@askLibrary" on:removed="@removeLibrary"/></pane-line>
             @if (isMac) {
                 <pane-line>
                     <pane-label>Signed by</pane-label>
@@ -91,6 +102,23 @@
     var canExport: Bool => form?.isMadeHere ?? false
     var cannotText: String => form == none ? "A program for \(archive?.system ?? "") cannot be exported yet: its file is in the archive." : "Only a Mac makes an app: export it there."
     var identifier: String => ExportSettings().identifier(for: program)
+    var files: String[] => archives.resources.value
+    var libraries: String[] => archives.libraries.value
+    var icon: String => archives.icon.value
+    var iconChoice: String => icon.isEmpty ? "none" : icon
+
+    // The project's, and the one chosen where it is another.
+    var icons: String[] {
+        get {
+            var all = archives.icons.value
+            if !icon.isEmpty && !all.contains(icon) {
+                all.append(icon)
+            }
+
+            return all
+        }
+    }
+
     var signer: String => archives.identity.value
     var signerChoice: String => signer.isEmpty ? "nobody" : signer
     var signers: String[] {
@@ -138,6 +166,34 @@
 
     fn sign(_ event: RoutedEvent<ValueChangedEvent<String>>) {
         archives.identity.value = event.args.value == "nobody" ? "" : event.args.value
+    }
+
+    fn chooseIcon(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        archives.icon.value = event.args.value == "none" ? "" : event.args.value
+    }
+
+    fn askIcon() {
+        archives.ask(for: .Icon)
+    }
+
+    fn askFile() {
+        archives.ask(for: .File)
+    }
+
+    fn askFolder() {
+        archives.ask(for: .Folder)
+    }
+
+    fn askLibrary() {
+        archives.ask(for: .Library)
+    }
+
+    fn removeFile(_ path: String) {
+        archives.resources.value = files.filter { $0 != path }.toArray()
+    }
+
+    fn removeLibrary(_ path: String) {
+        archives.libraries.value = libraries.filter { $0 != path }.toArray()
     }
 
     fn keep() {

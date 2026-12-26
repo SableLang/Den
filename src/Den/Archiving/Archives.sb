@@ -25,8 +25,11 @@ final class Archives: ProjectPart {
     let name: Signal<String> = Signal("")
     let identifier: Signal<String> = Signal("")
     let icon: Signal<String> = Signal("")
-    let resources: Signal<String> = Signal("")
-    let libraries: Signal<String> = Signal("")
+    let resources: Signal<String[]> = Signal([])
+    let libraries: Signal<String[]> = Signal([])
+
+    // The pictures its project has for an icon.
+    let icons: Signal<String[]> = Signal([])
     let identity: Signal<String> = Signal("")
     let notaryProfile: Signal<String> = Signal("")
 
@@ -51,6 +54,7 @@ final class Archives: ProjectPart {
 
     // Asks where to, with the name it would have; and before one is removed.
     var chooseFile: (String, @escaping (String) -> Void) -> Void = { _, _ in }
+    var chooseInput: (ExportInput, @escaping (String) -> Void) -> Void = { _, _ in }
     var confirm: (String, String, @escaping () -> Void) -> Void = { _, _, _ in }
     var reveal: (String) -> Void = { _ in }
 
@@ -111,6 +115,7 @@ final class Archives: ProjectPart {
         name.value = settings.name
         identifier.value = settings.identifier
         icon.value = settings.icon
+        icons.value = archive.map { ExportSettings.icons(in: $0.project) } ?? []
         resources.value = settings.resources
         libraries.value = settings.libraries
         identity.value = settings.identity
@@ -128,11 +133,39 @@ final class Archives: ProjectPart {
             made.name = name.value.trimmed()
             made.identifier = identifier.value.trimmed()
             made.icon = icon.value.trimmed()
-            made.resources = resources.value.trimmed()
-            made.libraries = libraries.value.trimmed()
+            made.resources = resources.value
+            made.libraries = libraries.value
             made.identity = identity.value
             made.notaryProfile = notaryProfile.value.trimmed()
             return made
+        }
+    }
+
+    // Asks for a file or a folder it is exported with, and puts it in.
+    fn ask(for input: ExportInput) {
+        guard let archive = current else {
+            return
+        }
+
+        let archives = self
+        chooseInput(input) { chosen in
+            // Another may have been chosen meanwhile.
+            guard archives.chosen.peek() == archive.folder else {
+                return
+            }
+
+            let path = ExportSettings.kept(chosen, in: archive.project)
+            if input == .Icon {
+                archives.icon.value = path
+                return
+            }
+
+            let list = input == .Library ? archives.libraries : archives.resources
+            if !list.peek().contains(path) {
+                var all = list.peek()
+                all.append(path)
+                list.value = all
+            }
         }
     }
 

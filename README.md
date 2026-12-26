@@ -287,10 +287,13 @@ A scheme can also have:
 - **The Organizer** (Window ▸ Organizer): the archives by program, newest
   first. **Export…** makes one what its system opens: an app in a disk image
   for macOS, a tarball with a desktop file for Linux, a zip for Windows; its
-  name, icon and the files put in it are kept with the scheme. **Libraries**
-  takes the C libraries the program opens as it runs, by their paths
-  (`/opt/homebrew/lib/libSDL3.0.dylib`): each goes in the exports of its own
-  system, where the program finds it, and is signed with the app. An app is
+  name, icon and the files put in it are kept with the scheme. **Icon** has
+  the pictures of the project's `icon` and `icons` folders (and of the same in
+  `assets`), and the folder beside it takes any other. **Files** and
+  **Libraries** are lists: + adds one, − takes out the one chosen. Libraries
+  are the C libraries the program opens as it runs, SDL's for example: each
+  goes in the exports of its own system, where the program finds it, and is
+  signed with the app. An app is
   signed with an identity of your keychain and notarised with a profile of
   `xcrun notarytool store-credentials`; without one it opens on your Mac alone.
 - **Crashes** (Window ▸ Crashes, on a Mac): the system's crash reports of your

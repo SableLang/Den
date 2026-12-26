@@ -1,5 +1,6 @@
 module Den.Workspace
 
+import Sable.IO
 import Sable.Serialize.Json
 import Sable.Text
 
@@ -10,6 +11,7 @@ import Sable.Text
 /// var settings = ExportSettings()
 /// settings.name = "My Program"
 /// settings.identity = "Developer ID Application: Somebody (ABCDE12345)"
+/// settings.resources = ["assets", "a, b.txt"]
 /// assert(ExportSettings.read(settings.json) == settings)
 /// assert(settings.problem(program: "mine") == none && settings.identifier(for: "my_tool") == "org.example.my-tool")
 /// settings.identifier = "no spaces allowed"
@@ -23,16 +25,15 @@ public struct ExportSettings: Sendable {
     /// The bundle's identifier (`org.example.name`).
     public var identifier: String = ""
 
-    /// A picture (`.png`, `.icns`), and the files and folders put in it,
-    /// with commas between: paths from the project's folder.
+    /// A picture (`.png`, `.icns`), and the files and folders put in it:
+    /// paths from the project's folder.
     public var icon: String = ""
-    public var resources: String = ""
+    public var resources: String[] = []
 
-    /// The C libraries it opens as it runs, which nothing built says: paths
-    /// with commas between, of every system it is exported for.
-    /// Typed by hand, a workaround (SableLang/Den#245) for
+    /// The C libraries it opens as it runs, which nothing built says: their
+    /// paths, of every system it is exported for. Chosen by hand, a workaround (SableLang/Den#245) for
     /// Rikarin/Sable#6308: no package can name them.
-    public var libraries: String = ""
+    public var libraries: String[] = []
 
     /// The identity of the keychain it is signed with; empty to sign it for
     /// this Mac alone.
@@ -51,23 +52,70 @@ public struct ExportSettings: Sendable {
         return given.isEmpty ? "org.example.\(program.replacing("_", with: "-"))" : given
     }
 
-    public var resourcePaths: String[] => resources.split(",").map { String($0).trimmed() }.filter { !$0.isEmpty }.toArray()
+    /// The pictures a project keeps to be its icon: those in its folders
+    /// `icon` and `icons`, and in the same of `assets`.
+    ///
+    /// ```sable
+    /// let temp = try! Temp.directory()
+    /// try! Directory.create(temp.path.appending("assets/icons"), recursive: true)
+    /// try! Directory.create(temp.path.appending("icon"))
+    /// for name in ["icon/b.png", "icon/a.icns", "icon/notes.txt", "assets/icons/c.PNG", "d.png"] {
+    ///     try! File.write(temp.path.appending(name), "")
+    /// }
+    /// assert(ExportSettings.icons(in: "\(temp.path)") == ["icon/a.icns", "icon/b.png", "assets/icons/c.PNG"])
+    /// ```
+    public static fn icons(in project: String) -> String[] {
+        var found: String[] = []
+        for folder in ["icon", "icons", "assets/icon", "assets/icons"] {
+            let names = (try? Directory.list(FilePath(WholePath.joined(project, folder)))) ?? []
+            for name in names.sorted() where isIcon(name) {
+                found.append("\(folder)/\(name)")
+            }
+        }
+
+        return found
+    }
+
+    static fn isIcon(_ name: String) -> Bool => name.lowercased().hasSuffix(".png") || name.lowercased().hasSuffix(".icns")
+
+    /// A path as they are kept: from the project's folder where it is in it.
+    ///
+    /// ```sable
+    /// assert(ExportSettings.kept("/p/icon/a.png", in: "/p") == "icon/a.png" && ExportSettings.kept("/q/a.png", in: "/p") == "/q/a.png")
+    /// ```
+    public static fn kept(_ path: String, in project: String) -> String {
+        guard let inside = WholePath.inside(path, of: project), !inside.isEmpty else {
+            return path
+        }
+
+        return WholePath.slashed(inside)
+    }
 
     /// The libraries of the system it is exported for, told by their names.
     ///
     /// ```sable
     /// var settings = ExportSettings()
-    /// settings.libraries = "sdl/libSDL3.0.dylib, sdl/libSDL3.so.0, sdl/SDL3.dll"
+    /// settings.libraries = ["sdl/libSDL3.0.dylib", "sdl/libSDL3.so.0", "sdl/SDL3.dll"]
     /// assert(settings.libraryPaths(for: .DiskImage) == ["sdl/libSDL3.0.dylib"])
     /// assert(settings.libraryPaths(for: .Tarball) == ["sdl/libSDL3.so.0"])
     /// assert(settings.libraryPaths(for: .Zip) == ["sdl/SDL3.dll"])
     /// assert(settings.problem(program: "tool") == none)
-    /// settings.libraries = "SDL3.framework"
+    /// settings.libraries = ["SDL3.framework"]
     /// assert(settings.problem(program: "tool") != none)
     /// ```
-    public fn libraryPaths(for form: ExportForm) -> String[] => libraryNames.filter { ExportSettings.form(of: $0) == form }.toArray()
+    public fn libraryPaths(for form: ExportForm) -> String[] => libraries.filter { ExportSettings.form(of: $0) == form }.toArray()
 
-    var libraryNames: String[] => libraries.split(",").map { String($0).trimmed() }.filter { !$0.isEmpty }.toArray()
+    /// The system a library is for, by its name; none where it is none.
+    ///
+    /// ```sable
+    /// assert(ExportSettings.system(of: "a/libz.so.1") == "Linux" && ExportSettings.system(of: "z.dll") == "Windows" && ExportSettings.system(of: "z.txt") == none)
+    /// ```
+    public static fn system(of library: String) -> String? => match form(of: library) {
+        case .Some(.DiskImage) => "macOS"
+        case .Some(.Tarball)   => "Linux"
+        case .Some(.Zip)       => "Windows"
+        case none              => none
+    }
 
     // What a library goes in: `.dylib`, `.so` (`.so.0`) or `.dll`.
     static fn form(of library: String) -> ExportForm? {
@@ -100,7 +148,7 @@ public struct ExportSettings: Sendable {
             return "Only a program signed with an identity can be notarised"
         }
 
-        if let other = libraryNames.first(where: { ExportSettings.form(of: $0) == none }) {
+        if let other = libraries.first(where: { ExportSettings.form(of: $0) == none }) {
             return "\(other) is no library: a .dylib, .so or .dll file"
         }
 
@@ -108,15 +156,26 @@ public struct ExportSettings: Sendable {
     }
 
     /// Them as JSON, without what is empty.
-    public var json: JsonValue => object([("name", name), ("identifier", identifier), ("icon", icon), ("resources", resources), ("libraries", libraries), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { member($0.0, text($0.1)) })
+    public var json: JsonValue => object(members)
+
+    var members: Member[] {
+        get {
+            var made = [("name", name), ("identifier", identifier), ("icon", icon), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { member($0.0, text($0.1)) }.toArray()
+            for (key, paths) in [("resources", resources), ("libraries", libraries)] where !paths.isEmpty {
+                made.append(member(key, array(paths.map { text($0) })))
+            }
+
+            return made
+        }
+    }
 
     public static fn read(_ value: JsonValue) -> ExportSettings {
         var made = ExportSettings()
         made.name = SchemeFile.word(value, "name")
         made.identifier = SchemeFile.word(value, "identifier")
         made.icon = SchemeFile.word(value, "icon")
-        made.resources = SchemeFile.word(value, "resources")
-        made.libraries = SchemeFile.word(value, "libraries")
+        made.resources = PackageTree.words(value, "resources")
+        made.libraries = PackageTree.words(value, "libraries")
         made.identity = SchemeFile.word(value, "identity")
         made.notaryProfile = SchemeFile.word(value, "notaryProfile")
         return made

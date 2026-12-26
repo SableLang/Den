@@ -1,0 +1,60 @@
+@component PathList
+@tag path-list
+@param paths: String[]
+@param empty: String
+@param takesFolders: Bool
+@event fileAsked
+@event folderAsked
+@event removed: String
+<!-- Files and folders of a form, a line each: + asks for another, and −
+     takes out the one chosen. A library has its system beside it. -->
+<style>
+    :host { @apply flex flex-col rounded-md border border-line overflow-hidden; background-color: var(--bezel-field); }
+    path-lines { @apply flex flex-col p-1; min-height: 32px; }
+    path-none { @apply px-2 py-1 text-[11px] text-muted; }
+    path-bar { @apply flex items-center shrink-0 gap-0.5 px-1 py-0.5 border-t border-line; }
+</style>
+<path-lines>
+    @if (isEmpty) {
+        <path-none>@empty</path-none>
+    }
+    @for (var path in paths) {
+        <PathLine key="@path" path="@path" isChosen="@(path == picked)" detail="@system(path)" on:chosen="@pick"/>
+    }
+</path-lines>
+<path-bar>
+    <tool-button class="small" on:click="@askFile" use:help="Add a file"><Icon name="plus"/></tool-button>
+    @if (takesFolders) {
+        <tool-button class="small" on:click="@askFolder" use:help="Add a folder"><Icon name="folder-plus-outline"/></tool-button>
+    }
+    <tool-button class="@removeClass" on:click="@remove" use:help="Take out the one chosen"><Icon name="minus"/></tool-button>
+</path-bar>
+
+@code {
+    var picked = ""
+
+    var isEmpty: Bool => paths.isEmpty
+    var canRemove: Bool => paths.contains(picked)
+    var removeClass: String => canRemove ? "small" : "small off"
+
+    fn system(_ path: String) -> String => takesFolders ? "" : (ExportSettings.system(of: path) ?? "")
+
+    fn pick(_ path: String) {
+        picked = path
+    }
+
+    fn askFile() {
+        fileAsked()
+    }
+
+    fn askFolder() {
+        folderAsked()
+    }
+
+    fn remove() {
+        if canRemove {
+            removed(picked)
+            picked = ""
+        }
+    }
+}

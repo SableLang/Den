@@ -19,7 +19,7 @@ import Sable.IO.Archives
 /// archive.triple = "x86_64-unknown-linux-gnu"
 /// var settings = ExportSettings()
 /// settings.name = "Tool"
-/// settings.resources = "data.txt"
+/// settings.resources = ["data.txt"]
 /// let made = AppExport(archive, settings, as: .Tarball, to: "\(temp.path.appending("out.tar.gz"))", staging: "\(temp.path.appending("staging"))")
 /// try! made.prepare()
 /// assert(made.steps.isEmpty)
@@ -61,7 +61,7 @@ import Sable.IO.Archives
 /// archive.file = "tool"
 /// archive.triple = "x86_64-pc-windows-msvc"
 /// var settings = ExportSettings()
-/// settings.libraries = "libSDL3.0.dylib, SDL3.dll"
+/// settings.libraries = ["libSDL3.0.dylib", "SDL3.dll"]
 /// let staging = temp.path.appending("staging")
 /// try! AppExport(archive, settings, as: .Zip, to: "/o/tool.zip", staging: "\(staging)").prepare()
 /// assert(File.exists(staging.appending("image/tool-1.0.0-x86_64/SDL3.dll")))
@@ -174,7 +174,7 @@ public struct AppExport: Sendable {
             try File.copy(from: FilePath(source(icon)), to: icons.appending("\(archive.program).png"))
         }
 
-        if !settings.resourcePaths.isEmpty {
+        if !settings.resources.isEmpty {
             let shared = base.appending("share").appending(archive.program)
             try Directory.create(shared, recursive: true)
             try copyResources(to: shared)
@@ -210,7 +210,7 @@ public struct AppExport: Sendable {
     }
 
     fn copyResources(to folder: FilePath) throws(IoError) {
-        for path in settings.resourcePaths {
+        for path in settings.resources {
             let from = FilePath(source(path))
             let to = folder.appending(WholePath.name("\(from)"))
             if Directory.exists(from) {

@@ -1,0 +1,30 @@
+@component PathLine
+@tag path-line
+@param path: String
+@param isChosen: Bool
+@param detail: String
+@event chosen: String
+<!-- A line of a list of files (PathList): its name, the folder it is in,
+     and what is said of it. -->
+<style>
+    :host { @apply flex shrink-0 h-6; }
+    line-body { @apply flex items-center grow min-w-0 gap-2 px-2 rounded-md; }
+    line-body:hover { @apply bg-hover; }
+    line-body.chosen { @apply bg-row; }
+    line-name { @apply shrink-0 text-fg; }
+    line-place { @apply grow min-w-0 text-[11px] text-muted truncate; }
+    line-detail { @apply shrink-0 text-[11px] text-muted; }
+</style>
+<line-body class="@classes" on:click="@choose" use:help="@path"><line-name>@name</line-name><line-place>@place</line-place><line-detail>@detail</line-detail></line-body>
+
+@code {
+    var classes: String => isChosen ? "chosen" : ""
+    var name: String => WholePath.name(path)
+
+    // The folder it is in, where that is not the project's own.
+    var place: String => path == name ? "" : String(path.dropLast(name.count + 1))
+
+    fn choose() {
+        chosen(path)
+    }
+}

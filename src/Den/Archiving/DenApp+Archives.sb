@@ -59,6 +59,30 @@ extension DenApp {
 
         archives.confirm = { title, message, then in app.confirm(title, message, "Delete", then) }
         archives.reveal = { path in _ = app.application?.platform.showInFileManager([FilePath(path)]) }
+        archives.chooseInput = { input, then in
+            var options = FileDialogOptions()
+            options.title = input.title
+            if let project = app.archives.current?.project {
+                options.initialDirectory = FilePath(project)
+            }
+
+            if input == .Icon {
+                options.filters = [FileFilter(name: "Pictures", extensions: ["png", "icns"])]
+            }
+
+            let answered: (String?) -> Void = { chosen in
+                if let path = chosen {
+                    then(path)
+                }
+            }
+
+            if input == .Folder {
+                app.dialogs?.openFolder(options, answered: answered)
+            } else {
+                app.dialogs?.openFile(options, answered: answered)
+            }
+        }
+
         archives.chooseFile = { name, then in
             var options = FileDialogOptions()
             options.title = "Export"
