@@ -254,6 +254,10 @@ final class Debugger: ProjectPart {
         run(["sable", "debug", "--write-plugin", formatters], [weak self] { succeeded, lines in
             var ready = all
             if succeeded {
+                if let written = try? File.read(FilePath(formatters)) {
+                    try? File.write(FilePath(formatters), DebugPlugin.mended(written))
+                }
+
                 for at in 0..<ready.count {
                     ready[at].1.formatters = formatters
                 }
@@ -533,14 +537,16 @@ final class Debugger: ProjectPart {
                 values.turn()
                 values.clear()
             }
-        } else if !current.scopes.isEmpty && (values.session == none || values.scopes.first?.value.reference != current.scopes[0].reference || values.place != current.frame?.name) {
+        } else if !current.scopes.isEmpty && (values.session == none || values.scopes.first?.value.reference != current.scopes[0].reference || values.place != current.frame?.name || values.chosen != current.chosen) {
             values.read(current)
         }
 
         process.value = current.process
         threads.value = current.threads
         looked.value = current.thread
-        calls.value = current.frames
+        var all = current.frames
+        all.append(contentsOf: current.callers.map { $0.frame })
+        calls.value = all
         chosen.value = current.chosen
         marked?()
     }

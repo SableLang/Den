@@ -30,6 +30,8 @@
     var cpu: ProcessGauge => debug.gauges[0]
     var memory: ProcessGauge => debug.gauges[1]
 
+    // Under the stack are the async calls that wait for its task, each task's
+    // under who it is.
     // Each program where there are several, each thread, and under the one
     // looked at its calls. Of calls into the
     // system one after the other only the outer two are shown, as Xcode has
@@ -73,10 +75,24 @@
                 made.append(FrameRow { program: program, thread: thread, frame: frames[at], index: at, hasGap: hasGap, isChosen: at == picked })
                 at = hasGap ? last : at + 1
             }
+
+            var heading = ""
+            for (index, caller) in program.session.callers.enumerated() {
+                if caller.heading != heading {
+                    heading = caller.heading
+                    made.append(FrameRow { program: program, thread: thread, heading: heading })
+                }
+
+                made.append(FrameRow { program: program, thread: thread, frame: caller.frame, index: frames.count + index, isChosen: frames.count + index == picked })
+            }
         }
     }
 
     fn choose(_ row: FrameRow) {
+        if !row.heading.isEmpty {
+            return
+        }
+
         chosen(row)
     }
 }

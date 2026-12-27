@@ -241,3 +241,55 @@ fn instructionBreakpointsAreSetByAddress() {
     wire.answer("setInstructionBreakpoints", "{\"breakpoints\":[{\"verified\":true},{\"verified\":false}]}")
     expect(placed == ["0x10"])
 }
+
+let resumed: String = "{\"stackFrames\":[{\"id\":1,\"name\":\"P.work$resume\",\"line\":9,\"column\":5,\"source\":{\"path\":\"/p/src/main.sb\"}}]}"
+let waiting: String = "{\"tasks\":[{\"task\":0,\"relation\":\"running\",\"calls\":[]},{\"task\":-1,\"relation\":\"awaiting\",\"calls\":[{\"call\":3,\"function\":\"P.outer\",\"file\":\"/p/src/main.sb\",\"line\":16,\"column\":2,\"variables\":[{\"name\":\"count\",\"expression\":\"count\",\"type\":\"Int\",\"value\":\"5\",\"count\":0}]}]}]}"
+
+fn said(_ text: String) -> String => "{\"result\":\(render(.Text(text)))}"
+
+@test
+fn whoAwaitsATaskIsUnderItsStackAndCanBeChosen() {
+    let (session, wire) = launched()
+    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    wire.answer("stackTrace", resumed)
+    // The plugin looks at the thread lldb chose, which it does for the scopes.
+    expect(wire.last("evaluate") < 0)
+    wire.answer("scopes")
+    expect(render(wire.arguments[wire.last("evaluate")]).contains("sable-async --json"))
+    wire.answer("evaluate", said(waiting))
+    expect(session.callers.count == 1 && session.frame?.title == "P.work" && session.caller == none)
+    let scopes = wire.commands.count
+    session.choose(1)
+    // Its variables came with it, and lldb is asked nothing.
+    expect(wire.commands.count == scopes && session.frame?.line == 16 && session.caller?.task == -1)
+    var parts: DebugValue[] = []
+    session.parts(of: DebugValue(name: "Variables", type: "", value: "")) { found in parts = found }
+    expect(parts.map { $0.name } == ["count"])
+    var sum: DebugValue? = none
+    session.evaluate("count + 1") { found, _ in sum = found }
+    expect(render(wire.arguments[wire.last("evaluate")]).contains("sable-eval --call 3 --start 0"))
+    wire.answer("evaluate", said("{\"expression\":\"count + 1\",\"type\":\"Int\",\"value\":\"6\",\"count\":0,\"children\":[]}"))
+    expect(sum?.name == "count + 1" && sum?.shown == "6")
+    session.resume()
+    expect(session.callers.isEmpty && session.frame == none)
+}
+
+@test
+fn callersThatComeAfterTheProgramWentOnAreDropped() {
+    let (session, wire) = launched()
+    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    wire.answer("stackTrace", resumed)
+    wire.answer("scopes")
+    session.resume()
+    wire.answer("evaluate", said(waiting))
+    expect(session.callers.isEmpty)
+}
+
+@test
+fn nothingIsAskedOfAStackWithNoAsyncFunction() {
+    let (session, wire) = launched()
+    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    wire.answer("stackTrace", frames)
+    wire.answer("scopes")
+    expect(wire.last("evaluate") < 0 && session.callers.isEmpty)
+}

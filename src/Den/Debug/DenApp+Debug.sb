@@ -62,7 +62,7 @@ extension DenApp {
         debugging("stepOver", "Step Over", "F6", when: isStopped) { debugger.session?.step(.Over) }
         debugging("stepInto", "Step Into", "F7", when: isStopped) { debugger.session?.step(.Into) }
         debugging("stepOut", "Step Out", "F8", when: isStopped) { debugger.session?.step(.Out) }
-        debugging("stepIntoCall", "Step Into a Call of the Line…", "Shift+F7", when: isStopped) { app.chooseCall() }
+        debugging("stepIntoCall", "Step Into a Call of the Line…", "Shift+F7", when: { debugger.isStopped && debugger.session?.caller == none }) { app.chooseCall() }
         debugging("stepInstruction", "Step Over an Instruction", "Ctrl+Meta+F6", when: isStopped) { debugger.stepInstruction(.Over) }
         debugging("stepIntoInstruction", "Step Into an Instruction", "Ctrl+Meta+F7", when: isStopped) { debugger.stepInstruction(.Into) }
         debugging("runToCursor", "Continue to Current Line", "Ctrl+Meta+C", when: { app.canBreak && (debugger.isStopped || isIdle()) }) {
@@ -76,7 +76,7 @@ extension DenApp {
             }
         }
 
-        debugging("moveExecution", "Make Current Line the Next to Run", when: { app.showsFrame }) {
+        debugging("moveExecution", "Make Current Line the Next to Run", when: { app.showsFrame && debugger.session?.caller == none }) {
             if let (_, line) = app.caretLine {
                 debugger.session?.jump(to: line) { why in
                     if why.isEmpty {
@@ -270,6 +270,11 @@ extension DenApp {
     }
 
     fn chooseMemory() {
+        if debugger.session?.caller != none {
+            console.write("Where the variables of a call that waits are in memory is not known: choose one of the thread's own", kind: "warning")
+            return
+        }
+
         let app = self
         var items: PaletteItem[] = []
         // A pointer's memory is where it points, as the debugger says; any

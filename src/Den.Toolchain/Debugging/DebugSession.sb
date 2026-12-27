@@ -32,6 +32,10 @@ public final class DebugSession {
     public private(set) var thread: Int = 0
     public private(set) var frames: DebugFrame[] = []
     public private(set) var chosen: Int = 0
+
+    /// The async calls that wait for what the thread runs, on no stack: they
+    /// are chosen by the numbers after the frames'.
+    public private(set) var callers: DebugCaller[] = []
     public private(set) var scopes: DebugScope[] = []
 
     /// Why it last stopped.
@@ -112,8 +116,11 @@ public final class DebugSession {
     /// Whether the adapter says it can do something, by the protocol's name.
     public fn can(_ what: String) -> Bool => field(capabilities, what).flatMap { asBool($0) } ?? false
 
-    /// The frame chosen, while it is stopped.
-    public var frame: DebugFrame? => state == .Stopped && chosen < frames.count ? frames[chosen] : none
+    /// The frame chosen, while it is stopped; a caller's where it is one.
+    public var frame: DebugFrame? => state != .Stopped ? none : (chosen < frames.count ? frames[chosen] : caller?.frame)
+
+    /// The async caller chosen.
+    public var caller: DebugCaller? => state == .Stopped && chosen >= frames.count && chosen - frames.count < callers.count ? callers[chosen - frames.count] : none
 
     // ---- What the adapter says ----------------------------------------------
 
@@ -175,6 +182,7 @@ public final class DebugSession {
     fn forget() {
         threads = []
         frames = []
+        callers = []
         scopes = []
         chosen = 0
         stop = none
@@ -224,10 +232,41 @@ public final class DebugSession {
         askThreads()
         stack(of: thread, [weak self] (found) => {
             self?.frames = found
+            self?.callers = []
+            self?.wantsCallers = true
             if found.count > 1 && found[0].name == DebugSession.trap {
                 self?.trapped()
             } else {
                 self?.settle(why)
+            }
+        })
+    }
+
+    // Whether who waits for the thread's task is still to be asked: the
+    // plugin looks at the thread lldb has chosen, which is this one only once
+    // a frame's scopes were asked for.
+    var wantsCallers: Bool = false
+
+    // Asks Sable's plugin who waits for the task the thread runs, where it is
+    // in an async function; with no plugin there is no answer, and none are
+    // listed.
+    fn askCallers() {
+        wantsCallers = false
+        if !frames.contains(where: { $0.name.contains("$resume") }) {
+            return
+        }
+
+        let asked = stops
+        let looked = thread
+        let id = frames[0].id
+        command("sable-async --json", in: id, [weak self] (written) => {
+            guard let session = self, session.stops == asked && session.thread == looked, let line = written.trimmed().lines().last, let said = try? parse(line) else {
+                return
+            }
+
+            session.callers = DebugCaller.read(said, over: id, sources: DebugCaller.sources)
+            if !session.callers.isEmpty {
+                session.changed?()
             }
         })
     }
@@ -293,17 +332,28 @@ public final class DebugSession {
     /// Chooses a frame of the thread looked at: its variables are what
     /// `scopes` are then, and expressions are evaluated in it.
     public fn choose(_ index: Int) {
-        if index >= frames.count || state != .Stopped {
+        if index >= frames.count + callers.count || state != .Stopped {
             return
         }
 
         chosen = index
+        if let waiting = caller {
+            // Its variables came with it.
+            scopes = [DebugScope(name: "Locals", reference: 0, count: waiting.values.count)]
+            changed?()
+            return
+        }
+
         scopes = []
         changed?()
         ask("scopes", object([member("frameId", integer(frames[index].id))]), [weak self] (answer) => {
             if self?.chosen == index {
                 self?.scopes = itemsOf(field(answer, "scopes") ?? .Null).map { DebugScope(name: BuildMessage.text(of: $0, "name"), reference: ServerRange.number($0, "variablesReference")) }
                 self?.changed?()
+            }
+
+            if self?.wantsCallers ?? false && self?.state == .Stopped {
+                self?.askCallers()
             }
         })
     }
@@ -313,6 +363,8 @@ public final class DebugSession {
         stack(of: other, [weak self] (found) => {
             self?.thread = other
             self?.frames = found
+            self?.callers = []
+            self?.wantsCallers = true
             if let session = self {
                 session.choose(session.firstWithSource)
                 then()
@@ -337,6 +389,12 @@ public final class DebugSession {
     /// reference, or for one Sable's plugin read, by its expression.
     public fn parts(of value: DebugValue, from first: Int = 0, atMost count: Int = 200, _ then: @escaping (DebugValue[]) -> Void) {
         if value.reference == 0 {
+            // The group of a caller's variables, which no expression says.
+            if let waiting = caller, value.expression.isEmpty {
+                then(waiting.values.dropFirst(first).prefix(count).toArray())
+                return
+            }
+
             if let at = frame, value.count > first {
                 readSable(value.expression, in: at.id, from: first, atMost: count) { _, parts, _ in then(parts) }
             }
@@ -368,6 +426,12 @@ public final class DebugSession {
             return
         }
 
+        if at.call != none {
+            // lldb has no such frame, and would take another's variables.
+            readSable(expression, in: at.id, from: 0, atMost: 0) { read, _, why in then(read, why) }
+            return
+        }
+
         evaluate(expression, in: at.id, context: context, [weak self] (found) => {
             if let value = found, value.reference > 0 {
                 then(value, "")
@@ -386,7 +450,8 @@ public final class DebugSession {
     // for, and why there is none.
     fn readSable(_ expression: String, in frame: Int, from first: Int, atMost count: Int, _ then: @escaping (DebugValue?, DebugValue[], String) -> Void) {
         let asked = stops
-        command("sable-eval --start \(first) --count \(count) \(expression)", in: frame, [weak self] (written) => {
+        let call = self.frame?.call.map { "--call \($0) " } ?? ""
+        command("sable-eval \(call)--start \(first) --count \(count) \(expression)", in: frame, [weak self] (written) => {
             if self?.stops != asked {
                 return
             }
@@ -398,7 +463,9 @@ public final class DebugSession {
             }
 
             let why = BuildMessage.text(of: said, "error")
-            then(why.isEmpty ? .read(said) : none, itemsOf(field(said, "children") ?? .Null).map { DebugValue.read($0) }, why)
+            var value = why.isEmpty ? DebugValue.read(said) : none
+            value?.name = expression
+            then(value, itemsOf(field(said, "children") ?? .Null).map { DebugValue.read($0) }, why)
         })
     }
 

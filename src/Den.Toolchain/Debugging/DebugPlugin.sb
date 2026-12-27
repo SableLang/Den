@@ -1,0 +1,15 @@
+module Den.Toolchain
+
+/// Sable's plugin for lldb, as Den loads it.
+public enum DebugPlugin {
+    /// The plugin's text, asking lldb for the types of every object file: it
+    /// asks for so many that lldb stops at the first file with any, and a
+    /// package's async callers have no line and no variables. Until
+    /// https://github.com/Rikarin/Sable/issues/6464
+    /// is fixed; https://github.com/SableLang/Den/issues/251.
+    ///
+    /// ```sable
+    /// assert(DebugPlugin.mended("f(t, \"sable.debug.types\", 1 << 20)\nX = 1 << 20") == "f(t, \"sable.debug.types\", 0xFFFFFFFF)\nX = 1 << 20")
+    /// ```
+    public static fn mended(_ text: String) -> String => text.replacing("\"sable.debug.types\", 1 << 20", with: "\"sable.debug.types\", 0xFFFFFFFF")
+}

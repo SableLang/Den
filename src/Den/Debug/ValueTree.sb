@@ -25,6 +25,9 @@ final class ValueTree {
 
     // The function of the frame shown, which the values are kept under.
     var place: String = ""
+
+    // The number of that frame, as two may be of one function.
+    var chosen: Int = 0
     var stale: Bool = false
 
     // Counts what was asked anew, for the answers of the last frame to be
@@ -53,10 +56,12 @@ final class ValueTree {
         session = current
         asked += 1
         place = current.frame?.name ?? ""
+        chosen = current.chosen
         scopes = []
         for scope in current.scopes {
             var value = DebugValue(name: scope.name == "Locals" ? "Variables" : scope.name, type: "", value: "")
             value.reference = scope.reference
+            value.count = scope.count
             let row = ValueRow("scope", key: scope.name, depth: 0, value)
             scopes.append(row)
             if opened[row.key] ?? false {

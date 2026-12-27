@@ -6,9 +6,12 @@
      at: a click looks at it. -->
 <style>
     :host { @apply flex flex-col; }
+    waiting-title { @apply px-3 pt-2 pb-0.5 text-[11px] font-semibold text-muted overflow-hidden whitespace-nowrap text-ellipsis; padding-left: 34px; }
 </style>
 @if (row.isProgram) {
     <nav-row class="@classes" on:click="@choose"><Icon name="console"/><row-title class="font-semibold overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title><row-detail class="text-muted">@state</row-detail></nav-row>
+} else if (isHeading) {
+    <waiting-title>@heading</waiting-title>
 } else if (isThread) {
     <nav-row class="@classes" on:click="@choose"><stack-arrow><Icon name="@arrow"/></stack-arrow><thread-mark><Icon name="pause"/></thread-mark><row-title class="overflow-hidden whitespace-nowrap text-ellipsis">@title</row-title></nav-row>
 } else {
@@ -19,6 +22,8 @@
 }
 
 @code {
+    var isHeading: Bool => !row.heading.isEmpty
+    var heading: String => row.heading
     var isThread: Bool => row.frame == none
     var hasGap: Bool => row.hasGap
     var state: String => match row.program?.session.state {

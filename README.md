@@ -335,6 +335,10 @@ Debug (⇧⌘R) builds the program and starts it under the debugger.
   takes lldb's own commands after `lldb`.
 - **Stepping:** over, into, out, to the caret's line, into one call of a
   line, or by an instruction.
+- **Async calls:** where the program stops in a task, the Debug navigator
+  lists under its stack who awaits that task, or spawned it, and who awaits
+  them. Choose one to see the line it waits at and its variables there; they
+  can be opened and watched, not changed.
 - **Also:** a trap stops at your own line with its message; debug a test,
   attach to a running process, open a core dump; the disassembly and the
   memory at an address, each in a tab.
@@ -691,9 +695,8 @@ Each has an issue with what it will take.
 - **Building and testing:** running on a destination other than this
   computer; dependencies in the navigator and the profiler
   ([#80](https://github.com/SableLang/Den/issues/80)).
-- **Debugging:** stopping where an error is thrown, async callers, and
-  debugging on Linux and Windows
-  ([#11](https://github.com/SableLang/Den/issues/11)).
+- **Debugging:** stopping where an error is thrown, and debugging on
+  Linux and Windows ([#11](https://github.com/SableLang/Den/issues/11)).
 - **Source Control:** what is left for several repositories
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).

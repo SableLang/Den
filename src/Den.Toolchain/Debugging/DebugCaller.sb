@@ -1,0 +1,90 @@
+module Den.Toolchain
+
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+
+/// A call of an async function that waits for the task a stopped thread runs,
+/// or spawned it: on no thread's stack, but in its own task's memory, where
+/// Sable's plugin finds it (`sable-async`).
+///
+/// ```sable
+/// let said = "{\"tasks\":[{\"task\":3,\"relation\":\"running\",\"calls\":[{\"call\":0,\"function\":\"P.work\"}]},{\"task\":-1,\"relation\":\"awaiting\",\"calls\":[{\"call\":1,\"function\":\"$task.run\"},{\"call\":2,\"function\":\"P.outer$closure0\",\"file\":\"/p/a.sb\",\"line\":7,\"column\":3,\"variables\":[{\"name\":\"n\",\"type\":\"Int\",\"value\":\"5\",\"count\":0}]}]}]}"
+/// let all = DebugCaller.read(try! parse(said), over: 9, sources: "")
+/// // Those of the task that runs are on the stack; the runtime's are left out.
+/// assert(all.count == 1 && all[0].frame.title == "closure in P.outer" && all[0].frame.call == 2 && all[0].frame.id == 9)
+/// assert(all[0].heading == "Awaited by the program's own task" && all[0].values[0].shown == "5")
+/// ```
+@derive(Equatable, Debug)
+public struct DebugCaller: Sendable {
+    /// Where it waits; its `id` is the stopped thread's innermost frame's, as
+    /// it has none of its own, and its `call` is the plugin's number for it.
+    public let frame: DebugFrame
+
+    /// Its task's number, -1 for the program's own; and whether it awaits
+    /// the task before it, or only spawned that.
+    public let task: Int
+    public let isAwaiting: Bool
+
+    /// Its variables, where it waits.
+    public let values: DebugValue[]
+
+    /// What is said over the calls of its task.
+    public var heading: String => "\(isAwaiting ? "Awaited" : "Spawned") by \(task < 0 ? "the program's own task" : "task \(task)")"
+
+    /// Those the plugin wrote, the innermost first; the standard library's
+    /// files are in `sources`.
+    static fn read(_ said: JsonValue, over id: Int, sources: String) -> DebugCaller[] {
+        var made: DebugCaller[] = []
+        for each in itemsOf(field(said, "tasks") ?? .Null) {
+            let relation = BuildMessage.text(of: each, "relation")
+            if relation == "running" {
+                continue
+            }
+
+            for call in itemsOf(field(each, "calls") ?? .Null) {
+                let name = BuildMessage.text(of: call, "function")
+                if name.hasPrefix("$") {
+                    continue
+                }
+
+                var frame = DebugFrame(id: id, name: name)
+                frame.call = ServerRange.number(call, "call")
+                frame.path = DebugCaller.path(BuildMessage.text(of: call, "file"), sources: sources)
+                frame.line = ServerRange.number(call, "line")
+                frame.column = ServerRange.number(call, "column")
+                made.append(DebugCaller(
+                    frame: frame,
+                    task: ServerRange.number(each, "task"),
+                    isAwaiting: relation == "awaiting",
+                    values: itemsOf(field(call, "variables") ?? .Null).map { DebugValue.read($0) }
+                ))
+            }
+        }
+
+        return made
+    }
+
+    /// A file as it is here: the standard library's are named by a folder no
+    /// machine has.
+    ///
+    /// ```sable
+    /// assert(DebugCaller.path("/sable-library/a3/lib/Sable.Core/TaskGroup.sb", sources: "/h/.sable/sources") == "/h/.sable/sources/a3/lib/Sable.Core/TaskGroup.sb")
+    /// assert(DebugCaller.path("/p/a.sb", sources: "/h") == "/p/a.sb")
+    /// ```
+    static fn path(_ said: String, sources: String) -> String {
+        let library = "/sable-library/"
+        return said.hasPrefix(library) && !sources.isEmpty ? "\(sources)/\(said.dropFirst(library.count))" : said
+    }
+
+    // Where `sable` writes the standard library's files out.
+    static var sources: String {
+        get {
+            if let moved = Environment.variable("SABLE_HOME"), !moved.isEmpty {
+                return "\(FilePath(moved).appending("sources"))"
+            }
+
+            return HomeFolder.path.map { "\(FilePath($0).appending(".sable").appending("sources"))" } ?? ""
+        }
+    }
+}
