@@ -1,0 +1,69 @@
+module Den.Workspace
+
+import Sable.Serialize.Json
+
+/// What a `sable` command said: its lines, those it wrote as JSON
+/// (`--message-format json`) apart as objects, each of a type.
+///
+/// ```sable
+/// let said = SableAnswer(["{\"type\":\"tool\",\"name\":\"gen\"}", "{\"type\":\"message\",\"text\":\"    Updating mathy\"}", "plain"])
+/// assert(said.objects("tool").count == 1 && said.objects("dependency").isEmpty)
+/// assert(said.words == ["    Updating mathy", "plain"])
+/// ```
+public struct SableAnswer {
+    let all: (String, JsonValue)[]
+
+    /// Its lines as they would be read, without the objects that are no
+    /// message.
+    public let words: String[]
+
+    public init(_ lines: String[]) {
+        var made: (String, JsonValue)[] = []
+        var said: String[] = []
+        for line in lines {
+            guard line.hasPrefix("{\"type\""), let one = try? parse(line), let kind = field(one, "type").flatMap({ asText($0) }) else {
+                said.append(line)
+                continue
+            }
+
+            made.append((kind, one))
+            if let words = (field(one, "rendered") ?? field(one, "text")).flatMap({ asText($0) }) {
+                said.append(words)
+            }
+        }
+
+        all = made
+        words = said
+    }
+
+    /// The objects of a type, as they came.
+    public fn objects(_ kind: String) -> JsonValue[] => all.filter { $0.0 == kind }.map { $0.1 }
+
+    /// Why it failed, in a line: its first error, and the line that error
+    /// goes on in; the last thing it said where it names none.
+    ///
+    /// ```sable
+    /// assert(SableAnswer(["   Updating x", "error: no package 'x'", "note: more"]).reason == "no package 'x'")
+    /// assert(SableAnswer(["error: cannot resolve dependencies", "", "  Because a depends on b ^9 which doesn't exist, resolution failed."]).reason == "Because a depends on b ^9 which doesn't exist, resolution failed.")
+    /// assert(SableAnswer(["error: git fetch failed:", "fatal: no such place", "Please"]).reason == "git fetch failed: fatal: no such place")
+    /// assert(SableAnswer(["something", " else ", ""]).reason == "else" && SableAnswer([]).reason.isEmpty)
+    /// ```
+    public var reason: String {
+        get {
+            let said = words.map { $0.trimmed() }.filter { !$0.isEmpty }
+            guard let at = said.firstIndex(where: { $0.hasPrefix("error: ") }) else {
+                return said.last ?? ""
+            }
+
+            let first = String(said[at].dropFirst(7))
+            let next = at + 1 < said.count ? said[at + 1] : ""
+            if first == "cannot resolve dependencies" && !next.isEmpty {
+                return next
+            }
+
+            return first.hasSuffix(":") && !next.isEmpty ? "\(first) \(next)" : first
+        }
+    }
+
+    static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+}

@@ -7,6 +7,8 @@ module Den.Workspace
 /// let all = InstalledProgram.read("hello v0.1.0: hello\nraven v1.2.0: raven, ravenc\n\n")
 /// assert(all.count == 2 && all[0].package == "hello" && all[0].version == "0.1.0" && all[0].programs == ["hello"])
 /// assert(all[1].programs == ["raven", "ravenc"])
+/// let local = InstalledProgram.read("hello v1.0.0 (C:\\src\\hello): hello")
+/// assert(local.count == 1 && local[0].folder == "C:\\src\\hello" && local[0].programs == ["hello"])
 /// assert(InstalledProgram.read("nothing is installed").isEmpty)
 /// ```
 @derive(Equatable, Debug)
@@ -14,6 +16,9 @@ public struct InstalledProgram: Sendable {
     public var package: String
     public var version: String
     public var programs: String[]
+
+    /// The folder it was built from; empty for one of the registry's.
+    public var folder: String = ""
 
     public init(package: String, version: String, programs: String[]) {
         self.package = package
@@ -24,18 +29,26 @@ public struct InstalledProgram: Sendable {
     public static fn read(_ said: String) -> InstalledProgram[] {
         var found: InstalledProgram[] = []
         for line in said.lines() {
-            let halves = line.split(":")
-            if halves.count < 2 {
+            // A folder may have a colon in it, a program none.
+            let halves = line.split(": ").map { String($0) }
+            guard halves.count > 1, let last = halves.last else {
                 continue
             }
 
-            let head = halves[0].trimmed().split(" ")
-            if head.count != 2 || !head[1].hasPrefix("v") {
+            let head = halves[0..<(halves.count - 1)].toArray().joined(separator: ": ").trimmed()
+            let words = head.split(" ").map { String($0) }
+            if words.count < 2 || !words[1].hasPrefix("v") {
                 continue
             }
 
-            let programs = halves[1].split(",").map { $0.trimmed() }.filter { !$0.isEmpty }
-            found.append(InstalledProgram(package: head[0], version: String(head[1].dropFirst(1)), programs: programs))
+            let programs = last.split(",").map { $0.trimmed() }.filter { !$0.isEmpty }
+            var one = InstalledProgram(package: words[0], version: String(words[1].dropFirst(1)), programs: programs)
+            let rest = words[2...].toArray().joined(separator: " ")
+            if rest.hasPrefix("(") && rest.hasSuffix(")") {
+                one.folder = String(rest.dropFirst(1).prefix(rest.count - 2))
+            }
+
+            found.append(one)
         }
 
         return found

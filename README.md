@@ -334,8 +334,23 @@ A scheme can also have:
 - **Crashes** (Window ▸ Crashes, on a Mac): the system's crash reports of your
   programs, grouped by where they were. One of an archived build has each
   call's file and line: press it to open the file there.
-- **Packages:** add from the registry, update and remove dependencies; New
-  Package (⇧⌘N); workspaces (`workspace.sb`) open as one project.
+- **Packages** (Product ▸ Packages…): what your project depends on. **Check for
+  Updates** says beside each what is newer, and whether its requirement allows
+  it; **Update…** lists what would change and asks before it does. **Add**
+  searches the registry, or takes a git repository's URL, at a tag, branch or
+  commit, or a folder on disk. A dependency that cannot be found says why at
+  its row. **Use a Folder…** reads one from your own copy for a while, to
+  change both together; **Swap Back** puts the line in `package.sb` back as it
+  was, at the newest version it allows. **Vendor Packages** copies the registry's into `vendor/`, to build with
+  no network.
+- **Dependencies** in the project navigator, at the end of each package, has
+  each one's source to look through. It is read-only, but for a folder of your
+  own.
+- **Programs and tools:** Installed Programs… lists what is in `~/.sable/bin`,
+  and installs another from the registry or a folder. **Tools** lists the
+  programs `tools:` in your manifest names: type arguments and press Run, and
+  what it says is in the console.
+- New Package is ⇧⌘N; workspaces (`workspace.sb`) open as one project.
 - **Toolchains** (Window ▸ Toolchains…): the newest Sable versions there are
   to install, and any other by its number; pin and remove them; Linux
   sysroots, and the build cache.
@@ -725,7 +740,7 @@ Each has an issue with what it will take.
   ([Rikarin/Sable#2008](https://github.com/Rikarin/Sable/issues/2008)); and
   the crashes of Linux and Windows.
 - **Building and testing:** running on a destination other than this
-  computer; dependencies in the navigator.
+  computer.
 - **Profiler:** the lines of a function on Windows, and other programs than
   Den's there ([#254](https://github.com/SableLang/Den/issues/254)). A
   recording stopped early keeps nothing. It was tried on macOS only

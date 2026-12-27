@@ -3,18 +3,42 @@ module Den
 import Den.Workspace
 
 // A dependency in the Packages window: its name, the member it is of where
-// there are several, and its version and source.
+// there are several, its version and source, what is newer, and what is
+// wrong with it.
 @derive(Equatable, Debug)
 struct DependencyRow {
     var name: String
     var member: String
-    var summary: String
-    var directory: String
+    var kind: String = "normal"
+    var summary: String = ""
+    var directory: String = ""
+    var isOnDisk: Bool = false
 
-    init(_ dependency: PackageDependency, of member: String, shown: Bool) {
+    // The package.sb it is in; whether a folder stands in for it for now.
+    var manifest: String
+    var isSwapped: Bool = false
+
+    var news: String = ""
+    var problem: String = ""
+
+    // A tool is named in the manifest by hand, and taken out so.
+    var canRemove: Bool => kind != "tool"
+
+    init(_ dependency: PackageDependency, of member: PackageMember, shown: Bool) {
         name = dependency.name
-        self.member = shown ? member : ""
+        self.member = shown ? member.name : ""
+        kind = dependency.kind
         summary = dependency.summary
         directory = dependency.directory
+        isOnDisk = dependency.source == "path" || dependency.source == "member"
+        manifest = member.manifest
+    }
+
+    // One that could not be had, which nothing else is known of.
+    init(_ failed: DependencyProblem, in manifest: String) {
+        name = failed.name
+        member = ""
+        problem = failed.reason
+        self.manifest = manifest
     }
 }

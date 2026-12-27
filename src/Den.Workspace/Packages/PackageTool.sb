@@ -1,0 +1,33 @@
+module Den.Workspace
+
+/// A tool of the package's (`tools:` in its manifest), as `sable tool list`
+/// says it, built.
+///
+/// ```sable
+/// let said = PackageTool.read(["{\"type\":\"message\",\"text\":\"Built\"}", "{\"type\":\"tool\",\"name\":\"ravenc\",\"package\":\"raven\",\"version\":\"1.2.0\",\"path\":\"/p/target/tools/raven-1.2.0/ravenc\"}"])
+/// assert(said.count == 1 && said[0].name == "ravenc" && said[0].package == "raven" && said[0].version == "1.2.0")
+/// ```
+@derive(Equatable, Debug)
+public struct PackageTool: Sendable {
+    public var name: String
+    public var package: String = ""
+    public var version: String = ""
+
+    /// The workspace's member it is of; empty for a package of one.
+    public var member: String = ""
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    /// What `sable tool list --message-format json` wrote.
+    public static fn read(_ lines: String[], of member: String = "") -> PackageTool[] {
+        return SableAnswer(lines).objects("tool").map { each in
+            var one = PackageTool(name: SableAnswer.text(each, "name"))
+            one.package = SableAnswer.text(each, "package")
+            one.version = SableAnswer.text(each, "version")
+            one.member = member
+            return one
+        }
+    }
+}

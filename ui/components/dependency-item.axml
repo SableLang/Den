@@ -3,26 +3,65 @@
 @param row: DependencyRow
 @event updated: DependencyRow
 @event removed: DependencyRow
+@event swapped: DependencyRow
+@event swappedBack: DependencyRow
 <!-- A dependency in the Packages window: its name, the member it is of,
-     its version and source; Update and Remove. -->
+     its version and source, what is newer and what is wrong with it;
+     Update, a folder in its place for a while, and Remove. -->
 <style>
     :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
     dependency-text { @apply flex flex-col grow min-w-0; }
     dependency-name { @apply text-[13px] text-fg truncate; }
     dependency-summary { @apply text-[11px] text-muted truncate; }
+    dependency-news { @apply text-[11px] text-accent truncate; }
+    dependency-problem { @apply text-[11px]; color: var(--den-removed); }
     dependency-action { @apply shrink-0 text-[11px] text-accent; }
 </style>
 <Icon name="package-variant-closed"/>
 <dependency-text>
     <dependency-name>@name</dependency-name>
-    <dependency-summary>@summary</dependency-summary>
+    @if (hasSummary) {
+        <dependency-summary>@summary</dependency-summary>
+    }
+    @if (hasNews) {
+        <dependency-news>@news</dependency-news>
+    }
+    @if (hasProblem) {
+        <dependency-problem>@problem</dependency-problem>
+    }
 </dependency-text>
-<dependency-action on:click="@updateIt" use:help="Its newest version its requirement allows">Update</dependency-action>
-<dependency-action on:click="@removeIt">Remove</dependency-action>
+@if (canUpdate) {
+    <dependency-action on:click="@updateIt" use:help="To the newest its requirement allows, saying first what would change">Update…</dependency-action>
+}
+@if (isSwapped) {
+    <dependency-action on:click="@swapItBack" use:help="What package.sb said of it before the folder">Swap Back</dependency-action>
+} else {
+    <dependency-action on:click="@swapIt" use:help="Read it from a folder on disk for now, to change both together">Use a Folder…</dependency-action>
+}
+@if (canRemove) {
+    <dependency-action on:click="@removeIt">Remove</dependency-action>
+}
 
 @code {
     var name: String => row.name
     var summary: String => row.member.isEmpty ? row.summary : "\(row.summary) · in \(row.member)"
+
+    var hasSummary: Bool => !row.summary.isEmpty
+    var news: String => row.news
+    var hasNews: Bool => !news.isEmpty
+    var problem: String => row.problem
+    var hasProblem: Bool => !problem.isEmpty
+    var canUpdate: Bool => !row.isOnDisk
+    var canRemove: Bool => row.canRemove
+    var isSwapped: Bool => row.isSwapped
+
+    fn swapIt() {
+        swapped(row)
+    }
+
+    fn swapItBack() {
+        swappedBack(row)
+    }
 
     fn updateIt() {
         updated(row)

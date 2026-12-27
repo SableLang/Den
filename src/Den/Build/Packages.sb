@@ -9,7 +9,9 @@ import Sable.IO
 // the registry searched and a package added; the programs installed for the
 // user; and the package's tools. Every change is a `sable` command, so the
 // manifest is what the command line would write; files open are saved
-// first and read again after (`before`, `after`).
+// first and read again after (`before`, `after`). But for one: a dependency
+// put on disk for a while is changed in the manifest itself, so that it can
+// be put back as it was written (`SwappedDependency`).
 final class Packages: ProjectPart {
     var project: Project
     let console: Console
@@ -24,7 +26,14 @@ final class Packages: ProjectPart {
     let members: Signal<PackageMember[]> = Signal([])
     let results: Signal<RegistryPackage[]> = Signal([])
     let installed: Signal<InstalledProgram[]> = Signal([])
-    let tools: Signal<String> = Signal("")
+    let tools: Signal<PackageTool[]> = Signal([])
+    let toolsSaid: Signal<String> = Signal("")
+
+    // What `sable outdated` said, until something changes; the dependency
+    // the last resolve failed at; and those a folder stands in for.
+    let outdated: Signal<OutdatedDependency[]> = Signal([])
+    let unresolved: Signal<DependencyProblem?> = Signal(none)
+    let swapped: Signal<SwappedDependency[]> = Signal([])
     let status: Signal<String> = Signal("")
     let problem: Signal<String> = Signal("")
     let isBusy: Signal<Bool> = Signal(false)
@@ -36,6 +45,16 @@ final class Packages: ProjectPart {
     var before: () -> Void = { }
     var after: () -> Void = { }
     var confirm: (String, @escaping () -> Void) -> Void = { _, then in then() }
+
+    // The text of a manifest, and a new one put there; and what is kept of
+    // the project's swaps (`ProjectSettings.swaps`).
+    var textOf: (String) -> String? = { _ in none }
+    var put: (String, String) -> Bool = { _, _ in false }
+    var swaps: () -> SwappedDependency[] = { [] }
+    var keepSwaps: (SwappedDependency[]) -> Void = { _ in }
+
+    // A tool of the package's, run as a program is, in the console.
+    var runTool: (ToolchainCommand) -> Void = { _ in }
     var chooseFolder: (@escaping (String) -> Void) -> Void = { _ in }
 
     init(project: Project, console: Console) {
@@ -52,6 +71,12 @@ final class Packages: ProjectPart {
 
     fn show(_ opened: Project) {
         project = opened
+        outdated.value = []
+        unresolved.value = none
+        tools.value = []
+        toolsSaid.value = ""
+        results.value = []
+        show()
     }
 
     fn poll() {
@@ -81,10 +106,19 @@ final class Packages: ProjectPart {
     // The dependencies again, as the project's tree says them.
     fn show() {
         members.value = project.tree?.members ?? []
+        swapped.value = swaps().filter { one in
+            textOf(one.manifest).map { one.isIn($0) } ?? false
+        }
+    }
+
+    // The toolchain described the project, or could not, for a dependency.
+    fn described(_ failed: DependencyProblem? = none) {
+        unresolved.value = failed
+        show()
     }
 
     // Runs `sable` with arguments, saying so, and then what it said.
-    fn run(_ arguments: String[], saying: String, changes: Bool = true, then: @escaping (Bool, String[]) -> Void = { _, _ in }) {
+    fn run(_ arguments: String[], saying: String, changes: Bool = true, prints: Bool = true, then: @escaping (Bool, String[]) -> Void = { _, _ in }) {
         if command.isBusy {
             return
         }
@@ -96,11 +130,14 @@ final class Packages: ProjectPart {
         console.write("$ sable \(arguments.joined(separator: " "))", kind: "tool")
         let packages = self
         command.run(arguments, in: "\(project.root)", saying: saying) { succeeded, lines in
-            for line in lines {
-                packages.console.write(line)
+            if prints || !succeeded {
+                for line in SableAnswer(lines).words {
+                    packages.console.write(line, kind: succeeded ? "output" : "error")
+                }
             }
 
             if changes {
+                packages.outdated.value = []
                 packages.after()
             }
 
@@ -111,9 +148,10 @@ final class Packages: ProjectPart {
     fn search(_ typed: String) {
         let words = typed.trimmed()
         let packages = self
-        run(["search", words, "--json"], saying: "Searching…", changes: false) { succeeded, lines in
+        run(["search", words, "--json"], saying: "Searching…", changes: false, prints: false) { succeeded, lines in
             let first = lines.firstIndex(where: { $0.hasPrefix("[") }) ?? lines.count
-            let found = RegistryPackage.read(lines[first...].toArray().joined(separator: "\n"))
+            let last = lines.lastIndex(where: { $0.hasPrefix("]") || $0 == "[]" }) ?? (first - 1)
+            let found = first > last ? [] : RegistryPackage.read(lines[first...last].toArray().joined(separator: "\n"))
             packages.results.value = found
             if succeeded {
                 packages.command.say(found.isEmpty ? "Nothing in the registry has \(words) in it" : "\(found.count) found")
@@ -122,7 +160,7 @@ final class Packages: ProjectPart {
     }
 
     fn add(_ wanted: DependencyRequest) {
-        run(wanted.arguments, saying: "Adding \(wanted.name) from the registry…")
+        run(wanted.arguments, saying: "Adding \(wanted.name) from \(wanted.git.isEmpty ? "the registry" : wanted.git)…")
     }
 
     // A package in a folder on disk, named by its folder, for the member
@@ -137,12 +175,117 @@ final class Packages: ProjectPart {
         }
     }
 
-    fn update(_ row: DependencyRow?) {
-        if let one = row {
-            run(["update", one.name], saying: "Updating \(one.name)…")
-        } else {
-            run(["update"], saying: "Updating every dependency…")
+    // What is newer than what is locked.
+    fn checkOutdated() {
+        let packages = self
+        before()
+        run(["outdated", "--message-format", "json"], saying: "Looking for newer versions…", changes: false) { succeeded, lines in
+            let found = OutdatedDependency.read(lines)
+            packages.outdated.value = found
+            let warned = SableAnswer(lines).words.map { $0.trimmed() }.first(where: { $0.hasPrefix("warning: ") })
+            if let why = warned {
+                packages.command.say("", problem: String(why.dropFirst(9)))
+            } else if succeeded {
+                let newer = found.filter { !$0.news.isEmpty }.count
+                packages.command.say(newer == 0 ? "Every dependency is at its newest" : "\(newer) of \(found.count) have something newer")
+            }
         }
+    }
+
+    // One dependency moved to the newest it allows, or every one: what
+    // would change is said first, and done once agreed to.
+    fn update(_ row: DependencyRow?) {
+        let packages = self
+        let wanted = row.map { ["update", $0.name] } ?? ["update"]
+        var trial = wanted
+        trial.append("--dry-run")
+        before()
+        run(trial, saying: "Working out what would change…", changes: false) { succeeded, lines in
+            if !succeeded {
+                return
+            }
+
+            let changes = PlannedUpdate.read(lines)
+            if changes.isEmpty {
+                packages.command.say(row.map { "\($0.name) is at the newest it allows" } ?? "Nothing to update")
+                return
+            }
+
+            packages.command.say("\(changes.count) would change")
+            let shown = changes.prefix(20).map { "\($0)" }.toArray().joined(separator: "\n")
+            let more = changes.count > 20 ? "\nand \(changes.count - 20) more" : ""
+            packages.confirm("This writes sable.lock:\n\n\(shown)\(more)") {
+                packages.run(wanted, saying: "Updating \(row?.name ?? "every dependency")…")
+            }
+        }
+    }
+
+    // A folder on disk in a dependency's place, until it is put back.
+    fn swap(_ row: DependencyRow) {
+        let packages = self
+        chooseFolder { folder in packages.replace(row, with: folder) }
+    }
+
+    fn replace(_ row: DependencyRow, with folder: String) {
+        before()
+        guard !command.isBusy, let text = textOf(row.manifest), let place = FilePath(row.manifest).parent else {
+            return
+        }
+
+        guard let found = ManifestDependency.find(row.name, kind: row.kind, in: text) else {
+            command.say("", problem: "\(row.manifest) has no \(row.name) written out: change it there by hand")
+            return
+        }
+
+        let now = found.onDisk(ManifestDependency.way(from: "\(place)", to: folder))
+        if !put(found.replaced(in: text, with: now), row.manifest) {
+            command.say("", problem: "\(row.manifest) could not be written")
+            return
+        }
+
+        // One swapped before goes back to what it was at first.
+        let known = swaps()
+        let first = known.first(where: { isSwap($0, of: row) && $0.now == found.text })
+        var kept = known.filter { !isSwap($0, of: row) }
+        kept.append(SwappedDependency(manifest: row.manifest, name: row.name, kind: row.kind, was: first?.was ?? found.text, now: now))
+        keepSwaps(kept)
+        console.write("\(row.name) is read from \(folder) now: Swap Back in Product ▸ Packages… undoes it", kind: "info")
+        command.say("\(row.name) is read from \(folder)")
+        after()
+        show()
+    }
+
+    // What the manifest said of it before, again.
+    fn swapBack(_ row: DependencyRow) {
+        before()
+        guard !command.isBusy, let one = swaps().first(where: { isSwap($0, of: row) }), let text = textOf(row.manifest) else {
+            return
+        }
+
+        guard one.isIn(text), let found = ManifestDependency.find(row.name, kind: row.kind, in: text) else {
+            command.say("", problem: "\(row.name) was changed in \(row.manifest) since: put it back there by hand")
+            return
+        }
+
+        if !put(found.replaced(in: text, with: one.was), row.manifest) {
+            command.say("", problem: "\(row.manifest) could not be written")
+            return
+        }
+
+        keepSwaps(swaps().filter { !isSwap($0, of: row) })
+        console.write("\(row.name) is \(one.was) again", kind: "info")
+        command.say("package.sb has \(row.name) as before, at the newest version that allows")
+        after()
+        show()
+    }
+
+    fn isSwap(_ one: SwappedDependency, of row: DependencyRow) -> Bool => one.manifest == row.manifest && one.name == row.name && one.kind == row.kind
+
+    // Every registry package copied into vendor/, for builds with no
+    // network.
+    fn vendor() {
+        open()
+        run(["vendor"], saying: "Copying the registry's packages into vendor/…")
     }
 
     fn remove(_ row: DependencyRow) {
@@ -162,16 +305,70 @@ final class Packages: ProjectPart {
     fn uninstall(_ program: InstalledProgram) {
         let packages = self
         confirm("Remove \(program.programs.joined(separator: ", ")) from ~/.sable/bin?") {
-            packages.run(["uninstall", program.package], saying: "Removing \(program.package)…", changes: false) { _, _ in packages.listInstalled() }
+            packages.run(["uninstall", program.package], saying: "Removing \(program.package)…", changes: false) { succeeded, _ in
+                if succeeded {
+                    packages.listInstalled()
+                }
+            }
         }
     }
 
-    fn listTools() {
-        let packages = self
-        run(["tool", "list"], saying: "Building and listing the tools…", changes: false) { succeeded, lines in
-            let said = lines.filter { !$0.trimmed().isEmpty && !$0.trimmed().hasPrefix("Compiling") }
-            packages.tools.value = said.isEmpty ? "The manifest names no tools (tools:)." : said.joined(separator: "\n")
+    // A package's programs built and put in ~/.sable/bin: the registry's,
+    // as `name` or `name@version`, or one in a folder.
+    fn install(_ typed: String) {
+        let wanted = typed.trimmed()
+        if !wanted.isEmpty {
+            startInstall(["install", wanted], called: wanted)
         }
+    }
+
+    fn installFolder() {
+        let packages = self
+        chooseFolder { folder in packages.startInstall(["install", "--path", folder], called: folder) }
+    }
+
+    fn startInstall(_ arguments: String[], called name: String) {
+        let packages = self
+        run(arguments, saying: "Building and installing \(name)…", changes: false) { succeeded, _ in
+            if succeeded {
+                packages.listInstalled()
+            }
+        }
+    }
+
+    // The tools the package names, built where they are not; a workspace's
+    // by member.
+    fn listTools() {
+        let named = project.tree?.members ?? []
+        toolsSaid.value = ""
+        gatherTools(of: named.count > 1 ? named.map { $0.name } : [""], found: [])
+    }
+
+    fn gatherTools(of members: String[], found: PackageTool[]) {
+        let packages = self
+        guard let member = members.first else {
+            tools.value = found
+            toolsSaid.value = found.isEmpty ? "The manifest names no tools (tools:)" : ""
+            command.say(found.isEmpty ? "" : "\(found.count) tool\(found.count == 1 ? "" : "s")")
+            return
+        }
+
+        run(member.isEmpty ? ["tool", "list", "--message-format", "json"] : ["tool", "list", "-p", member, "--message-format", "json"], saying: "Building and listing the tools…", changes: false) { succeeded, lines in
+            if succeeded {
+                var all = found
+                all.append(contentsOf: PackageTool.read(lines, of: member))
+                packages.gatherTools(of: members[1...].toArray(), found: all)
+            } else {
+                packages.tools.value = []
+            }
+        }
+    }
+
+    // A tool run with what was typed for it: the window goes, as what it
+    // says is in the console.
+    fn useTool(_ command: ToolchainCommand) {
+        hide()
+        runTool(command)
     }
 
     fn showTab(_ named: String) {

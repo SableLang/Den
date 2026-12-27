@@ -48,12 +48,17 @@ final class ProjectNavigator: ProjectPart {
     var frames: Int = 0
     let isWorkspace: Signal<Bool> = Signal(false)
 
+    // What each package needs, by the path of its Dependencies in the tree.
+    var dependencies: [String: PackageDependency[]] = [:]
+
     // Whether no member is selected, for the menu's Remove from Workspace.
     let noMember: Signal<Bool> = Signal(true)
 
     init(project: Project, icons: IconSet) {
         self.project = project
         self.icons = icons
+        options.group = [weak self] { folder in self?.group(of: folder) }
+        options.grouped = [weak self] { path in self?.grouped(path) }
     }
 
     fn show(_ opened: Project) {
@@ -66,6 +71,15 @@ final class ProjectNavigator: ProjectPart {
     fn learn() {
         members = [:]
         problems = [:]
+        dependencies = [:]
+        for member in project.tree?.members ?? [] {
+            // A member another depends on is in the tree already.
+            let others = member.dependencies.filter { $0.source != "member" && !$0.directory.isEmpty }
+            if !others.isEmpty {
+                dependencies[FileNode.group(of: member.directory)] = others
+            }
+        }
+
         for member in project.tree?.members ?? [] {
             if member.directory != "\(project.root)" {
                 members[member.directory] = member
@@ -77,6 +91,24 @@ final class ProjectNavigator: ProjectPart {
         }
 
         isWorkspace.value = project.isWorkspace
+    }
+
+    // A package's Dependencies, where its folder is one with any; and the
+    // packages in them, each its own folder.
+    fn group(of folder: String) -> ProjectEntry? {
+        let path = FileNode.group(of: folder)
+        return dependencies[path] == none ? none : ProjectEntry(name: "Dependencies", path: path, kind: .Folder)
+    }
+
+    fn grouped(_ path: String) -> ProjectEntry[]? => dependencies[path]?.map { ProjectEntry(name: $0.name, path: $0.directory, kind: .Folder) }
+
+    // What is said beside a dependency: its version and where it is from.
+    fn detail(of file: FileNode) -> String {
+        guard let group = file.parent as? FileNode, group.isGroup else {
+            return ""
+        }
+
+        return dependencies[group.entry.path]?.first(where: { $0.name == file.entry.name })?.summary ?? ""
     }
 
     var showsMembers: Bool => project.isWorkspace && !byFolder.peek()
@@ -185,7 +217,8 @@ final class ProjectNavigator: ProjectPart {
             row.content.append(status)
         }
 
-        let path = file.entry.path
+        // A dependency's file is none of the project's to be told of.
+        let path = file.isDependency ? "" : file.entry.path
         let letter = letters[path] ?? (dotted[path] ?? false ? "•" : "")
         status.text = letter
         for kind in ["M", "A", "D", "R", "?", "!", "•"] {
@@ -220,9 +253,10 @@ final class ProjectNavigator: ProjectPart {
         }
 
         let path = file.entry.path
-        let problem = showsMembers ? problems[path] : none
-        let known = member(at: path)
-        var detail = ""
+        let problem = showsMembers && !file.isDependency ? problems[path] : none
+        let known = file.isDependency ? none : member(at: path)
+        var detail = detail(of: file)
+        let isPackage = file.isGroup || !detail.isEmpty
         if let reason = problem {
             detail = reason
         } else if let member = known {
@@ -237,7 +271,7 @@ final class ProjectNavigator: ProjectPart {
             detail = unique.filter { !$0.isEmpty }.joined(separator: " · ")
         }
 
-        if detail.isEmpty && found == none {
+        if detail.isEmpty && found == none && !isPackage {
             row.removeClass("member")
             row.removeClass("member-problem")
             return
@@ -250,7 +284,7 @@ final class ProjectNavigator: ProjectPart {
         }
 
         text.text = detail
-        if known != none || problem != none {
+        if known != none || problem != none || isPackage {
             row.addClass("member")
             icon?.name = "package-variant-closed"
             icon?.removeClass("kind-folder")
@@ -397,6 +431,7 @@ final class ProjectNavigator: ProjectPart {
         project = opened
         let wasMembers = members
         let wasProblems = problems
+        let wasDependencies = dependencies
         learn()
         if let view = tree {
             for child in view.root.children {
@@ -407,10 +442,33 @@ final class ProjectNavigator: ProjectPart {
                         top.lister = { _ in navigator.topEntries() }
                         top.relist()
                     }
+
+                    if wasDependencies != dependencies {
+                        relistPackages(top)
+                    }
                 }
             }
 
             view.refresh()
+        }
+    }
+
+    // The packages' folders read again, and their Dependencies: they
+    // changed, or are known now.
+    fn relistPackages(_ node: FileNode) {
+        if !node.isListed || node.isDependency {
+            return
+        }
+
+        let path = node.entry.path
+        if node.isGroup || (project.tree?.members.contains(where: { $0.directory == path }) ?? false) {
+            node.relist()
+        }
+
+        for child in node.children {
+            if let folder = child as? FileNode {
+                relistPackages(folder)
+            }
         }
     }
 
@@ -520,6 +578,10 @@ final class ProjectNavigator: ProjectPart {
             while !waiting.isEmpty {
                 let node = waiting.removeLast()
                 guard let file = node as? FileNode, file.entry.isFolder, file.isExpanded else {
+                    continue
+                }
+
+                if file.isGroup {
                     continue
                 }
 

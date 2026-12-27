@@ -1,0 +1,31 @@
+@component ToolItem
+@tag tool-item
+@param tool: PackageTool
+@event run: ToolchainCommand
+<!-- A tool of the package's: its name, the package it is of and the
+     workspace's member; what to run it with, and Run. -->
+<style>
+    :host { @apply flex items-center gap-3 px-4 py-2 border-b border-line; }
+    tool-text { @apply flex flex-col grow min-w-0; }
+    tool-name { @apply text-[13px] text-fg truncate; }
+    tool-package { @apply text-[11px] text-muted truncate; }
+</style>
+<Icon name="hammer-wrench"/>
+<tool-text>
+    <tool-name>@name</tool-name>
+    <tool-package>@from</tool-package>
+</tool-text>
+<TextBox class="w-64" placeholder="Arguments" bind:value="@arguments" on:submit="@runIt"/>
+<Button label="Run" on:click="@runIt"/>
+
+@code {
+    // What is typed for it, split as a shell would.
+    var arguments = ""
+
+    var name: String => tool.name
+    var from: String => "\(tool.package) \(tool.version)\(tool.member.isEmpty ? "" : " · in \(tool.member)")"
+
+    fn runIt() {
+        run(.tool(tool.name, ShellWords.split(arguments), member: tool.member))
+    }
+}

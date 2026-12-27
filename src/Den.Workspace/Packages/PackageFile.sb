@@ -9,6 +9,8 @@ module Den.Workspace
 /// assert(file?.package == "Anbu")
 /// assert(file?.path == "src/Document.sb")
 /// assert(PackageFile.of("/Users/me/.sable/sources/cd88f1/lib/Sable.Core/Array.sb")?.path == "Sable.Core/Array.sb")
+/// let kept = PackageFile.of("/Users/me/.sable/cache/some-lib-0.1.5/src/lib.sb")
+/// assert(kept?.package == "some-lib" && kept?.path == "src/lib.sb")
 /// assert(PackageFile.of("/Users/me/Den/src/main.sb") == none)
 /// ```
 @derive(Equatable, Debug)
@@ -33,6 +35,14 @@ public struct PackageFile: Sendable {
                 }
 
                 return PackageFile(package: name.joined(separator: "-"), path: rest(of: parts, from: at + 3))
+            }
+
+            // …/.sable/cache/<name>-<version>/…, the registry's
+            if parts[at] == ".sable" && at + 3 < parts.count && parts[at + 1] == "cache" && parts[at + 2].contains("-") {
+                let words = parts[at + 2].split("-")
+                if let version = words.firstIndex(where: { $0.first?.isDigit ?? false }), version > 0 {
+                    return PackageFile(package: words[0..<version].toArray().joined(separator: "-"), path: rest(of: parts, from: at + 3))
+                }
             }
 
             // …/.sable/sources/<hash>/lib/Sable.Core/…, the debugger's

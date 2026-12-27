@@ -1,0 +1,240 @@
+module Den.Workspace
+
+/// A dependency as a manifest writes it: `.registry("mathy", "^0.1")`, and
+/// where. For one put on disk a while and back again: `sable add` writes a
+/// dependency anew, and what else it said (a constant for its version, a
+/// comment) would be lost on the way.
+///
+/// ```sable
+/// let manifest = "let rev = \"a1\"\nlet manifest = Package {\n    tools: [.package(.registry(\"mathy\", \"1\"))],\n    dependencies: [\n        // .git(\"mathy\", no)\n        .git(\"mathy\", \"https://a.example/m\", rev: rev, features: [\"fast\"], when: .os(.Linux)),\n    ],\n    devDependencies: [.registry(\"check\", \"2\")],\n}\n"
+/// let found = ManifestDependency.find("mathy", in: manifest)!
+/// assert(found.text == ".git(\"mathy\", \"https://a.example/m\", rev: rev, features: [\"fast\"], when: .os(.Linux))")
+/// let near = found.onDisk("../mathy")
+/// assert(near == ".path(\"mathy\", \"../mathy\", features: [\"fast\"], when: .os(.Linux))")
+/// let swapped = found.replaced(in: manifest, with: near)
+/// assert(swapped.contains("        \(near),\n    ],"))
+/// // And back, as it was.
+/// assert(ManifestDependency.find("mathy", in: swapped)!.replaced(in: swapped, with: found.text) == manifest)
+/// assert(ManifestDependency.find("check", kind: "dev", in: manifest)!.text == ".registry(\"check\", \"2\")")
+/// assert(ManifestDependency.find("mathy", kind: "tool", in: manifest)!.text == ".registry(\"mathy\", \"1\")")
+/// assert(ManifestDependency.find("nosuch", in: manifest) == none)
+/// ```
+@derive(Equatable, Debug)
+public struct ManifestDependency: Sendable {
+    public let name: String
+
+    /// The whole of it, from its dot to its closing bracket.
+    public let text: String
+
+    // What it is given, and where it is, in characters.
+    let arguments: String[]
+    let start: Int
+
+    /// The dependency of a name, in the list for its kind ("normal", "dev",
+    /// "build" or "tool"); else wherever the manifest has it, as a list may be made
+    /// before the package. A tool of its name is another thing.
+    public static fn find(_ name: String, kind: String = "normal", in manifest: String) -> ManifestDependency? {
+        let characters = manifest.map { $0 }
+        let isCode = code(characters)
+        let label = match kind {
+            case "dev"   => "devDependencies"
+            case "build" => "buildDependencies"
+            case "tool"  => "tools"
+            case _       => "dependencies"
+        }
+
+        let list = section(label, characters, isCode)
+        let tools = section("tools", characters, isCode)
+        var found: ManifestDependency? = none
+        for at in 0..<characters.count where isCode[at] && characters[at] == '.' {
+            guard let one = call(at, characters, isCode), one.name == name else {
+                continue
+            }
+
+            if let within = list, within.contains(at) {
+                return one
+            }
+
+            if found == none && (kind == "tool" || !(tools?.contains(at) ?? false)) {
+                found = one
+            }
+        }
+
+        return found
+    }
+
+    /// The same dependency in a folder: what else is asked of it stays, but
+    /// for its version and its place in git.
+    public fn onDisk(_ folder: String) -> String {
+        var made = ["\"\(name)\"", "\"\(folder)\""]
+        for each in arguments {
+            if ["features:", "defaultFeatures:", "optional:", "when:"].contains(where: { each.hasPrefix($0) }) {
+                made.append(each)
+            }
+        }
+
+        return ".path(\(made.joined(separator: ", ")))"
+    }
+
+    /// The manifest with another text in its place.
+    public fn replaced(in manifest: String, with other: String) -> String {
+        return "\(String(manifest.prefix(start)))\(other)\(String(manifest.dropFirst(start + text.count)))"
+    }
+
+    /// The way from a manifest's folder to another folder, as a manifest
+    /// writes it; the whole path where they are on two drives.
+    ///
+    /// ```sable
+    /// assert(ManifestDependency.way(from: "/w/app", to: "/w/libs/mathy") == "../libs/mathy")
+    /// assert(ManifestDependency.way(from: "/w", to: "/w/mathy") == "mathy" && ManifestDependency.way(from: "/w", to: "/w") == ".")
+    /// assert(ManifestDependency.way(from: "C:\\w", to: "D:\\m") == "D:/m" && ManifestDependency.way(from: "C:\\w\\a", to: "C:\\w\\m") == "../m")
+    /// ```
+    public static fn way(from folder: String, to other: String) -> String {
+        let here = WholePath.slashed(folder).split("/", omittingEmpty: true).map { String($0) }
+        let there = WholePath.slashed(other).split("/", omittingEmpty: true).map { String($0) }
+        if WholePath.isWindows(other) && here.first != there.first {
+            return WholePath.slashed(other)
+        }
+
+        var shared = 0
+        while shared < here.count && shared < there.count && here[shared] == there[shared] {
+            shared += 1
+        }
+
+        var steps: String[] = []
+        for _ in shared..<here.count {
+            steps.append("..")
+        }
+
+        steps.append(contentsOf: there[shared...].toArray())
+        return steps.isEmpty ? "." : steps.joined(separator: "/")
+    }
+
+    // The dependency that starts at a dot, if one does.
+    static fn call(_ at: Int, _ characters: Char[], _ isCode: Bool[]) -> ManifestDependency? {
+        guard let word = ["registry", "git", "path"].first(where: { isWord("\($0)(", at + 1, characters) }) else {
+            return none
+        }
+
+        let open = at + 1 + word.count
+        guard let close = end(open, characters, isCode) else {
+            return none
+        }
+
+        var arguments: String[] = []
+        var one = ""
+        var depth = 0
+        for each in (open + 1)..<close {
+            let character = characters[each]
+            if isCode[each] {
+                if "([{".contains(character) {
+                    depth += 1
+                } else if ")]}".contains(character) {
+                    depth -= 1
+                } else if character == ',' && depth == 0 {
+                    arguments.append(one.trimmed())
+                    one = ""
+                    continue
+                }
+            }
+
+            one += "\(character)"
+        }
+
+        if !one.trimmed().isEmpty {
+            arguments.append(one.trimmed())
+        }
+
+        guard let first = arguments.first, first.count > 2, first.hasPrefix("\""), first.hasSuffix("\"") else {
+            return none
+        }
+
+        return ManifestDependency {
+            name: String(first.dropFirst(1).prefix(first.count - 2)),
+            text: characters[at...close].toArray().map { "\($0)" }.joined(),
+            arguments: arguments,
+            start: at,
+        }
+    }
+
+    // The list a label names, from its bracket to the one that ends it.
+    static fn section(_ label: String, _ characters: Char[], _ isCode: Bool[]) -> Range<Int>? {
+        for at in 0..<characters.count where isCode[at] && isWord("\(label):", at, characters) {
+            if at > 0 && (characters[at - 1].isLetter || characters[at - 1] == '_') {
+                continue
+            }
+
+            var open = at + label.count + 1
+            while open < characters.count && (characters[open] == ' ' || characters[open] == '\n') {
+                open += 1
+            }
+
+            if open < characters.count && characters[open] == '[', let close = end(open, characters, isCode) {
+                return open..<close
+            }
+        }
+
+        return none
+    }
+
+    // Where what a bracket opens is closed.
+    static fn end(_ open: Int, _ characters: Char[], _ isCode: Bool[]) -> Int? {
+        var depth = 0
+        for at in open..<characters.count where isCode[at] {
+            if "([{".contains(characters[at]) {
+                depth += 1
+            } else if ")]}".contains(characters[at]) {
+                depth -= 1
+                if depth == 0 {
+                    return at
+                }
+            }
+        }
+
+        return none
+    }
+
+    static fn isWord(_ word: String, _ at: Int, _ characters: Char[]) -> Bool {
+        var next = at
+        for character in word {
+            if next >= characters.count || characters[next] != character {
+                return false
+            }
+
+            next += 1
+        }
+
+        return true
+    }
+
+    // Which characters are code: none of a string's or a comment's.
+    static fn code(_ characters: Char[]) -> Bool[] {
+        var made: Bool[] = []
+        var isString = false
+        var isComment = false
+        var isEscaped = false
+        for at in 0..<characters.count {
+            let character = characters[at]
+            if isComment {
+                isComment = character != '\n'
+                made.append(false)
+            } else if isString {
+                if isEscaped {
+                    isEscaped = false
+                } else if character == '\\' {
+                    isEscaped = true
+                } else if character == '"' {
+                    isString = false
+                }
+
+                made.append(false)
+            } else {
+                isString = character == '"'
+                isComment = character == '/' && at + 1 < characters.count && characters[at + 1] == '/'
+                made.append(!isString && !isComment)
+            }
+        }
+
+        return made
+    }
+}

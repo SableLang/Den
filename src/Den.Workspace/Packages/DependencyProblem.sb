@@ -1,0 +1,47 @@
+module Den.Workspace
+
+/// Why a dependency could not be had, as a command that resolves them
+/// failed: the dependency it names, and what is wrong with it.
+///
+/// ```sable
+/// let of = { (lines: String[]) in DependencyProblem.read(lines).map { "\($0.name)|\($0.reason)" } ?? "" }
+/// assert(of(["error: cannot resolve dependencies", "", "  Because app depends on mathy ^9.0.0 which doesn't match any versions, resolution failed."]) == "mathy|^9.0.0 doesn't match any versions")
+/// assert(of(["error: /w/package.sb:10:9: dependency 'gone': there is no package.sb in '/w/gone'"]) == "gone|there is no package.sb in '/w/gone'")
+/// assert(of(["error: dependency 'greeter': the git repository https://a.example/g has no tag 'v9'"]) == "greeter|the git repository https://a.example/g has no tag 'v9'")
+/// assert(of(["error: the registry has no package called 'nosuch'"]) == "nosuch|the registry has no package called 'nosuch'")
+/// assert(DependencyProblem.read(["error: expected an expression"]) == none)
+/// ```
+@derive(Equatable, Debug)
+public struct DependencyProblem: Sendable {
+    public var name: String
+    public var reason: String
+
+    public init(name: String, reason: String) {
+        self.name = name
+        self.reason = reason
+    }
+
+    /// What a failed command's lines say of a dependency; none where they
+    /// name none.
+    public static fn read(_ lines: String[]) -> DependencyProblem? {
+        let reason = SableAnswer(lines).reason
+        let named = reason.split("dependency '").map { String($0) }
+        if named.count > 1, let end = named[1].split("': ").first {
+            let name = String(end)
+            return DependencyProblem(name: name, reason: String(named[1...].toArray().joined(separator: "dependency '").dropFirst(name.count + 3)))
+        }
+
+        let called = reason.split("no package called '").map { String($0) }
+        if called.count > 1, let name = called[1].split("'").first {
+            return DependencyProblem(name: String(name), reason: reason)
+        }
+
+        let asked = reason.split(" depends on ").map { String($0) }
+        guard asked.count > 1, let name = asked[1].split(" ").first else {
+            return none
+        }
+
+        let rest = String(asked[1].dropFirst(name.count + 1)).replacing(", resolution failed.", with: "").replacing(" which ", with: " ")
+        return DependencyProblem(name: String(name), reason: rest)
+    }
+}

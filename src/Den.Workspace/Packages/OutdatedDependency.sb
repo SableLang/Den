@@ -1,0 +1,74 @@
+module Den.Workspace
+
+/// A dependency as `sable outdated` lists it: the version locked, the newest
+/// its requirement allows and the newest there is; commits for one in git.
+///
+/// ```sable
+/// let said = OutdatedDependency.read([
+///     "{\"type\":\"dependency\",\"member\":\"app\",\"name\":\"mathy\",\"kind\":\"normal\",\"source\":\"registry\",\"requirement\":\"^0.1.0\",\"locked\":\"0.1.0\",\"compatible\":\"0.1.5\",\"latest\":\"0.2.0\"}",
+///     "{\"type\":\"dependency\",\"member\":\"app\",\"name\":\"near\",\"kind\":\"normal\",\"source\":\"path\",\"requirement\":null,\"locked\":\"0.2.0\",\"compatible\":null,\"latest\":null}",
+///     "{\"type\":\"dependency\",\"member\":\"app\",\"name\":\"greeter\",\"kind\":\"dev\",\"source\":\"git\",\"reference\":\"branch=main\",\"locked\":\"38ea6068f580e50e9c1e\",\"compatible\":\"45b99b1015fa4d5e3d6e\",\"latest\":\"45b99b1015fa4d5e3d6e\"}",
+/// ])
+/// assert(said.count == 3 && said[0].news == "0.1.5 is out, and 0.2.0 beyond ^0.1.0")
+/// assert(said[1].news.isEmpty && !said[1].canUpdate)
+/// assert(said[2].news == "commit 45b99b10 is out" && said[2].canUpdate && said[2].kind == "dev")
+/// ```
+@derive(Equatable, Debug)
+public struct OutdatedDependency: Sendable {
+    public var member: String = ""
+    public var name: String = ""
+    public var kind: String = ""
+    public var requirement: String = ""
+    public var locked: String = ""
+
+    /// Empty where it is not known: a dependency on disk, or a registry that
+    /// cannot be read.
+    public var compatible: String = ""
+    public var latest: String = ""
+    public var isGit: Bool = false
+
+    public init() { }
+
+    /// Whether `sable update` would move it.
+    public var canUpdate: Bool => !compatible.isEmpty && compatible != locked
+
+    /// What there is that is newer; empty for nothing.
+    ///
+    /// ```sable
+    /// var one = OutdatedDependency()
+    /// one.locked = "0.1.5"
+    /// one.compatible = "0.1.5"
+    /// one.latest = "0.2.0"
+    /// one.requirement = "^0.1.0"
+    /// assert(one.news == "0.2.0 is out, beyond ^0.1.0" && !one.canUpdate)
+    /// ```
+    public var news: String {
+        get {
+            let isBeyond = !latest.isEmpty && latest != compatible && latest != locked
+            if canUpdate {
+                return "\(shown(compatible)) is out\(isBeyond ? ", and \(shown(latest)) beyond \(requirement)" : "")"
+            }
+
+            return isBeyond ? "\(shown(latest)) is out, beyond \(requirement)" : ""
+        }
+    }
+
+    // A commit is short, as git has it.
+    fn shown(_ version: String) -> String => isGit ? "commit \(String(version.prefix(8)))" : version
+
+    /// What `sable outdated --message-format json` wrote.
+    public static fn read(_ lines: String[]) -> OutdatedDependency[] {
+        return SableAnswer(lines).objects("dependency").map { each in
+            var one = OutdatedDependency()
+            one.member = SableAnswer.text(each, "member")
+            one.name = SableAnswer.text(each, "name")
+            one.kind = SableAnswer.text(each, "kind")
+            one.requirement = SableAnswer.text(each, "requirement")
+            one.locked = SableAnswer.text(each, "locked")
+            one.compatible = SableAnswer.text(each, "compatible")
+            one.latest = SableAnswer.text(each, "latest")
+            one.isGit = SableAnswer.text(each, "source") == "git"
+            return one
+        }
+    }
+}

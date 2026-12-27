@@ -127,6 +127,18 @@ public struct ToolchainCommand: Sendable {
         return ToolchainCommand(name, "Fuzzing", arguments)
     }
 
+    /// Runs a tool of the package's, with its arguments.
+    ///
+    /// ```sable
+    /// let made = ToolchainCommand.tool("ravenc", ["-o", "a b"], member: "app")
+    /// assert(made.arguments == ["tool", "run", "-p", "app", "ravenc", "-o", "a b"] && made.name == "ravenc")
+    /// ```
+    public static fn tool(_ name: String, _ given: String[], member: String = "") -> ToolchainCommand {
+        var arguments = member.isEmpty ? ["tool", "run", name] : ["tool", "run", "-p", member, name]
+        arguments.append(contentsOf: given)
+        return ToolchainCommand(name, "Running \(name)", arguments)
+    }
+
     /// Formats the package's files.
     public static fn format() -> ToolchainCommand {
         var made = ToolchainCommand("Format", "Formatting", ["fmt"])

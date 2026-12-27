@@ -1,5 +1,7 @@
 module Den.Toolchain
 
+import Den.Workspace
+
 /// The `sable` command a window runs, one at a time, saying how it goes:
 /// what is running, then the last thing it said, or what went wrong.
 /// Another asked for meanwhile is not run.
@@ -30,15 +32,17 @@ public final class SingleCommand {
         command.append(contentsOf: arguments)
         isBusy = true
         say(saying)
-        commands.run(command, in: folder, then: [weak self] { succeeded, lines in
+        // What `add` and `update` did, they write to their errors.
+        commands.run(command, in: folder, output: false, then: [weak self] { succeeded, lines in
             guard let single = self else {
                 return
             }
 
             single.isBusy = false
-            let said = lines.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? ""
+            let answer = SableAnswer(lines)
+            let said = answer.reason
             if succeeded {
-                single.say(said)
+                single.say(answer.words.last(where: { !$0.trimmed().isEmpty })?.trimmed() ?? "")
             } else {
                 single.say("", problem: said.isEmpty ? "sable \(arguments.first ?? "") failed" : said)
             }

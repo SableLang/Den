@@ -8,13 +8,17 @@ import Den.Toolchain
 public final class Canned: RunningCommand {
     public let command: String[]
     public let folder: String
+
+    // Whether its errors are left out where it went well.
+    public let output: Bool
     var then: ((Bool, String[]) -> Void)?
     public var answer: (Bool, String[])? = none
     public var wasStopped: Bool = false
 
-    init(_ command: String[], in folder: String, then: @escaping (Bool, String[]) -> Void) {
+    init(_ command: String[], in folder: String, output: Bool, then: @escaping (Bool, String[]) -> Void) {
         self.command = command
         self.folder = folder
+        self.output = output
         self.then = then
     }
 
@@ -40,7 +44,7 @@ public final class CannedRunner: CommandRunning {
     public init() { }
 
     public fn start(_ command: String[], in folder: String, output: Bool, input: String?, then: @escaping (Bool, String[]) -> Void) -> any RunningCommand {
-        let made = Canned(command, in: folder, then: then)
+        let made = Canned(command, in: folder, output: output, then: then)
         asked.append(made)
         return made
     }

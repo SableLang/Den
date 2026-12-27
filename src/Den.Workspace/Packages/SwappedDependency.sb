@@ -1,0 +1,31 @@
+module Den.Workspace
+
+/// A dependency read from a folder on disk for a while: what the manifest
+/// said of it before, to be put back.
+///
+/// ```sable
+/// let one = SwappedDependency(manifest: "/w/package.sb", name: "mathy", kind: "normal", was: ".registry(\"mathy\", \"^0.1\")", now: ".path(\"mathy\", \"../mathy\")")
+/// assert(one.isIn("    dependencies: [.path(\"mathy\", \"../mathy\")],") && !one.isIn("    dependencies: [.registry(\"mathy\", \"^0.2\")],"))
+/// ```
+@derive(Equatable, Debug)
+public struct SwappedDependency: Sendable {
+    /// The `package.sb` it is in.
+    public var manifest: String
+    public var name: String
+    public var kind: String
+
+    /// Its text there before, and with the folder.
+    public var was: String
+    public var now: String
+
+    public init(manifest: String, name: String, kind: String, was: String, now: String) {
+        self.manifest = manifest
+        self.name = name
+        self.kind = kind
+        self.was = was
+        self.now = now
+    }
+
+    /// Whether a manifest still has it so, and has not been changed since.
+    public fn isIn(_ manifest: String) -> Bool => ManifestDependency.find(name, kind: kind, in: manifest)?.text == now
+}

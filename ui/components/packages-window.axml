@@ -4,12 +4,18 @@
 @event tabChosen: String
 @event updated: DependencyRow
 @event removed: DependencyRow
+@event swapped: DependencyRow
+@event swappedBack: DependencyRow
+@event outdatedAsked
 @event updatedAll
 @event searched: String
 @event added: DependencyRequest
 @event folderAdded: DependencyRequest
+@event installAsked: String
+@event installFolderAsked
 @event uninstalled: InstalledProgram
 @event toolsListed
+@event toolRun: ToolchainCommand
 <!-- The Packages window: the dependencies, adding one, the programs
      installed for the user, and the package's tools, a tab each; under
      them what the last command said, and Done. What is typed to add a
@@ -17,7 +23,7 @@
 <style>
     :host { @apply flex flex-col; }
 </style>
-<packages-view class="flex flex-col w-[720px] h-[460px]">
+<packages-view class="flex flex-col w-[760px] h-[480px]">
     <packages-tabs class="flex justify-center pb-3">
         <SegmentedControl value="@tab" on:chosen="@chooseTab">
             <Segment value="dependencies" label="Dependencies"/>
@@ -31,16 +37,17 @@
     }
     <packages-page class="flex-col grow min-h-0 @dependenciesClass">
         <ScrollView class="grow min-h-0">
-            <packages-rows class="flex flex-col w-[700px]">
+            <packages-rows class="flex flex-col w-[740px]">
                 @for (var row in rows) {
-                    <DependencyItem row="@row" on:updated="@update" on:removed="@remove"/>
+                    <DependencyItem row="@row" on:updated="@update" on:removed="@remove" on:swapped="@swap" on:swappedBack="@swapBack"/>
                 } @empty {
                     <Empty title="No dependencies">Add one from the registry or a folder.</Empty>
                 }
             </packages-rows>
         </ScrollView>
         <packages-bar class="flex justify-end gap-2 pt-2">
-            <Button label="Update All" on:click="@updateAll"/>
+            <Button label="Check for Updates" on:click="@checkOutdated"/>
+            <Button label="Update All…" on:click="@updateAll"/>
         </packages-bar>
     </packages-page>
     <packages-page class="flex-col grow min-h-0 gap-2 @addClass">
@@ -60,33 +67,60 @@
             </packages-bar>
         }
         <ScrollView class="grow min-h-0">
-            <packages-rows class="flex flex-col w-[700px]">
+            <packages-rows class="flex flex-col w-[740px]">
                 @for (var found in results) {
                     <RegistryItem found="@found" on:added="@add"/>
                 }
             </packages-rows>
         </ScrollView>
-        <packages-bar class="flex justify-between items-center gap-2 pt-2">
+        <packages-bar class="flex items-center gap-2 pt-2">
+            <TextBox class="grow" placeholder="Or a git repository's URL" bind:value="@git"/>
+            <TextBox class="w-28" placeholder="@namePlaceholder" bind:value="@gitName"/>
+            <Select class="w-32" value="@referenceKind" on:chosen="@chooseReference">
+                <Option value="head" label="Main branch"/>
+                <Option value="tag" label="Tag"/>
+                <Option value="branch" label="Branch"/>
+                <Option value="rev" label="Commit"/>
+            </Select>
+            @if (hasReference) {
+                <TextBox class="w-28" placeholder="@referencePlaceholder" bind:value="@reference"/>
+            }
+            <Button label="Add" isDisabled="@cannotAddGit" on:click="@addGit"/>
+        </packages-bar>
+        <packages-bar class="flex justify-between items-center gap-2">
             <packages-note class="text-[11px] text-muted">A package runs its own code when it is built: add only what you trust.</packages-note>
             <Button label="Add a Folder…" on:click="@addFolder"/>
         </packages-bar>
     </packages-page>
-    <packages-page class="flex-col grow min-h-0 @installedClass">
+    <packages-page class="flex-col grow min-h-0 gap-2 @installedClass">
+        <packages-bar class="flex items-center gap-2">
+            <TextBox class="grow" placeholder="A package of the registry's: raven, or raven@@1.2" bind:value="@wanted" on:submit="@install"/>
+            <Button label="Install" isDisabled="@cannotInstall" on:click="@install"/>
+            <Button label="Install a Folder…" on:click="@installFolder"/>
+        </packages-bar>
         <ScrollView class="grow min-h-0">
-            <packages-rows class="flex flex-col w-[700px]">
+            <packages-rows class="flex flex-col w-[740px]">
                 @for (var program in installed) {
                     <InstalledItem program="@program" on:removed="@uninstall"/>
+                } @empty {
+                    <Empty title="Nothing installed">A package's programs, built and put in ~/.sable/bin.</Empty>
                 }
             </packages-rows>
         </ScrollView>
-        <packages-note class="pt-2 text-[11px] text-muted">Installed with sable install, into ~/.sable/bin.</packages-note>
+        <packages-note class="pt-2 text-[11px] text-muted">Installed into ~/.sable/bin, for every project. A package runs its own code when it is built: install only what you trust.</packages-note>
     </packages-page>
     <packages-page class="flex-col grow min-h-0 @toolsClass">
         <ScrollView class="grow min-h-0">
-            <packages-tools class="px-4 py-2 font-mono text-[12px] text-fg whitespace-pre">@tools</packages-tools>
+            <packages-rows class="flex flex-col w-[740px]">
+                @for (var tool in tools) {
+                    <ToolItem tool="@tool" on:run="@runTool"/>
+                } @empty {
+                    <Empty title="No tools">@toolsSaid</Empty>
+                }
+            </packages-rows>
         </ScrollView>
         <packages-bar class="flex justify-between items-center gap-2 pt-2">
-            <packages-note class="text-[11px] text-muted">Tools are named in the manifest's tools:, by hand; run one with sable tool run, in Quick Actions.</packages-note>
+            <packages-note class="text-[11px] text-muted">Named in the manifest's tools:, by hand. What one says is in the console.</packages-note>
             <Button label="List Again" on:click="@listTools"/>
         </packages-bar>
     </packages-page>
@@ -101,6 +135,23 @@
     var isDevelopment = false
     var member = ""
 
+    // A git repository's: its URL, the package's name where it is not the
+    // URL's last word, and the tag, branch or commit; its main
+    // branch where it is "head".
+    var git = ""
+    var gitName = ""
+    var referenceKind = "head"
+    var reference = ""
+    var hasReference: Bool => referenceKind != "head"
+    var guessedName: String => DependencyRequest.name(of: git)
+    var namePlaceholder: String => guessedName.isEmpty ? "Its name" : guessedName
+    var referencePlaceholder: String => referenceKind == "tag" ? "v1.0.0" : (referenceKind == "branch" ? "main" : "a1b2c3d")
+    var cannotAddGit: Bool => git.trimmed().isEmpty || (hasReference && reference.trimmed().isEmpty)
+
+    // The package to install.
+    var wanted = ""
+    var cannotInstall: Bool => wanted.trimmed().isEmpty
+
     var tab: String => packages.tab.value
     var dependenciesClass: String => tab == "dependencies" ? "flex" : "hidden"
     var addClass: String => tab == "add" ? "flex" : "hidden"
@@ -109,18 +160,41 @@
 
     var problem: String => packages.problem.value
     var hasProblem: Bool => !problem.isEmpty
-    var tools: String => packages.tools.value
+    var tools: PackageTool[] => packages.tools.value
+    var toolsSaid: String => packages.toolsSaid.value
 
-    // Each member's dependencies, the member named where there are several.
+    // Each member's dependencies, the member named where there are several;
+    // each with what is newer and what is wrong. One that could not be had,
+    // and so is in none of them, is first.
     var members: PackageMember[] => packages.members.value
     var isWorkspace: Bool => members.count > 1
     var dependencies: DependencyRow[] {
         get {
             var made: DependencyRow[] = []
+            let failed = packages.unresolved.value
+            let outdated = packages.outdated.value
+            let replaced = packages.swapped.value
             for each in members {
                 for needed in each.dependencies {
-                    made.append(DependencyRow(needed, of: each.name, shown: isWorkspace))
+                    var row = DependencyRow(needed, of: each, shown: isWorkspace)
+                    row.isSwapped = replaced.contains(where: { $0.manifest == each.manifest && $0.name == needed.name && $0.kind == needed.kind })
+                    if let newer = outdated.first(where: { $0.member == each.name && $0.name == needed.name && $0.kind == needed.kind }) {
+                        row.news = newer.news
+                    }
+
+                    if failed?.name == needed.name {
+                        row.problem = failed?.reason ?? ""
+                    }
+
+                    made.append(row)
                 }
+            }
+
+            if let one = failed, !made.contains(where: { $0.name == one.name }) {
+                let manifest = packages.project.manifest.map { "\($0)" } ?? ""
+                var row = DependencyRow(one, in: manifest)
+                row.isSwapped = replaced.contains(where: { $0.manifest == manifest && $0.name == one.name })
+                made.insert(row, at: 0)
             }
 
             return made
@@ -158,6 +232,18 @@
         removed(row)
     }
 
+    fn swap(_ row: DependencyRow) {
+        swapped(row)
+    }
+
+    fn swapBack(_ row: DependencyRow) {
+        swappedBack(row)
+    }
+
+    fn checkOutdated() {
+        outdatedAsked()
+    }
+
     fn updateAll() {
         updatedAll()
     }
@@ -174,6 +260,28 @@
         folderAdded(asked(""))
     }
 
+    fn chooseReference(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        referenceKind = event.args.value
+    }
+
+    fn addGit() {
+        let named = gitName.trimmed()
+        var one = asked(named.isEmpty ? guessedName : named)
+        one.requirement = ""
+        one.git = git.trimmed()
+        one.referenceKind = hasReference ? referenceKind : ""
+        one.reference = reference.trimmed()
+        added(one)
+    }
+
+    fn install() {
+        installAsked(wanted)
+    }
+
+    fn installFolder() {
+        installFolderAsked()
+    }
+
     fn uninstall(_ program: InstalledProgram) {
         uninstalled(program)
     }
@@ -182,4 +290,7 @@
         toolsListed()
     }
 
+    fn runTool(_ command: ToolchainCommand) {
+        toolRun(command)
+    }
 }

@@ -21,6 +21,7 @@ import Sable.Text
 /// kept.schemes = [scheme]
 /// kept.chosen = "den"
 /// kept.destination = "wasm32-wasi"
+/// kept.swaps = [SwappedDependency(manifest: "/p/package.sb", name: "m", kind: "dev", was: ".registry(\"m\", \"1\")", now: ".path(\"m\", \"../m\")")]
 /// assert(ProjectSettings.read(kept.written) == kept)
 /// assert(ProjectSettings.read("no JSON") == ProjectSettings())
 /// ```
@@ -41,6 +42,9 @@ public struct ProjectSettings: Sendable {
     /// The triple of the destination Build builds for; empty for this
     /// computer.
     public var destination: String = ""
+
+    /// The dependencies read from a folder on disk for now.
+    public var swaps: SwappedDependency[] = []
 
     public init() { }
 
@@ -106,6 +110,7 @@ public struct ProjectSettings: Sendable {
                 member("schemes", array(schemes.filter { !$0.isShared }.map { SchemeFile.json($0) })),
                 member("chosen", text(chosen)),
                 member("destination", text(destination)),
+                member("swaps", array(swaps.map { object([member("manifest", text($0.manifest)), member("name", text($0.name)), member("kind", text($0.kind)), member("was", text($0.was)), member("now", text($0.now))]) })),
             ]), pretty(2))
         }
     }
@@ -165,6 +170,7 @@ public struct ProjectSettings: Sendable {
         made.schemes = itemsOf(field(said, "schemes") ?? .Null).map { SchemeFile.read($0) }
         made.chosen = word(said, "chosen")
         made.destination = word(said, "destination")
+        made.swaps = itemsOf(field(said, "swaps") ?? .Null).map { SwappedDependency(manifest: word($0, "manifest"), name: word($0, "name"), kind: word($0, "kind"), was: word($0, "was"), now: word($0, "now")) }
         return made
     }
 

@@ -1,0 +1,19 @@
+module Den.Workspace
+
+/// What `sable update --dry-run` says would change.
+public enum PlannedUpdate {
+    /// A line for each package that would move, come or go; none where
+    /// nothing would.
+    ///
+    /// ```sable
+    /// let said = ["    Updating git repository `https://a.example/b`", "    Checking out b at 45b99b10 from `https://a.example/b`", "  Downloading c v1.0.0", "    Updating mathy v0.1.0 -> v0.1.5", "      Adding deep v1.0.0", "    Dry run: sable.lock was not written"]
+    /// assert(PlannedUpdate.read(said) == ["Updating mathy v0.1.0 -> v0.1.5", "Adding deep v1.0.0"])
+    /// assert(PlannedUpdate.read(["    Nothing to update", "    Dry run: sable.lock was not written"]).isEmpty)
+    /// ```
+    public static fn read(_ lines: String[]) -> String[] {
+        let work = ["Updating git repository", "Checking out", "Downloading", "Nothing to update", "Dry run:", "Compiling", "warning:", "note:"]
+        return SableAnswer(lines).words.map { $0.trimmed() }.filter { line in
+            !line.isEmpty && !work.contains(where: { line.hasPrefix($0) })
+        }
+    }
+}

@@ -13,6 +13,12 @@ module Den.Workspace
 /// var local = DependencyRequest(name: "anbu")
 /// local.path = "../Anbu"
 /// assert(local.arguments == ["add", "anbu", "--path", "../Anbu"])
+/// var far = DependencyRequest(name: "greeter")
+/// far.git = "https://a.example/greeter"
+/// assert(far.arguments == ["add", "greeter", "--git", "https://a.example/greeter"])
+/// far.reference = "v1"
+/// far.referenceKind = "tag"
+/// assert(far.arguments == ["add", "greeter", "--git", "https://a.example/greeter", "--tag", "v1"])
 /// ```
 @derive(Equatable, Debug)
 public struct DependencyRequest: Sendable {
@@ -22,6 +28,12 @@ public struct DependencyRequest: Sendable {
 
     /// A package on disk, not in the registry.
     public var path: String = ""
+
+    /// A git repository's URL, and what of it: a "tag", a "branch" or a
+    /// "rev"; its default branch where it is empty.
+    public var git: String = ""
+    public var reference: String = ""
+    public var referenceKind: String = ""
 
     /// The workspace's member it is for; empty for a package of one.
     public var member: String = ""
@@ -41,11 +53,29 @@ public struct DependencyRequest: Sendable {
                 made.append(contentsOf: ["--path", path])
             }
 
+            if !git.isEmpty {
+                made.append(contentsOf: ["--git", git])
+                if !reference.isEmpty && !referenceKind.isEmpty {
+                    made.append(contentsOf: ["--\(referenceKind)", reference])
+                }
+            }
+
             if !member.isEmpty {
                 made.append(contentsOf: ["-p", member])
             }
 
             return made
         }
+    }
+
+    /// The name a repository's package most likely has: the last of its URL.
+    ///
+    /// ```sable
+    /// assert(DependencyRequest.name(of: "https://github.com/SableLang/Anbu.git") == "anbu")
+    /// assert(DependencyRequest.name(of: "git@github.com:me/some-lib/") == "some-lib" && DependencyRequest.name(of: " ") == "")
+    /// ```
+    public static fn name(of url: String) -> String {
+        let last = url.trimmed().split("/", omittingEmpty: true).last.map { String($0) } ?? ""
+        return (last.hasSuffix(".git") ? String(last.dropLast(4)) : last).lowercased()
     }
 }

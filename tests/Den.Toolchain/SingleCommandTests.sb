@@ -17,9 +17,11 @@ fn oneRunsAtATimeAndSaysHowItWent() {
     single.run(["search", "x"], in: "/shop", saying: "Searching…") { _, _ in }
     expect(runner.asked.count == 1 && runner.asked[0].command == ["sable", "update"] && runner.asked[0].folder == "/shop")
     expect(single.isBusy && single.status == "Updating…" && changes == 1)
+    // What `update` did, it writes to its errors: they are asked for too.
+    expect(!runner.asked[0].output)
     runner.asked[0].answer = (false, ["error: no network", ""])
     single.poll()
-    expect(!single.isBusy && single.status == "" && single.problem == "error: no network" && changes == 2)
+    expect(!single.isBusy && single.status == "" && single.problem == "no network" && changes == 2)
     // What is told may run the next.
     single.run(["uninstall", "x"], in: "/shop", saying: "Removing…") { _, _ in
         single.run(["install", "--list"], in: "/shop", saying: "Reading…") { _, _ in }

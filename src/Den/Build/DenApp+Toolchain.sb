@@ -74,7 +74,12 @@ extension DenApp {
         registerProfiler()
         command("packages", "Packages…", "Product", when: { app.hasPackages }) { app.packages.open() }
         command("addPackage", "Add Package Dependency…", "File", when: { app.hasPackages }) { app.packages.open(tab: "add") }
-        command("updatePackages", "Update Packages", "Product", when: { app.hasPackages }) { app.packages.update(none) }
+        command("updatePackages", "Update Packages", "Product", when: { app.hasPackages }) {
+            app.packages.open()
+            app.packages.update(none)
+        }
+
+        command("vendorPackages", "Vendor Packages", "Product", when: { app.hasPackages }) { app.packages.vendor() }
         command("installedPrograms", "Installed Programs…", "Product") { app.packages.open(tab: "installed") }
         command("toolchains", "Toolchains…", "Window") { app.toolchains.open() }
     }
@@ -90,6 +95,16 @@ extension DenApp {
             app.schemes.describe()
         }
 
+        packages.textOf = { path in app.textNow(path) }
+        packages.put = { text, path in app.put(text, in: path) }
+        packages.swaps = { app.schemes.settings.swaps }
+        packages.keepSwaps = { swaps in
+            app.schemes.settings.swaps = swaps
+            app.schemes.keep()
+        }
+
+        packages.runTool = { command in app.builder.start(command, clear: false, keepsIssues: true) }
+        schemes.unresolved = { failed in packages.described(failed) }
         packages.confirm = { question, then in
             var options = MessageBoxOptions()
             options.title = "Packages"

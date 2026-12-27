@@ -119,12 +119,17 @@ final class FileActions: ProjectPart {
         }
     }
 
-    var paths: String[] => selected.filter { !$0.isProject }.map { $0.entry.path }
+    var paths: String[] => selected.filter { !$0.isProject && !$0.isGroup }.map { $0.entry.path }
 
-    // Where something new goes: into the folder selected, beside the file.
+    // Whether any selected is a dependency's, or their group: the
+    // toolchain's copy, or another project's, which nothing here changes.
+    var hasDependency: Bool => selected.contains(where: { $0.isGroup || $0.isDependency })
+
+    // Where something new goes: into the folder selected, beside the file;
+    // at the project's top where a dependency is.
     var target: String {
         get {
-            guard let first = selected.first else {
+            guard let first = selected.first, !first.isGroup, !first.isDependency else {
                 return "\(project.root)"
             }
 
@@ -136,9 +141,9 @@ final class FileActions: ProjectPart {
     // changes.
     fn restate() {
         let chosen = selected
-        canRename.value = chosen.count == 1 && !chosen[0].isProject
-        canDelete.value = !chosen.isEmpty && !chosen.contains(where: { $0.isProject })
-        canCompare.value = chosen.count == 1 && !chosen[0].entry.isFolder
+        canRename.value = chosen.count == 1 && !chosen[0].isProject && !hasDependency
+        canDelete.value = !chosen.isEmpty && !hasDependency && !chosen.contains(where: { $0.isProject })
+        canCompare.value = chosen.count == 1 && !hasDependency && !chosen[0].entry.isFolder
         opensAs.value = compared.map { ViewedFile.choices(of: $0) } ?? []
     }
 
@@ -253,7 +258,7 @@ final class FileActions: ProjectPart {
     // ---- Renaming -------------------------------------------------------------
 
     fn rename() {
-        guard let file = selected.first, !file.isProject, selected.count == 1 else {
+        guard let file = selected.first, !file.isProject, !hasDependency, selected.count == 1 else {
             return
         }
 
@@ -269,6 +274,12 @@ final class FileActions: ProjectPart {
     fn renamed(_ node: FileNode, from previous: String) {
         if node === naming {
             named(node, node.text)
+            return
+        }
+
+        if node.isGroup || node.isDependency {
+            node.text = previous
+            navigator.tree?.refresh()
             return
         }
 
@@ -342,7 +353,7 @@ final class FileActions: ProjectPart {
     // changes; where there is no trash, asked, and for good.
     fn delete() {
         let chosen = paths
-        if chosen.isEmpty {
+        if chosen.isEmpty || hasDependency {
             return
         }
 
@@ -519,11 +530,15 @@ final class FileActions: ProjectPart {
     // is as the disk is, whether it worked or not. A project's own row is
     // not moved.
     fn dropped(_ nodes: FileNode[], on target: FileNode, copying: Bool) {
+        if target.isGroup || target.isDependency {
+            return
+        }
+
         let folder = target.entry.isFolder ? target.entry.path : (FilePath(target.entry.path).parent.map { "\($0)" } ?? "\(project.root)")
         var folders = [folder]
         var paths: String[] = []
         for node in nodes {
-            if !node.isProject {
+            if !node.isProject && !node.isGroup && !node.isDependency {
                 folders.append(FilePath(node.entry.path).parent.map { "\($0)" } ?? "")
                 paths.append(node.entry.path)
             }
@@ -540,7 +555,7 @@ final class FileActions: ProjectPart {
     // dropped on, or beside the file; into the project's where they are
     // dropped under the last row.
     fn dropped(outside files: String[], on target: FileNode?) {
-        guard let node = target else {
+        guard let node = target, !node.isGroup, !node.isDependency else {
             transfer(files, into: "\(project.root)", copying: true)
             return
         }
