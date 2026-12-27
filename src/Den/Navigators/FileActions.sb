@@ -16,7 +16,7 @@ import Sable.Text
 // What will do is decided in Den.Workspace (FileNaming, FileTransfer), and
 // done on the disk there (FileWork); this asks, and keeps the open tabs and
 // the tree as the disk is.
-final class FileActions {
+final class FileActions: ProjectPart {
     let navigator: ProjectNavigator
     var project: Project
 
@@ -44,6 +44,14 @@ final class FileActions {
     // Files copied or cut, to paste.
     var held: String[] = []
     var heldIsCut: Bool = false
+
+    // Gives files to the system's clipboard, where Platform cannot.
+    let commands: Commands = Commands()
+
+    // What is being copied, under the tree until it is there (CopyNotice);
+    // empty while nothing is, and for as long as it is nearly at once.
+    let copying: Signal<String> = Signal("")
+    var copyingFor: Int = 0
 
     // What is done on the disk, and taken back.
     let work: FileWork = FileWork()
@@ -130,9 +138,14 @@ final class FileActions {
         let chosen = selected
         canRename.value = chosen.count == 1 && !chosen[0].isProject
         canDelete.value = !chosen.isEmpty && !chosen.contains(where: { $0.isProject })
-        canPaste.value = !held.isEmpty
         canCompare.value = chosen.count == 1 && !chosen[0].entry.isFolder
         opensAs.value = compared.map { ViewedFile.choices(of: $0) } ?? []
+    }
+
+    // Whether there is anything to paste: asked as the menu opens alone, as
+    // the clipboard may be another program's to answer for.
+    fn restatePaste() {
+        canPaste.value = !pasted().paths.isEmpty
     }
 
     // ---- Making ---------------------------------------------------------------
@@ -374,31 +387,72 @@ final class FileActions {
     fn copy(cut: Bool) {
         held = paths
         heldIsCut = cut
-        clipboard?()?.write(held.joined(separator: "\n"))
-        restate()
+        give(held)
         if !held.isEmpty {
             log?("\(held.count) item(s) \(cut ? "cut" : "copied"): Paste puts them in the folder selected", "info")
         }
     }
 
-    // What was copied or cut, or paths copied as text elsewhere, into the
-    // folder selected.
-    fn paste() {
-        var sources = held
-        var cut = heldIsCut
-        if sources.isEmpty, let text = clipboard?()?.read() {
-            sources = text.lines().map { $0.trimmed() }.filter { WholePath.isAbsolute($0) && FileWork.exists($0) }
-            cut = false
+    // Puts files on the clipboard, as Finder takes them and as their paths.
+    fn give(_ files: String[]) {
+        if files.isEmpty {
+            return
         }
 
+        let text = files.joined(separator: "\n")
+        guard let system = platform, system.has(.Clipboard) else {
+            clipboard?()?.write(text)
+            return
+        }
+
+        #if os(macos)
+        if files.count > 1 {
+            // Workaround: https://github.com/SableLang/Platform/issues/1120
+            // (https://github.com/SableLang/Den/issues/253).
+            clipboard?()?.write(text)
+            commands.stop()
+            commands.run(ClipboardFiles.command(files), in: "\(project.root)", then: [weak self] { isDone, lines in
+                if !isDone {
+                    self?.log?("The files copied could not be given to Finder: \(lines.joined(separator: " "))", "warning")
+                }
+            })
+
+            return
+        }
+        #endif
+
+        system.clipboard.setContents(ClipboardContents(text: text, data: [ClipboardFiles.type: ClipboardFiles.list(files).utf8Bytes()]))
+    }
+
+    // What there is to paste, and whether it was cut: what was copied or cut
+    // here, while the clipboard still has it; else files copied in Finder;
+    // else paths copied as text.
+    fn pasted() -> (paths: String[], isCut: Bool) {
+        let text = clipboard?()?.read() ?? ""
+        if !held.isEmpty && (text == held.joined(separator: "\n") || clipboard?() == none) {
+            return (held.filter { FileWork.exists($0) }, heldIsCut)
+        }
+
+        if let system = platform, system.has(.Clipboard), let list = system.clipboard.data(format: ClipboardFiles.type) {
+            let files = ClipboardFiles.paths(.fromUtf8Lossy(list)).filter { FileWork.exists($0) }
+            if !files.isEmpty {
+                return (files, false)
+            }
+        }
+
+        return (text.lines().map { $0.trimmed() }.filter { WholePath.isAbsolute($0) && FileWork.exists($0) }, false)
+    }
+
+    // What was copied or cut, here or elsewhere, into the folder selected.
+    fn paste() {
+        let (sources, isCut) = pasted()
         if sources.isEmpty {
             return
         }
 
-        transfer(sources, into: target, copying: !cut)
-        if cut {
+        transfer(sources, into: target, copying: !isCut)
+        if isCut {
             held = []
-            restate()
         }
     }
 
@@ -482,6 +536,18 @@ final class FileActions {
         navigator.sync(folders)
     }
 
+    // Files dropped from outside the window: copied into the folder they are
+    // dropped on, or beside the file; into the project's where they are
+    // dropped under the last row.
+    fn dropped(outside files: String[], on target: FileNode?) {
+        guard let node = target else {
+            transfer(files, into: "\(project.root)", copying: true)
+            return
+        }
+
+        transfer(files, into: node.entry.isFolder ? node.entry.path : (FilePath(node.entry.path).parent.map { "\($0)" } ?? "\(project.root)"), copying: true)
+    }
+
     // The last step taken back.
     fn undo() {
         navigator.sync(work.undo())
@@ -530,9 +596,47 @@ final class FileActions {
 
     // ---- Once a frame ------------------------------------------------------------
 
-    // What is typed in a rename's field, said of; a new row whose field was
+    // What was copied, gone on with; what is typed in a rename's field, said of; a new row whose field was
     // closed with Escape, taken away.
     fn poll() {
+        commands.poll()
+        work.poll()
+        sayCopying()
+        followNaming()
+    }
+
+    fn show(_ opened: Project) {
+        close()
+        project = opened
+        cancelNaming()
+    }
+
+    fn close() {
+        commands.stop()
+        work.close()
+        sayCopying()
+    }
+
+    fn sayCopying() {
+        guard let count = work.copied else {
+            copyingFor = 0
+            if !copying.peek().isEmpty {
+                copying.value = ""
+            }
+
+            return
+        }
+
+        copyingFor += 1
+        if copyingFor > 15 {
+            let said = count == 0 ? "Copying…" : "Copying… \(count) file\(count == 1 ? "" : "s")"
+            if copying.peek() != said {
+                copying.value = said
+            }
+        }
+    }
+
+    fn followNaming() {
         guard let view = navigator.tree else {
             return
         }

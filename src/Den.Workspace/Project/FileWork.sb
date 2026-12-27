@@ -34,11 +34,13 @@ public final class FileWork {
     public var undoRename: (RenameRecord) -> Bool = { _ in false }
 
     let rename: (String, String) throws -> Void
+    let copier: any FileCopying
 
-    /// `renaming` gives a file another path, writing over nothing: the
-    /// system's, unless a test has its own.
-    public init(renaming: @escaping (String, String) throws -> Void = { from, to in try File.rename(from: FilePath(from), to: FilePath(to), overwrite: false) }) {
+    /// `renaming` gives a file another path, writing over nothing, and
+    /// `copier` copies: the system's, unless a test has its own.
+    public init(through copier: any FileCopying = FileCopier(), renaming: @escaping (String, String) throws -> Void = { from, to in try File.rename(from: FilePath(from), to: FilePath(to), overwrite: false) }) {
         rename = renaming
+        self.copier = copier
     }
 
     public static fn exists(_ path: String) -> Bool => File.exists(FilePath(path)) || Directory.exists(FilePath(path))
@@ -162,76 +164,126 @@ public final class FileWork {
     // ---- Copying and moving into a folder ----------------------------------------
 
     /// Moves or copies files into a folder, asking of each that collides;
-    /// `then` is given those that went, from and to, where any did.
+    /// `then` is given those that went, from and to, where any did: those
+    /// copied once they are, by `poll`.
     public fn transfer(_ sources: String[:], into folder: String, copying: Bool, then: @escaping ((String, String)[]) -> Void = { _ in }) {
         let plan = FileTransfer.plan(sources, into: folder, copying: copying, exists: FileWork.exists)
         for reason in plan.refused {
             log(reason, "warning")
         }
 
-        carry(plan.items, at: 0, copying: copying, done: [], replaced: [], answer: none, then)
+        carry(FileRun(plan.items, isCopy: copying, then))
     }
 
-    // One by one from `first`, until one is to be asked about; `answer` is
-    // what was chosen for all the rest, and `replaced` what went to the trash
-    // for those done.
-    fn carry(_ items: FileTransferItem[], at first: Int, copying: Bool, done: (String, String)[], replaced: BinnedFile[], answer: FileCollision?, _ then: @escaping ((String, String)[]) -> Void) {
-        var finished = done
-        var binned = replaced
-        for at in first..<items.count {
-            let item = items[at]
+    /// The files copied so far by what is being copied; none where nothing is.
+    public var copied: Int? => copier.copied
+
+    /// Once a frame: goes on with what was copied.
+    public fn poll() {
+        copier.poll()
+    }
+
+    /// Ends what is being copied, and leaves the rest where it is. What was
+    /// copied whole stays, for Undo to take back.
+    public fn stop() {
+        copier.stop()
+    }
+
+    /// Ends it, telling nobody, and forgets the steps: they were another
+    /// project's.
+    public fn close() {
+        copier.close()
+        steps = []
+    }
+
+    // One by one, until one is to be asked about or takes its time.
+    fn carry(_ run: FileRun) {
+        while run.next < run.items.count && !run.isStopped {
+            let item = run.items[run.next]
+            run.next += 1
             if !item.collides {
-                put(item, copying: copying, replacing: none, &finished, &binned)
+                if !put(item, replacing: none, run) {
+                    return
+                }
+
                 continue
             }
 
-            guard let how = answer else {
-                let before = finished
-                let there = binned
-                ask(item, items.count - at) { chosen, isForAll in
-                    var after = before
-                    var bin = there
-                    self.settle(item, chosen, copying: copying, &after, &bin)
-                    self.carry(items, at: at + 1, copying: copying, done: after, replaced: bin, answer: isForAll ? chosen : none, then)
+            guard let how = run.answer else {
+                ask(item, run.items.count - run.next + 1) { chosen, isForAll in
+                    if isForAll {
+                        run.answer = chosen
+                    }
+
+                    if self.settle(item, chosen, run) {
+                        self.carry(run)
+                    }
                 }
 
                 return
             }
 
-            settle(item, how, copying: copying, &finished, &binned)
+            if !settle(item, how, run) {
+                return
+            }
         }
 
-        if !finished.isEmpty {
-            steps.append(FileStep(kind: copying ? .Copied : .Moved, pairs: finished, trashed: binned, title: "\(copying ? "Copy" : "Move") \(finished.count) item(s)"))
-            then(finished)
+        if run.isStopped {
+            log("Copying stopped: \(run.finished.count) of \(run.items.count) item(s) copied", "info")
+        }
+
+        if !run.finished.isEmpty {
+            steps.append(FileStep(kind: run.isCopy ? .Copied : .Moved, pairs: run.finished, trashed: run.binned, title: "\(run.isCopy ? "Copy" : "Move") \(run.finished.count) item(s)"))
+            run.then(run.finished)
         }
     }
 
-    // One that collides, as was chosen.
-    fn settle(_ item: FileTransferItem, _ how: FileCollision, copying: Bool, _ finished: inout (String, String)[], _ binned: inout BinnedFile[]) {
+    // One that collides, as was chosen; whether it is done with.
+    fn settle(_ item: FileTransferItem, _ how: FileCollision, _ run: FileRun) -> Bool {
         match how {
-            case .Skip => { }
+            case .Skip => return true
             case .KeepBoth => {
                 var other = item
                 other.to = FileNaming.copy(of: FileWork.name(of: item.to), in: FileWork.folder(of: item.to), exists: FileWork.exists)
-                put(other, copying: copying, replacing: none, &finished, &binned)
+                return put(other, replacing: none, run)
             }
             case .Replace => {
                 guard let bin = self.bin, let old = try? bin.put(item.to) else {
                     log("\(item.to) could not be moved to the trash, so it was not replaced", "error")
-                    return
+                    return true
                 }
 
-                put(item, copying: copying, replacing: old, &finished, &binned)
+                return put(item, replacing: old, run)
             }
         }
     }
 
-    // One of them, in place of `old`, which is in the trash: kept with what
-    // was done, for Undo to put it back too; put back now where this fails,
-    // its tabs still open.
-    fn put(_ item: FileTransferItem, copying: Bool, replacing old: BinnedFile?, _ finished: inout (String, String)[], _ binned: inout BinnedFile[]) {
-        if !(copying ? copy(item) : relocate(item.from, to: item.to)) {
+    // One of them, in place of `old`, which is in the trash. Whether it is
+    // done with: where not, it is being copied, and `carry` goes on after it.
+    fn put(_ item: FileTransferItem, replacing old: BinnedFile?, _ run: FileRun) -> Bool {
+        if !run.isCopy {
+            settled(item, relocate(item.from, to: item.to), replacing: old, run)
+            return true
+        }
+
+        copier.copy(item.from, to: item.to) { end in
+            match end {
+                case .Copied          => { }
+                case .Stopped         => run.isStopped = true
+                case .Failed(let why) => self.log("\(FileWork.name(of: item.from)) could not be copied: \(why)", "error")
+            }
+
+            self.settled(item, end == .Copied, replacing: old, run)
+            self.carry(run)
+        }
+
+        return false
+    }
+
+    // One that went, or did not: `old` is kept with what was done, for Undo
+    // to put it back too; or put back now, its tabs still open.
+    fn settled(_ item: FileTransferItem, _ went: Bool, replacing old: BinnedFile?, _ run: FileRun) {
+        if !went {
             if let one = old {
                 _ = putBack([one])
             }
@@ -241,29 +293,14 @@ public final class FileWork {
 
         if let one = old {
             closed([item.to])
-            binned.append(one)
+            run.binned.append(one)
         }
 
-        if !copying {
+        if !run.isCopy {
             followed(item.from, item.to)
         }
 
-        finished.append((item.from, item.to))
-    }
-
-    fn copy(_ item: FileTransferItem) -> Bool {
-        do {
-            if Directory.exists(FilePath(item.from)) {
-                try Directory.copy(from: FilePath(item.from), to: FilePath(item.to))
-            } else {
-                try File.copy(from: FilePath(item.from), to: FilePath(item.to), overwrite: false)
-            }
-
-            return true
-        } catch {
-            log("\(FileWork.name(of: item.from)) could not be copied: \(error)", "error")
-            return false
-        }
+        run.finished.append((item.from, item.to))
     }
 
     // Things put back from the trash, the last first; the folders they are

@@ -388,7 +388,7 @@ public final class DenApp {
         archiveMaker = ArchiveMaker(builder: builder, schemes: schemes, destinations: destinations, console: console)
         crashes = CrashList(project: opened, archives: archives)
         compiled = CompiledCode(project: opened, console: console)
-        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
+        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
     }
 
     // Where the view's source is, for `--hot-reload` to read: the `ui` folder
@@ -1192,7 +1192,8 @@ public final class DenApp {
     // and `<text`, a line typed under the console where the program is
     // stopped and while it runs; `@120x80`, the pointer put at a point of
     // the window, `!120x80`, a press there, `!Shift+120x80`, one with a key held (Meta and Alt too),
-    // `!Right+120x80`, one with the right button, `!120x80>200x80`, a drag, `~text`, text typed, and
+    // `!Right+120x80`, one with the right button, `!120x80>200x80`, a drag,
+    // `+120x80>/a/file`, a file dropped there from outside, `~text`, text typed, and
     // `^Ctrl+S`, keys pressed, as key bindings write them: with a canvas
     // open, once it shows something.
     fn doNext() {
@@ -1217,7 +1218,7 @@ public final class DenApp {
 
             debugger.entry.value = text
             debugger.enter()
-        } else if wanted.hasPrefix("@") || wanted.hasPrefix("!") || wanted.hasPrefix("~") || wanted.hasPrefix("^") {
+        } else if wanted.hasPrefix("@") || wanted.hasPrefix("!") || wanted.hasPrefix("+") || wanted.hasPrefix("~") || wanted.hasPrefix("^") {
             if canvas.isShown && canvas.previews.peek().isEmpty {
                 return
             }
@@ -1274,7 +1275,11 @@ public final class DenApp {
         }
 
         document.dispatch(PointerEvent(phase: .Move, x: F32(x), y: F32(y)))
-        if wanted.hasPrefix("!") {
+        if wanted.hasPrefix("+") {
+            var drop = Anbu.Input.DropEvent(x: F32(x), y: F32(y))
+            drop.files = ends.dropFirst(1).map { FilePath($0) }
+            document.dispatch(drop)
+        } else if wanted.hasPrefix("!") {
             document.dispatch(PointerEvent(phase: .Down, x: F32(x), y: F32(y), button: button, modifiers: held))
             var last = (x, y)
             if ends.count > 1, let end = DenApp.point(ends[1]) {
@@ -1343,7 +1348,6 @@ public final class DenApp {
         watchRename()
         followMerge()
         pollInbox()
-        fileActions.poll()
         canvas.follow(documents?.items ?? [])
         for part in parts {
             part.poll()

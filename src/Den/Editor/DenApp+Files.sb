@@ -125,6 +125,7 @@ extension DenApp {
         tree.contextMenu = menu
         tree.contextMenuOpening = { _, _, _ in
             actions.restate()
+            actions.restatePaste()
             if let shown = menu {
                 app.writeShortcuts(in: shown)
             }
@@ -161,7 +162,17 @@ extension DenApp {
         }
 
         EventRouter.addHandler(NodeDropEvent.self, on: tree) { _, event in
-            guard let target = event.args.target as? FileNode, !event.args.nodes.isEmpty else {
+            guard let target = event.args.target as? FileNode else {
+                return
+            }
+
+            if let outside = event.args.drop {
+                // Files from Finder; text goes nowhere here.
+                if outside.hasFiles {
+                    actions.dropped(outside: outside.files.map { "\($0)" }, on: target)
+                }
+
+                event.handled = true
                 return
             }
 
@@ -174,6 +185,14 @@ extension DenApp {
 
             actions.dropped(files, on: target, copying: event.args.copying)
             event.handled = true
+        }
+
+        // Under the last row: the tree takes what is dropped on a row alone.
+        EventRouter.addHandler(Anbu.Input.DropEvent.self, on: tree) { _, event in
+            if !event.handled && event.args.hasFiles {
+                actions.dropped(outside: event.args.files.map { "\($0)" }, on: none)
+                event.handled = true
+            }
         }
 
         EventRouter.addHandler(KeyEvent.self, on: tree, strategy: .Tunnel) { _, event in

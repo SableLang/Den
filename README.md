@@ -182,9 +182,15 @@ with no more than that.
   runs. The console lists what could not be bound. It asks before replacing a
   file. C only: no C++ or Objective-C.
 - **Rename** (F2, or Enter on a Mac), **Delete** (⌘⌫, to the trash), **Cut,
-  Copy, Paste and Duplicate**, and **drag** a file onto a folder. ⌘Z in the
+  Copy, Paste and Duplicate**, and **drag** files onto a folder (with ⌥ held they are copied). ⌘Z in the
   navigator undoes the last of these, and puts back a file that was replaced.
   Open tabs and breakpoints follow a rename or a move.
+  **With Finder:** drop files from it on a folder in the navigator to copy them
+  in, copy there and paste here, or the other way round. Dropped anywhere else
+  on the window they open. While a big folder is being copied you can go on
+  working: how far it is shows under the tree, with Stop.
+  **Select several** with ⇧ or ⌘ and a click, with ⇧ and the arrows, or all
+  with ⌘A; none of them is opened.
   Renaming a file named after its type (`Shape.sb`) offers to rename the type
   too, wherever it is used: both are previewed, made and undone as one.
   A Sable file moved to another module's folder offers to change its `module`
@@ -647,7 +653,9 @@ sable run --release -- <folder> [options]
   `issues`, …).
 - `--do <commands>`: commands to run once the window is open, by their ids,
   with commas between (`build`, `test`, …); `@120x80` points there, `!120x80`
-  presses there (`!Right+120x80` with the right button, `!Alt+120x80` with ⌥ held), `!120x80>200x80` drags, `~text` types and `^Ctrl+S` presses keys.
+  presses there (`!Right+120x80` with the right button, `!Alt+120x80` with ⌥
+  held), `!120x80>200x80` drags, `+120x80>/a/file` drops a file there from
+  outside, `~text` types and `^Ctrl+S` presses keys.
 - `--hot-reload`: read Den's own markup and stylesheets again as they are
   saved, for working on Den.
 - `--ui-capture <folder> --ui-frames N --ui-size WxH`: draw with no window and
@@ -677,8 +685,8 @@ Each has an issue with what it will take.
   write them.
 - **Snippets:** dragging one into the editor
   ([#156](https://github.com/SableLang/Den/issues/156)).
-- **Files:** dragging several files, drops from outside Den, and Finder's
-  clipboard ([#75](https://github.com/SableLang/Den/issues/75)).
+- **Files:** copying them to Windows' Explorer and back
+  ([Platform#1120](https://github.com/SableLang/Platform/issues/1120)).
 - **More of the terminal** ([#13](https://github.com/SableLang/Den/issues/13)):
   several at once and side by side, ⌘-click on a file's path, Open in
   Terminal, its settings, and Windows, which has none yet

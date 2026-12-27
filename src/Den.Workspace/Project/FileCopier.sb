@@ -1,0 +1,151 @@
+module Den.Workspace
+
+import Sable.Concurrency
+import Sable.IO
+
+/// Copies files and folders in tasks of their own, so that whoever asks never
+/// waits: polled for how each ended, and stopped between one file and the
+/// next.
+public final class FileCopier: FileCopying {
+    var running: FileCopy[] = []
+
+    public init() { }
+
+    public var copied: Int? => running.isEmpty ? none : running.map { $0.count.load() }.sum()
+
+    public fn copy(_ from: String, to: String, then: @escaping (FileCopyEnd) -> Void) {
+        let made = FileCopy(then)
+        running.append(made)
+        made.start(from, to: to)
+    }
+
+    public fn poll() {
+        var over: (FileCopy, FileCopyEnd)[] = []
+        for each in running {
+            if let end = each.ended.dequeue() {
+                over.append((each, end))
+            }
+        }
+
+        if over.isEmpty {
+            return
+        }
+
+        running = running.filter { each in
+            !over.contains(where: { $0.0 === each })
+        }
+
+        for (each, end) in over {
+            each.then(end)
+        }
+    }
+
+    public fn stop() {
+        for each in running {
+            each.isStopped.store(true)
+        }
+    }
+
+    public fn close() {
+        stop()
+        running = []
+    }
+
+    // ---- Copying --------------------------------------------------------------------
+
+    /// Copies a file, or a folder with all that is in it, to a path where
+    /// nothing is, asking before each file whether to stop and telling of
+    /// each one copied. What was made is removed again where it does not come
+    /// to its end.
+    ///
+    /// ```sable
+    /// import Sable.IO
+    ///
+    /// let temp = try! Temp.directory()
+    /// let (from, to) = (temp.path.appending("a"), temp.path.appending("b"))
+    /// try! Directory.create(from.appending("in"), recursive: true)
+    /// try! File.write(from.appending("x"), "x")
+    /// try! File.write(from.appending("in/y"), "y")
+    /// var count = 0
+    /// assert(FileCopier.copied("\(from)", to: "\(to)", isStopped: { count == 1 }, each: { count += 1 }) == .Stopped)
+    /// assert(!Directory.exists(to))
+    /// assert(FileCopier.copied("\(from)", to: "\(to)", isStopped: { false }, each: { count += 1 }) == .Copied)
+    /// assert(count == 3 && (try! File.read(to.appending("in/y"))) == "y")
+    /// // Never over what is there, nor into itself.
+    /// assert(FileCopier.copied("\(from)", to: "\(to)", isStopped: { false }, each: { }) != .Copied && Directory.exists(to))
+    /// assert(FileCopier.copied("\(from)", to: "\(from)/in/a", isStopped: { false }, each: { }) != .Copied)
+    /// ```
+    public static fn copied(_ from: String, to: String, isStopped: () -> Bool, each: () -> Void) -> FileCopyEnd {
+        let (source, target) = (FilePath(from), FilePath(to))
+        var isMade = false
+        do {
+            if isStopped() {
+                return .Stopped
+            }
+
+            if !Directory.exists(source) {
+                try File.copy(from: source, to: target, overwrite: false)
+                each()
+                return .Copied
+            }
+
+            if let parent = target.parent, WholePath.isInside("\(try parent.canonical())", "\(try source.canonical())") {
+                return .Failed(why: "it cannot go into itself")
+            }
+
+            let permissions = (try File.metadata(source)).permissions
+            try Directory.create(target, permissions: permissions.writable())
+            isMade = true
+            if try fill(target, from: source, isStopped, each) {
+                try allow(target, permissions)
+                return .Copied
+            }
+        } catch {
+            if isMade {
+                _ = try? Directory.remove(target, recursive: true)
+            }
+
+            return .Failed(why: "\(error)")
+        }
+
+        _ = try? Directory.remove(target, recursive: true)
+        return .Stopped
+    }
+
+    // What is in a folder, into another; whether it came to its end. Links
+    // stay links.
+    static fn fill(_ target: FilePath, from source: FilePath, _ isStopped: () -> Bool, _ each: () -> Void) throws -> Bool {
+        for try entry in try Directory.entries(source) {
+            if isStopped() {
+                return false
+            }
+
+            let to = target.appending(entry.path.fileName ?? "")
+            match entry.kind {
+                case .SymbolicLink => try File.createSymlink(at: to, to: try File.readLink(entry.path))
+                case .Directory => {
+                    let permissions = (try entry.metadata()).permissions
+                    try Directory.create(to, permissions: permissions.writable())
+                    if !(try fill(to, from: entry.path, isStopped, each)) {
+                        return false
+                    }
+
+                    try allow(to, permissions)
+                }
+                case _ => {
+                    try File.copy(from: entry.path, to: to, overwrite: false)
+                    each()
+                }
+            }
+        }
+
+        return true
+    }
+
+    // A folder's own permissions, once it is written in.
+    static fn allow(_ folder: FilePath, _ permissions: FilePermissions) throws {
+        #if !os(windows)
+        try File.setPermissions(folder, permissions)
+        #endif
+    }
+}

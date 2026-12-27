@@ -34,6 +34,40 @@ final class Bin: FileBin {
     }
 }
 
+// Copies at once, or, held, as the test says.
+final class Copier: FileCopying {
+    var isHeld: Bool = false
+    var held: (() -> Void)[] = []
+    var isStopped: Bool = false
+
+    fn copy(_ from: String, to: String, then: @escaping (FileCopyEnd) -> Void) {
+        let run = { then(FileCopier.copied(from, to: to, isStopped: { self.isStopped }, each: { })) }
+        if isHeld {
+            held.append(run)
+        } else {
+            run()
+        }
+    }
+
+    var copied: Int? => held.isEmpty ? none : 0
+
+    fn poll() {
+        let ready = held
+        held = []
+        for run in ready {
+            run()
+        }
+    }
+
+    fn stop() {
+        isStopped = true
+    }
+
+    fn close() {
+        held = []
+    }
+}
+
 final class Desk {
     let folder: TempDirectory
     let bin: Bin
@@ -43,7 +77,7 @@ final class Desk {
     var open: [String: String] = [:]
     var said: String[] = []
 
-    init(_ made: FileWork = FileWork()) {
+    init(_ made: FileWork = FileWork(through: Copier())) {
         folder = try! Temp.directory(startingWith: "den-files-")
         for name in ["bin", "src", "lib"] {
             try! Directory.create(folder.path.appending(name))
@@ -217,4 +251,44 @@ fn theTextsChangedWithAMoveAreTakenBackWithIt() {
     desk.work.keep(edits: record, moved: [(from, to)])
     _ = desk.work.undo()
     expect(takenBack == [record] && desk.read("src/a.sb") == "module A" && desk.read("lib/a.sb") == none)
+}
+
+// SableLang/Den#75: a copy takes its time, and what comes after it waits.
+@test
+fn aCopyIsGoneOnWithOnceItIsThere() {
+    let copier = Copier()
+    copier.isHeld = true
+    let desk = Desk(FileWork(through: copier))
+    desk.write("lib/a.sb", "a")
+    desk.write("lib/b.sb", "b")
+    var went = 0
+    desk.work.transfer([desk.path("lib/a.sb"), desk.path("lib/b.sb")], into: desk.path("src"), copying: true) { went = $0.count }
+    expect(desk.read("src/a.sb") == none && desk.work.copied != none && desk.work.steps.isEmpty)
+    desk.work.poll()
+    expect(desk.read("src/a.sb") == "a" && desk.read("src/b.sb") == none && went == 0)
+    desk.work.poll()
+    expect(desk.read("src/b.sb") == "b" && went == 2 && desk.work.copied == none && desk.work.steps.count == 1)
+}
+
+// What was copied whole stays, and Undo takes it back; what was replaced by
+// the one stopped is there again.
+@test
+fn aCopyStoppedLosesNothing() {
+    let copier = Copier()
+    copier.isHeld = true
+    let desk = Desk(FileWork(through: copier))
+    desk.write("lib/a.sb", "new a")
+    desk.write("lib/b.sb", "new b")
+    desk.write("lib/c.sb", "new c")
+    desk.write("src/b.sb", "old b")
+    desk.open = [desk.path("src/b.sb"): "unsaved"]
+    desk.work.ask = { _, _, chosen in chosen(.Replace, false) }
+    desk.work.transfer(["a.sb", "b.sb", "c.sb"].map { desk.path("lib/\($0)") }, into: desk.path("src"), copying: true)
+    desk.work.poll()
+    desk.work.stop()
+    desk.work.poll()
+    expect(desk.read("src/a.sb") == "new a" && desk.read("src/b.sb") == "old b" && desk.read("src/c.sb") == none)
+    expect(desk.open[desk.path("src/b.sb")] == "unsaved" && desk.said.last!.contains("1 of 3"))
+    _ = desk.work.undo()
+    expect(desk.read("src/a.sb") == none && desk.read("src/b.sb") == "old b")
 }

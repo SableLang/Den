@@ -1,0 +1,22 @@
+module Den.Workspace
+
+/// What `FileWork` copies through: tasks (`FileCopier`), or a test's, which
+/// copies at once.
+public protocol FileCopying: AnyObject {
+    /// Copies a file or folder to a path where nothing is. `then` is told how
+    /// it ended, once, by `poll` or before this returns.
+    fn copy(_ from: String, to: String, then: @escaping (FileCopyEnd) -> Void)
+
+    /// The files copied so far by what is being copied; none where nothing
+    /// is.
+    var copied: Int? { get }
+
+    /// Once a frame: what has ended is told.
+    fn poll()
+
+    /// Ends what is being copied after the file it is at; each is still told.
+    fn stop()
+
+    /// Ends it, and tells nobody.
+    fn close()
+}

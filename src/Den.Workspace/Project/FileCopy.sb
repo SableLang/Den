@@ -1,0 +1,25 @@
+module Den.Workspace
+
+import Sable.Concurrency
+
+// One file or folder that `FileCopier` is copying: how many files it has
+// copied, whether it is to stop, and how it ended.
+final class FileCopy {
+    let count: Atomic<Int> = Atomic(0)
+    let isStopped: Atomic<Bool> = Atomic(false)
+    let ended: ConcurrentQueue<FileCopyEnd> = ConcurrentQueue()
+    let then: (FileCopyEnd) -> Void
+
+    init(_ then: @escaping (FileCopyEnd) -> Void) {
+        self.then = then
+    }
+
+    fn start(_ from: String, to: String) {
+        let count = self.count
+        let isStopped = self.isStopped
+        let ended = self.ended
+        _ = Task.detached {
+            ended.enqueue(FileCopier.copied(from, to: to, isStopped: { isStopped.load() }, each: { count.add(1) }))
+        }
+    }
+}
