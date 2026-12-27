@@ -1,0 +1,32 @@
+module Den
+
+import Anbu
+import Anbu.Markup.Core
+
+// `use:placed="left: 12%; width: 3%"`: an element put where a number worked
+// out says, which a stylesheet cannot know: a flame graph's boxes, an event
+// on a time line.
+enum PlacedBox {
+    static fn directive() -> MarkupDirective<Element> {
+        return MarkupDirective("placed", String.self) { target, given in
+            place(target, given)
+            return MarkupAction(update: { now in place(target, now) }, destroy: { })
+        }
+    }
+
+    static fn place(_ target: Element, _ given: String) {
+        for each in given.split(";") {
+            let parts = each.split(":").map { String($0).trimmed() }.toArray()
+            if parts.count == 2 {
+                target.setStyle(parts[0], parts[1])
+            }
+        }
+    }
+
+    // A share of the whole, as a stylesheet writes it.
+    static fn percent(_ share: F64) -> String {
+        let thousandths = (share * 100000 + 0.5) unchecked as Int
+        let rest = "\(1000 + thousandths % 1000)".dropFirst(1)
+        return "\(thousandths / 1000).\(rest)%"
+    }
+}

@@ -1,0 +1,93 @@
+module Den.Toolchain
+
+/// The lines of a recording's places, from the program's debug information.
+/// `nm` says where its functions begin, and `lldb` which line a place is of.
+///
+/// ```sable
+/// let begins = ProfileLines.beginnings(["0000000100000ea8 t _sable.M.slow", "0000000100000f00 T sable.M.work", "junk"])
+/// assert(begins == ["sable.M.slow": 0x100000ea8, "sable.M.work": 0x100000f00])
+/// let said = ["(lldb) image lookup -v -a 0x100000fa5", "      Address: slow[0x100000fa5]", "    LineEntry: [0x0000000100000f98-0x0000000100000fb0): /p/src/main.sb:20:18", "(lldb) image lookup -v -a 0x2"]
+/// assert(ProfileLines.read(said) == [0x100000fa5: SourcePlace(file: "/p/src/main.sb", line: 20)])
+/// ```
+// Workaround: https://github.com/Rikarin/Sable/issues/6475
+// (https://github.com/SableLang/Den/issues/254).
+public enum ProfileLines {
+    /// The command that says where functions begin: `nm` with only the lines
+    /// of those asked for, as a big program has very many. On macOS it has a
+    /// `_` before each name.
+    ///
+    /// ```sable
+    /// let asked = ProfileLines.beginningsCommand(of: "/p/tool", ["a", "a", "b"])
+    /// assert(asked.dropFirst(3) == ["/p/tool", "-e", "a", "-e", "_a", "-e", "b", "-e", "_b"])
+    /// ```
+    public static fn beginningsCommand(of program: String, _ symbols: String[]) -> String[] {
+        var made = ["sh", "-c", "program=$0; nm \"$program\" | grep -F -w \"$@\"", program] as String[]
+        var seen: [String: Bool] = [:]
+        for each in symbols where seen[each] == none {
+            seen[each] = true
+            made.append(contentsOf: ["-e", each, "-e", "_\(each)"])
+        }
+
+        return made
+    }
+
+    public static fn beginnings(_ lines: String[]) -> [String: Int] {
+        var made: [String: Int] = [:]
+        for line in lines {
+            let words = line.splitWhitespace()
+            guard words.count == 3, let address = try? Int.parse(words[0], radix: 16) else {
+                continue
+            }
+
+            made[words[2].hasPrefix("_") ? String(words[2].dropFirst(1)) : words[2]] = address
+        }
+
+        return made
+    }
+
+    /// The command that says the lines of addresses.
+    ///
+    /// ```sable
+    /// assert(ProfileLines.command(for: "/p/tool", [255]).suffix(3) == ["-o", "image lookup -v -a 0xff", "/p/tool"])
+    /// ```
+    public static fn command(for program: String, _ addresses: Int[]) -> String[] {
+        #if os(macos)
+        var made = ["xcrun", "lldb", "-b"] as String[]
+        #else
+        var made = ["lldb", "-b"] as String[]
+        #endif
+        for address in addresses {
+            made.append("-o")
+            made.append("image lookup -v -a 0x\(address:x)")
+        }
+
+        made.append(program)
+        return made
+    }
+
+    /// Each address with its line, where it has one.
+    public static fn read(_ lines: String[]) -> [Int: SourcePlace] {
+        var made: [Int: SourcePlace] = [:]
+        var asked: Int? = none
+        for line in lines {
+            let words = line.splitWhitespace()
+            if line.hasPrefix("(lldb) image lookup"), let last = words.last, last.hasPrefix("0x") {
+                asked = try? Int.parse(String(last.dropFirst(2)), radix: 16)
+                continue
+            }
+
+            guard let address = asked, line.trimmed().hasPrefix("LineEntry:"), let cut = line.firstIndex(of: ")") else {
+                continue
+            }
+
+            let parts = String(line[cut...].dropFirst(3)).split(":").map { String($0) }.toArray()
+            // The file, its line and the column, where that is known.
+            let numbers = parts.count > 2 && (try? Int.parse(parts[parts.count - 2])) != none ? 2 : 1
+            if parts.count > numbers, let number = try? Int.parse(parts[parts.count - numbers]), number > 0 {
+                made[address] = SourcePlace(file: parts.dropLast(numbers).joined(separator: ":"), line: number)
+            }
+        }
+
+        return made
+    }
+}

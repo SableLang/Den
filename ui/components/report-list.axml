@@ -1,20 +1,38 @@
 @component ReportList
 @tag report-list
 @param build: Builder
+@param profiler: Profiler
 @event chosen: BuildReport
 @event testChosen: TestResult
-<!-- The report navigator's list: what Product ran, newest first. -->
+@event recordingChosen: ProgramRecording
+<!-- The report navigator's list: what Product ran, newest first; and under
+     it the Profiler's recordings of the project. -->
 <style>
     :host { @apply flex flex-col; }
+    report-heading { @apply px-3 pt-3 pb-1 text-[11px] font-semibold text-muted; }
 </style>
 @for (var report in reports) {
     <ReportRow report="@report" on:chosen="@choose" on:testChosen="@chooseTest"/>
 } @empty {
-    <Empty title="No Reports">What Product runs is listed here.</Empty>
+    @if (recordings.isEmpty) {
+        <Empty title="No Reports">What Product runs is listed here.</Empty>
+    }
+}
+@if (!recordings.isEmpty) {
+    <report-heading>Recordings</report-heading>
+}
+@for (var each in recordings) {
+    <RecordingRow key="@(each.folder)" recording="@each" on:chosen="@chooseRecording"/>
 }
 
 @code {
     var reports: BuildReport[] => build.reports.value
+
+    var recordings: ProgramRecording[] => profiler.ofProject
+
+    fn chooseRecording(_ one: ProgramRecording) {
+        recordingChosen(one)
+    }
 
     fn choose(_ report: BuildReport) {
         chosen(report)

@@ -1,0 +1,39 @@
+module Den
+
+import Den.Toolchain
+import Sable.IO
+
+// A line of the function the Profiler looks at, with its share of the
+// function's time and its text.
+@derive(Equatable, Debug)
+struct ProfileLine: Sendable {
+    var place: SourcePlace
+    var microseconds: Int
+    var text: String = ""
+
+    // The lines of places looked up, the most time first, with their texts
+    // as the files are now. Read off the frame loop.
+    static fn made(_ costs: (SourcePlace, Int)[]) -> ProfileLine[] {
+        var made: ProfileLine[] = []
+        for (place, microseconds) in costs {
+            if let known = made.firstIndex(where: { $0.place == place }) {
+                made[known].microseconds += microseconds
+            } else {
+                made.append(ProfileLine { place: place, microseconds: microseconds })
+            }
+        }
+
+        var files: [String: String[]] = [:]
+        for at in 0..<made.count {
+            let place = made[at].place
+            if files[place.file] == none {
+                files[place.file] = ((try? File.read(FilePath(place.file))) ?? "").lines().map { String($0) }.toArray()
+            }
+
+            let lines = files[place.file] ?? []
+            made[at].text = place.line <= lines.count ? lines[place.line - 1].trimmed() : ""
+        }
+
+        return made.sorted { $0.microseconds > $1.microseconds }
+    }
+}

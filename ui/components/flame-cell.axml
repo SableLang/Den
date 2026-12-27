@@ -1,0 +1,30 @@
+@component FlameCell
+@tag flame-item
+@param box: FlameBox
+@param shown: ShownRecording
+@param isLooked: Bool
+@event pressed: FlameBox
+<!-- A function in the flame graph, with its name where there is room for it. -->
+<style>
+    :host { @apply flex; }
+    flame-box { @apply absolute box-border overflow-hidden px-1 text-[11px] whitespace-nowrap; height: 19px; line-height: 18px; border-width: 0px 1px 1px 0px; border-style: solid; border-color: var(--surface); background-color: var(--den-flame-other); color: var(--den-flame-text); }
+    flame-box.own { background-color: var(--den-flame-own); }
+    flame-box.narrow { @apply px-0; }
+    flame-box.above { opacity: 0.6; }
+    flame-box.looked { @apply font-semibold; border-color: var(--den-flame-text); }
+    flame-box:hover { opacity: 0.8; }
+</style>
+<flame-box class="@classes" use:placed="@place" use:help="@help" on:click="@press">@label</flame-box>
+
+@code {
+    var place: String => "left: \(PlacedBox.percent(box.start)); width: \(PlacedBox.percent(box.width)); top: \(box.depth * 19)px"
+    var isNarrow: Bool => box.width < 0.03
+    var isAbove: Bool => box.depth < shown.zoomed.value.callers.count
+    var classes: String => "\(box.node.isOwn ? "own" : "") \(isNarrow ? "narrow" : "") \(isAbove ? "above" : "") \(isLooked ? "looked" : "")"
+    var label: String => isNarrow ? "" : box.node.function
+    var help: String => "\(box.node.function): \(shown.share(box.node.total)) of the time, \(shown.share(box.node.own)) by itself"
+
+    fn press() {
+        pressed(box)
+    }
+}

@@ -1,0 +1,27 @@
+module Den
+
+import Den.Toolchain
+import Sable.IO
+
+// A recording's files, read off the frame loop; `why` where they could not be.
+struct ReadRecording: Sendable {
+    let recording: ProgramRecording
+    var profile: TimeProfile = TimeProfile(frames: [], samples: [])
+    var timeline: TraceTimeline = TraceTimeline()
+    var functions: FunctionCost[] = []
+    var why: String = ""
+
+    init(_ recording: ProgramRecording) {
+        self.recording = recording
+        guard let stacks = try? File.read(FilePath(recording.stacks)), let read = TimeProfile.read(stacks) else {
+            why = "The recording in \(recording.folder) could not be read"
+            return
+        }
+
+        profile = read
+        functions = read.functions()
+        if let trace = try? File.read(FilePath(recording.trace)), let events = TraceTimeline.read(trace) {
+            timeline = events
+        }
+    }
+}

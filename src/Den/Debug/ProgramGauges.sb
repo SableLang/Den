@@ -1,0 +1,78 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Time
+
+// What the Debug navigator says of the program running, debugged or not:
+// how much of a processor and of the memory it takes, once a second from
+// `ps`, which costs it nothing; and its objects and tasks from `sable diag`,
+// which are counted only once asked for, as counting slows it down
+// (https://github.com/Rikarin/Sable/issues/6476).
+final class ProgramGauges: ProjectPart {
+    let commands: Commands = Commands()
+    let cpu: ProcessGauge = ProcessGauge("CPU", least: 100)
+    let memory: ProcessGauge = ProcessGauge("Memory", least: 1)
+    let objects: ProcessGauge = ProcessGauge("Objects", least: 1)
+    let tasks: ProcessGauge = ProcessGauge("Tasks", least: 1)
+
+    // The process they are of, 0 where none runs, and its name.
+    let id: Signal<Int> = Signal(0)
+    let title: Signal<String> = Signal("")
+    let isCounting: Signal<Bool> = Signal(false)
+
+    var process: () -> Int? = { none }
+    var name: () -> String = { "" }
+    var counters: () -> DiagCounters = { DiagCounters() }
+    var measured: Instant? = none
+
+    fn show(_ opened: Project) { }
+
+    fn close() {
+        commands.stop()
+    }
+
+    fn poll() {
+        commands.poll()
+        let now = process() ?? 0
+        if now != id.peek() {
+            commands.stop()
+            id.value = now
+            title.value = now == 0 ? "" : name()
+            isCounting.value = false
+            measured = none
+            for each in [cpu, memory, objects, tasks] {
+                each.clear()
+            }
+        }
+
+        guard now > 0, !commands.isBusy, measured.map({ Instant.now() - $0 >= Duration.seconds(1) }) ?? true else {
+            return
+        }
+
+        measured = .now()
+        let counted = counters()
+        if isCounting.peek() && !counted.isEmpty {
+            objects.take(F64(counted.liveObjects), Memory.grouped(counted.liveObjects))
+            tasks.take(F64(counted.tasksAlive), "\(counted.tasksAlive)")
+        }
+
+        let gauges = self
+        commands.run(["ps", "-o", "%cpu=,rss=", "-p", "\(now)"], in: "/") { succeeded, lines in
+            let words = (lines.first ?? "").splitWhitespace()
+            if !succeeded || words.count < 2 {
+                return
+            }
+
+            let share = (try? F64.parse(words[0].replacing(",", with: "."))) ?? 0
+            let kilobytes = (try? Int.parse(words[1])) ?? 0
+            gauges.cpu.take(share, "\(words[0]) %")
+            gauges.memory.take(F64(kilobytes) / 1024, "\(kilobytes / 1024).\(kilobytes % 1024 * 10 / 1024) MB")
+        }
+    }
+
+    fn count() {
+        isCounting.value = true
+    }
+}

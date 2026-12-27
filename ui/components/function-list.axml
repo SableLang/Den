@@ -1,0 +1,52 @@
+@component FunctionList
+@tag function-list
+@param shown: ShownRecording
+@param function: String
+@event looked: String
+<!-- The functions, however they were called, by the time they took by
+     themselves or with what they called: the heading pressed. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 gap-1; }
+    function-heading { @apply flex shrink-0 px-3 text-[11px] text-muted; }
+    function-name { @apply grow min-w-0 truncate text-muted; }
+    function-share { @apply shrink-0 w-[70px] flex justify-end text-muted; }
+    function-heading function-share:hover { @apply text-fg; }
+    function-heading function-share.sorted { @apply font-semibold text-fg; }
+</style>
+<SearchBox class="w-full" placeholder="Filter functions" bind:value="@query"/>
+<function-heading><function-name>Function</function-name><function-share class="@(byOwn ? "" : "sorted")" on:click="@sortByTotal">Total</function-share><function-share class="@(byOwn ? "sorted" : "")" on:click="@sortByOwn">Self</function-share></function-heading>
+<ScrollView class="grow min-h-0">
+    @for (var each in rows) {
+        <FunctionItem cost="@each" shown="@shown" isLooked="@(each.function == function)" on:pressed="@look"/>
+    }
+</ScrollView>
+
+@code {
+    var query = ""
+    var byOwn = true
+
+    // The first five hundred: the rest took next to nothing.
+    var rows: FunctionCost[] {
+        get {
+            let wanted = query.trimmed().lowercased()
+            var made = wanted.isEmpty ? shown.functions : shown.functions.filter { $0.function.lowercased().contains(wanted) }
+            if byOwn {
+                made.sort(by: { $0.own > $1.own })
+            }
+
+            return made.prefix(500).toArray()
+        }
+    }
+
+    fn sortByOwn() {
+        byOwn = true
+    }
+
+    fn sortByTotal() {
+        byOwn = false
+    }
+
+    fn look(_ one: FunctionCost) {
+        looked(one.function)
+    }
+}

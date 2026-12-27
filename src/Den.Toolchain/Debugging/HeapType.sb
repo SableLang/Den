@@ -1,7 +1,8 @@
 module Den.Toolchain
 
-/// The objects of one type alive in a running program, as `sable diag heap
-/// <pid>` lists them, and how many more there are than at a moment before.
+/// The objects of one type alive in a program, as `sable diag heap <pid>`
+/// or a dump's text lists them, and how many more there are than at a moment
+/// before.
 ///
 /// ```sable
 /// let said = "     objects           bytes  type\n       20000         480,000  Demo.Node\n           1              24  Demo.Keeper\n       20001         480,024  in all\n"
@@ -10,6 +11,7 @@ module Den.Toolchain
 /// let before = HeapType.read("     objects           bytes  type\n         100           2,400  Demo.Node\n")
 /// let grown = HeapType.compare(now, since: before)
 /// assert(grown[0].type == "Demo.Node" && grown[0].added == 19900 && grown[1].added == 1)
+/// assert(HeapType.read(DiagAnswer(["{\"type\":\"heap\",\"typeName\":\"Demo.Node\",\"objects\":4,\"bytes\":96}"])) == [HeapType(type: "Demo.Node", objects: 4, bytes: 96)])
 /// assert(HeapType.read("error: run it with SABLE_CHECK_LEAKS").isEmpty)
 /// ```
 @derive(Equatable, Debug)
@@ -27,6 +29,8 @@ public struct HeapType: Sendable {
         self.objects = objects
         self.bytes = bytes
     }
+
+    public static fn read(_ said: DiagAnswer) -> HeapType[] => said.objects("heap").map { HeapType(type: DiagAnswer.text($0, "typeName") ?? "", objects: DiagAnswer.number($0, "objects"), bytes: DiagAnswer.number($0, "bytes")) }
 
     /// The first table of what `heap` wrote, without its total.
     public static fn read(_ said: String) -> HeapType[] {

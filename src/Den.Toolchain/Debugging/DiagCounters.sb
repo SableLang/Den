@@ -1,13 +1,17 @@
 module Den.Toolchain
 
-/// A running program's counters, as `sable diag counters <pid>` writes them:
-/// a name and a number a line, the number with thousands marked.
+import Sable.Serialize.Json
+
+/// A program's counters, by name: as `sable diag counters <pid>` answers, or
+/// as a dump's text has them, a name and a number a line, the number with
+/// thousands marked.
 ///
 /// ```sable
 /// let said = DiagCounters.read("Sable program 47447\n    memory.live_objects                            20,002\n    memory.resident_bytes                       4,816,896\n    tasks.alive                                         3\n")
 /// assert(said.liveObjects == 20002 && said.residentBytes == 4816896 && said.tasksAlive == 3)
 /// assert(said.value("memory.retains") == 0 && !said.isEmpty)
 /// assert(DiagCounters.read("error: no program 1 is listening").isEmpty)
+/// assert(DiagCounters.read(DiagAnswer(["{\"type\":\"counters\",\"pid\":7,\"counters\":{\"tasks.alive\":3}}"])).tasksAlive == 3)
 /// ```
 @derive(Equatable, Debug)
 public struct DiagCounters: Sendable {
@@ -25,6 +29,17 @@ public struct DiagCounters: Sendable {
 
             if let number = try? Int.parse(words[1].replacing(",", with: "")) {
                 made.values[words[0]] = number
+            }
+        }
+
+        return made
+    }
+
+    public static fn read(_ said: DiagAnswer) -> DiagCounters {
+        var made = DiagCounters()
+        if let one = said.objects("counters").last, let all = field(one, "counters") {
+            for each in membersOf(all) {
+                made.values[each.key] = asInteger(each.value, as: Int.self)
             }
         }
 

@@ -16,6 +16,15 @@ final class Memory: ProjectPart {
     // The program Den started, while it runs.
     var started: () -> Int? = { none }
 
+    // Whether it is stopped at a breakpoint, where it answers nothing; and
+    // whether the Debug navigator has its objects counted.
+    var isHeld: () -> Bool = { false }
+    var isCounted: () -> Bool = { false }
+
+    // Asks for a dump's file, and where one goes.
+    var askFile: (@escaping (String) -> Void) -> Void = { _ in }
+    var askPlace: (String, @escaping (String) -> Void) -> Void = { _, _ in }
+
     // Whether the window is open, which a command opens; the program's
     // counters as last read; its heap, the heap marked to compare with, and
     // whether one was; what keeps the most alive; its tasks, as `sable diag`
@@ -27,7 +36,12 @@ final class Memory: ProjectPart {
     let marked: Signal<HeapType[]> = Signal([])
     let isMarked: Signal<Bool> = Signal(false)
     let retainers: Signal<HeapRetainer[]> = Signal([])
-    let tasks: Signal<String> = Signal("")
+    let tasks: Signal<DiagTask[]> = Signal([])
+
+    // A dump shown in the place of the program running, and its file.
+    let dump: Signal<ProgramDump?> = Signal(none)
+    let dumpFile: Signal<String> = Signal("")
+    let commands: Commands = Commands()
     let note: Signal<String> = Signal("Run the program with Product ▸ Profile Memory.")
 
     init() {
@@ -36,21 +50,76 @@ final class Memory: ProjectPart {
 
     fn open() {
         isOpen.value = true
+        refresh()
+    }
+
+    // The program running again, in the place of a dump.
+    fn refresh() {
+        dump.value = none
+        dumpFile.value = ""
         program.refresh()
+        take()
+    }
+
+    fn mark() {
+        program.mark(dump.peek()?.heap)
+    }
+
+    // ---- Dumps ---------------------------------------------------------------
+
+    fn askDump() {
+        let memory = self
+        askFile { path in memory.openDump(path) }
+    }
+
+    fn openDump(_ path: String) {
+        isOpen.value = true
+        let memory = self
+        commands.run([SableProgram.path(), "diag", "analyze", path], in: "/", output: false) { _, lines in
+            guard let read = ProgramDump.read(lines) else {
+                memory.note.value = "\(path) could not be read as a dump: \(lines.last(where: { !$0.trimmed().isEmpty }) ?? "sable diag said nothing")"
+                return
+            }
+
+            memory.dumpFile.value = path
+            memory.dump.value = read
+            memory.take()
+        }
+    }
+
+    // The program running, as it is now, to a file.
+    fn saveDump() {
+        guard let id = started() else {
+            note.value = "No program is running"
+            return
+        }
+
+        let memory = self
+        askPlace("program-\(id).sabledump") { path in
+            memory.commands.run([SableProgram.path(), "diag", "dump", "\(id)", "-o", path, "--message-format", "json"], in: "/") { succeeded, lines in
+                let said = DiagAnswer(lines).message
+                memory.note.value = succeeded ? "Saved to \(path)" : (said.isEmpty ? "The dump could not be saved" : said)
+            }
+        }
     }
 
     // What the program holds now: the lists only where they are others, as
     // the counters alone change once a second.
     fn take() {
-        counters.value = program.counters
-        note.value = program.note
-        tasks.value = program.tasks
-        if heap.peek() != program.heap {
-            heap.value = program.heap
+        let shown = dump.peek()
+        counters.value = shown?.counters ?? program.counters
+        note.value = shown.map { "A dump of program \($0.process), made \($0.date) UTC: \(dumpFile.peek())" } ?? program.note
+        let (heapNow, keeping, alive) = (shown?.heap ?? program.heap, shown?.retainers ?? program.retainers, shown?.tasks ?? program.tasks)
+        if tasks.peek() != alive {
+            tasks.value = alive
         }
 
-        if retainers.peek() != program.retainers {
-            retainers.value = program.retainers
+        if heap.peek() != heapNow {
+            heap.value = heapNow
+        }
+
+        if retainers.peek() != keeping {
+            retainers.value = keeping
         }
 
         let kept = program.marked ?? []
@@ -62,15 +131,20 @@ final class Memory: ProjectPart {
     }
 
     fn show(_ opened: Project) {
+        dump.value = none
+        dumpFile.value = ""
         program.show(folder: "\(opened.root)")
     }
 
     fn close() {
         program.close()
+        commands.stop()
     }
 
     fn poll() {
-        program.poll(started(), isShown: isOpen.peek())
+        commands.poll()
+        let answers = !isHeld()
+        program.poll(started(), isShown: answers && isOpen.peek() && dump.peek() == none, isCounted: answers && isCounted())
     }
 
     static fn grouped(_ number: Int) -> String {
@@ -87,15 +161,6 @@ final class Memory: ProjectPart {
         }
 
         return number < 0 ? "-\(made)" : made
-    }
-
-    static fn padded(_ text: String, _ width: Int) -> String {
-        var made = text
-        while made.count < width {
-            made = " \(made)"
-        }
-
-        return made
     }
 
     static fn size(_ bytes: Int) -> String {

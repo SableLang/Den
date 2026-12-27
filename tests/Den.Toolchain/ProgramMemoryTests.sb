@@ -8,15 +8,15 @@ import Den.Toolchain
 import Sable.Testing
 import Sable.Time
 
-fn heap(_ type: String) -> String[] => ["     objects           bytes  type", "        1000          24,000  \(type)", "        1000          24,000  in all", "", "      retained         own  the objects that keep the most alive, and the way to each", "        24,000          24  \(type).keeper"]
+fn heap(_ type: String) -> String[] => ["{\"type\":\"heap\",\"typeName\":\"\(type)\",\"objects\":1000,\"bytes\":24000}", "{\"type\":\"retainer\",\"retained\":24000,\"own\":24,\"path\":[{\"typeName\":\"\(type)\",\"field\":null}]}"]
 
 // Answers everything asked since `from`, of a program that holds a type.
 fn answer(_ runner: CannedRunner, from: Int, holding type: String) {
     for each in runner.asked[from...] {
         if each.command.contains("counters") {
-            each.answer = (true, ["    memory.live_objects    1,000"])
+            each.answer = (true, ["{\"type\":\"counters\",\"pid\":1,\"counters\":{\"memory.live_objects\":1000}}"])
         } else {
-            each.answer = (true, each.command.contains("heap") ? heap(type) : ["task of \(type)"])
+            each.answer = (true, each.command.contains("heap") ? heap(type) : ["{\"type\":\"task\",\"number\":-1,\"parent\":null,\"state\":\"\(type)\",\"calls\":[]}"])
         }
     }
 }
@@ -28,28 +28,28 @@ fn anotherProgramBeginsWithNothingOfTheOneBefore() {
     let start = Instant.now()
     memory.show(folder: "/shop")
     memory.poll(1, isShown: true, now: start)
-    expect(runner.asked.count == 1 && runner.asked[0].folder == "/shop" && runner.asked[0].command.last == "1")
+    expect(runner.asked.count == 1 && runner.asked[0].folder == "/shop" && runner.asked[0].command.contains("1"))
     answer(runner, from: 0, holding: "Alpha.Thing")
     memory.poll(1, isShown: true, now: start)
     answer(runner, from: 1, holding: "Alpha.Thing")
     memory.poll(1, isShown: true, now: start)
-    expect(memory.heap.map { $0.type } == ["Alpha.Thing"] && memory.tasks == "task of Alpha.Thing" && memory.retainers.count == 1)
+    expect(memory.heap.map { $0.type } == ["Alpha.Thing"] && memory.tasks.map { $0.state } == ["Alpha.Thing"] && memory.retainers.count == 1)
     memory.mark()
 
     // Asked again of the first, which ends before it answers.
     memory.refresh()
     let late = runner.asked.count
     memory.poll(2, isShown: true, now: start)
-    expect(memory.heap.isEmpty && memory.retainers.isEmpty && memory.tasks == "" && memory.counters.isEmpty)
+    expect(memory.heap.isEmpty && memory.retainers.isEmpty && memory.tasks.isEmpty && memory.counters.isEmpty)
     expect(memory.marked?.map { $0.type } == ["Alpha.Thing"])
-    expect(runner.asked[late - 1].wasStopped && runner.asked.count == late + 1 && runner.asked[late].command.last == "2")
+    expect(runner.asked[late - 1].wasStopped && runner.asked.count == late + 1 && runner.asked[late].command.contains("2"))
 
     // And its own heap is asked for by itself.
     answer(runner, from: late, holding: "Beta.Thing")
     memory.poll(2, isShown: true, now: start)
     answer(runner, from: late + 1, holding: "Beta.Thing")
     memory.poll(2, isShown: true, now: start)
-    expect(memory.heap.map { $0.type } == ["Beta.Thing"] && memory.tasks == "task of Beta.Thing")
+    expect(memory.heap.map { $0.type } == ["Beta.Thing"] && memory.tasks.map { $0.state } == ["Beta.Thing"])
 }
 
 @test
@@ -65,6 +65,17 @@ fn countersAreAskedOnceASecondWhileShown() {
     expect(runner.asked.count == 1)
     memory.poll(1, isShown: true, now: start + .milliseconds(1000))
     expect(runner.asked.count == 2)
+}
+
+@test
+fn countedAloneItsHeapIsNotAskedFor() {
+    let runner = CannedRunner()
+    let memory = ProgramMemory(through: runner)
+    let start = Instant.now()
+    memory.poll(1, isShown: false, isCounted: true, now: start)
+    answer(runner, from: 0, holding: "Alpha.Thing")
+    memory.poll(1, isShown: false, isCounted: true, now: start)
+    expect(memory.counters.liveObjects == 1000 && runner.asked.count == 1)
 }
 
 @test

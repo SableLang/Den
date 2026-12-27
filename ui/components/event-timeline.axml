@@ -1,0 +1,74 @@
+@component EventTimeline
+@tag event-timeline
+@param shown: ShownRecording
+<!-- What happened while a program was recorded: a line for each source of
+     events, a mark where each was; how its memory went; and the events in
+     order. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 gap-1; }
+    time-lane { @apply flex items-center shrink-0 h-[24px]; }
+    lane-name { @apply shrink-0 w-[180px] pr-3 truncate flex justify-end text-muted; }
+    lane-room { @apply relative grow h-[16px] rounded; background-color: var(--den-break-kind); }
+    lane-end { @apply shrink-0 w-[110px] pl-3 text-[11px] text-muted; }
+    held-text { @apply shrink-0 px-3 py-1 text-[11px] text-muted; }
+</style>
+@for (var lane in lanes) {
+    <time-lane>
+        <lane-name use:help="@lane">@lane</lane-name>
+        <lane-room>
+            @for (var at in marks(lane)) {
+                <EventMark at="@at" event="@(events[at])" length="@(shown.timeline.length)" isChosen="@(at == chosen)" on:pressed="@choose"/>
+            }
+        </lane-room>
+        <lane-end>@length</lane-end>
+    </time-lane>
+}
+@if (!held.isEmpty) {
+    <held-text>@held</held-text>
+}
+<ScrollView class="grow min-h-0">
+    @for (var at in listed) {
+        <EventItem at="@at" event="@(events[at])" isChosen="@(at == chosen)" on:pressed="@choose"/>
+    } @empty {
+        <Empty title="No Events">A program writes them with an EventSource (Sable.Diagnostics): each is on a line of its source here.</Empty>
+    }
+</ScrollView>
+
+@code {
+    var chosen = -1
+
+    var events: TraceEvent[] => shown.timeline.events
+
+    // Of very many, the first thousand.
+    var listed: Int[] => (0..<events.count).prefix(1000).toArray()
+    var length: String => ShownRecording.time(shown.timeline.length)
+
+    var lanes: String[] {
+        get {
+            var made: String[] = []
+            for each in events where !made.contains(each.source) {
+                made.append(each.source)
+            }
+
+            return made
+        }
+    }
+
+    // What it held at its beginning and at its end.
+    var held: String {
+        get {
+            let readings = shown.timeline.readings
+            guard let first = readings.first, let last = readings.last, readings.count > 1 else {
+                return ""
+            }
+
+            return "Memory \(Memory.size(first.residentBytes)) → \(Memory.size(last.residentBytes)) · Objects \(Memory.grouped(first.liveObjects)) → \(Memory.grouped(last.liveObjects)) · Tasks \(first.tasksAlive) → \(last.tasksAlive)"
+        }
+    }
+
+    fn marks(_ lane: String) -> Int[] => listed.filter { events[$0].source == lane }
+
+    fn choose(_ at: Int) {
+        chosen = at
+    }
+}

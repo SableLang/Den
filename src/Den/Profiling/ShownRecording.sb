@@ -1,0 +1,65 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+
+// The recording the Profiler shows: where its time went, as calls and by
+// function, and what happened in it.
+final class ShownRecording {
+    let recording: ProgramRecording
+    let profile: TimeProfile
+    let timeline: TraceTimeline
+    let functions: FunctionCost[]
+    let tree: CallNode
+
+    // The call the flame graph shows as wide as it is, and those the tree
+    // has open: at first the way down to where the time divides.
+    let zoomed: Signal<CallNode>
+    let opened: Signal<CallNode[]>
+
+    init(_ read: ReadRecording) {
+        recording = read.recording
+        profile = read.profile
+        timeline = read.timeline
+        functions = read.functions
+        tree = read.profile.tree()
+        zoomed = Signal(tree, in: .shared, equals: (a, b) => a === b)
+        var open = [tree]
+        var at = tree
+        while let next = at.children.first, next.total * 2 > tree.total {
+            open.append(next)
+            at = next
+        }
+
+        opened = Signal(open, in: .shared, equals: (_, _) => false)
+    }
+
+    fn toggle(_ node: CallNode) {
+        var open = opened.peek()
+        if let at = open.firstIndex(where: { $0 === node }) {
+            open.remove(at: at)
+        } else {
+            open.append(node)
+        }
+
+        opened.value = open
+    }
+
+    // Its share of all the time, to a tenth: "62.5%". Shares alone are said:
+    // a sample of Sable 0.26.0's stands for more time than it says
+    // (https://github.com/Rikarin/Sable/issues/3043).
+    fn share(_ microseconds: Int) -> String {
+        let total = tree.total
+        let tenths = total == 0 ? 0 : (microseconds * 1000 + total / 2) / total
+        return "\(tenths / 10).\(tenths % 10)%"
+    }
+
+    static fn time(_ microseconds: Int) -> String {
+        if microseconds >= 1_000_000 {
+            let hundredths = microseconds / 10_000
+            return "\(hundredths / 100).\("\(100 + hundredths % 100)".dropFirst(1)) s"
+        }
+
+        return "\(microseconds / 1000) ms"
+    }
+}

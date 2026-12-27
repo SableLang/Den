@@ -1,0 +1,72 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+import Platform
+import Sable.IO
+
+// Product ▸ Profile and the Profiler, and the Memory window's dumps.
+extension DenApp {
+    fn registerProfiler() {
+        let app = self
+        let isIdle = { app.isIdle() }
+        command("profile", "Profile", "Product", "Ctrl+I", when: isIdle) {
+            app.runScheme()
+            app.profiler.openWaiting()
+        }
+
+        command("profiler", "Profiler…", "Product") { app.profiler.open() }
+        command("profileMemory", "Profile Memory", "Product", "Ctrl+Shift+I", when: isIdle) {
+            app.runScheme(keepingObjects: true)
+            app.heap.open()
+        }
+
+        command("memoryWindow", "Memory…", "Product") { app.heap.open() }
+        command("openDump", "Open Memory Dump…", "Product") { app.heap.askDump() }
+    }
+
+    fn wireProfiler(dataFolder: FilePath) {
+        let app = self
+        // The program Den runs, or debugs.
+        let process = { app.builder.programProcess ?? app.debugger.debugged }
+        profiler.folder = dataFolder.appending("recordings")
+        profiler.own = process
+        profiler.isStarting = { app.schemeRun != none || app.schemes.isAsking || app.builder.isRunning }
+        profiler.confirm = { title, message, then in app.confirm(title, message, "Delete", then) }
+        heap.started = process
+        // One stopped at a breakpoint answers nobody.
+        heap.isHeld = { app.debugger.isStopped }
+        heap.isCounted = { app.gauges.isCounting.peek() }
+        gauges.process = process
+        gauges.name = { app.debugger.debugged == none ? (app.builder.programs.running?.name ?? app.schemes.current.name) : app.debugger.target.peek() }
+        gauges.counters = { app.heap.program.counters }
+        heap.askFile = { then in
+            var options = FileDialogOptions()
+            options.title = "A memory dump, as sable diag dump writes one"
+            options.initialDirectory = app.project.root
+            app.dialogs?.openFile(options) { chosen in
+                if let path = chosen {
+                    then(path)
+                }
+            }
+        }
+
+        heap.askPlace = { name, then in
+            var options = FileDialogOptions()
+            options.title = "Save Memory Dump"
+            options.suggestedFileName = name
+            options.initialDirectory = app.project.root
+            app.dialogs?.saveFile(options) { chosen in
+                if let path = chosen {
+                    then(path)
+                }
+            }
+        }
+    }
+
+    // A line of the Profiler's, opened in the editor.
+    fn openProfiled(_ line: ProfileLine) {
+        profiler.hide()
+        open(line.place.file, line: line.place.line, column: 1)
+    }
+}

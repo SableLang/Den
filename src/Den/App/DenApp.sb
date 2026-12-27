@@ -168,7 +168,9 @@ public final class DenApp {
     let archiveMaker: ArchiveMaker
     let crashes: CrashList
     let compiled: CompiledCode
-    let profiler: Memory = Memory()
+    let heap: Memory = Memory()
+    let gauges: ProgramGauges = ProgramGauges()
+    let profiler: Profiler
 
     // Those of them that belong to the project, in the order they are shown
     // it: the destinations after the schemes and `sable`, which they ask.
@@ -388,7 +390,8 @@ public final class DenApp {
         archiveMaker = ArchiveMaker(builder: builder, schemes: schemes, destinations: destinations, console: console)
         crashes = CrashList(project: opened, archives: archives)
         compiled = CompiledCode(project: opened, console: console)
-        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
+        profiler = Profiler(project: opened)
+        parts = [builder, debugger, moduleMoves, finder, todos, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, heap, gauges, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
     }
 
     // Where the view's source is, for `--hot-reload` to read: the `ui` folder
@@ -504,7 +507,7 @@ public final class DenApp {
         palette.follow()
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("organizer.axml", "organizerHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("profiler.axml", "profilerHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("organizer.axml", "organizerHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -644,6 +647,7 @@ public final class DenApp {
         wireDebugger(dataFolder: platform.fileSystem.dataDirectory)
         wireDocumentation(dataFolder: platform.fileSystem.dataDirectory)
         wireArchives(dataFolder: platform.fileSystem.dataDirectory)
+        wireProfiler(dataFolder: platform.fileSystem.dataDirectory)
         wireWelcome(document)
         guard let first = startingProject(named: folderNamed || !firstFile.isEmpty) else {
             showWelcome()
@@ -740,6 +744,7 @@ public final class DenApp {
         types.register(event: "chosen", ValueChangedEvent<String>.self)
         types.register(event: "nodemoved", NodeMovedEvent.self)
         PreviewTypes.register(into: &types)
+        types.register(directive: PlacedBox.directive())
         types.register(code: Views.markupCode())
         return types
     }
@@ -764,6 +769,8 @@ public final class DenApp {
             // The project's top opens its manifest, as Xcode's opens the
             // project's settings.
             documents?.open("\(manifest)")
+        } else if file.entry.path.hasSuffix(".sabledump") {
+            heap.openDump(file.entry.path)
         } else if file.entry.kind != .Folder {
             documents?.open(file.entry.path)
         } else if file.hasChildren {

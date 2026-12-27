@@ -1,0 +1,69 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// What happened in a program while it was recorded, from the Chrome trace
+/// `sable diag trace` writes: its events, and what it held.
+///
+/// ```sable
+/// let said = "{\"traceEvents\":[{\"ph\":\"C\",\"name\":\"memory\",\"ts\":1000,\"args\":{\"live_objects\":5,\"resident_bytes\":4096}},{\"ph\":\"C\",\"name\":\"tasks\",\"ts\":1000,\"args\":{\"alive\":2}},{\"ph\":\"i\",\"ts\":1500.0,\"cat\":\"Shop\",\"name\":\"Sold\",\"args\":{\"count\":40,\"of\":\"tea\"}}]}"
+/// let made = TraceTimeline.read(said)!
+/// assert(made.events == [TraceEvent(time: 500, source: "Shop", name: "Sold", detail: "count=40 of=tea")])
+/// assert(made.readings.count == 1 && made.readings[0].liveObjects == 5 && made.readings[0].tasksAlive == 2 && made.length == 500)
+/// ```
+@derive(Equatable, Debug)
+public struct TraceTimeline: Sendable {
+    public var events: TraceEvent[] = []
+    public var readings: CounterReading[] = []
+
+    /// How long it was, in microseconds.
+    public var length: Int = 0
+
+    public init() { }
+
+    public static fn read(_ said: String) -> TraceTimeline? {
+        guard let whole = try? parse(said), let list = field(whole, "traceEvents") else {
+            return none
+        }
+
+        let all = itemsOf(list)
+        let time = { (one: JsonValue) in
+            field(one, "ts").flatMap { asNumber($0) }.map { $0 unchecked as Int }
+        }
+
+        let first = all.compactMap(time).min() ?? 0
+        var made = TraceTimeline()
+        for one in all {
+            guard let at = time(one), let kind = field(one, "ph").flatMap({ asText($0) }), let name = field(one, "name").flatMap({ asText($0) }) else {
+                continue
+            }
+
+            let now = at - first
+            made.length = now > made.length ? now : made.length
+            let args = field(one, "args")
+            if kind == "C" {
+                if made.readings.last?.time != now {
+                    made.readings.append(CounterReading(time: now))
+                }
+
+                let value = { (key: String) in
+                    args.flatMap { field($0, key) }.flatMap { asInteger($0, as: Int.self) } ?? 0
+                }
+
+                let last = made.readings.count - 1
+                if name == "memory" {
+                    made.readings[last].residentBytes = value("resident_bytes")
+                    made.readings[last].liveObjects = value("live_objects")
+                } else if name == "tasks" {
+                    made.readings[last].tasksAlive = value("alive")
+                }
+            } else {
+                let words = (args.map { membersOf($0) } ?? []).map { "\($0.key)=\(asText($0.value) ?? render($0.value))" }
+                made.events.append(TraceEvent(time: now, source: field(one, "cat").flatMap { asText($0) } ?? "", name: name, detail: words.joined(separator: " ")))
+            }
+        }
+
+        made.events.sort(by: { $0.time < $1.time })
+        return made
+    }
+}

@@ -1,0 +1,142 @@
+@component ProfilerWindow
+@tag profiler-view
+@param profiler: Profiler
+@event lineOpened: ProfileLine
+<!-- The Profiler: a program that listens recorded for some seconds; the
+     recordings kept of the project; and the one shown, as a flame graph, a
+     tree of its calls and its functions, with the lines of the one looked
+     at, and its events. -->
+<style>
+    :host { @apply flex flex-col w-[1000px] h-[560px] gap-2 text-[12px]; }
+    profiler-bar { @apply flex items-center gap-2 shrink-0; }
+    profiler-word { @apply shrink-0 text-muted; }
+    profiler-gap { @apply grow; }
+    profiler-status { @apply shrink-0 truncate text-[11px] text-muted; }
+    profiler-status.failed { color: var(--den-removed); }
+    profiler-tabs { @apply flex justify-center shrink-0; }
+    profiler-page { @apply flex grow min-h-0 gap-3; }
+    profiler-main { @apply flex flex-col grow min-w-0 min-h-0; }
+</style>
+<profiler-bar>
+    <Select class="w-64" value="@target" on:chosen="@aim">
+        @if (programs.isEmpty) {
+            <Option value="0" label="No program can be recorded"/>
+        }
+        @for (var each in programs) {
+            <Option value="@("\(each.id)")" label="@("\(each.name), PID \(each.id)")"/>
+        }
+    </Select>
+    <profiler-word>for</profiler-word>
+    <Select class="w-28" value="@seconds" on:chosen="@setSeconds">
+        <Option value="2" label="2 seconds"/>
+        <Option value="5" label="5 seconds"/>
+        <Option value="15" label="15 seconds"/>
+        <Option value="60" label="a minute"/>
+    </Select>
+    @if (isRecording) {
+        <Button label="Stop" on:click="@stop"/>
+    } else {
+        <Button label="Record" isDisabled="@cannotRecord" on:click="@record"/>
+    }
+    <profiler-gap/>
+    @if (hasRecordings) {
+        <Select class="w-72" value="@chosen" on:chosen="@choose">
+            @for (var each in recordings) {
+                <Option value="@(each.folder)" label="@("\(each.name), \(each.date)")"/>
+            }
+        </Select>
+        <tool-button on:click="@delete" use:help="Delete this recording"><Icon name="trash-can-outline"/></tool-button>
+    }
+</profiler-bar>
+@if (hasStatus) {
+    <profiler-status class="@statusClass" use:help="@status">@status</profiler-status>
+}
+@if (shown.value != none) {
+    <profiler-tabs>
+        <SegmentedControl value="@tab" on:chosen="@chooseTab">
+            <Segment value="flame" label="Flame Graph"/>
+            <Segment value="calls" label="Calls"/>
+            <Segment value="functions" label="Functions"/>
+            <Segment value="events" label="Events"/>
+        </SegmentedControl>
+    </profiler-tabs>
+}
+<profiler-page>
+    @if (shown.value == none) {
+        <Empty title="No Recording">Product ▸ Profile runs the scheme's program and records it. Any other program run with SABLE_DIAGNOSTICS=1 can be chosen above and recorded.</Empty>
+    } else if (isEvents) {
+        <EventTimeline shown="@(shown.value!)"/>
+    } else if (isIdle) {
+        <Empty title="Nothing Ran">The program waited all the time it was recorded.</Empty>
+    } else {
+        <profiler-main>
+            @if (tab == "flame") {
+                <FlameGraph shown="@(shown.value!)" function="@function" on:looked="@look"/>
+            } else if (tab == "calls") {
+                <CallList shown="@(shown.value!)" function="@function" on:looked="@look"/>
+            } else {
+                <FunctionList shown="@(shown.value!)" function="@function" on:looked="@look"/>
+            }
+        </profiler-main>
+        <FunctionPane shown="@(shown.value!)" function="@function" lines="@lines" note="@note" on:opened="@openLine"/>
+    }
+</profiler-page>
+
+@code {
+    var shown: Signal<ShownRecording?> => profiler.shown
+    var programs: ListeningProgram[] => profiler.programs.value
+    var target: String => "\(profiler.target.value)"
+    var seconds: String => "\(profiler.seconds.value)"
+    var isRecording: Bool => profiler.isRecording.value
+    var cannotRecord: Bool => programs.isEmpty
+    var status: String => profiler.status.value
+    var hasStatus: Bool => !status.isEmpty
+    var statusClass: String => profiler.hasFailed.value ? "failed" : ""
+    var recordings: ProgramRecording[] => profiler.ofProject
+    var hasRecordings: Bool => !recordings.isEmpty
+    var chosen: String => shown.value?.recording.folder ?? ""
+    var tab: String => profiler.tab.value
+    var isEvents: Bool => tab == "events"
+    var isIdle: Bool => shown.value?.tree.total == 0
+    var function: String => profiler.function.value
+    var lines: ProfileLine[] => profiler.lines.value
+    var note: String => profiler.linesNote.value
+
+    fn aim(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        profiler.target.value = (try? Int.parse(event.args.value)) ?? 0
+    }
+
+    fn setSeconds(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        profiler.seconds.value = (try? Int.parse(event.args.value)) ?? 5
+    }
+
+    fn record() {
+        profiler.record()
+    }
+
+    fn stop() {
+        profiler.cancel()
+    }
+
+    fn delete() {
+        profiler.delete()
+    }
+
+    fn choose(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if let one = profiler.all.peek().first(where: { $0.folder == event.args.value }) {
+            profiler.choose(one)
+        }
+    }
+
+    fn chooseTab(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        profiler.tab.value = event.args.value
+    }
+
+    fn look(_ name: String) {
+        profiler.look(name)
+    }
+
+    fn openLine(_ line: ProfileLine) {
+        lineOpened(line)
+    }
+}

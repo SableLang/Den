@@ -1,0 +1,46 @@
+module Den.Toolchain
+
+/// A place in a program that a sample found it at: a function, as the
+/// program's symbols name it, and how many bytes into it.
+///
+/// ```sable
+/// let one = StackFrame("sable.Main.work + 28")
+/// assert(one.symbol == "sable.Main.work" && one.offset == 28 && one.function == "Main.work" && one.isOwn)
+/// assert(StackFrame("sable.Main.main$closure0$resume + 4").function == "Main.main, a closure")
+/// assert(!StackFrame("sable.Sable.Core.Task.sleep + 4").isOwn && !StackFrame("libsystem_kernel.dylib + 0x450d").isOwn)
+/// assert(StackFrame("libsystem_kernel.dylib + 0x450d").offset == 0x450d)
+/// ```
+@derive(Equatable, Debug)
+public struct StackFrame: Sendable {
+    public var symbol: String
+    public var offset: Int = 0
+
+    public init(_ name: String) {
+        symbol = name
+        let parts = name.split(" + ")
+        if parts.count > 1 {
+            let last = String(parts[parts.count - 1])
+            let number = last.hasPrefix("0x") ? try? Int.parse(String(last.dropFirst(2)), radix: 16) : try? Int.parse(last)
+            if let bytes = number {
+                offset = bytes
+                symbol = parts.dropLast(1).map { String($0) }.joined(separator: " + ")
+            }
+        }
+    }
+
+    /// The function, as people write it.
+    public var function: String {
+        get {
+            let plain = symbol.hasPrefix("sable.") ? String(symbol.dropFirst(6)) : symbol
+            guard let cut = plain.firstIndex(of: "$") else {
+                return plain
+            }
+
+            return "\(plain[..<cut])\(plain.contains("$closure") ? ", a closure" : "")"
+        }
+    }
+
+    /// Whether it is Sable code that is not the standard library's: the
+    /// program's own, or a package's.
+    public var isOwn: Bool => symbol.hasPrefix("sable.") && !symbol.hasPrefix("sable.Sable.")
+}

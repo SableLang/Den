@@ -1,0 +1,23 @@
+@component EventMark
+@tag event-mark
+@param at: Int
+@param event: TraceEvent
+@param length: Int
+@param isChosen: Bool
+@event pressed: Int
+<!-- An event on the Profiler's time line, where it was. -->
+<style>
+    :host { @apply flex; }
+    lane-mark { @apply absolute bg-accent; top: 2px; width: 2px; height: 12px; }
+    lane-mark.chosen { background-color: var(--den-removed); width: 4px; }
+</style>
+<lane-mark class="@(isChosen ? "chosen" : "")" use:placed="@place" use:help="@help" on:click="@press"/>
+
+@code {
+    var place: String => "left: \(PlacedBox.percent(F64(event.time) / F64(length > 0 ? length : 1)))"
+    var help: String => "\(event.name) at \(ShownRecording.time(event.time)) \(event.detail)"
+
+    fn press() {
+        pressed(at)
+    }
+}

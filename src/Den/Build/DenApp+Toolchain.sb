@@ -71,12 +71,7 @@ extension DenApp {
         command("explainIssue", "Explain Issue", "Editor", when: { !app.builder.isRunning }) { app.explainIssue() }
         command("newPackage", "New Package…", "File", "Ctrl+Shift+N") { app.newPackage() }
         command("newPackageHere", "New Package Here…", "File") { app.newPackageHere() }
-        command("profileMemory", "Profile Memory", "Product", "Ctrl+I", when: isIdle) {
-            app.runScheme(keepingObjects: true)
-            app.profiler.open()
-        }
-
-        command("memoryWindow", "Memory…", "Product") { app.profiler.open() }
+        registerProfiler()
         command("packages", "Packages…", "Product", when: { app.hasPackages }) { app.packages.open() }
         command("addPackage", "Add Package Dependency…", "File", when: { app.hasPackages }) { app.packages.open(tab: "add") }
         command("updatePackages", "Update Packages", "Product", when: { app.hasPackages }) { app.packages.update(none) }
@@ -88,7 +83,6 @@ extension DenApp {
     // read again after, and the package described again.
     fn wirePackages() {
         let app = self
-        profiler.started = { app.builder.programProcess }
         let packages = self.packages
         packages.before = { _ = app.documents?.saveAll() }
         packages.after = {

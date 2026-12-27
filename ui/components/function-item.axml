@@ -1,0 +1,27 @@
+@component FunctionItem
+@tag function-item
+@param cost: FunctionCost
+@param shown: ShownRecording
+@param isLooked: Bool
+@event pressed: FunctionCost
+<!-- A function in the Profiler's list, with its share of the time. -->
+<style>
+    :host { @apply flex flex-col shrink-0; }
+    function-row { @apply flex items-center shrink-0 h-[22px] px-3 rounded-md font-mono text-[11px]; }
+    function-row:hover { @apply bg-hover; }
+    function-row.looked { @apply bg-row; }
+    function-name { @apply grow min-w-0 truncate text-muted; }
+    function-name.own { @apply text-fg; }
+    function-share { @apply shrink-0 w-[70px] flex justify-end text-muted; }
+</style>
+<function-row class="@(isLooked ? "looked" : "")" on:click="@press">
+    <function-name class="@(cost.isOwn ? "own" : "")" use:help="@(cost.function)">@(cost.function)</function-name>
+    <function-share>@(shown.share(cost.total))</function-share>
+    <function-share>@(shown.share(cost.own))</function-share>
+</function-row>
+
+@code {
+    fn press() {
+        pressed(cost)
+    }
+}

@@ -1,0 +1,98 @@
+module Den.Toolchain
+
+/// A function in the tree of a recording's calls: the time it took when
+/// called this way, in microseconds, with what it called and by itself.
+public final class CallNode {
+    public let function: String
+    public let isOwn: Bool
+    public internal(set) var total: Int = 0
+    public internal(set) var own: Int = 0
+
+    /// What it called, the most time first.
+    public internal(set) var children: CallNode[] = []
+
+    /// Who called it.
+    public internal(set) weak var caller: CallNode? = none
+
+    init(_ function: String, isOwn: Bool) {
+        self.function = function
+        self.isOwn = isOwn
+    }
+
+    // Its child of a name, made where it has none.
+    fn child(_ function: String, isOwn: Bool) -> CallNode {
+        if let known = children.first(where: { $0.function == function }) {
+            return known
+        }
+
+        let made = CallNode(function, isOwn: isOwn)
+        made.caller = self
+        children.append(made)
+        return made
+    }
+
+    fn sort() {
+        children = children.enumerated().sorted(by: { $0.1.total == $1.1.total ? $0.0 < $1.0 : $0.1.total > $1.1.total }).map { $0.1 }.toArray()
+        for each in children {
+            each.sort()
+        }
+    }
+
+    /// The boxes of its flame graph: each function as wide as its share of
+    /// this one's time, under who called it, this one and its own callers
+    /// across the top. Those narrower than `least` are left out, with what they called.
+    ///
+    /// ```sable
+    /// let frames = ["main", "sable.M.a", "sable.M.b"].map { StackFrame($0) }
+    /// let profile = TimeProfile(frames: frames, samples: [StackSample([0, 1], microseconds: 30), StackSample([0, 2], microseconds: 10)])
+    /// let boxes = profile.tree().flame(least: 0.01)
+    /// assert(boxes.map { $0.node.function } == ["All", "main", "M.a", "M.b"] && boxes.map { $0.depth } == [0, 1, 2, 2])
+    /// assert(boxes[2].start == 0 && boxes[2].width == 0.75 && boxes[3].start == 0.75 && boxes[3].width == 0.25)
+    /// assert(profile.tree().flame(least: 0.5).count == 3)
+    /// // Of a function alone: as wide as all, under its callers.
+    /// let root = profile.tree()
+    /// let alone = root.children[0].children[1].flame(least: 0.01)
+    /// assert(alone.map { $0.node.function } == ["All", "main", "M.b"] && alone.allSatisfy { $0.width == 1 })
+    /// ```
+    public fn flame(least: F64) -> FlameBox[] {
+        var made: FlameBox[] = []
+        if total > 0 {
+            let above = callers
+            for (depth, each) in above.enumerated() {
+                made.append(FlameBox(each, start: 0, width: 1, depth: depth))
+            }
+
+            lay(self, at: 0, depth: above.count, least, &made)
+        }
+
+        return made
+    }
+
+    /// Those that called it, the outermost first.
+    public var callers: CallNode[] {
+        get {
+            var made: CallNode[] = []
+            var at = caller
+            while let one = at {
+                made.insert(one, at: 0)
+                at = one.caller
+            }
+
+            return made
+        }
+    }
+
+    fn lay(_ node: CallNode, at start: F64, depth: Int, _ least: F64, _ made: inout FlameBox[]) {
+        let width = F64(node.total) / F64(total)
+        if width < least {
+            return
+        }
+
+        made.append(FlameBox(node, start: start, width: width, depth: depth))
+        var next = start
+        for each in node.children {
+            lay(each, at: next, depth: depth + 1, least, &made)
+            next += F64(each.total) / F64(total)
+        }
+    }
+}

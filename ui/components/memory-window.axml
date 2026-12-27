@@ -3,9 +3,11 @@
 @param memory: Memory
 @event refreshAsked
 @event markAsked
+@event dumpAsked
+@event dumpSaved
 <!-- The Memory window: what the program running holds, by type, against a
-     moment marked; what keeps the most alive; and its tasks. Over sable
-     diag. -->
+     moment marked; what keeps the most alive; and its tasks; or the same
+     of a dump. Over sable diag. -->
 <style>
     :host { @apply flex flex-col w-[820px] h-[500px] gap-2; }
 </style>
@@ -14,15 +16,17 @@
     <SearchBox class="w-56" placeholder="Filter types" bind:value="@query"/>
     <Button label="@markLabel" on:click="@markIt"/>
     <Button label="Refresh" on:click="@refreshIt"/>
+    <tool-button on:click="@openDump" use:help="Open a dump"><Icon name="folder-open-outline"/></tool-button>
+    <tool-button on:click="@saveDump" use:help="Save what the program holds now as a dump"><Icon name="content-save-outline"/></tool-button>
 </memory-bar>
 @if (hasNote) {
     <memory-note class="px-4 py-2 rounded-md text-[11px]">@note</memory-note>
 }
-<memory-columns class="flex gap-3 px-4 text-[11px] text-muted">
-    <memory-heading class="grow">Type</memory-heading>
-    <memory-heading class="w-24 text-right">Objects</memory-heading>
-    <memory-heading class="w-24 text-right">Bytes</memory-heading>
-    <memory-heading class="w-24 text-right">Since marked</memory-heading>
+<memory-columns class="flex w-[800px] gap-3 px-4 text-[11px] text-muted">
+    <HeapHeading class="wide" name="type" label="Type" chosen="@column" on:pressed="@sortBy"/>
+    <HeapHeading name="objects" label="Objects" chosen="@column" on:pressed="@sortBy"/>
+    <HeapHeading name="bytes" label="Bytes" chosen="@column" on:pressed="@sortBy"/>
+    <HeapHeading name="added" label="Since marked" chosen="@column" on:pressed="@sortBy"/>
 </memory-columns>
 <ScrollView class="grow min-h-0">
     <memory-rows class="flex flex-col w-[800px]">
@@ -35,13 +39,21 @@
     <memory-part class="flex flex-col grow min-w-0">
         <memory-heading class="text-[11px] text-muted pb-1">What keeps the most alive</memory-heading>
         <ScrollView class="grow min-h-0">
-            <memory-text class="font-mono text-[11px] text-fg whitespace-pre">@retainers</memory-text>
+            <memory-rows class="flex flex-col w-[500px]">
+                @for (var each in retainers) {
+                    <RetainerRow retainer="@each"/>
+                }
+            </memory-rows>
         </ScrollView>
     </memory-part>
     <memory-part class="flex flex-col w-[280px] shrink-0">
-        <memory-heading class="text-[11px] text-muted pb-1">Tasks</memory-heading>
+        <memory-heading class="text-[11px] text-muted pb-1">@tasksTitle</memory-heading>
         <ScrollView class="grow min-h-0">
-            <memory-text class="font-mono text-[11px] text-fg whitespace-pre">@tasks</memory-text>
+            <memory-rows class="flex flex-col w-[264px]">
+                @for (var each in tasks) {
+                    <TaskRow key="@(each.name)" task="@each"/>
+                }
+            </memory-rows>
         </ScrollView>
     </memory-part>
 </memory-lower>
@@ -50,10 +62,14 @@
     // The types shown: those whose name has this in it.
     var query = ""
 
+    // What they are sorted by: a column's name; as they come where none was
+    // pressed, by objects, or by how many more there are once marked.
+    var column = ""
+
     var gauges: String {
         get {
             let said = memory.counters.value
-            return said.isEmpty ? "" : "\(Memory.size(said.residentBytes)) resident · \(Memory.grouped(said.liveObjects)) objects · \(said.tasksAlive) tasks"
+            return said.isEmpty ? "" : "\(Memory.size(said.residentBytes)) resident · \(Memory.grouped(said.liveObjects)) objects · \(said.tasksAlive) \(said.tasksAlive == 1 ? "task" : "tasks")"
         }
     }
 
@@ -61,8 +77,23 @@
     var hasNote: Bool => !note.isEmpty
     var isMarked: Bool => memory.isMarked.value
     var markLabel: String => isMarked ? "Mark Again" : "Mark"
-    var tasks: String => memory.tasks.value
-    var retainers: String => memory.retainers.value.prefix(12).map { "\(Memory.padded(Memory.size($0.retained), 10))  \($0.path)" }.joined(separator: "\n")
+
+    // The tasks; and a dump's threads, each with where it was.
+    var tasks: DiagTask[] {
+        get {
+            var made = memory.tasks.value
+            for (at, frames) in (memory.dump.value?.threads ?? []).enumerated() {
+                var thread = DiagTask(name: "thread \(at)", state: (frames.first(where: { $0.isOwn }) ?? frames.first)?.function ?? "", depth: 0)
+                thread.calls = frames.map { $0.function }
+                made.append(thread)
+            }
+
+            return made
+        }
+    }
+
+    var tasksTitle: String => memory.dump.value == none ? "Tasks" : "Tasks and threads"
+    var retainers: HeapRetainer[] => memory.retainers.value.prefix(12).toArray()
 
     // The heap, against the moment marked, of the types the filter finds.
     var rows: HeapRow[] {
@@ -72,8 +103,27 @@
             let compared = marked ? HeapType.compare(heap, since: memory.marked.value) : heap
             let wanted = query.trimmed().lowercased()
             let shown = wanted.isEmpty ? compared : compared.filter { $0.type.lowercased().contains(wanted) }
-            return shown.map { HeapRow($0, marked: marked) }
+            let ordered = match column {
+                case "type"    => shown.sorted { $0.type < $1.type }
+                case "objects" => shown.sorted { $0.objects > $1.objects }
+                case "bytes"   => shown.sorted { $0.bytes > $1.bytes }
+                case "added"   => shown.sorted { $0.added > $1.added }
+                case _         => shown
+            }
+            return ordered.map { HeapRow($0, marked: marked) }
         }
+    }
+
+    fn sortBy(_ name: String) {
+        column = column == name ? "" : name
+    }
+
+    fn openDump() {
+        dumpAsked()
+    }
+
+    fn saveDump() {
+        dumpSaved()
     }
 
     fn markIt() {

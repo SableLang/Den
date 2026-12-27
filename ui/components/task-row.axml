@@ -1,0 +1,33 @@
+@component TaskRow
+@tag task-row
+@param task: DiagTask
+<!-- A task alive, under the one that started it, with what it is doing;
+     pressed, the async calls it is in. -->
+<style>
+    :host { @apply flex flex-col shrink-0 text-[11px]; }
+    task-line { @apply flex items-center gap-1 px-1 h-[20px] rounded-md; }
+    task-line:hover { @apply bg-hover; }
+    task-fold { @apply flex items-center justify-center shrink-0 w-4 text-muted; }
+    task-name { @apply shrink-0 text-fg; }
+    task-state { @apply grow min-w-0 truncate flex justify-end text-muted; }
+    task-call { @apply pl-8 h-[18px] font-mono truncate text-muted; }
+</style>
+<task-line use:placed="@("padding-left: \(4 + task.depth * 12)px")" on:click="@toggle"><task-fold>
+    @if (!task.calls.isEmpty) {
+        <Icon name="@(isOpen ? "chevron-down" : "chevron-right")"/>
+    }
+</task-fold><task-name>@(task.name)</task-name><task-state>@state</task-state></task-line>
+@if (isOpen) {
+    @for (var call in task.calls) {
+        <task-call use:help="@call">@call</task-call>
+    }
+}
+
+@code {
+    var isOpen = false
+    var state: String => task.isCanceled ? "\(task.state), cancelled" : task.state
+
+    fn toggle() {
+        isOpen = !isOpen
+    }
+}

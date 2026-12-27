@@ -1,0 +1,156 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// Where a program spent its time, from the samples `sable diag trace`
+/// writes for speedscope.
+///
+/// ```sable
+/// let names = ["main + 4", "sable.M.work + 28", "sable.M.slow + 8", "thread_main + 180", "worker_main + 3004", "sable.M.slow + 12"]
+/// let frames = names.map { "{\"name\":\"\($0)\"}" }.joined(separator: ",")
+/// let said = "{\"shared\":{\"frames\":[\(frames)]},\"profiles\":[{\"unit\":\"microseconds\",\"samples\":[[0,1,1,2],[3,4],[0,1,1,5],[0,1]],\"weights\":[10,10,10,20]}]}"
+/// let made = TimeProfile.read(said)!
+/// // The worker that waited is no sample, and `work` is there once.
+/// assert(made.samples.count == 3 && made.samples[0].frames == [0, 1, 2] && made.total == 40)
+/// let costs = made.functions()
+/// assert(costs.map { $0.function } == ["main", "M.work", "M.slow"] && costs[1].total == 40 && costs[1].own == 20 && costs[2].own == 20)
+/// // The time by the places in a function, and whether each is a call's.
+/// let places = made.places(in: "M.slow")
+/// assert(places.map { $0.frame.offset } == [8, 12] && places.allSatisfy { $0.microseconds == 10 && !$0.isCall })
+/// assert(made.places(in: "M.work").map { $0.isCall } == [true, false])
+/// assert(TimeProfile.read("{}") == none)
+/// ```
+@derive(Equatable, Debug)
+public struct TimeProfile: Sendable {
+    public var frames: StackFrame[]
+    public var samples: StackSample[]
+
+    public init(frames: StackFrame[], samples: StackSample[]) {
+        self.frames = frames
+        self.samples = samples
+    }
+
+    public static fn read(_ said: String) -> TimeProfile? {
+        guard let whole = try? parse(said), let shared = field(whole, "shared"), let named = field(shared, "frames"), let profiles = field(whole, "profiles") else {
+            return none
+        }
+
+        let frames = itemsOf(named).map { StackFrame(field($0, "name").flatMap { asText($0) } ?? "") }
+        var samples: StackSample[] = []
+        for profile in itemsOf(profiles) {
+            let weights = field(profile, "weights").map { itemsOf($0) } ?? []
+            for (at, stack) in (field(profile, "samples").map { itemsOf($0) } ?? []).enumerated() {
+                let numbers = itemsOf(stack).compactMap { asInteger($0, as: Int.self) }.filter { $0 >= 0 && $0 < frames.count }
+                let weight = at < weights.count ? asNumber(weights[at]).map { $0 unchecked as Int } ?? 0 : 0
+                if let kept = cleaned(numbers, frames) {
+                    samples.append(StackSample(kept, microseconds: weight))
+                }
+            }
+        }
+
+        return TimeProfile(frames: frames, samples: samples)
+    }
+
+    // Workaround: https://github.com/Rikarin/Sable/issues/6473
+    // (https://github.com/SableLang/Den/issues/254): none for a worker with
+    // nothing to do and for the thread that answers `sable diag`; and the
+    // caller of the innermost once, where it is there twice.
+    static fn cleaned(_ stack: Int[], _ frames: StackFrame[]) -> Int[]? {
+        if stack.isEmpty {
+            return none
+        }
+
+        let runs = stack.contains(where: { frames[$0].symbol.hasPrefix("sable.") })
+        if !runs && stack.contains(where: { frames[$0].symbol == "worker_main" || frames[$0].symbol == "diagnostics_serve" }) {
+            return none
+        }
+
+        let count = stack.count
+        if count > 2 && stack[count - 2] == stack[count - 3] {
+            var kept = stack
+            kept.remove(at: count - 2)
+            return kept
+        }
+
+        return stack
+    }
+
+    /// The time of all the samples, in microseconds: of several threads at
+    /// work, more than went by.
+    public var total: Int => samples.map { $0.microseconds }.sum()
+
+    /// What each function took, with what it called and by itself, the most
+    /// first. One that calls itself is counted once.
+    public fn functions() -> FunctionCost[] {
+        let names = frames.map { $0.function }
+        var at: [String: Int] = [:]
+        var made: FunctionCost[] = []
+        for sample in samples {
+            var seen: Int[] = []
+            for (depth, number) in sample.frames.enumerated() {
+                let name = names[number]
+                let place: Int
+                if let known = at[name] {
+                    place = known
+                } else {
+                    place = made.count
+                    at[name] = place
+                    made.append(FunctionCost(name, isOwn: frames[number].isOwn))
+                }
+
+                if !seen.contains(place) {
+                    seen.append(place)
+                    made[place].total += sample.microseconds
+                }
+
+                if depth == sample.frames.count - 1 {
+                    made[place].own += sample.microseconds
+                }
+            }
+        }
+
+        // As they were met where they took as much: a caller first.
+        return made.enumerated().sorted(by: { $0.1.total == $1.1.total ? $0.0 < $1.0 : $0.1.total > $1.1.total }).map { $0.1 }.toArray()
+    }
+
+    /// Where in a function the time went: its innermost place in each
+    /// sample, the most first.
+    public fn places(in function: String) -> PlaceCost[] {
+        let isIt = frames.map { $0.function == function }
+        var made: PlaceCost[] = []
+        for sample in samples {
+            guard let depth = sample.frames.lastIndex(where: { isIt[$0] }) else {
+                continue
+            }
+
+            let frame = frames[sample.frames[depth]]
+            let isCall = depth < sample.frames.count - 1
+            if let known = made.firstIndex(where: { $0.frame == frame && $0.isCall == isCall }) {
+                made[known].microseconds += sample.microseconds
+            } else {
+                made.append(PlaceCost(frame, isCall: isCall, microseconds: sample.microseconds))
+            }
+        }
+
+        return made.enumerated().sorted(by: { $0.1.microseconds == $1.1.microseconds ? $0.0 < $1.0 : $0.1.microseconds > $1.1.microseconds }).map { $0.1 }.toArray()
+    }
+
+    /// The calls as a tree, under a root for them all.
+    public fn tree() -> CallNode {
+        let names = frames.map { $0.function }
+        let root = CallNode("All", isOwn: false)
+        for sample in samples {
+            var node = root
+            node.total += sample.microseconds
+            for number in sample.frames {
+                node = node.child(names[number], isOwn: frames[number].isOwn)
+                node.total += sample.microseconds
+            }
+
+            node.own += sample.microseconds
+        }
+
+        root.sort()
+        return root
+    }
+}

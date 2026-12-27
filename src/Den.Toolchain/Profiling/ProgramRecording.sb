@@ -1,0 +1,97 @@
+module Den.Toolchain
+
+import Sable.IO
+import Sable.Serialize.Json
+
+/// A program's recording, kept: a folder with where its time went, what
+/// happened in it, and `recording.json`, which says what it is of.
+///
+/// ```sable
+/// let temp = try! Temp.directory()
+/// var made = ProgramRecording(program: "/p/target/debug/tool", project: "/p", date: "2026-05-04 10:20:30", seconds: 5)
+/// made.stamp = "1200 2026-05-04"
+/// let folder = made.place(in: temp.path)
+/// assert(folder.hasSuffix("tool 2026-05-04 10.20.30"))
+/// try! Directory.create(FilePath(folder), recursive: true)
+/// made.folder = folder
+/// try! made.keep()
+/// assert(made.place(in: temp.path) == "\(folder) 2")
+/// assert(ProgramRecording.all(in: temp.path) == [made] && made.name == "tool")
+/// ```
+@derive(Equatable, Debug)
+public struct ProgramRecording: Sendable {
+    static let fileName: String = "recording.json"
+
+    /// The program's file, and the project it was recorded in.
+    public var program: String
+    public var project: String
+
+    /// When it was made, here: "2026-05-04 10:20:30", which sorts.
+    public var date: String
+    public var seconds: Int
+
+    /// The program's file as it was then, its size and when it was written:
+    /// one built since has its functions elsewhere, so no lines can be found
+    /// in it.
+    public var stamp: String = ""
+
+    /// Where it is kept; empty until it is.
+    public var folder: String = ""
+
+    public init(program: String, project: String, date: String, seconds: Int) {
+        self.program = program
+        self.project = project
+        self.date = date
+        self.seconds = seconds
+    }
+
+    public var name: String => program.split("/").last.map { String($0) } ?? program
+
+    /// The folder it goes in, of those kept in `all`: another where one of
+    /// the same second is there.
+    public fn place(in all: FilePath) -> String {
+        let first = "\(all.appending("\(name) \(date.replacing(":", with: "."))"))"
+        var made = first
+        var number = 2
+        while File.exists(FilePath(made)) || Directory.exists(FilePath(made)) {
+            made = "\(first) \(number)"
+            number += 1
+        }
+
+        return made
+    }
+
+    public var stacks: String => "\(FilePath(folder).appending("stacks.speedscope.json"))"
+    public var trace: String => "\(FilePath(folder).appending("trace.json"))"
+
+    /// A program's file as it is now, to compare with `stamp`.
+    public static fn stamp(of program: String) -> String => (try? File.metadata(FilePath(program))).map { "\($0.size) \($0.modified)" } ?? ""
+
+    /// The command that records the process into its folder.
+    public fn command(process: Int) -> String[] => [SableProgram.path(), "diag", "trace", "\(process)", "--duration", "\(seconds)", "-o", trace, "--samples", stacks, "--message-format", "json"]
+
+    /// Writes what it is of into its folder.
+    public fn keep() throws {
+        var members = [("program", program), ("project", project), ("date", date), ("stamp", stamp)].map { member($0.0, text($0.1)) }
+        members.append(member("seconds", integer(seconds)))
+        try File.write(FilePath(folder).appending(ProgramRecording.fileName), "\(render(object(members)))\n")
+    }
+
+    /// Those kept in a folder, the newest first.
+    public static fn all(in folder: FilePath) -> ProgramRecording[] {
+        var found: ProgramRecording[] = []
+        for name in (try? Directory.list(folder)) ?? [] {
+            let place = folder.appending(name)
+            guard let said = try? File.read(place.appending(fileName)), let one = try? parse(said) else {
+                continue
+            }
+
+            var made = ProgramRecording(program: DiagAnswer.text(one, "program") ?? "", project: DiagAnswer.text(one, "project") ?? "", date: DiagAnswer.text(one, "date") ?? "", seconds: DiagAnswer.number(one, "seconds"))
+            made.stamp = DiagAnswer.text(one, "stamp") ?? ""
+            made.folder = "\(place)"
+            found.append(made)
+        }
+
+        return found.sorted { $0.date > $1.date }
+    }
+}

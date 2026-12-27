@@ -1,0 +1,32 @@
+@component FlameGraph
+@tag flame-graph
+@param shown: ShownRecording
+@param function: String
+@event looked: String
+<!-- Each function as wide as its share of the time, under who called it.
+     One pressed is looked at, and shown as wide as all with its callers over
+     it; one of those pressed goes back out. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    flame-room { @apply relative w-full shrink-0; }
+</style>
+<ScrollView class="grow min-h-0">
+    <flame-room use:placed="@room">
+        @for (var box in boxes) {
+            <FlameCell box="@box" shown="@shown" isLooked="@(box.node.function == function)" on:pressed="@press"/>
+        }
+    </flame-room>
+</ScrollView>
+
+@code {
+    // Narrower ones could be neither seen nor pressed.
+    var boxes: FlameBox[] => shown.zoomed.value.flame(least: 0.003)
+    var room: String => "height: \(((boxes.map { $0.depth }.max() ?? 0) + 1) * 19)px"
+
+    fn press(_ box: FlameBox) {
+        shown.zoomed.value = box.node
+        if box.node !== shown.tree {
+            looked(box.node.function)
+        }
+    }
+}

@@ -1,0 +1,53 @@
+@component FunctionPane
+@tag function-pane
+@param shown: ShownRecording
+@param function: String
+@param lines: ProfileLine[]
+@param note: String
+@event opened: ProfileLine
+<!-- The function looked at: its time, and its lines with the share of it
+     each took, one pressed opened in the editor. -->
+<style>
+    :host { @apply flex flex-col shrink-0 w-[330px] min-h-0 gap-1 pl-3 border-l border-line; }
+    pane-title { @apply font-semibold text-fg truncate; }
+    pane-text { @apply text-[11px] text-muted; }
+</style>
+@if (cost != none) {
+    <pane-title use:help="@function">@function</pane-title>
+    <pane-text>@said</pane-text>
+    <pane-text>@note</pane-text>
+    <ScrollView class="grow min-h-0">
+        @for (var line in lines) {
+            <ProfileLineItem line="@line" share="@(share(line))" on:pressed="@open"/>
+        }
+        @if (rest > 0) {
+            <pane-text class="px-2 py-1">@("\(rest)% of it has no line.")</pane-text>
+        }
+    </ScrollView>
+} else {
+    <pane-text>A function pressed is shown here, with its lines.</pane-text>
+}
+
+@code {
+    var cost: FunctionCost? => shown.functions.first(where: { $0.function == function })
+
+    var said: String => cost.map { "\(shown.share($0.total)) of the time with what it calls, \(shown.share($0.own)) by itself" } ?? ""
+
+    // Of the function's own time, not the program's.
+    fn share(_ line: ProfileLine) -> String {
+        let total = cost?.total ?? 0
+        return total == 0 ? "" : "\((line.microseconds * 100 + total / 2) / total)%"
+    }
+
+    // What is not the lines': code the compiler made has none.
+    var rest: Int {
+        get {
+            let total = cost?.total ?? 0
+            return total == 0 || lines.isEmpty ? 0 : 100 - (lines.map { $0.microseconds }.sum() * 100 + total / 2) / total
+        }
+    }
+
+    fn open(_ line: ProfileLine) {
+        opened(line)
+    }
+}

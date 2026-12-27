@@ -1,0 +1,33 @@
+@component RetainerRow
+@tag retainer-row
+@param retainer: HeapRetainer
+<!-- An object that keeps others alive, with how much; pressed, the way to
+     it from where the program holds it, an object a line. -->
+<style>
+    :host { @apply flex flex-col shrink-0 font-mono text-[11px]; }
+    retainer-line { @apply flex items-center gap-2 px-1 h-[20px] rounded-md; }
+    retainer-line:hover { @apply bg-hover; }
+    retainer-fold { @apply flex items-center justify-center shrink-0 w-4 text-muted; }
+    retainer-size { @apply shrink-0 w-[70px] flex justify-end text-muted; }
+    retainer-type { @apply grow min-w-0 truncate text-fg; }
+    retainer-step { @apply flex items-center h-[18px] text-fg; }
+    step-field { @apply text-muted; }
+</style>
+<retainer-line on:click="@toggle"><retainer-fold><Icon name="@(isOpen ? "chevron-down" : "chevron-right")"/></retainer-fold><retainer-size>@(Memory.size(retainer.retained))</retainer-size><retainer-type use:help="@help">@(retainer.type)</retainer-type></retainer-line>
+@if (isOpen) {
+    @for (var at in steps) {
+        <retainer-step use:placed="@("padding-left: \(100 + at * 12)px")">@(retainer.steps[at].type)<step-field>@(field(at))</step-field></retainer-step>
+    }
+}
+
+@code {
+    var isOpen = false
+    var steps: Int[] => (0..<retainer.steps.count).toArray()
+    var help: String => "\(retainer.type) keeps \(Memory.size(retainer.retained)) alive, \(Memory.size(retainer.own)) its own"
+
+    fn field(_ at: Int) -> String => retainer.steps[at].field.isEmpty ? "" : ".\(retainer.steps[at].field)"
+
+    fn toggle() {
+        isOpen = !isOpen
+    }
+}

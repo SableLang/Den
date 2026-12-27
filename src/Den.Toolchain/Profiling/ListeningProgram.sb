@@ -1,0 +1,83 @@
+module Den.Toolchain
+
+/// A program that `sable diag` can look at: one run with
+/// `SABLE_DIAGNOSTICS=1`, by Den or by anyone.
+///
+/// ```sable
+/// assert(ListeningProgram.ids(in: ["sable-diagnostics-12.sock", "x.sock", "sable-diagnostics-a.sock"]) == [12])
+/// let all = ListeningProgram.read(["   12 /p/target/debug/my tool", "junk", "   13 <defunct>"])
+/// assert(all == [ListeningProgram(id: 12, path: "/p/target/debug/my tool")] && all[0].name == "my tool")
+/// ```
+// Workaround: https://github.com/Rikarin/Sable/issues/4364
+// (https://github.com/SableLang/Den/issues/254).
+@derive(Equatable, Debug)
+public struct ListeningProgram: Sendable {
+    public var id: Int
+    public var path: String
+
+    public init(id: Int, path: String) {
+        self.id = id
+        self.path = path
+    }
+
+    public var name: String => path.split("/").last.map { String($0) } ?? path
+
+    /// The processes, by the names of what is in the temporary folder: some
+    /// of them may have ended.
+    public static fn ids(in names: String[]) -> Int[] {
+        return names.compactMap { name in
+            let (before, after) = ("sable-diagnostics-", ".sock")
+            return name.hasPrefix(before) && name.hasSuffix(after) ? try? Int.parse(String(name.dropFirst(before.count).dropLast(after.count))) : none
+        }
+    }
+
+    /// What says which of them still run, and their programs.
+    ///
+    /// ```sable
+    /// assert(ListeningProgram.command([3, 4]).last == "3,4")
+    /// ```
+    public static fn command(_ ids: Int[]) -> String[] {
+        #if os(linux)
+        // `comm` is a name cut short there; the first of the arguments is
+        // what was started.
+        return ["ps", "-o", "pid=,args=", "-p", ids.map { "\($0)" }.joined(separator: ",")]
+        #else
+        return ["ps", "-o", "pid=,comm=", "-p", ids.map { "\($0)" }.joined(separator: ",")]
+        #endif
+    }
+
+    /// What says where its file is, for one started by a path from the folder
+    /// it was started in, as in a terminal; and the answer, none where it is
+    /// not said.
+    ///
+    /// ```sable
+    /// assert(ListeningProgram.file(["p12", "ftxt", "n/p/target/debug/tool", "ftxt", "n/usr/lib/dyld"]) == "/p/target/debug/tool")
+    /// assert(ListeningProgram.file(["/p/tool"]) == "/p/tool" && ListeningProgram.file(["p12"]) == none)
+    /// assert(ListeningProgram(id: 12, path: "tool").fileCommand.count > 1)
+    /// ```
+    public var fileCommand: String[] {
+        get {
+            #if os(linux)
+            return ["readlink", "/proc/\(id)/exe"]
+            #else
+            return ["lsof", "-a", "-p", "\(id)", "-d", "txt", "-Fn"]
+            #endif
+        }
+    }
+
+    public static fn file(_ lines: String[]) -> String? {
+        return lines.first(where: { $0.hasPrefix("/") || $0.hasPrefix("n/") }).map { $0.hasPrefix("n") ? String($0.dropFirst(1)) : $0 }
+    }
+
+    public static fn read(_ lines: String[]) -> ListeningProgram[] {
+        return lines.compactMap { line in
+            let text = line.trimmed()
+            // One that has ended and waits for its parent to hear of it.
+            guard !text.hasSuffix("<defunct>"), let gap = text.firstIndex(of: " "), let id = try? Int.parse(String(text[..<gap])) else {
+                return none
+            }
+
+            return ListeningProgram(id: id, path: String(text[gap...]).trimmed())
+        }
+    }
+}

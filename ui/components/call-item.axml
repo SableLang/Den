@@ -1,0 +1,40 @@
+@component CallItem
+@tag call-item
+@param row: CallRow
+@param shown: ShownRecording
+@param isLooked: Bool
+@event toggled: CallRow
+@event pressed: CallRow
+<!-- A call in the Profiler's tree, with its share of the time. -->
+<style>
+    :host { @apply flex flex-col shrink-0; }
+    call-row { @apply flex items-center h-[22px] px-3 rounded-md font-mono text-[11px]; }
+    call-row:hover { @apply bg-hover; }
+    call-row.looked { @apply bg-row; }
+    call-fold { @apply flex items-center justify-center shrink-0 w-4 text-muted; }
+    call-name { @apply grow min-w-0 truncate text-muted; }
+    call-name.own { @apply text-fg; }
+    call-share { @apply shrink-0 w-[70px] flex justify-end text-muted; }
+</style>
+<call-row class="@(isLooked ? "looked" : "")" on:click="@press">
+    <call-fold use:placed="@indent" on:click.stop="@toggle">
+        @if (!row.node.children.isEmpty) {
+            <Icon name="@(row.isOpen ? "chevron-down" : "chevron-right")"/>
+        }
+    </call-fold>
+    <call-name class="@(row.node.isOwn ? "own" : "")" use:help="@(row.node.function)">@(row.node.function)</call-name>
+    <call-share>@(shown.share(row.node.total))</call-share>
+    <call-share>@(shown.share(row.node.own))</call-share>
+</call-row>
+
+@code {
+    var indent: String => "margin-left: \(row.depth * 10)px"
+
+    fn toggle() {
+        toggled(row)
+    }
+
+    fn press() {
+        pressed(row)
+    }
+}

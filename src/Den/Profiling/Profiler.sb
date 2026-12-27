@@ -1,0 +1,420 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+// The Profiler (Product ▸ Profile), over `sable diag trace`: records a
+// program that listens, one Den runs or another, keeps the recordings, and
+// shows one: a flame graph, its calls as a tree, its functions with their
+// lines, and its events.
+final class Profiler: ProjectPart {
+    var project: Project
+    let commands: Commands = Commands()
+    let recorder: Commands = Commands()
+    let lineCommands: Commands = Commands()
+    var recording: ProgramRecording? = none
+
+    let isOpen: Signal<Bool> = Signal(false)
+
+    // "flame", "calls", "functions" or "events".
+    let tab: Signal<String> = Signal("flame")
+
+    // The programs that can be recorded, and the process of the one chosen;
+    // and for how many seconds.
+    let programs: Signal<ListeningProgram[]> = Signal([])
+    let target: Signal<Int> = Signal(0)
+    let seconds: Signal<Int> = Signal(5)
+
+    let isRecording: Signal<Bool> = Signal(false)
+    let status: Signal<String> = Signal("")
+    let hasFailed: Signal<Bool> = Signal(false)
+
+    // Those kept, and the one shown.
+    let all: Signal<ProgramRecording[]> = Signal([])
+    let shown: Signal<ShownRecording?> = Signal(none, in: .shared, equals: (a, b) => a === b)
+
+    // The function looked at, its lines, and why there are none.
+    let function: Signal<String> = Signal("")
+    let lines: Signal<ProfileLine[]> = Signal([])
+    let linesNote: Signal<String> = Signal("")
+
+    // Where the recordings are kept.
+    var folder: FilePath? = none
+
+    // The process Den runs, and whether one is on its way: built, or what
+    // goes before it.
+    var own: () -> Int? = { none }
+    var isStarting: () -> Bool = { false }
+    var confirm: (String, String, @escaping () -> Void) -> Void = { _, _, _ in }
+
+    // Whether Product ▸ Profile waits for its program to listen.
+    var isWaiting: Bool = false
+
+    // When that program was first seen to run.
+    var ran: Instant? = none
+    var listed: Instant? = none
+    let found: ConcurrentQueue<Int[]> = ConcurrentQueue()
+    let read: ConcurrentQueue<ReadRecording> = ConcurrentQueue()
+    let kept: ConcurrentQueue<ProgramRecording[]> = ConcurrentQueue()
+    let looked: ConcurrentQueue<(String, ProfileLine[])> = ConcurrentQueue()
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        isWaiting = false
+        forget()
+        load()
+    }
+
+    // A recording that has not ended is thrown away.
+    fn close() {
+        cancel()
+        commands.stop()
+        lineCommands.stop()
+        isWaiting = false
+    }
+
+    fn open() {
+        isOpen.value = true
+        listed = none
+        load()
+        if shown.peek() == none, let latest = ofProject.first {
+            choose(latest)
+        }
+    }
+
+    fn hide() {
+        isOpen.value = false
+    }
+
+    // Product ▸ Profile: the window, and a recording once the program
+    // listens.
+    fn openWaiting() {
+        open()
+        isWaiting = true
+        ran = none
+        say("Starting the program…")
+    }
+
+    fn say(_ text: String, failed: Bool = false) {
+        status.value = text
+        hasFailed.value = failed
+    }
+
+    // ---- Once a frame --------------------------------------------------------
+
+    fn poll() {
+        commands.poll()
+        recorder.poll()
+        lineCommands.poll()
+        while let ids = found.dequeue() {
+            ask(ids)
+        }
+
+        while let recordings = kept.dequeue() {
+            all.value = recordings
+            if isOpen.peek() && shown.peek() == none && !isWaiting, let latest = ofProject.first {
+                choose(latest)
+            }
+        }
+
+        while let one = read.dequeue() {
+            take(one)
+        }
+
+        while let (name, found) = looked.dequeue() {
+            if name == function.peek() {
+                lines.value = found
+                linesNote.value = found.isEmpty ? "None of its places has a line: the program was built without debug information" : ""
+            }
+        }
+
+        if !isOpen.peek() {
+            isWaiting = false
+            return
+        }
+
+        list()
+        if isWaiting {
+            wait()
+        }
+    }
+
+    // Records the program Den started, as soon as it listens.
+    fn wait() {
+        if let id = own() {
+            if programs.peek().contains(where: { $0.id == id }) {
+                isWaiting = false
+                target.value = id
+                record()
+                return
+            }
+
+            let since = ran ?? .now()
+            ran = since
+            if Instant.now() - since > Duration.seconds(10) {
+                isWaiting = false
+                say("The program runs, but was not found among those that can be recorded", failed: true)
+            }
+        } else if !isStarting() {
+            isWaiting = false
+            say("The program did not start, or ended before it could be recorded: the console has more", failed: true)
+        }
+    }
+
+    // ---- The programs --------------------------------------------------------
+
+    // Asked every two seconds while the window is open, and oftener while
+    // one is waited for.
+    fn list() {
+        let every: Duration = isWaiting ? .milliseconds(200) : .seconds(2)
+        if let last = listed, Instant.now() - last < every {
+            return
+        }
+
+        listed = .now()
+        let found = self.found
+        _ = Task.spawn {
+            found.enqueue(ListeningProgram.ids(in: ((try? Directory.list(Environment.temporaryDirectory)) ?? []).map { "\($0)" }))
+        }
+    }
+
+    fn ask(_ ids: Int[]) {
+        if ids.isEmpty {
+            took([])
+            return
+        }
+
+        let profiler = self
+        commands.run(ListeningProgram.command(ids), in: "/") { _, lines in profiler.took(ListeningProgram.read(lines)) }
+    }
+
+    fn took(_ found: ListeningProgram[]) {
+        if programs.peek() != found {
+            programs.value = found
+        }
+
+        if !isRecording.peek() && !found.contains(where: { $0.id == target.peek() }) {
+            target.value = found.first(where: { $0.id == own() })?.id ?? found.first?.id ?? 0
+        }
+    }
+
+    // ---- Recording -----------------------------------------------------------
+
+    fn record() {
+        guard !isRecording.peek(), let program = programs.peek().first(where: { $0.id == target.peek() }) else {
+            return
+        }
+
+        if program.path.hasPrefix("/") {
+            record(program)
+            return
+        }
+
+        // Its lines are looked up in its file, so where that is.
+        let profiler = self
+        commands.run(program.fileCommand, in: "/") { _, lines in
+            profiler.record(ListeningProgram(id: program.id, path: ListeningProgram.file(lines) ?? program.path))
+        }
+    }
+
+    fn record(_ program: ListeningProgram) {
+        guard let all = folder, !isRecording.peek() else {
+            return
+        }
+
+        var made = ProgramRecording(program: program.path, project: "\(project.root)", date: LocalDateTime.now().format(pattern: "yyyy-MM-dd HH:mm:ss"), seconds: seconds.peek())
+        made.stamp = ProgramRecording.stamp(of: program.path)
+        made.folder = made.place(in: all)
+        do {
+            try Directory.create(FilePath(made.folder), recursive: true)
+        } catch {
+            say("\(made.folder) could not be made: \(error)", failed: true)
+            return
+        }
+
+        recording = made
+        isRecording.value = true
+        say("Recording \(program.name) for \(made.seconds) s…")
+        let profiler = self
+        let one = made
+        recorder.run(one.command(process: program.id), in: "\(project.root)") { succeeded, lines in profiler.recorded(one, succeeded, DiagAnswer(lines)) }
+    }
+
+    fn recorded(_ one: ProgramRecording, _ succeeded: Bool, _ said: DiagAnswer) {
+        recording = none
+        isRecording.value = false
+        if !succeeded {
+            remove(one)
+            say(said.message.isEmpty ? "The program could not be recorded" : "Not recorded: \(said.message)", failed: true)
+            return
+        }
+
+        do {
+            try one.keep()
+        } catch {
+            say("The recording could not be kept in \(one.folder): \(error)", failed: true)
+            return
+        }
+
+        say("")
+        all.value.insert(one, at: 0)
+        choose(one)
+    }
+
+    // Stops one before its time, which keeps nothing of it
+    // (https://github.com/Rikarin/Sable/issues/6474).
+    fn cancel() {
+        guard let one = recording else {
+            return
+        }
+
+        recorder.stop()
+        recording = none
+        isRecording.value = false
+        remove(one)
+        say("Stopped: nothing was kept, as sable diag writes a recording only at its end")
+    }
+
+    // ---- Those kept ----------------------------------------------------------
+
+    // Of the project open, the newest first.
+    var ofProject: ProgramRecording[] => all.value.filter { $0.project == "\(project.root)" }
+
+    fn load() {
+        guard let folder = self.folder else {
+            return
+        }
+
+        let kept = self.kept
+        _ = Task.spawn { kept.enqueue(ProgramRecording.all(in: folder)) }
+    }
+
+    fn remove(_ one: ProgramRecording) {
+        let folder = FilePath(one.folder)
+        _ = Task.spawn { try? Directory.remove(folder, recursive: true) }
+    }
+
+    fn delete() {
+        guard let one = shown.peek()?.recording else {
+            return
+        }
+
+        let profiler = self
+        confirm("Delete the recording of \(one.name)?", "It was made \(one.date). This cannot be undone.") {
+            profiler.remove(one)
+            profiler.all.value = profiler.all.peek().filter { $0.folder != one.folder }
+            profiler.forget()
+            if let next = profiler.ofProject.first {
+                profiler.choose(next)
+            }
+        }
+    }
+
+    fn forget() {
+        lineCommands.stop()
+        shown.value = none
+        function.value = ""
+        lines.value = []
+        linesNote.value = ""
+    }
+
+    // From the Report navigator.
+    fn reopen(_ one: ProgramRecording) {
+        isOpen.value = true
+        listed = none
+        choose(one)
+    }
+
+    fn choose(_ one: ProgramRecording) {
+        let read = self.read
+        _ = Task.spawn { read.enqueue(ReadRecording(one)) }
+    }
+
+    fn take(_ one: ReadRecording) {
+        if !one.why.isEmpty {
+            say(one.why, failed: true)
+            return
+        }
+
+        forget()
+        let made = ShownRecording(one)
+        shown.value = made
+        // The program's own function that took the most by itself.
+        let own = made.functions.filter { $0.isOwn }
+        if let first = own.max(by: { $0.own < $1.own }) {
+            look(first.function)
+        }
+    }
+
+    // ---- A function ----------------------------------------------------------
+
+    // Looks at a function: where its time went, line by line.
+    fn look(_ name: String) {
+        guard let shown = self.shown.peek() else {
+            return
+        }
+
+        lineCommands.stop()
+        function.value = name
+        lines.value = []
+        let one = shown.recording
+        // The rest took next to nothing.
+        let places = shown.profile.places(in: name).prefix(60).toArray()
+        if places.isEmpty || !places[0].frame.symbol.hasPrefix("sable.") {
+            linesNote.value = places.isEmpty ? "" : "It is the system's: it has no lines here"
+            return
+        }
+
+        if ProgramRecording.stamp(of: one.program) != one.stamp || one.stamp.isEmpty {
+            linesNote.value = "\(one.name) was built again since, or is gone: a new recording has lines"
+            return
+        }
+
+        linesNote.value = "Looking its lines up…"
+        let profiler = self
+        lineCommands.run(ProfileLines.beginningsCommand(of: one.program, places.map { $0.frame.symbol }), in: "/") { _, said in
+            profiler.look(places, in: one.program, begins: ProfileLines.beginnings(said))
+        }
+    }
+
+    fn look(_ places: PlaceCost[], in program: String, begins: [String: Int]) {
+        var costs: (Int, Int)[] = []
+        for each in places {
+            if let begin = begins[each.frame.symbol] {
+                // A call's place is where it goes on after it.
+                costs.append((begin + each.frame.offset - (each.isCall ? 1 : 0), each.microseconds))
+            }
+        }
+
+        if costs.isEmpty {
+            linesNote.value = "Its lines could not be looked up: nm found no \(function.peek()) in the program"
+            return
+        }
+
+        let name = function.peek()
+        let profiler = self
+        let looked = self.looked
+        let asked = costs
+        lineCommands.run(ProfileLines.command(for: program, asked.map { $0.0 }), in: "/") { succeeded, said in
+            if !succeeded {
+                profiler.linesNote.value = "Its lines could not be looked up: \(said.last ?? "lldb did not answer")"
+                return
+            }
+
+            let found = ProfileLines.read(said)
+            let lines = asked.compactMap { each in
+                found[each.0].map { ($0, each.1) }
+            }
+
+            _ = Task.spawn { looked.enqueue((name, ProfileLine.made(lines))) }
+        }
+    }
+}

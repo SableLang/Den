@@ -1,0 +1,43 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// What `sable diag` answers with `--message-format json`: an object a line,
+/// each with its kind.
+///
+/// ```sable
+/// let said = DiagAnswer(["{\"type\":\"heap\",\"objects\":2}", "junk", "{\"type\":\"message\",\"text\":\"sable diag: no such program\"}"])
+/// assert(said.objects("heap").count == 1 && said.objects("task").isEmpty)
+/// assert(said.message == "no such program")
+/// ```
+public struct DiagAnswer {
+    let all: (String, JsonValue)[]
+
+    public init(_ lines: String[]) {
+        var made: (String, JsonValue)[] = []
+        for line in lines where line.trimmed().hasPrefix("{") {
+            if let one = try? parse(line), let kind = DiagAnswer.text(one, "type") {
+                made.append((kind, one))
+            }
+        }
+
+        all = made
+    }
+
+    /// The objects of a kind, as they came.
+    public fn objects(_ kind: String) -> JsonValue[] => all.filter { $0.0 == kind }.map { $0.1 }
+
+    /// What it says last in words, which is why where it failed; empty where
+    /// it says nothing.
+    public var message: String {
+        get {
+            let said = objects("message").last.flatMap { DiagAnswer.text($0, "text") } ?? ""
+            let own = "sable diag: "
+            return said.hasPrefix(own) ? String(said.dropFirst(own.count)) : said
+        }
+    }
+
+    static fn text(_ value: JsonValue, _ key: String) -> String? => field(value, key).flatMap { asText($0) }
+
+    static fn number(_ value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+}

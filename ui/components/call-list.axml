@@ -1,0 +1,50 @@
+@component CallList
+@tag call-list
+@param shown: ShownRecording
+@param function: String
+@event looked: String
+<!-- The calls as a tree, each with its share of the time, with what it
+     called and by itself; the way down to where the time divides is open. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    call-heading { @apply flex gap-3 px-3 pb-1 text-[11px] text-muted; }
+    call-name { @apply grow min-w-0 truncate text-muted; }
+    call-share { @apply shrink-0 w-[70px] flex justify-end text-muted; }
+</style>
+<call-heading><call-name class="font-sans">Function</call-name><call-share class="font-sans">Total</call-share><call-share class="font-sans">Self</call-share></call-heading>
+<ScrollView class="grow min-h-0">
+    @for (var row in rows) {
+        <CallItem row="@row" shown="@shown" isLooked="@(row.node.function == function)" on:toggled="@toggle" on:pressed="@look"/>
+    }
+</ScrollView>
+
+@code {
+    var rows: CallRow[] {
+        get {
+            var made: CallRow[] = []
+            for each in shown.tree.children {
+                add(each, 0, shown.opened.value, &made)
+            }
+
+            return made
+        }
+    }
+
+    fn add(_ node: CallNode, _ depth: Int, _ opened: CallNode[], _ made: inout CallRow[]) {
+        let isOpen = opened.contains(where: { $0 === node })
+        made.append(CallRow { node: node, depth: depth, isOpen: isOpen })
+        if isOpen {
+            for each in node.children {
+                add(each, depth + 1, opened, &made)
+            }
+        }
+    }
+
+    fn toggle(_ row: CallRow) {
+        shown.toggle(row.node)
+    }
+
+    fn look(_ row: CallRow) {
+        looked(row.node.function)
+    }
+}

@@ -291,7 +291,27 @@ A scheme can also have:
   each target's last run, how long and in how many processes the next one
   goes, and Coverage, which shows in the editor what its inputs run and miss.
   Inputs are deleted only after asking.
-- **Memory** (⌘I): the heap by type, what keeps the most alive, and the tasks.
+- **Profiler** (⌘I, Product ▸ Profile): runs the scheme's program and records
+  where its time goes, for 2 seconds to a minute. The flame graph has each
+  function as wide as its share of the time, under who called it: press one to
+  see it alone, and one above it to go back out. Calls has the same as a tree,
+  Functions as a list, and beside them are the lines of the function pressed,
+  each with its share; press a line to open it. Events has what the program
+  wrote with an `EventSource` on a time line. A program is recorded as it is
+  built, so choose a release profile in the scheme to see what users get.
+- **Recordings** are kept, and are listed in the Reports navigator. Any other
+  program that was started with `SABLE_DIAGNOSTICS=1` can be recorded too:
+  choose it at the top of the Profiler (Product ▸ Profiler…).
+- **Memory** (⇧⌘I, Product ▸ Profile Memory): the heap by type, what keeps the
+  most alive and the way to it, and the tasks with the calls they are in.
+  Press a heading to sort by it. To find a leak, press Mark, let the program
+  go on, and press Refresh: each type says how many more there are. The two
+  buttons at the end open a dump and save one; a `.sabledump` in the project
+  opens with a double click.
+- **Gauges:** while a program runs, debugged or not, the Debug navigator has
+  its processor time and memory. Count Objects and Tasks adds those: it is a
+  button as counting slows a program that makes many objects, by a quarter
+  where we measured.
 - **Compiled code** (Product ▸ Compiled Code): the SIL, LLVM IR or assembly
   of the function under the caret; of a test, its SIL or assembly.
 - **Archive** (Product ▸ Archive…): builds the scheme's program for release,
@@ -705,8 +725,11 @@ Each has an issue with what it will take.
   ([Rikarin/Sable#2008](https://github.com/Rikarin/Sable/issues/2008)); and
   the crashes of Linux and Windows.
 - **Building and testing:** running on a destination other than this
-  computer; dependencies in the navigator and the profiler
-  ([#80](https://github.com/SableLang/Den/issues/80)).
+  computer; dependencies in the navigator.
+- **Profiler:** the lines of a function on Windows, and other programs than
+  Den's there ([#254](https://github.com/SableLang/Den/issues/254)). A
+  recording stopped early keeps nothing. It was tried on macOS only
+  ([#255](https://github.com/SableLang/Den/issues/255)).
 - **Debugging:** debugging on Linux and Windows
   ([#11](https://github.com/SableLang/Den/issues/11)).
 - **Source Control:** what is left for several repositories
