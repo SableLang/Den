@@ -1,0 +1,121 @@
+module Den.Toolchain
+
+import Den.Workspace
+import Sable.Serialize.Json
+
+/// Lines that fold, as `textDocument/foldingRange` has them: the line that
+/// stays and the last one hidden, from 0, and what they are: `comment`,
+/// `imports`, or empty for code.
+///
+/// ```sable
+/// let said = try! parse("[{\"startLine\":3,\"endLine\":5},{\"startLine\":0,\"endLine\":1,\"kind\":\"comment\"}]")
+/// let ranges = FoldRange.all(in: said)
+/// assert(ranges.map { $0.start } == [0, 3] && ranges[0].isComment)
+///
+/// // The indentation's, where the server has none and none is crossed.
+/// let lines = ["// a", "// b", "struct A {", "    fn b() {", "        c()", "    }", "}"]
+/// let merged = FoldRange.merged([FoldRange(start: 0, end: 1, kind: "comment"), FoldRange(start: 3, end: 4)], lines: lines, tabSize: 4)
+/// assert(merged.map { [$0.start, $0.end] } == [[0, 1], [2, 5], [3, 4]])
+/// ```
+@derive(Equatable, Debug)
+public struct FoldRange: Sendable {
+    public let start: Int
+    public let end: Int
+    public let kind: String
+
+    public init(start: Int, end: Int, kind: String = "") {
+        self.start = start
+        self.end = end
+        self.kind = kind
+    }
+
+    public var isComment: Bool => kind == "comment"
+
+    /// Those of an answer, in the order of their first lines.
+    public static fn all(in value: JsonValue) -> FoldRange[] {
+        var made: FoldRange[] = []
+        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
+            let start = field(each, "startLine").flatMap { asInteger($0, as: Int.self) } ?? 0
+            let end = field(each, "endLine").flatMap { asInteger($0, as: Int.self) } ?? 0
+            if end > start {
+                made.append(FoldRange(start: start, end: end, kind: field(each, "kind").flatMap { asText($0) } ?? ""))
+            }
+        }
+
+        made.sort(by: { a, b in a.start < b.start })
+        return made
+    }
+
+    /// The server's, and those of the indentation that start where it has
+    /// none: it leaves some out, and more while the text is no whole code
+    /// (Rikarin/Sable#6512; workaround, SableLang/Den#261).
+    public static fn merged(_ said: FoldRange[], lines: String[], tabSize: Int) -> FoldRange[] {
+        var made = said
+        for each in indented(lines, tabSize: tabSize) {
+            if !said.contains(where: { $0.start == each.start || each.crosses($0) }) {
+                made.append(each)
+            }
+        }
+
+        made.sort(by: { a, b in a.start < b.start })
+        return made
+    }
+
+    /// The folds of the functions declared: around each body, the widest one
+    /// that starts in its declaration.
+    ///
+    /// ```sable
+    /// let place = { (line: Int) in ServerPlace(line: line, unit: 0) }
+    /// let named = ServerRange(start: place(1), end: place(1))
+    /// let run = FileSymbol(name: "run", detail: "", kind: 6, range: ServerRange(start: place(0), end: place(5)), named: named, children: [])
+    /// let folds = [FoldRange(start: 0, end: 5), FoldRange(start: 1, end: 4), FoldRange(start: 2, end: 3)]
+    /// assert(FoldRange.methods(folds, in: [run]).map { $0.start } == [1])
+    /// ```
+    public static fn methods(_ folds: FoldRange[], in symbols: FileSymbol[]) -> FoldRange[] {
+        var made: FoldRange[] = []
+        for each in symbols {
+            // A method, a constructor or a function, by the protocol's numbers.
+            if [6, 9, 12].contains(each.kind) {
+                let last = each.range.end.line
+                if let found = folds.first(where: { !$0.isComment && $0.start >= each.named.start.line && $0.end <= last }) {
+                    made.append(found)
+                }
+            } else {
+                made.append(contentsOf: methods(folds, in: each.children))
+            }
+        }
+
+        return made
+    }
+
+    fn crosses(_ other: FoldRange) -> Bool => (start < other.start && other.start <= end && end < other.end) || (other.start < start && start <= other.end && other.end < end)
+
+    // A line and those after it that are indented further, in one pass.
+    static fn indented(_ lines: String[], tabSize: Int) -> FoldRange[] {
+        let indentation = Indentation(width: tabSize, spaces: true)
+        var made: FoldRange[] = []
+        var open: (Int, Int)[] = []
+        var last = -1
+        for number in 0..<lines.count {
+            guard let depth = indentation.depth(of: lines[number]) else {
+                continue
+            }
+
+            while let above = open.last, above.1 >= depth {
+                open.removeLast()
+                if last > above.0 {
+                    made.append(FoldRange(start: above.0, end: last))
+                }
+            }
+
+            open.append((number, depth))
+            last = number
+        }
+
+        for each in open where last > each.0 {
+            made.append(FoldRange(start: each.0, end: last))
+        }
+
+        return made
+    }
+}

@@ -1,13 +1,38 @@
 module Den
 
 import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
 
-// Editor ▸ Code Folding: the folds of the file shown (by its indentation),
-// folded and unfolded from the caret's line, or all of them.
+// Editor ▸ Code Folding: the folds of the file shown (Folding), folded and
+// unfolded at every caret, all of them, the functions' or the comments'.
 extension DenApp {
-    fn folding(_ id: String, _ title: String, _ chord: String, _ run: @escaping (CodeEditor) -> Void) {
+    fn wireFolding(_ view: CodeEditor) {
         let app = self
-        command(id, title, "Editor", chord, when: { app.editor != none }) {
+        folding = Folding(view, kept: { path in app.memory.folds(in: path, of: app.project) }) { folds, path in
+            if app.hasProject {
+                app.memory.keep(folds: folds, in: path, of: app.project)
+            }
+        }
+    }
+
+    // On Xcode's keys, where it has one: Fold All and Unfold All it has not.
+    fn registerFolding() {
+        foldingCommand("fold", "Fold", "Ctrl+Alt+Left") { view in view.fold() }
+        foldingCommand("unfold", "Unfold", "Ctrl+Alt+Right") { view in view.unfold() }
+        foldingCommand("foldMethods", "Fold Methods & Functions", "Ctrl+Alt+Shift+Left") { _ in self.foldMethods(true) }
+        foldingCommand("unfoldMethods", "Unfold Methods & Functions", "Ctrl+Alt+Shift+Right") { _ in self.foldMethods(false) }
+        foldingCommand("foldComments", "Fold Comment Blocks", "Ctrl+Meta+Shift+Left") { _ in self.foldComments(true) }
+        foldingCommand("unfoldComments", "Unfold Comment Blocks", "Ctrl+Meta+Shift+Right") { _ in self.foldComments(false) }
+        foldingCommand("foldAll", "Fold All", "Ctrl+Alt+Meta+Left") { view in view.foldAll() }
+        foldingCommand("unfoldAll", "Unfold All", "Ctrl+Alt+Meta+Right") { view in view.unfoldAll() }
+        // The editor's own of these, which Quick Actions need not list again.
+        shownEditing.append(contentsOf: [CodeEditorCommands.fold, CodeEditorCommands.unfold, CodeEditorCommands.foldAll, CodeEditorCommands.unfoldAll])
+    }
+
+    fn foldingCommand(_ id: String, _ title: String, _ chord: String, _ run: @escaping (CodeEditor) -> Void) {
+        let app = self
+        command(id, title, "Editor", chord, when: { app.editor != none && (app.showing?.isText ?? false) }) {
             if let view = app.editor {
                 view.document?.focus(view)
                 run(view)
@@ -15,37 +40,34 @@ extension DenApp {
         }
     }
 
-    // The innermost fold the caret's line starts or is inside, that is open.
-    static fn fold(in view: CodeEditor) {
-        let line = view.caret.line
-        var chosen = -1
-        for each in view.folds where (each.start == line || each.contains(line)) && !view.isCollapsed(each.start) {
-            chosen = each.start > chosen ? each.start : chosen
+    fn foldComments(_ isFolded: Bool) {
+        guard let folding = self.folding else {
+            return
         }
 
-        if chosen >= 0 {
-            view.toggleFold(chosen)
-        }
-    }
-
-    // The fold on the caret's line, where folded; else the innermost one
-    // folded around it.
-    static fn unfold(in view: CodeEditor) {
-        let line = view.caret.line
-        var chosen = -1
-        for each in view.folds where (each.start == line || each.contains(line)) && view.isCollapsed(each.start) {
-            chosen = each.start > chosen ? each.start : chosen
-        }
-
-        if chosen >= 0 {
-            view.toggleFold(chosen)
+        folding.whenKnown {
+            if let shown = folding.shown {
+                folding.fold(shown.folds.filter { $0.isComment }, isFolded)
+            }
         }
     }
 
-    // Every fold folded, the inner ones too, or every one opened.
-    static fn foldAll(_ folded: Bool, in view: CodeEditor) {
-        for each in view.folds.reversed() where view.isCollapsed(each.start) != folded {
-            view.toggleFold(each.start)
+    fn foldMethods(_ isFolded: Bool) {
+        guard let folding = self.folding else {
+            return
+        }
+
+        let app = self
+        folding.whenKnown {
+            guard let shown = folding.shown, let support = app.support(for: shown) else {
+                return
+            }
+
+            _ = support.declared(in: shown) { symbols in
+                if folding.shown === shown && shown.foldsVersion == shown.buffer.version {
+                    folding.fold(FoldRange.methods(shown.folds, in: symbols), isFolded)
+                }
+            }
         }
     }
 }

@@ -1,0 +1,109 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Den.Workspace
+
+// Paste, which indents lines as the place they go to is (PastedText), and
+// Paste from History, of what was copied lately (CopyHistory).
+extension DenApp {
+    fn wirePasting(_ view: CodeEditor, _ document: Document) {
+        let app = self
+        if let system = document.clipboard {
+            document.clipboard = KeptClipboard(system) { text in app.copies.add(text) }
+        }
+
+        // The editor pastes by its key itself: this is before it.
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: view.parent ?? view, strategy: .Tunnel) { _, event in
+            let args = event.args
+            if args.phase != .Down || event.source !== view || .of(args) != app.chord(for: "paste") {
+                return
+            }
+
+            // Control-V is Vim's own, where it is not the Mac's ⌘V.
+            if (app.vim?.isOn ?? false) && !args.modifiers.contains(.Meta) {
+                return
+            }
+
+            if app.pasteIndented(document.clipboard?.read() ?? "") {
+                event.handled = true
+            }
+        }
+    }
+
+    fn registerPasting() {
+        let app = self
+        command("pastePlain", "Paste and Preserve Formatting", "Edit", "Ctrl+Alt+Shift+V", when: { app.editor?.canPaste ?? false }) {
+            if let view = app.editor {
+                view.document?.focus(view)
+                view.paste()
+            }
+        }
+
+        command("pasteHistory", "Paste from History…", "Edit", "Ctrl+Shift+V", when: { app.editor.map { !$0.isReadOnly } ?? false }) { app.choosePaste() }
+    }
+
+    // Paste, by the menu or a macro.
+    fn paste(in view: CodeEditor) {
+        if !pasteIndented(view.document?.clipboard?.read() ?? "") {
+            view.paste()
+        }
+    }
+
+    // Puts lines in at the caret, indented as it is there. Whether it did:
+    // not one line, nor at several carets, nor in a string or a comment, nor
+    // in a file with no brackets, whose indentation is its writer's.
+    fn pasteIndented(_ given: String) -> Bool {
+        guard let view = editor, let shown = showing, view.canPaste, view.selections.count == 1, settings(for: shown).isOn("editor.indentPastes"), !view.language.brackets.isEmpty else {
+            return false
+        }
+
+        let text = given.replacing("\r\n", with: "\n").replacing("\r", with: "\n")
+        let start = view.selection.start
+        let scope = view.scope(at: start.column > 0 ? start.at(column: start.column - 1) : start)
+        if !text.contains("\n") || scope.isWithin(CodeScope("string")) || scope.isWithin(CodeScope("comment")) {
+            return false
+        }
+
+        let buffer = view.buffer
+        let before = String(buffer.line(start.line).prefix(start.column))
+        var line = start.line - 1
+        while line >= 0 && buffer.line(line).trimmed().isEmpty {
+            line -= 1
+        }
+
+        let fitted = PastedText.fitted(text, before: before, above: line >= 0 ? "\(buffer.line(line))" : "", Indentation(width: view.tabSize, spaces: view.insertSpaces))
+        let isAlone = before.trimmed().isEmpty
+        view.beginUndoGroup()
+        view.selections = [CodeSelection(anchor: isAlone ? start.at(column: 0) : start, caret: view.selection.end)]
+        view.insert(fitted)
+        view.endUndoGroup()
+        return true
+    }
+
+    // The last copies, the clipboard's own first; the one chosen is on the
+    // clipboard then.
+    fn choosePaste() {
+        guard let view = editor, let board = view.document?.clipboard else {
+            return
+        }
+
+        let app = self
+        var texts = copies.texts
+        let held = board.read()
+        if !held.trimmed().isEmpty && !texts.contains(where: { $0.trimmed() == held.trimmed() }) {
+            texts.insert(held, at: 0)
+        }
+
+        palette.toggle(texts.map { text in
+            let lines = text.trimmed().split("\n").toArray().count
+            return PaletteItem { title: CopyHistory.title(of: text), detail: lines == 1 ? "" : "\(lines) lines", icon: "content-copy", run: {
+                board.write(text)
+                view.document?.focus(view)
+                app.paste(in: view)
+            } }
+        }.toArray(), placeholder: texts.isEmpty ? "Nothing has been copied yet" : "Paste from History")
+    }
+}

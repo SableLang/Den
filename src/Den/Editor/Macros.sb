@@ -1,0 +1,104 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Reactive
+
+// A macro: what is typed and pressed in the editor between Record Macro and
+// Stop Recording, played again as the same keys, as one step of undo. The
+// last one recorded is kept while Den runs.
+final class Macros {
+    let view: CodeEditor
+    let isRecording: Signal<Bool>
+    var steps: MacroStep[] = []
+    var isPlaying: Bool = false
+
+    // Whether a chord runs a command of Den's, which is recorded as that; and
+    // what runs one.
+    let runsCommand: (KeyChord) -> Bool
+    let run: (String) -> Void
+
+    init(_ view: CodeEditor, isRecording: Signal<Bool>, runsCommand: @escaping (KeyChord) -> Bool, run: @escaping (String) -> Void) {
+        self.view = view
+        self.isRecording = isRecording
+        self.runsCommand = runsCommand
+        self.run = run
+        let host = view.parent ?? view
+        EventRouter.addHandler(KeyEvent.self, on: host, strategy: .Tunnel, [weak self] (_, event) => {
+            self?.keyed(event)
+        })
+
+        EventRouter.addHandler(TextInputEvent.self, on: host, strategy: .Tunnel, [weak self] (_, event) => {
+            self?.typed(event)
+        })
+    }
+
+    var hears: Bool => isRecording.peek() && !isPlaying
+
+    fn start() {
+        steps = []
+        isRecording.value = true
+    }
+
+    fn stop() {
+        isRecording.value = false
+    }
+
+    fn keyed(_ event: RoutedEvent<KeyEvent>) {
+        let args = event.args
+        if !hears || args.phase != .Down || event.source !== view || args.key.isModifier {
+            return
+        }
+
+        // What types comes as text; Option types on a Mac.
+        let chord = KeyChord.of(args)
+        let isPlain = !args.modifiers.contains(.Control) && !args.modifiers.contains(.Meta)
+        if (isPlain && args.character != none && VimKeys.name(args.key, .None) == none) || runsCommand(chord) {
+            return
+        }
+
+        steps.append(.Pressed(chord))
+    }
+
+    fn typed(_ event: RoutedEvent<TextInputEvent>) {
+        if hears && event.source === view && !event.args.text.isEmpty {
+            steps.append(.Typed(event.args.text))
+        }
+    }
+
+    // A command of Den's has run.
+    fn ran(_ id: String) {
+        if hears {
+            steps.append(.Ran(id))
+        }
+    }
+
+    // Plays it, so many times over, as one step of undo.
+    fn play(times: Int) {
+        guard let document = view.document, !isPlaying, !steps.isEmpty, !view.isReadOnly else {
+            return
+        }
+
+        document.focus(view)
+        isPlaying = true
+        view.beginUndoGroup()
+        for _ in 0..<times {
+            for each in steps {
+                match each {
+                    case .Typed(let text) => document.dispatch(TextInputEvent(text: text))
+                    case .Pressed(let chord) => {
+                        document.dispatch(KeyEvent(key: chord.key, phase: .Down, modifiers: chord.modifiers))
+                        document.dispatch(KeyEvent(key: chord.key, phase: .Up, modifiers: chord.modifiers))
+                    }
+                    case .Ran(let id) => run(id)
+                }
+            }
+        }
+
+        view.endUndoGroup()
+        view.hideCompletion()
+        isPlaying = false
+    }
+}

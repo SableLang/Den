@@ -1,0 +1,51 @@
+module Den.Workspace
+
+/// The indentation the formatter gives lines, and nothing else it does to
+/// them: Re-Indent.
+///
+/// ```sable
+/// let written = ["fn a() {", "b( 1 )", "      let c=2", "", "}"]
+/// let formatted = ["fn a() {", "    b(1)", "    let c = 2", "}"]
+/// let four = Indentation(width: 4, spaces: true)
+/// assert(Reindent.lines(written, as: formatted, from: 0, to: 4, four) == ["fn a() {", "    b( 1 )", "    let c=2", "", "}"])
+/// assert(Reindent.lines(written, as: formatted, from: 1, to: 1, four)[2] == "      let c=2")
+/// ```
+public enum Reindent {
+    // How far down a line is looked for, where the formatter put lines in.
+    static let reach: Int = 40
+
+    /// A file's lines, those of a range indented as the same lines are
+    /// formatted. One the formatter has no equal of, as it broke or joined
+    /// it, moves as the one above it did.
+    public static fn lines(_ written: String[], as formatted: String[], from: Int, to: Int, _ indentation: Indentation) -> String[] {
+        let wanted = formatted.map { letters(of: $0) }.toArray()
+        var made = written
+        var next = 0
+        var moved = 0
+        for number in 0..<written.count {
+            guard let depth = indentation.depth(of: written[number]) else {
+                continue
+            }
+
+            let sought = letters(of: written[number])
+            var at = next
+            while at < wanted.count && at < next + reach && wanted[at] != sought {
+                at += 1
+            }
+
+            if at < wanted.count && at < next + reach {
+                moved = (indentation.depth(of: formatted[at]) ?? 0) - depth
+                next = at + 1
+            }
+
+            if number >= from && number <= to {
+                made[number] = indentation.moved(written[number], to: depth + moved)
+            }
+        }
+
+        return made
+    }
+
+    // A line without its white space, which is what the formatter changes.
+    static fn letters(of line: String) -> String => String(line.filter { !$0.isWhitespace })
+}

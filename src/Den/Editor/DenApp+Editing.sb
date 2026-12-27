@@ -1,0 +1,95 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+
+// Editor ▸ Edit All in Scope and Structure ▸ Re-Indent, which the language
+// server is asked for.
+extension DenApp {
+    fn registerEditing() {
+        let app = self
+        command("editInScope", "Edit All in Scope", "Editor", "Ctrl+Meta+E", when: { app.canAsk }) { app.editInScope() }
+        command("reindent", "Re-Indent", "Editor", "Meta+I", when: { app.canAsk && (app.showing.map { app.support(for: $0)?.serves($0) ?? false } ?? false) }) { app.reindent() }
+    }
+
+    var canAsk: Bool => (editor.map { !$0.isReadOnly } ?? false) && (support(for: showing)?.isRunning ?? false)
+
+    // Selects the name at the caret and each of its uses in the file, so
+    // that what is typed changes them all.
+    fn editInScope() {
+        guard let view = editor, let shown = showing, let support = support(for: shown) else {
+            return
+        }
+
+        view.document?.focus(view)
+        let caret = view.caret
+        let version = shown.buffer.version
+        let app = self
+        support.places(ofNameAt: caret, in: shown) { found in
+            if app.showing !== shown || shown.buffer.version != version || view.caret != caret {
+                return
+            }
+
+            // The caret's own first: the view stays with it.
+            guard let here = found.first(where: { $0.start <= caret && caret <= $0.end }) else {
+                app.console.write("Edit All in Scope: there is no name at the caret that the file uses", kind: "info")
+                return
+            }
+
+            var all = [CodeSelection(here)]
+            for each in found where each != here {
+                all.append(CodeSelection(each))
+            }
+
+            view.selections = all
+        }
+    }
+
+    // The lines of the selections, or of the carets, indented as the
+    // formatter has them, and nothing else changed in them.
+    fn reindent() {
+        guard let view = editor, let shown = showing, let support = support(for: shown) else {
+            return
+        }
+
+        view.document?.focus(view)
+        let version = shown.buffer.version
+        let selections = view.selections
+        let app = self
+        support.formatted(shown) { formatted in
+            if app.showing !== shown || shown.buffer.version != version {
+                return
+            }
+
+            guard let wanted = formatted else {
+                app.console.write("\(shown.name) is not indented again: it cannot be formatted as it is", kind: "warning")
+                return
+            }
+
+            let written = Folding.lines(shown.buffer)
+            let indentation = Indentation(width: view.tabSize, spaces: view.insertSpaces)
+            var edits: CodeTextEdit[] = []
+            var last = -1
+            for each in selections.sorted(by: { a, b in a.range.start < b.range.start }) {
+                // A selection to a line's start does not hold that line.
+                let range = each.range
+                let end = range.end.column == 0 && range.end.line > range.start.line ? range.end.line - 1 : range.end.line
+                let start = range.start.line > last ? range.start.line : last + 1
+                if start > end {
+                    continue
+                }
+
+                last = end
+                let made = Reindent.lines(written, as: wanted, from: start, to: end, indentation)
+                for line in start...end where made[line] != written[line] {
+                    let old = written[line].count - written[line].drop(while: { $0.isWhitespace }).count
+                    let new = made[line].count - made[line].drop(while: { $0.isWhitespace }).count
+                    edits.append(CodeTextEdit(range: TextRange(start: TextPosition(line: line, column: 0), end: TextPosition(line: line, column: old)), text: String(made[line].prefix(new))))
+                }
+            }
+
+            view.applyEdits(edits, version: version)
+        }
+    }
+}

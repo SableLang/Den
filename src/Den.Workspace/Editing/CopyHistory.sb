@@ -1,0 +1,50 @@
+module Den.Workspace
+
+/// What was copied and cut lately, the last first: what Paste from History
+/// lists. It is kept in memory alone, as what is copied may be a password.
+///
+/// ```sable
+/// var history = CopyHistory()
+/// for each in [" a", "b", "a", "  "] {
+///     history.add(each)
+/// }
+///
+/// assert(history.texts == ["a", "b"])
+/// assert(CopyHistory.title(of: "\n    let a = 1\n    let b") == "let a = 1")
+/// ```
+public struct CopyHistory: Sendable {
+    /// How many are kept, and how long a text may be to be one.
+    public static let kept: Int = 20
+    public static let longest: Int = 1000000
+
+    public var texts: String[] = []
+
+    public init() { }
+
+    /// A text copied: first in the list, and there once, however much white
+    /// space was copied around it.
+    public mutating fn add(_ text: String) {
+        let said = text.trimmed()
+        if said.isEmpty || text.utf8.count > CopyHistory.longest {
+            return
+        }
+
+        texts = texts.filter { $0.trimmed() != said }
+        texts.insert(text, at: 0)
+        while texts.count > CopyHistory.kept {
+            texts.removeLast()
+        }
+    }
+
+    /// The first line of a text that says anything.
+    public static fn title(of text: String) -> String {
+        for line in text.lines() {
+            let said = line.trimmed()
+            if !said.isEmpty {
+                return said.count > 100 ? "\(said.prefix(100))…" : "\(said)"
+            }
+        }
+
+        return ""
+    }
+}

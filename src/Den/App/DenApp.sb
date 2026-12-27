@@ -277,6 +277,13 @@ public final class DenApp {
 
     // The editor's commands that are Den's too, under names of its own.
     var shownEditing: String[] = []
+
+    // The folds of the file shown; what was copied lately; and the macro
+    // recorded, and whether one is being recorded.
+    var folding: Folding? = none
+    var copies: CopyHistory = CopyHistory()
+    var macros: Macros? = none
+    let recordingMacro: Signal<Bool> = Signal(false)
     var closing: Bool = false
 
     // What the debugger marks in the editor, and whether it is to be worked
@@ -855,6 +862,10 @@ public final class DenApp {
             // Its completion rows show Den's lettered badges for the kinds.
             view.icons = icons
             view.keepsPlaceholders = true
+            wireMacros(view)
+            wireArrows(view)
+            wireFolding(view)
+            wirePasting(view, document)
             wireVim(view)
             wireDocumentation(view)
 
@@ -989,6 +1000,7 @@ public final class DenApp {
         }
 
         if let before = showing {
+            folding?.leave()
             before.viewState = view.saveViewState()
         }
 
@@ -1048,6 +1060,7 @@ public final class DenApp {
         view.isReadOnly = chosen.isReadOnly
         fit(chosen)
         serve()
+        folding?.show(chosen)
         if let left = chosen.viewState {
             view.restoreViewState(left)
         }
@@ -1211,6 +1224,7 @@ public final class DenApp {
 
         builder.stop()
         language?.stop()
+        folding?.leave()
         memory.keepWindow()
         themes.write()
         closing = true
@@ -1402,6 +1416,7 @@ public final class DenApp {
         language?.poll()
         if let view = editor {
             support(for: showing)?.watchCompletion(view)
+            folding?.poll(support(for: showing))
         }
 
         followNavigation()

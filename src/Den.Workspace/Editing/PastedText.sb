@@ -1,0 +1,85 @@
+module Den.Workspace
+
+/// Lines pasted, indented as the place they go to is: their own indentation
+/// among themselves stays, and all of them move together.
+///
+/// Where only white space is before the caret, they are put a level inside
+/// the line above where it opens a bracket, and beside it otherwise. After
+/// other text, the lines past the first are beside the caret's own line.
+///
+/// ```sable
+/// let four = Indentation(width: 4, spaces: true)
+/// let body = "if a {\n    b()\n}\n"
+/// let inside = PastedText.fitted(body, before: "", above: "fn c() {", four)
+/// assert(inside == "    if a {\n        b()\n    }\n")
+/// // Copied from the middle of its first line, the rest with its own.
+/// assert(PastedText.fitted("if a {\n            b()\n        }", before: "  ", above: "    d()", four) == "    if a {\n        b()\n    }")
+/// assert(PastedText.fitted("{\n        b()\n    }", before: "if a ", above: "", four) == "{\n    b()\n}")
+/// // Whole lines before what is on the caret's.
+/// assert(PastedText.fitted("e()\n", before: "    ", above: "{", four) == "    e()\n    ")
+/// // One line stays as it is.
+/// assert(PastedText.fitted("a", before: "", above: "{", four) == "a")
+/// ```
+public enum PastedText {
+    /// The text to put in, in the place of the white space before the caret
+    /// too, where there is no more than that: `before` is the caret's line up
+    /// to it, and `above` the last line over it that says anything.
+    public static fn fitted(_ text: String, before: String, above: String, _ indentation: Indentation) -> String {
+        let lines = text.split("\n").map { "\($0)" }.toArray()
+        if lines.count < 2 {
+            return text
+        }
+
+        let isAlone = indentation.depth(of: before) == none
+        var rest: Int[] = []
+        for line in lines.dropFirst(1) {
+            if let depth = indentation.depth(of: line) {
+                rest.append(depth)
+            }
+        }
+
+        let least = rest.reduce(rest.first ?? 0) { $0 < $1 ? $0 : $1 }
+        let own = isAlone ? goal(lines[0], above: above, indentation) : (indentation.depth(of: before) ?? 0)
+        let first = indentation.depth(of: lines[0])
+
+        // What the lines after the first are moved from: the first's own
+        // indentation, or, where it came without it, that of the line that
+        // closes it, or a level less than what is in it.
+        var from = isAlone ? (first ?? least) : least
+        if !rest.isEmpty && (!isAlone || (first == 0 && least > 0)) {
+            let opens = lines[0].trimmed().last.map { isOpening($0) } ?? false
+            let closes = lines.last(where: { !$0.trimmed().isEmpty }).flatMap { $0.trimmed().first }.map { isClosing($0) } ?? false
+            from = closes ? rest[rest.count - 1] : (opens ? least - indentation.width : least)
+        }
+
+        var made = [isAlone ? indentation.moved(lines[0], to: own) : lines[0]]
+        for line in lines.dropFirst(1) {
+            made.append(indentation.moved(line, to: own + (indentation.depth(of: line) ?? 0) - from))
+        }
+
+        // What was after the white space keeps it.
+        if isAlone, let last = lines.last, last.trimmed().isEmpty {
+            made[made.count - 1] = before
+        }
+
+        return made.joined(separator: "\n")
+    }
+
+    // Where a line goes under another.
+    static fn goal(_ line: String, above: String, _ indentation: Indentation) -> Int {
+        var depth = indentation.depth(of: above) ?? 0
+        if above.trimmed().last.map({ isOpening($0) }) ?? false {
+            depth += indentation.width
+        }
+
+        if line.trimmed().first.map({ isClosing($0) }) ?? false {
+            depth -= indentation.width
+        }
+
+        return depth < 0 ? 0 : depth
+    }
+
+    static fn isOpening(_ character: Char) -> Bool => character == '{' || character == '[' || character == '('
+
+    static fn isClosing(_ character: Char) -> Bool => character == '}' || character == ']' || character == ')'
+}

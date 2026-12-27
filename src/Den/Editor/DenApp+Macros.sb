@@ -1,0 +1,59 @@
+module Den
+
+import Anbu.Controls.Advanced
+
+// Editor ▸ Macros (Macros).
+extension DenApp {
+    // The menus whose commands are part of a macro.
+    static var recorded: String[] => ["Edit", "Editor", "Navigate", "Find"]
+    static var macroCommands: String[] => ["recordMacro", "playMacro", "playMacroTimes"]
+
+    fn wireMacros(_ view: CodeEditor) {
+        let app = self
+        let made = Macros(view, isRecording: recordingMacro, runsCommand: { chord in app.bound(to: chord) != none }) { id in _ = app.commands.execute(id) }
+        macros = made
+        commands.executed = { command in
+            if DenApp.recorded.contains(command.category) && !DenApp.macroCommands.contains(command.id) {
+                made.ran(command.id)
+            }
+        }
+    }
+
+    fn registerMacros() {
+        let app = self
+        command("recordMacro", "Start or Stop Recording Macro", "Editor", "Ctrl+Meta+R", when: { app.recordingMacro.peek() || (app.editor.map { !$0.isReadOnly } ?? false) }) {
+            guard let macros = app.macros else {
+                return
+            }
+
+            if macros.isRecording.peek() {
+                macros.stop()
+            } else {
+                macros.start()
+                macros.view.document?.focus(macros.view)
+            }
+
+            // Nothing is suggested meanwhile: a list that is there now and not
+            // when it is played would have its keys do something else.
+            app.applySuggestions()
+        }
+
+        let canPlay = { () in
+            (app.macros.map { !$0.steps.isEmpty && !$0.isRecording.peek() } ?? false) && !(app.editor?.isReadOnly ?? true)
+        }
+
+        command("playMacro", "Play Macro", "Editor", "Ctrl+Meta+P", when: canPlay) { app.macros?.play(times: 1) }
+        command("playMacroTimes", "Play Macro Several Times…", "Editor", "Ctrl+Meta+Shift+P", when: canPlay) {
+            let item = { (times: Int) in
+                PaletteItem { title: "Play Macro \(times) Times", detail: "", icon: "play", run: { app.macros?.play(times: times) } }
+            }
+
+            let palette = app.palette
+            palette.toggle([2, 5, 10, 20, 50, 100].map { item($0) }.toArray(), placeholder: "How many times — or type a number", search: { query in
+                if let times = try? Int.parse(query.trimmed()), times > 0 && times <= 10000 && ![2, 5, 10, 20, 50, 100].contains(times) {
+                    palette.add([item(times)], for: query)
+                }
+            })
+        }
+    }
+}

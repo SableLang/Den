@@ -1,0 +1,56 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Sable.Serialize.Json
+
+// What Den's own editing commands ask of the language server: the folds,
+// a name's uses in its file and the file as it is formatted.
+extension LanguageSupport {
+    fn folds(of document: OpenDocument, _ then: @escaping (FoldRange[]) -> Void) {
+        tell(document)
+        server?.request("textDocument/foldingRange", about(document)) { answer in then(FoldRange.all(in: answer ?? .Null)) }
+    }
+
+    // Where the name at a place is in its file, in the file's order.
+    fn places(ofNameAt position: TextPosition, in document: OpenDocument, _ then: @escaping (TextRange[]) -> Void) {
+        let support = self
+        if !kind.isSable {
+            references(at: position, in: document) { found in
+                then(found.filter { $0.path == document.path }.map { support.range($0.range, in: document.buffer) }.toArray())
+            }
+
+            return
+        }
+
+        tell(document)
+        server?.request("textDocument/documentHighlight", whereIs(position, in: document)) { answer in
+            then(itemsOf(answer ?? .Null).map { support.range(.read(field($0, "range")), in: document.buffer) }.toArray())
+        }
+    }
+
+    // The lines of a file as the formatter writes them; none where it cannot
+    // read it.
+    fn formatted(_ document: OpenDocument, _ then: @escaping (String[]?) -> Void) {
+        tell(document)
+        let support = self
+        let options = object([member("tabSize", integer(tabSize)), member("insertSpaces", boolean(insertSpaces))])
+        let asked = object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))])), member("options", options)])
+        server?.request("textDocument/formatting", asked) { answer in
+            guard let said = answer, kindOf(said) == "array" else {
+                then(none)
+                return
+            }
+
+            let copy = CodeBuffer(document.buffer.text)
+            for each in support.edits(ServerEdit.all(in: said, path: document.path), in: document).sorted(by: { a, b in b.range.start < a.range.start }) {
+                copy.replace(from: each.range.start, to: each.range.end, with: each.text)
+            }
+
+            then(Folding.lines(copy))
+        }
+    }
+
+    fn about(_ document: OpenDocument) -> JsonValue => object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])
+}

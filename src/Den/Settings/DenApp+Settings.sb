@@ -207,7 +207,7 @@ extension DenApp {
         }
 
         if all || key.hasPrefix("completion.") {
-            view.quickSuggestions = settings.isOn("completion.asTyped")
+            view.quickSuggestions = suggestsNow
             view.completionReplaces = settings.isOn("completion.replace")
         }
 
@@ -275,18 +275,26 @@ extension DenApp {
     fn tune(_ support: LanguageSupport) {
         support.tabSize = settings.number("editor.tabSize")
         support.insertSpaces = settings.isOn("editor.insertSpaces")
-        support.use(asTyped: settings.isOn("completion.asTyped"), help: settings.isOn("help.hover"), parameters: settings.isOn("help.parameters"), uses: settings.isOn("help.marksUses"))
+        support.use(asTyped: suggestsNow, help: settings.isOn("help.hover"), parameters: settings.isOn("help.parameters"), uses: settings.isOn("help.marksUses"))
+    }
+
+    // Whether the completion list opens by itself now: not while a macro is
+    // recorded.
+    var suggestsNow: Bool => settings.isOn("completion.asTyped") && !recordingMacro.peek()
+
+    fn applySuggestions() {
+        for each in supports {
+            tune(each)
+        }
+
+        snippets.use(inCompletion: settings.isOn("completion.snippets"), asTyped: suggestsNow)
+        editor?.quickSuggestions = suggestsNow
     }
 
     fn applyParts(_ key: String) {
         let all = key.isEmpty
         if all || key.hasPrefix("completion.") || key.hasPrefix("help.") {
-            let asTyped = settings.isOn("completion.asTyped")
-            for each in supports {
-                tune(each)
-            }
-
-            snippets.use(inCompletion: settings.isOn("completion.snippets"), asTyped: asTyped)
+            applySuggestions()
         }
 
         if all || key == "build.clearsConsole" || key == "advanced.reports" {

@@ -1,0 +1,47 @@
+module Den.Workspace
+
+/// How a file is indented: how wide a level is, and whether with spaces.
+///
+/// ```sable
+/// let spaces = Indentation(width: 4, spaces: true)
+/// assert(spaces.depth(of: "\t  a") == 6 && spaces.depth(of: "  ") == none && spaces.text(6) == "      ")
+/// assert(Indentation(width: 4, spaces: false).text(6) == "\t  ")
+/// ```
+@derive(Equatable, Debug)
+public struct Indentation: Sendable {
+    public let width: Int
+    public let spaces: Bool
+
+    public init(width: Int, spaces: Bool) {
+        self.width = width < 1 ? 1 : width
+        self.spaces = spaces
+    }
+
+    /// The column a line's text starts at; none for a blank one.
+    public fn depth(of line: String) -> Int? {
+        var column = 0
+        for character in line {
+            if character == ' ' {
+                column += 1
+            } else if character == '\t' {
+                column += width - column % width
+            } else if !character.isWhitespace {
+                return column
+            }
+        }
+
+        return none
+    }
+
+    /// The white space that reaches a column.
+    public fn text(_ column: Int) -> String {
+        let whole = column < 0 ? 0 : column
+        return spaces ? " ".repeated(whole) : "\t".repeated(whole / width) + " ".repeated(whole % width)
+    }
+
+    /// A line with its text at a column; a blank one empty.
+    public fn moved(_ line: String, to column: Int) -> String {
+        let said = String(line.drop(while: { $0.isWhitespace }))
+        return said.isEmpty ? "" : text(column) + said
+    }
+}

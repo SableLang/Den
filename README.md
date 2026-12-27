@@ -160,10 +160,23 @@ seconds; the bar under the editor says so.
   saved.
 - **Changing code:** Rename across the project (F2), worked out whole and
   shown first where it touches more than one file, undone everywhere by one
-  Undo; code actions and fixes (⇧⌘.); Expand and Shrink Selection; ⌘/
+  Undo; code actions and fixes (⇧⌘.); Expand and Shrink Selection; ⌃⌘E puts
+  a caret on each use of the name at the caret in the file, to type over all at
+  once; ⌘/
   comments the selected lines, in the way of the part they are in, or takes
   the comment out; Editor ▸
   Structure, Selection, Transformations and Code Folding.
+- **Pasting** indents the lines as the place they go to is (Settings ▸ Editor
+  turns it off); ⌥⇧⌘V pastes them as they were. ⇧⌘V lists the last twenty
+  texts copied in Den. ⌃I indents the selected lines again, as the formatter
+  would, and changes nothing else in them.
+- **Folding:** press the mark beside a line, or ⌥⌘← and ⌥⌘→ at the caret. With ⇧
+  too they fold and unfold every function, ⌃⇧⌘← and → the comment blocks, and
+  ⌃⌥⌘← and → everything. What you leave folded is folded when you come back.
+- **Macros:** ⌃⌘R starts recording what you type and press in the editor, and
+  ends it; the bar under the editor says it is on. ⌃⌘P plays it at the caret,
+  ⌃⇧⌘P as many times as you say; one Undo takes it all back. The last one is
+  kept until you quit.
 - **Snippets:** type a snippet's shortcut (`guard`, `for`, `match`, `test`,
   `struct`, `@component`, …) and choose it from the completion list; Tab
   moves through its placeholders. View ▸ Snippets (⇧⌘L) lists them all, puts
@@ -697,7 +710,7 @@ and Den leaves the file alone until you put it right.
 | Where | What |
 |---|---|
 | `~/.den/settings`, `~/.den/keys.yaml` | your settings and key bindings |
-| `~/.den/recents.json` | the projects you opened, with their open files, folders, panels and window |
+| `~/.den/recents.json` | the projects you opened, with their open files, folders, folds, panels and window |
 | `~/.den/requests.json` | the last answers of your HTTP requests, without your secrets, and the environment chosen in each project |
 | `~/.den/snippets/`, `~/.den/templates/` | your snippets and file templates, one file each |
 | `~/.den/themes/` | your editor themes, one file each |
@@ -776,7 +789,9 @@ Each has an issue with what it will take.
 
 - **The window:** the History inspector.
 - **Editor:** split editors and Open to the Side
-  ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block.
+  ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block. Spell
+  checking ([#262](https://github.com/SableLang/Den/issues/262)), which waits
+  for [Platform#1121](https://github.com/SableLang/Platform/issues/1121).
 - **Anbu markup** ([#92](https://github.com/SableLang/Den/issues/92)): in an
   `@code` block or an expression, what the editor knows is names, not types:
   no errors, no hover and no completion of members

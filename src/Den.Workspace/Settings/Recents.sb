@@ -14,6 +14,7 @@ import Sable.Serialize.Json
 /// recents.keep(folders: ["/a/src"], in: "/a")
 /// recents.keep(window: RecentWindow(x: 1, y: 2, width: 800, height: 600, parts: ["navigator"], navigator: "find", inspector: "file"), in: "/a")
 /// assert(recents.projects.map { $0.path } == ["/b", "/a"])
+/// recents.keep(folds: [KeptFold(line: 3, text: "fn a() {")], of: "/a/x.sb", in: "/a")
 /// let again = Recents(json: recents.json)
 /// assert(again == recents && again.project(at: "/a")!.shown == "/a/y.sb" && again.project(at: "/a")!.folders == ["/a/src"])
 /// assert(again.project(at: "/b")!.openedAt == 200)
@@ -32,6 +33,9 @@ import Sable.Serialize.Json
 public struct Recents: Sendable {
     /// How many projects are remembered, beside those pinned.
     public static let kept: Int = 30
+
+    /// And of how many files in each the folds are.
+    public static let keptFolded: Int = 100
 
     public var projects: RecentProject[] = []
 
@@ -67,6 +71,11 @@ public struct Recents: Sendable {
                 )
             }
 
+            for one in itemsOf(field(each, "folds") ?? .Null) {
+                let folds = itemsOf(field(one, "lines") ?? .Null).map { KeptFold(line: Recents.whole($0, "line"), text: field($0, "text").flatMap { asText($0) } ?? "") }
+                project.folds.append(FoldedFile(path: field(one, "path").flatMap { asText($0) } ?? "", folds: folds.toArray()))
+            }
+
             projects.append(project)
         }
     }
@@ -97,6 +106,12 @@ public struct Recents: Sendable {
                         member("navigator", text(left.navigator)),
                         member("inspector", text(left.inspector)),
                     ])))
+                }
+
+                if !each.folds.isEmpty {
+                    members.append(member("folds", array(each.folds.map { file in
+                        object([member("path", text(file.path)), member("lines", array(file.folds.map { object([member("line", integer($0.line)), member("text", text($0.text))]) }))])
+                    })))
                 }
 
                 all.append(object(members))
@@ -158,6 +173,7 @@ public struct Recents: Sendable {
             project.files = project.files.map { there($0) }
             project.shown = there(project.shown)
             project.folders = project.folders.map { there($0) }
+            project.folds = project.folds.map { FoldedFile(path: there($0.path), folds: $0.folds) }
         }
     }
 
@@ -173,6 +189,22 @@ public struct Recents: Sendable {
         change(path) { project in
             project.files = files
             project.shown = shown
+        }
+    }
+
+    /// What is folded in a file of a project now, for the files last folded
+    /// in.
+    public mutating fn keep(folds: KeptFold[], of file: String, in path: String) {
+        list(path)
+        change(path) { project in
+            project.folds = project.folds.filter { $0.path != file }
+            if !folds.isEmpty {
+                project.folds.insert(FoldedFile(path: file, folds: folds), at: 0)
+            }
+
+            while project.folds.count > Recents.keptFolded {
+                project.folds.removeLast()
+            }
         }
     }
 

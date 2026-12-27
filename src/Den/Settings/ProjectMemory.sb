@@ -84,6 +84,16 @@ final class ProjectMemory {
     // The folders a project had open in its tree.
     fn folders(of project: Project) -> String[] => recents.project(at: "\(project.root)")?.folders ?? []
 
+    // The folds left folded in a file, and those there are now, kept if they
+    // changed.
+    fn folds(in path: String, of project: Project) -> KeptFold[] => recents.project(at: "\(project.root)")?.folds.first(where: { $0.path == path })?.folds ?? []
+
+    fn keep(folds: KeptFold[], in path: String, of project: Project) {
+        if folds != self.folds(in: path, of: project) {
+            file.change { $0.keep(folds: folds, of: path, in: "\(project.root)") }
+        }
+    }
+
     // How a project's window was left.
     fn window(of project: Project) -> RecentWindow? => recents.project(at: "\(project.root)")?.window
 

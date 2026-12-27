@@ -1,0 +1,188 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Sable.Serialize.Json
+import Sable.Time
+
+// The folds of the file shown: those the language server has, comments and
+// imports too, with the indentation's where it has none; asked for again as
+// the text changes. What is left folded in a file is kept, and folded again
+// when it is next opened.
+final class Folding {
+    // How long after the last edit they are asked for.
+    static let pause: Duration = .milliseconds(300)
+
+    let view: CodeEditor
+
+    // Told what is folded in a file now; and what was, when it is opened.
+    let keep: (KeptFold[], String) -> Void
+    let kept: (String) -> KeptFold[]
+
+    var shown: OpenDocument? = none
+
+    // The version of the text seen last and since when; the server and the
+    // version it was last asked of; and who waits for the answer.
+    var seen: Int = -1
+    var seenSince: Instant = .now()
+    var asked: Int = -1
+    weak var askedOf: LanguageServer? = none
+    var waiting: (() -> Void)[] = []
+
+    // What was last told to be folded, and when it was looked at.
+    var told: String[] = []
+    var toldAt: Instant = .now()
+
+    init(_ view: CodeEditor, kept: @escaping (String) -> KeptFold[], keep: @escaping (KeptFold[], String) -> Void) {
+        self.view = view
+        self.kept = kept
+        self.keep = keep
+    }
+
+    // A file is taken out of the editor: what is folded in it is kept.
+    fn leave() {
+        if shown != none {
+            tell(always: true)
+        }
+
+        shown = none
+        waiting = []
+    }
+
+    // A file was put in the editor: its folds as they were last worked out,
+    // where its text is the same.
+    fn show(_ document: OpenDocument) {
+        shown = document
+        seen = document.buffer.version
+        seenSince = .now() - Folding.pause
+        asked = -1
+        if document.folds.isEmpty || document.foldsVersion != document.buffer.version {
+            view.autoFold = true
+        } else {
+            put(document)
+        }
+
+        if document.viewState == none && document.foldsLeft == none {
+            document.foldsLeft = Folding.isKept(document) ? kept(document.path) : []
+        } else if document.foldsVersion != document.buffer.version, let left = document.viewState {
+            // Folds the indentation has not are lost until the answer.
+            document.foldsLeft = Folding.folded(left.folds, in: document.buffer)
+        }
+
+        told = (document.foldsLeft ?? []).map { $0.text }.toArray()
+    }
+
+    static fn isKept(_ document: OpenDocument) -> Bool => !document.isUntitled && !document.isGenerated
+
+    // Once a frame.
+    fn poll(_ support: LanguageSupport?) {
+        guard let document = shown else {
+            return
+        }
+
+        let version = document.buffer.version
+        let now = Instant.now()
+        if version != seen {
+            seen = version
+            seenSince = now
+        }
+
+        guard let asking = support, let server = asking.server, asking.isRunning, asking.serves(document) else {
+            // The indentation's are all there are.
+            restore(document)
+            answerWaiting()
+            tell(always: false)
+            return
+        }
+
+        if document.foldsVersion != version && (asked != version || askedOf !== server) && (now - seenSince > Folding.pause || !waiting.isEmpty) {
+            asked = version
+            askedOf = server
+            let folding = self
+            asking.folds(of: document) { found in
+                if folding.shown === document && document.buffer.version == version {
+                    document.folds = FoldRange.merged(found, lines: Folding.lines(document.buffer), tabSize: folding.view.tabSize)
+                    document.foldsVersion = version
+                    folding.put(document)
+                    folding.restore(document)
+                    folding.answerWaiting()
+                }
+            }
+        }
+
+        tell(always: false)
+    }
+
+    // Runs something once the folds are of the text as it is.
+    fn whenKnown(_ run: @escaping () -> Void) {
+        if let document = shown, document.foldsVersion == document.buffer.version {
+            run()
+        } else {
+            waiting.append(run)
+        }
+    }
+
+    // The comments' folds, or the functions', folded or unfolded.
+    fn fold(_ wanted: FoldRange[], _ isFolded: Bool) {
+        for each in wanted.reversed() where view.isCollapsed(each.start) != isFolded {
+            view.toggleFold(each.start)
+        }
+    }
+
+    fn answerWaiting() {
+        let all = waiting
+        waiting = []
+        for each in all {
+            each()
+        }
+    }
+
+    fn put(_ document: OpenDocument) {
+        view.setFolds(document.folds.map { CodeFold(start: $0.start, end: $0.end) }.toArray())
+    }
+
+    // Folds again what was folded when the file was last open.
+    fn restore(_ document: OpenDocument) {
+        guard let left = document.foldsLeft else {
+            return
+        }
+
+        document.foldsLeft = none
+        if left.isEmpty {
+            return
+        }
+
+        let lines = Folding.lines(document.buffer)
+        for each in left.reversed() {
+            if let line = each.line(in: lines), !view.isCollapsed(line) {
+                view.toggleFold(line)
+            }
+        }
+    }
+
+    // What is folded now, told where it is something else than before; at
+    // once as the file is left, where its lines may have moved too.
+    fn tell(always: Bool) {
+        guard let document = shown, document.foldsLeft == none, Folding.isKept(document) else {
+            return
+        }
+
+        let now = Instant.now()
+        if !always && now - toldAt < .milliseconds(500) {
+            return
+        }
+
+        toldAt = now
+        let folded = Folding.folded(view.saveViewState().folds, in: document.buffer)
+        let texts = folded.map { $0.text }.toArray()
+        if always || texts != told {
+            told = texts
+            keep(folded, document.path)
+        }
+    }
+
+    static fn folded(_ folds: CodeFold[], in buffer: CodeBuffer) -> KeptFold[] => folds.filter { $0.start < buffer.lineCount }.map { KeptFold(line: $0.start, text: "\(buffer.line($0.start).trimmed())") }.toArray()
+
+    static fn lines(_ buffer: CodeBuffer) -> String[] => buffer.lines.map { "\($0)" }.toArray()
+}

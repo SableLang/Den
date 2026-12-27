@@ -1,0 +1,34 @@
+module Den
+
+import Anbu
+
+// The system's clipboard, with what Den puts on it told: Paste from History
+// lists what was copied here.
+final class KeptClipboard: Clipboard {
+    let system: Clipboard
+    let copied: (String) -> Void
+
+    init(_ system: Clipboard, copied: @escaping (String) -> Void) {
+        self.system = system
+        self.copied = copied
+        super.init()
+    }
+
+    public override fn read() -> String => system.read()
+
+    public override fn write(_ text: String) {
+        system.write(text)
+        copied(text)
+    }
+
+    public override fn write(_ item: ClipboardItem) {
+        system.write(item)
+        copied(item.text ?? "")
+    }
+
+    public override var types: String[] => system.types
+
+    public override fn read(type: String) -> U8[]? => system.read(type: type)
+
+    public override var hasText: Bool => system.hasText
+}

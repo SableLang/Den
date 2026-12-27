@@ -1,0 +1,37 @@
+module Den.Workspace
+
+/// A fold left folded in a file, to be folded again when it is next opened:
+/// the line that stays shown, from 0, and what it said, as the lines above it
+/// may have changed since.
+///
+/// ```sable
+/// let fold = KeptFold(line: 1, text: "fn b() {")
+/// assert(fold.line(in: ["fn a() {", "fn b() {"]) == 1)
+/// assert(fold.line(in: ["", "", "", "    fn b() {"]) == 3 && fold.line(in: ["fn c() {"]) == none)
+/// ```
+@derive(Equatable, Debug)
+public struct KeptFold: Sendable {
+    public let line: Int
+    public let text: String
+
+    public init(line: Int, text: String) {
+        self.line = line
+        self.text = text
+    }
+
+    /// Where its line is now: the nearest that says the same.
+    public fn line(in lines: String[]) -> Int? {
+        var found: Int? = none
+        for number in 0..<lines.count where lines[number].trimmed() == text {
+            if let before = found, KeptFold.distance(before, line) <= KeptFold.distance(number, line) {
+                continue
+            }
+
+            found = number
+        }
+
+        return found
+    }
+
+    static fn distance(_ a: Int, _ b: Int) -> Int => a > b ? a - b : b - a
+}
