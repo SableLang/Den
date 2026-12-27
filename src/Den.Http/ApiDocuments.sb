@@ -37,7 +37,7 @@ public struct ApiDocuments {
     /// path is empty for a description that is no file, of which none is.
     public init(_ document: JsonValue, at path: String, _ load: (String) -> String?) {
         whole = document
-        root = path.isEmpty ? "" : "\(FilePath(path).lexicallyNormalized())"
+        root = path.isEmpty ? "" : ApiDocuments.normal(FilePath(path))
         whole = pointed(document, from: root, load)
         var files: Member[] = []
         while let next = waiting.last {
@@ -50,6 +50,16 @@ public struct ApiDocuments {
             all.append(member(ApiDocuments.key, object(files)))
             whole = object(all)
         }
+    }
+
+    // A path as files are known by, with `/` between its parts on Windows too.
+    static fn normal(_ path: FilePath) -> String {
+        let written = "\(path.lexicallyNormalized())"
+        #if os(windows)
+        return written.replacing("\\", with: "/")
+        #else
+        return written
+        #endif
     }
 
     /// A text of JSON or YAML, or why it cannot be read.
@@ -104,7 +114,7 @@ public struct ApiDocuments {
             let own = String.fromUtf8Lossy(PercentEncoding.decode(name))
             let lower = own.lowercased()
             let isRead = !file.isEmpty && !own.contains("://") && [".json", ".yaml", ".yml"].contains(where: { lower.hasSuffix($0) })
-            path = isRead ? "\((FilePath(file).parent ?? FilePath("")).appending(FilePath(own)).lexicallyNormalized())" : ""
+            path = isRead ? ApiDocuments.normal((FilePath(file).parent ?? FilePath("")).appending(FilePath(own))) : ""
             if path.isEmpty || !isKnown(path, load) {
                 if !unread.contains(name) {
                     unread.append(name)
