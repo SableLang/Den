@@ -29,10 +29,10 @@ final class Packages: ProjectPart {
     let tools: Signal<PackageTool[]> = Signal([])
     let toolsSaid: Signal<String> = Signal("")
 
-    // What `sable outdated` said, until something changes; the dependency
+    // What `sable outdated` said, until something changes; the dependencies
     // the last resolve failed at; and those a folder stands in for.
     let outdated: Signal<OutdatedDependency[]> = Signal([])
-    let unresolved: Signal<DependencyProblem?> = Signal(none)
+    let unresolved: Signal<DependencyProblem[]> = Signal([])
     let swapped: Signal<SwappedDependency[]> = Signal([])
     let status: Signal<String> = Signal("")
     let problem: Signal<String> = Signal("")
@@ -72,7 +72,7 @@ final class Packages: ProjectPart {
     fn show(_ opened: Project) {
         project = opened
         outdated.value = []
-        unresolved.value = none
+        unresolved.value = []
         tools.value = []
         toolsSaid.value = ""
         results.value = []
@@ -111,10 +111,20 @@ final class Packages: ProjectPart {
         }
     }
 
-    // The toolchain described the project, or could not, for a dependency.
-    fn described(_ failed: DependencyProblem? = none) {
-        unresolved.value = failed
+    // The toolchain described the project; or could not, saying why.
+    fn described(failing lines: String[] = []) {
+        unresolved.value = lines.isEmpty ? [] : problems(in: lines)
         show()
+    }
+
+    // The dependencies a failed command says are at fault.
+    fn problems(in lines: String[]) -> DependencyProblem[] {
+        var manifests = members.peek().map { $0.manifest }
+        if let own = project.manifest, !manifests.contains("\(own)") {
+            manifests.append("\(own)")
+        }
+
+        return DependencyProblem.all(lines, in: manifests.compactMap { textOf($0) })
     }
 
     // Runs `sable` with arguments, saying so, and then what it said.
@@ -180,10 +190,16 @@ final class Packages: ProjectPart {
         let packages = self
         before()
         run(["outdated", "--message-format", "json"], saying: "Looking for newer versions…", changes: false) { succeeded, lines in
+            // A repository that cannot be read is but a warning where the lock
+            // file has its commit.
+            let answer = SableAnswer(lines)
+            packages.unresolved.value = succeeded && answer.unreached == none ? [] : packages.problems(in: lines)
             let found = OutdatedDependency.read(lines)
             packages.outdated.value = found
-            let warned = SableAnswer(lines).words.map { $0.trimmed() }.first(where: { $0.hasPrefix("warning: ") })
-            if let why = warned {
+            let warned = answer.words.map { $0.trimmed() }.first(where: { $0.hasPrefix("warning: ") })
+            if succeeded && answer.unreached != none {
+                packages.command.say("", problem: "What is newest is not known of every dependency")
+            } else if let why = warned {
                 packages.command.say("", problem: String(why.dropFirst(9)))
             } else if succeeded {
                 let newer = found.filter { !$0.news.isEmpty }.count
@@ -201,6 +217,7 @@ final class Packages: ProjectPart {
         trial.append("--dry-run")
         before()
         run(trial, saying: "Working out what would change…", changes: false) { succeeded, lines in
+            packages.unresolved.value = succeeded ? [] : packages.problems(in: lines)
             if !succeeded {
                 return
             }

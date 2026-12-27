@@ -182,16 +182,14 @@
                         row.news = newer.news
                     }
 
-                    if failed?.name == needed.name {
-                        row.problem = failed?.reason ?? ""
-                    }
+                    row.problem = failed.first(where: { $0.name == needed.name })?.reason ?? ""
 
                     made.append(row)
                 }
             }
 
-            if let one = failed, !made.contains(where: { $0.name == one.name }) {
-                let manifest = packages.project.manifest.map { "\($0)" } ?? ""
+            let manifest = packages.project.manifest.map { "\($0)" } ?? ""
+            for one in failed.reversed() where !made.contains(where: { $0.name == one.name }) {
                 var row = DependencyRow(one, in: manifest)
                 row.isSwapped = replaced.contains(where: { $0.manifest == manifest && $0.name == one.name })
                 made.insert(row, at: 0)

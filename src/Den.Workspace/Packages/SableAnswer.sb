@@ -51,6 +51,11 @@ public struct SableAnswer {
     public var reason: String {
         get {
             let said = words.map { $0.trimmed() }.filter { !$0.isEmpty }
+            if let at = SableAnswer.fetch(in: said), let url = unreached {
+                let why = at + 1 < said.count ? said[at + 1] : ""
+                return "\(url) could not be read: \(why.hasPrefix("fatal: ") ? String(why.dropFirst(7)) : why)"
+            }
+
             guard let at = said.firstIndex(where: { $0.hasPrefix("error: ") }) else {
                 return said.last ?? ""
             }
@@ -63,6 +68,36 @@ public struct SableAnswer {
 
             return first.hasSuffix(":") && !next.isEmpty ? "\(first) \(next)" : first
         }
+    }
+
+    /// The URL of the git repository it could not fetch, where it failed at
+    /// that, or went on without it; none otherwise.
+    ///
+    /// ```sable
+    /// let said = SableAnswer(["    Updating git repository `https://a.example/b`", "error: git fetch --force -- https://a.example/b +HEAD:refs/sable/HEAD failed:", "fatal: no such host"])
+    /// assert(said.unreached == "https://a.example/b" && said.reason == "https://a.example/b could not be read: no such host")
+    /// assert(SableAnswer(["    Updating git repository `https://a.example/b`", "error: no tag 'v9'"]).unreached == none)
+    /// let warned = SableAnswer(["    Updating git repository `https://a.example/b`", "warning: what is newest is not known of every dependency: git fetch --force -- https://a.example/b failed:", "fatal: no such host"])
+    /// assert(warned.unreached == "https://a.example/b" && warned.reason == said.reason)
+    /// ```
+    public var unreached: String? {
+        get {
+            let said = words.map { $0.trimmed() }.filter { !$0.isEmpty }
+            guard let at = SableAnswer.fetch(in: said) else {
+                return none
+            }
+
+            // The one it was at is the last it named.
+            let named = said[0..<at].toArray().last(where: { $0.hasPrefix("Updating git repository `") })
+            return named.flatMap { $0.split("`").map { String($0) }.toArray().last(where: { !$0.isEmpty }) }
+        }
+    }
+
+    // The line that says a fetch failed: its error, or a warning where it
+    // has none.
+    static fn fetch(in said: String[]) -> Int? {
+        let at = said.firstIndex(where: { $0.hasPrefix("error: ") }) ?? said.firstIndex(where: { $0.hasPrefix("warning: ") && $0.contains(": git ") })
+        return at.flatMap { said[$0].contains(": git ") && said[$0].hasSuffix(" failed:") ? $0 : none }
     }
 
     static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""

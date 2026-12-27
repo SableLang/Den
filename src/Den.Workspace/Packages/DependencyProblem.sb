@@ -21,6 +21,39 @@ public struct DependencyProblem: Sendable {
         self.reason = reason
     }
 
+    /// What a failed command's lines say of the dependencies of a project
+    /// with these manifests. A git repository that could not be read is
+    /// named by its URL alone: it is told of each dependency that comes from
+    /// it, or by the URL's last word where a manifest names none.
+    ///
+    /// ```sable
+    /// let lines = ["    Updating git repository `https://a.example/b`", "error: git fetch -- https://a.example/b +HEAD:refs/sable/HEAD failed:", "fatal: no such host"]
+    /// let manifest = "let url = \"https://a.example/b\"\ndependencies: [.git(\"one\", url), .git(\"two\", \"https://a.example/b\", tag: \"v1\"), .git(\"three\", \"https://a.example/c\")]"
+    /// let found = DependencyProblem.all(lines, in: [manifest])
+    /// assert(found.map { $0.name } == ["one", "two"] && found[0].reason == "https://a.example/b could not be read: no such host")
+    /// assert(DependencyProblem.all(lines, in: []).map { $0.name } == ["b"])
+    /// assert(DependencyProblem.all(["error: the registry has no package called 'x'"], in: [manifest]).map { $0.name } == ["x"])
+    /// ```
+    public static fn all(_ lines: String[], in manifests: String[]) -> DependencyProblem[] {
+        let said = SableAnswer(lines)
+        guard let url = said.unreached else {
+            return read(lines).map { [$0] } ?? []
+        }
+
+        var names: String[] = []
+        for manifest in manifests {
+            for name in ManifestDependency.names(from: url, in: manifest) where !names.contains(name) {
+                names.append(name)
+            }
+        }
+
+        if names.isEmpty {
+            names.append(DependencyRequest.name(of: url))
+        }
+
+        return names.map { DependencyProblem(name: $0, reason: said.reason) }
+    }
+
     /// What a failed command's lines say of a dependency; none where they
     /// name none.
     public static fn read(_ lines: String[]) -> DependencyProblem? {

@@ -63,6 +63,43 @@ public struct ManifestDependency: Sendable {
         return found
     }
 
+    /// The dependencies that come from a git repository, its URL written out
+    /// or a constant of the manifest's.
+    ///
+    /// ```sable
+    /// let manifest = "let place = \"https://a.example/m/\"\nlet other = \"https://a.example/n\"\n[.git(\"a\", place, tag: \"1\"), .git(\"b\", other), .path(\"c\", \"../c\"), .git(\"d\", \"https://a.example/m\")]"
+    /// assert(ManifestDependency.names(from: "https://a.example/m", in: manifest) == ["a", "d"])
+    /// ```
+    public static fn names(from url: String, in manifest: String) -> String[] {
+        let characters = manifest.map { $0 }
+        let isCode = code(characters)
+        let same = { (written: String) in (written.hasSuffix("/") ? String(written.dropLast(1)) : written) == (url.hasSuffix("/") ? String(url.dropLast(1)) : url) }
+        // The constants that are that URL.
+        var constants: String[] = []
+        for line in manifest.split("\n") {
+            let words = String(line).trimmed()
+            let parts = words.split("\"").map { String($0) }
+            if words.hasPrefix("let "), parts.count > 1, same(parts[1]), let name = String(parts[0].dropFirst(4)).split("=").first?.split(":").first {
+                constants.append(String(name).trimmed())
+            }
+        }
+
+        var names: String[] = []
+        for at in 0..<characters.count where isCode[at] && characters[at] == '.' {
+            guard let one = call(at, characters, isCode), one.text.hasPrefix(".git("), one.arguments.count > 1 else {
+                continue
+            }
+
+            let place = one.arguments[1]
+            let isIt = place.hasPrefix("\"") ? same(place.replacing("\"", with: "")) : constants.contains(place)
+            if isIt && !names.contains(one.name) {
+                names.append(one.name)
+            }
+        }
+
+        return names
+    }
+
     /// The same dependency in a folder: what else is asked of it stays, but
     /// for its version and its place in git.
     public fn onDisk(_ folder: String) -> String {

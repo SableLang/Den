@@ -31,7 +31,7 @@ final class Schemes: ProjectPart {
     // Told when the toolchain has said what the project is; and what waits
     // for it to have said, once.
     var described: (() -> Void)? = none
-    var unresolved: ((DependencyProblem) -> Void)? = none
+    var unresolved: ((String[]) -> Void)? = none
     var missingToolchain: ((String) -> Void)? = none
     var waiting: (() -> Void)[] = []
 
@@ -129,9 +129,7 @@ final class Schemes: ProjectPart {
             } else if !succeeded {
                 schemes.waiting = []
                 schemes.console.write("What the package is could not be asked of the toolchain: \(lines.isEmpty ? SableProgram.advice : SableAnswer(lines).reason)", kind: "error")
-                if let failed = DependencyProblem.read(lines) {
-                    schemes.unresolved?(failed)
-                }
+                schemes.unresolved?(lines)
             }
         })
     }
