@@ -1,0 +1,72 @@
+@component SignatureRowItem
+@tag signature-row
+@param row: SignatureRow
+@event removed: SignatureRow
+@event raised: SignatureRow
+@event submitted
+<!-- A parameter in Change Signature's sheet. One that was there says what it
+     was called; a new one asks what the calls pass for it. -->
+<style>
+    :host { @apply flex items-center gap-2; }
+    signature-was { @apply w-[150px] shrink-0 truncate text-[11px] text-muted; }
+</style>
+<TextBox class="w-[170px] shrink-0" value="@names" change:value="@typeNames" on:submit="@submit" placeholder="_ name"/>
+<TextBox class="grow min-w-0" value="@type" change:value="@typeType" on:submit="@submit" placeholder="Int"/>
+<TextBox class="w-[120px] shrink-0" value="@byDefault" change:value="@typeDefault" on:submit="@submit" placeholder="None"/>
+@if (isNew) {
+    <TextBox class="w-[150px] shrink-0" value="@passed" change:value="@typePassed" on:submit="@submit" placeholder="An expression"/>
+} else {
+    <signature-was>@was</signature-was>
+}
+<tool-button class="small" on:click="@raise" use:help="Move up"><Icon name="arrow-up"/></tool-button>
+<tool-button class="small" on:click="@remove" use:help="Take out"><Icon name="minus"/></tool-button>
+
+@code {
+    var names = ""
+    var type = ""
+    var byDefault = ""
+    var passed = ""
+
+    var isNew: Bool => row.parameter.was == none
+    var was: String => "as now, \(row.parameter.was ?? "")"
+
+    fn appeared(_ link: MarkupCodeLink) {
+        names = row.parameter.names
+        type = row.parameter.type
+        byDefault = row.parameter.byDefault
+        passed = row.parameter.value
+        link.refresh()
+    }
+
+    fn typeNames(_ typed: String) {
+        names = typed
+        row.parameter.names = typed
+    }
+
+    fn typeType(_ typed: String) {
+        type = typed
+        row.parameter.type = typed
+    }
+
+    fn typeDefault(_ typed: String) {
+        byDefault = typed
+        row.parameter.byDefault = typed
+    }
+
+    fn typePassed(_ typed: String) {
+        passed = typed
+        row.parameter.value = typed
+    }
+
+    fn submit() {
+        submitted()
+    }
+
+    fn raise() {
+        raised(row)
+    }
+
+    fn remove() {
+        removed(row)
+    }
+}

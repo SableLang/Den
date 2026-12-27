@@ -313,6 +313,12 @@ public final class DenApp {
 
     // The colour popover, and what it is moved to (DenApp+Colors).
     var colorPopover: Popover? = none
+
+    // What the language server can do to the code, and where it says why it
+    // cannot.
+    let refactorings: Refactorings = Refactorings()
+    var noticePopover: Popover? = none
+    var noticeAnchor: Element? = none
     var colorAnchor: Element? = none
     let colors: ColorEditing = ColorEditing()
     var marksStale: Bool = true
@@ -539,7 +545,7 @@ public final class DenApp {
         palette.follow()
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("profiler.axml", "profilerHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("organizer.axml", "organizerHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost"), ("color.axml", "colorHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("profiler.axml", "profilerHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("organizer.axml", "organizerHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost"), ("refactor.axml", "refactorHost"), ("color.axml", "colorHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -835,6 +841,7 @@ public final class DenApp {
         navBar = scope.element(named: "navBar")
         wireBreakpoints(scope)
         wireColors(scope)
+        wireRefactoring(scope)
         navigatorArea = scope.element(named: "navigatorHost")
         canvasHost = scope.element(named: "canvasHost")
         editorHost = scope.element(named: "editorHost")
@@ -1417,6 +1424,7 @@ public final class DenApp {
         if let view = editor {
             support(for: showing)?.watchCompletion(view)
             folding?.poll(support(for: showing))
+            pollRefactoring()
         }
 
         followNavigation()

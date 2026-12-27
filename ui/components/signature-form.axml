@@ -1,0 +1,56 @@
+@component SignatureForm
+@tag signature-form
+@param refactorings: Refactorings
+@event added
+@event removed: SignatureRow
+@event raised: SignatureRow
+@event submitted
+<!-- A function's parameters, to be changed with every call: each label and
+     name, type and default, in their order, and what the calls there are
+     pass for a new one. -->
+<style>
+    :host { @apply flex flex-col gap-2 w-[760px] text-[12px]; }
+    signature-heads { @apply flex gap-2 text-[11px] text-muted; }
+    signature-none { @apply text-muted; }
+    signature-failure { @apply text-danger; }
+</style>
+<signature-heads>
+    <signature-head class="w-[170px] shrink-0">Label and name</signature-head>
+    <signature-head class="grow">Type</signature-head>
+    <signature-head class="w-[120px] shrink-0">Default</signature-head>
+    <signature-head class="w-[150px] shrink-0">Calls pass</signature-head>
+    <signature-head class="w-[52px] shrink-0"/>
+</signature-heads>
+@if (isEmpty) {
+    <signature-none>It takes no parameters</signature-none>
+}
+@for (var row in rows) {
+    <SignatureRowItem row="@row" on:removed="@remove" on:raised="@raise" on:submitted="@submit"/>
+}
+<Button class="self-start" label="Add Parameter" on:click="@add"/>
+@if (hasFailed) {
+    <signature-failure>@failure</signature-failure>
+}
+
+@code {
+    var rows: SignatureRow[] => refactorings.rows.value
+    var isEmpty: Bool => rows.isEmpty
+    var failure: String => refactorings.failure.value
+    var hasFailed: Bool => !failure.isEmpty
+
+    fn submit() {
+        submitted()
+    }
+
+    fn add() {
+        added()
+    }
+
+    fn remove(_ row: SignatureRow) {
+        removed(row)
+    }
+
+    fn raise(_ row: SignatureRow) {
+        raised(row)
+    }
+}

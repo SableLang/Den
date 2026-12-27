@@ -163,14 +163,25 @@ public final class LanguageServer {
 
     fn greet(_ folder: String, scratches: String) {
         let uri = text(FileUri.of(folder))
-        let options = scratches.isEmpty ? object([]) : object([member("scratches", object([member(FileUri.of(scratches), uri)]))])
+        // Den asks the user what a refactoring has to be told.
+        var options = [member("prompts", boolean(true))]
+        if !scratches.isEmpty {
+            options.append(member("scratches", object([member(FileUri.of(scratches), uri)])))
+        }
+
         let plain = array([text("plaintext"), text("markdown")])
         let documents = object([
             member("publishDiagnostics", object([member("versionSupport", boolean(true))])),
             member("hover", object([member("contentFormat", plain)])),
             member("completion", object([member("completionItem", object([member("snippetSupport", boolean(true)), member("documentationFormat", plain)]))])),
             member("documentSymbol", object([member("hierarchicalDocumentSymbolSupport", boolean(true))])),
-            member("codeAction", object([member("codeActionLiteralSupport", object([member("codeActionKind", object([member("valueSet", array([text("quickfix"), text("refactor"), text("source")]))]))]))])),
+            member("codeAction", object([member("codeActionLiteralSupport", object([member("codeActionKind", object([member("valueSet", array([text("quickfix"), text("refactor"), text("source")]))]))])),
+                // An action comes without its edits, and one that cannot be
+                // done here with why.
+                member("disabledSupport", boolean(true)),
+                member("dataSupport", boolean(true)),
+                member("resolveSupport", object([member("properties", array([text("edit")]))])),
+            ])),
         ])
         asked += 1
         greeting = asked
@@ -187,9 +198,9 @@ public final class LanguageServer {
                 // confirmed in the preview, as what a file moved makes public.
                 member("capabilities", object([
                     member("textDocument", documents),
-                    member("workspace", object([member("workspaceEdit", object([member("documentChanges", boolean(true)), member("changeAnnotationSupport", object([]))])), member("fileOperations", object([member("willRename", boolean(true))]))])),
+                    member("workspace", object([member("workspaceEdit", object([member("documentChanges", boolean(true)), member("resourceOperations", array([text("create"), text("rename")])), member("changeAnnotationSupport", object([]))])), member("fileOperations", object([member("willRename", boolean(true))]))])),
                 ])),
-                member("initializationOptions", options),
+                member("initializationOptions", object(options)),
             ])),
         ]))
     }

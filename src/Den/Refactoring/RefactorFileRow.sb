@@ -1,0 +1,27 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+
+// A file of a refactoring as its preview shows it: its name and folder, how
+// it is changed, and its changes.
+@derive(Equatable, Debug)
+struct RefactorFileRow {
+    var index: Int
+    var name: String
+    var folder: String
+    var how: String
+    var isChosen: Bool
+    var changes: RefactorChangeRow[]
+
+    init(_ index: Int, _ file: RefactorFile, isOpen: Bool, root: String) {
+        self.index = index
+        let path = WholePath.slashed(WholePath.inside(file.path, of: root) ?? file.path)
+        let parts = path.split("/").map { String($0) }.toArray()
+        name = parts.last ?? path
+        folder = parts.dropLast(1).joined(separator: "/")
+        how = file.isNew ? "new file" : (isOpen ? "in its tab, to undo there" : "written to disk")
+        isChosen = file.isChosen
+        changes = file.changes.enumerated().map { at, change in RefactorChangeRow(file: index, index: at, change: change) }.toArray()
+    }
+}

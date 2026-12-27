@@ -1,0 +1,40 @@
+@component RefactorFileItem
+@tag refactor-file
+@param row: RefactorFileRow
+@event toggled: RefactorFileRow
+@event changeToggled: RefactorChangeRow
+<!-- A file of a refactoring: a tick for all of it, its name, folder and how
+     it is changed; under it its changes. -->
+<style>
+    :host { @apply flex flex-col gap-2 py-2 border-b border-line; }
+    refactor-file-head { @apply flex items-center gap-2; }
+    refactor-file-folder { @apply grow truncate text-[11px] text-muted; }
+    refactor-file-how { @apply text-[11px] text-muted; }
+    refactor-file-changes { @apply flex flex-col gap-2 pl-6; }
+</style>
+<refactor-file-head>
+    <CheckBox label="@name" isChecked="@isChosen" on:toggled="@toggle"/>
+    <refactor-file-folder>@folder</refactor-file-folder>
+    <refactor-file-how>@how</refactor-file-how>
+</refactor-file-head>
+<refactor-file-changes>
+    @for (var one in changes) {
+        <RefactorChangeItem row="@one" on:toggled="@toggleChange"/>
+    }
+</refactor-file-changes>
+
+@code {
+    var name: String => row.name
+    var folder: String => row.folder
+    var how: String => row.how
+    var isChosen: Bool => row.isChosen
+    var changes: RefactorChangeRow[] => row.changes
+
+    fn toggle() {
+        toggled(row)
+    }
+
+    fn toggleChange(_ change: RefactorChangeRow) {
+        changeToggled(change)
+    }
+}

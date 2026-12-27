@@ -141,6 +141,7 @@ extension DenApp {
             versions[each.path] = each.buffer.version
         }
 
+        renaming.called = "The rename"
         builder.say("Renaming \(oldName) to \(newName)…", "Esc stops it", "working")
         let app = self
         renaming.question = running.request("textDocument/rename", object([
@@ -329,7 +330,7 @@ extension DenApp {
 
         let refused = restore(record)
         for (path, why) in refused {
-            console.write("\(project.shortened(path)) could not be written, and keeps the new name: \(why)", kind: "error")
+            console.write("\(project.shortened(path)) could not be written, and stays changed: \(why)", kind: "error")
         }
 
         var isMovedBack = true
@@ -343,7 +344,7 @@ extension DenApp {
         let failed = refused.map { $0.0 }
         console.write(record.said(failed: failed))
         if let rest = record.rest(failed, isMovedBack: isMovedBack) {
-            fileActions.work.steps.append(FileStep(kind: .Renamed, pairs: rest.moved.map { [($0.from, $0.to)] } ?? [], title: "the rest of the rename", rename: rest))
+            fileActions.work.steps.append(FileStep(kind: .Renamed, pairs: rest.moved.map { [($0.from, $0.to)] } ?? [], title: "the rest of it", rename: rest))
             console.write("Undo in the project navigator undoes the rest, once it can be written", kind: "warning")
         }
 
@@ -353,7 +354,7 @@ extension DenApp {
     // Puts back the texts of a record that are still as it left them, saved
     // again where it saved them; the files it could not, and why.
     fn restore(_ record: RenameRecord) -> (String, String)[] {
-        let refused = record.putBack(now: { path in self.textNow(path) }) { path, before in self.putBack(before, in: path) }
+        let refused = record.putBack(now: { path in self.textNow(path) }) { path, before in record.created.contains(path) ? self.takeAway(path) : self.putBack(before, in: path) }
         for index in 0..<record.paths.count {
             let path = record.paths[index]
             if let open = opened(path), Documents.text(at: path)?.0 == record.afters[index] {
@@ -362,6 +363,21 @@ extension DenApp {
         }
 
         return refused
+    }
+
+    // A file a refactoring made, gone again with its tab; why it could not be.
+    fn takeAway(_ path: String) -> String? {
+        do {
+            try File.remove(FilePath(path))
+        } catch {
+            return "\(error)"
+        }
+
+        if let open = opened(path) {
+            documents?.remove(open)
+        }
+
+        return none
     }
 
     // A file's text as it was before a rename: in its tab, or written; why it
@@ -392,7 +408,7 @@ extension DenApp {
         renaming.question = none
         renaming.server?.cancel(id)
         builder.say("Ready", "", "idle")
-        console.write("The rename was stopped")
+        console.write("\(renaming.called) was stopped")
         return true
     }
 

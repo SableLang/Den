@@ -1,0 +1,38 @@
+@component RefactorChangeItem
+@tag refactor-change
+@param row: RefactorChangeRow
+@event toggled: RefactorChangeRow
+<!-- A change of a refactoring: a tick to leave it out, the lines it takes
+     out and those it puts in. -->
+<style>
+    :host { @apply flex items-start gap-1; }
+    :host(.left-out) refactor-lines { @apply opacity-50; }
+    refactor-lines { @apply flex flex-col grow min-w-0 font-mono text-[12px]; }
+    refactor-before, refactor-after { @apply shrink-0 flex gap-2 px-2 whitespace-pre; min-height: 16px; }
+    refactor-before { background-color: var(--den-removed-line); }
+    refactor-after { background-color: var(--den-added-line); }
+    refactor-number { @apply w-10 shrink-0 text-right text-muted; }
+</style>
+<CheckBox class="shrink-0" label="" isChecked="@isChosen" on:toggled="@toggle" use:help="Make this change"/>
+<refactor-lines>
+    @for (var at in lines) {
+        <refactor-before><refactor-number>@number(at)</refactor-number>@text(at)</refactor-before>
+    }
+    @for (var line in after) {
+        <refactor-after><refactor-number/>@line</refactor-after>
+    }
+</refactor-lines>
+
+@code {
+    var isChosen: Bool => row.change.isChosen
+    var lines: Int[] => (0..<row.change.before.count).toArray()
+    var after: String[] => row.change.after
+
+    fn number(_ at: Int) -> String => "\(row.change.line + at + 1)"
+
+    fn text(_ at: Int) -> String => row.change.before[at]
+
+    fn toggle() {
+        toggled(row)
+    }
+}

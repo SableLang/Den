@@ -166,6 +166,23 @@ seconds; the bar under the editor says so.
   comments the selected lines, in the way of the part they are in, or takes
   the comment out; Editor ▸
   Structure, Selection, Transformations and Code Folding.
+- **Refactoring** (the Refactor menu, a right-click, or **Refactor This**, ⌃T,
+  for all that can be done at the caret or the selection):
+
+  | | |
+  | --- | --- |
+  | **Extract** | a variable (⌥⌘V), a function (⌥⌘M), a constant, a parameter; of a type, a protocol, an extension or a superclass |
+  | **Inline** (⌥⇧⌘N) | a local, one call of a function, or every call, the function removed |
+  | **Change Signature** (⌘F6) | add, take out, reorder and rename parameters, their types and defaults, with every call |
+  | **Move** | a declaration to another file, there or new; a type to a file of its own |
+  | **Convert** | between a function, a property and a closure; `if`, `guard` and `match`; a closure in the parentheses or after them |
+  | **Generate** (⌃↩) | an initializer, equality, a hash, a description, overrides |
+  | | Add Explicit Type, Encapsulate Property, Organize Imports |
+
+  What does not apply is greyed. One that cannot be done says why at the
+  caret. After an extract the new name is selected wherever it is used: type
+  to name it. A change to what is not on screen is shown first, each file and
+  each of its changes with a tick; one Undo takes it back in every file.
 - **Pasting** indents the lines as the place they go to is (Settings ▸ Editor
   turns it off); ⌥⇧⌘V pastes them as they were. ⇧⌘V lists the last twenty
   texts copied in Den. ⌃I indents the selected lines again, as the formatter
@@ -792,6 +809,12 @@ Each has an issue with what it will take.
   ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block. Spell
   checking ([#262](https://github.com/SableLang/Den/issues/262)), which waits
   for [Platform#1121](https://github.com/SableLang/Platform/issues/1121).
+- **Refactoring** ([#84](https://github.com/SableLang/Den/issues/84)): Safe
+  Delete, moving a declaration to another module or by dragging it in the
+  structure, Move Type from the navigator, generating a test, and refactoring
+  in Anbu's markup. Taking out a function's only parameter while its body
+  still reads it fails with an unhelpful message
+  ([Rikarin/Sable#6517](https://github.com/Rikarin/Sable/issues/6517)).
 - **Anbu markup** ([#92](https://github.com/SableLang/Den/issues/92)): in an
   `@code` block or an expression, what the editor knows is names, not types:
   no errors, no hover and no completion of members

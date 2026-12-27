@@ -1,0 +1,26 @@
+module Den.Toolchain
+
+/// One file of a refactoring: its text when it was worked out, and the
+/// changes in it, each of which can be left out.
+@derive(Equatable, Debug)
+public struct RefactorFile: Sendable {
+    public let path: String
+    public let before: String
+
+    /// Whether it is made by the refactoring.
+    public let isNew: Bool
+    public var changes: RefactorChange[]
+
+    public init(path: String, before: String, isNew: Bool, _ edits: ServerEdit[]) {
+        self.path = path
+        self.before = before
+        self.isNew = isNew
+        let lines = RenameFile.split(before)
+        changes = edits.sorted(by: { a, b in a.range.start.line < b.range.start.line || (a.range.start.line == b.range.start.line && a.range.start.unit < b.range.start.unit) }).map { RefactorChange($0, in: lines) }.toArray()
+    }
+
+    public var isChosen: Bool => changes.contains(where: { $0.isChosen })
+
+    /// Its text with the changes chosen; none where one is not within it.
+    public var after: String? => RenameFile.applied(changes.filter { $0.isChosen }.map { $0.edit }.toArray(), to: before)
+}

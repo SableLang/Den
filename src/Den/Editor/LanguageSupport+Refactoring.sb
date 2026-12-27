@@ -1,0 +1,45 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Sable.Serialize.Json
+
+// What the language server can do to the code at a selection, and the edits
+// of one of them.
+extension LanguageSupport {
+    // Those that apply, and those that would but are refused; with the fixes
+    // of what is wrong on its lines too, where they are wanted.
+    fn refactorings(at range: TextRange, in document: OpenDocument, withFixes: Bool, _ then: @escaping (Refactoring[]) -> Void) {
+        var wrong: JsonValue[] = []
+        if withFixes {
+            wrong = itemsOf(found[document.path] ?? .Null).filter { each in
+                let place = ServerRange.read(field(each, "range"))
+                return place.start.line <= range.end.line && place.end.line >= range.start.line
+            }.toArray()
+        }
+
+        var context = [member("diagnostics", array(wrong))]
+        if !withFixes {
+            context.append(member("only", array([text("refactor"), text("source.organizeImports")])))
+        }
+
+        tell(document)
+        server?.request("textDocument/codeAction", object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            member("range", json(range, in: document.buffer)),
+            member("context", object(context)),
+        ])) { answer in then(Refactoring.all(in: answer ?? .Null)) }
+    }
+
+    // One's `WorkspaceEdit`, told what it has to be; or why it cannot be
+    // made. The question's number, to stop it by.
+    fn edits(of refactoring: Refactoring, _ options: JsonValue, refused: @escaping (String) -> Void, _ then: @escaping (JsonValue) -> Void) -> Int? {
+        if !refactoring.id.isEmpty {
+            return server?.request("sable/refactor", refactoring.request(options), refused: refused) { then($0 ?? .Null) }
+        }
+
+        return server?.request("codeAction/resolve", refactoring.action, refused: refused) { answer in
+            then(answer.flatMap { field($0, "edit") } ?? .Null)
+        }
+    }
+}

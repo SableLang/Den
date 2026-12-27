@@ -511,7 +511,10 @@ extension LanguageSupport {
             member("range", about),
             context,
         ])) { answer in
-            support.resolve(itemsOf(answer ?? .Null), [], document, cancelled: { reply.isCancelled }) { reply.answer($0) }
+            // Those the server asks for by a name of its own are the Refactor
+            // menu's: each costs it a look at all the project.
+            let mine = Refactoring.all(in: answer ?? .Null).filter { $0.id.isEmpty && $0.canDo }.map { $0.action }.toArray()
+            support.resolve(mine, [], document, cancelled: { reply.isCancelled }) { reply.answer($0) }
         }
     }
 
@@ -538,7 +541,8 @@ extension LanguageSupport {
             member("range", field(wrong[0], "range") ?? .Null),
             member("context", object([member("diagnostics", array(wrong))])),
         ])) { answer in
-            support.resolve(itemsOf(answer ?? .Null), [], document, cancelled: { false }, then)
+            let mine = Refactoring.all(in: answer ?? .Null).filter { $0.id.isEmpty && $0.canDo }.map { $0.action }.toArray()
+            support.resolve(mine, [], document, cancelled: { false }, then)
         }
     }
 

@@ -1,0 +1,108 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A parameter of a function whose signature is being changed: its label and
+/// name as they are written (`by k`, `_ n`), its type, its default, the name
+/// it had, and what the calls there are pass for it where it is new.
+///
+/// ```sable
+/// let all = SignatureParameter.all(in: "_ a: Int = 3, named name: String = \"a, b\", then: @escaping (Int, Int) -> Void = { _, _ in }, m: Map<String, Int[]>")
+/// assert(all.map { $0.names }.toArray() == ["_ a", "named name", "then", "m"])
+/// assert(all.map { $0.type }.toArray() == ["Int", "String", "@escaping (Int, Int) -> Void", "Map<String, Int[]>"])
+/// assert(all.map { $0.byDefault }.toArray() == ["3", "\"a, b\"", "{ _, _ in }", ""] && all[1].name == "name")
+/// assert(SignatureParameter.list(of: all) == "_ a: Int = 3, named name: String = \"a, b\", then: @escaping (Int, Int) -> Void = { _, _ in }, m: Map<String, Int[]>")
+/// assert(SignatureParameter.all(in: "").isEmpty)
+///
+/// var next = [all[1], all[0]]
+/// next[0].names = "called title"
+/// next.append(SignatureParameter(names: "by k", type: "Int", value: "2"))
+/// assert(render(SignatureParameter.options(next)) == "{\"parameters\":\"called title: String = \\\"a, b\\\", _ a: Int = 3, by k: Int\",\"renames\":{\"title\":\"name\"},\"values\":{\"k\":\"2\"}}")
+/// ```
+@derive(Equatable, Debug)
+public struct SignatureParameter: Sendable {
+    public var names: String
+    public var type: String
+    public var byDefault: String
+    public var was: String?
+    public var value: String
+
+    public init(names: String = "", type: String = "", byDefault: String = "", was: String? = none, value: String = "") {
+        self.names = names
+        self.type = type
+        self.byDefault = byDefault
+        self.was = was
+        self.value = value
+    }
+
+    public var name: String => names.splitWhitespace().last.map { String($0) } ?? ""
+
+    /// Those of a list, as it is between a declaration's parentheses.
+    public static fn all(in list: String) -> SignatureParameter[] {
+        var made: SignatureParameter[] = []
+        for part in split(list, at: ',') where !part.trimmed().isEmpty {
+            let sides = split(part, at: ':')
+            let names = sides[0].trimmed()
+            let rest = split(sides.dropFirst(1).joined(separator: ":"), at: '=')
+            var parameter = SignatureParameter(names: names, type: rest[0].trimmed(), byDefault: rest.dropFirst(1).joined(separator: "=").trimmed())
+            parameter.was = parameter.name
+            made.append(parameter)
+        }
+
+        return made
+    }
+
+    public static fn list(of all: SignatureParameter[]) -> String => all.map { "\($0.names.trimmed()): \($0.type.trimmed())\($0.byDefault.trimmed().isEmpty ? "" : " = \($0.byDefault.trimmed())")" }.joined(separator: ", ")
+
+    /// What the server is told: the list, what each renamed was called, and
+    /// what the calls pass for each new one.
+    public static fn options(_ all: SignatureParameter[]) -> JsonValue {
+        var renames: Member[] = []
+        var values: Member[] = []
+        for each in all {
+            if let old = each.was {
+                if old != each.name {
+                    renames.append(member(each.name, .Text(value: old)))
+                }
+            } else if !each.value.trimmed().isEmpty {
+                values.append(member(each.name, .Text(value: each.value.trimmed())))
+            }
+        }
+
+        return object([member("parameters", .Text(value: list(of: all))), member("renames", object(renames)), member("values", object(values))])
+    }
+
+    // A text apart at each of a mark that is in no brackets and no string:
+    // one text at least.
+    static fn split(_ text: String, at mark: Char) -> String[] {
+        var parts: String[] = []
+        var now = ""
+        var depth = 0
+        var isQuoted = false
+        var isEscaped = false
+        var last = ' '
+        for character in text {
+            if isQuoted {
+                isQuoted = character != '"' || isEscaped
+                isEscaped = character == '\\' && !isEscaped
+            } else if character == '"' {
+                isQuoted = true
+            } else if character == '(' || character == '[' || character == '{' || character == '<' {
+                depth += 1
+            } else if character == ')' || character == ']' || character == '}' || (character == '>' && last != '-' && last != '=') {
+                depth -= 1
+            } else if character == mark && depth == 0 {
+                parts.append(now)
+                now = ""
+                last = character
+                continue
+            }
+
+            now += "\(character)"
+            last = character
+        }
+
+        parts.append(now)
+        return parts
+    }
+}

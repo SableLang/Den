@@ -1,0 +1,350 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup
+import Anbu.Markup.Core
+import Den.Toolchain
+import Den.Workspace
+import Sable.Drawing
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Time
+
+// The Refactor menu (SableLang/Den#84): what the language server can do at
+// the selection, shown first where it changes what is not on screen, and
+// taken back by one Undo in every file (RenameRecord). The server decides
+// what can be done, and says why not.
+extension DenApp {
+    fn wireRefactoring(_ scope: MarkupScope) {
+        noticeAnchor = scope.element(named: "noticeAnchor")
+        noticePopover = scope.element(named: "noticePopover") as? Popover
+        let app = self
+        refactorings.apply = { plan in
+            if let refactoring = app.refactorings.refactoring {
+                app.make(plan, of: refactoring)
+            }
+        }
+    }
+
+    fn registerRefactoring() {
+        let app = self
+        command("refactorThis", "Refactor This…", "Refactor", "Meta+T", when: { app.canRefactor }) { app.refactorThis() }
+        refactoringCommand("extractVariable", "Extract Variable", "Ctrl+Alt+V", ["refactor.extract.variable"], "Select an expression to extract")
+        refactoringCommand("extractFunction", "Extract Function", "Ctrl+Alt+M", ["refactor.extract.function"], "Select the statements to extract")
+        refactoringCommand("extractConstant", "Extract Constant", "", ["refactor.extract.constant"], "Select an expression to extract")
+        refactoringCommand("extractParameter", "Extract Parameter", "", ["refactor.extract.parameter"], "Select an expression to extract")
+        refactoringCommand("extractType", "Extract Protocol, Extension or Superclass…", "", ["refactor.extract.protocol", "refactor.extract.extension", "refactor.extract.superclass"], "Put the caret on a type or a member of one")
+        refactoringCommand("inline", "Inline…", "Ctrl+Alt+Shift+N", ["refactor.inline"], "Put the caret on a local, a function or a call of one")
+        refactoringCommand("changeSignature", "Change Signature…", "Ctrl+F6", ["refactor.rewrite.signature"], "Put the caret on a function or a call of one")
+        refactoringCommand("moveDeclaration", "Move to Another File…", "", ["refactor.move.declaration"], "Put the caret on the name of what is to be moved")
+        refactoringCommand("moveType", "Move Type to Its Own File", "", ["refactor.move.file"], "Put the caret on the name of a type that is not its file's")
+        refactoringCommand("encapsulate", "Encapsulate Property…", "", ["refactor.rewrite.encapsulate"], "Put the caret on a stored property's name")
+        refactoringCommand("convert", "Convert…", "", DenApp.conversions, "Nothing at the caret is converted")
+        refactoringCommand("generate", "Generate…", "Meta+Enter", ["refactor.rewrite.initializer", "refactor.rewrite.conformance", "refactor.rewrite.overrides"], "Put the caret on a type's name")
+        command("explicitType", "Add Explicit Type", "Refactor", when: { app.canRefactor && app.refactorings.mayDo(["refactor.rewrite"]) }) {
+            app.refactor("Put the caret on a local with no type written") { $0.kind == "refactor.rewrite" }
+        }
+
+        refactoringCommand("organizeImports", "Organize Imports", "", ["source.organizeImports"], "The imports are in order")
+    }
+
+    static var conversions: String[] => ["function", "property", "closure", "guard", "if", "match", "argument"].map { "refactor.rewrite.\($0)" }.toArray()
+
+    fn refactoringCommand(_ id: String, _ title: String, _ chord: String, _ kinds: String[], _ nothing: String) {
+        let app = self
+        command(id, title, "Refactor", chord, when: { app.canRefactor && app.refactorings.mayDo(kinds) }) {
+            app.refactor(nothing) { $0.isOf(kinds) }
+        }
+    }
+
+    var canRefactor: Bool => canAsk && (support(for: showing)?.kind.isSable ?? false)
+
+    // Asks what applies at the selection and does the one there is of those
+    // wanted, or lists them where there are several; says why where none can
+    // be done.
+    fn refactor(_ nothing: String, _ wanted: @escaping (Refactoring) -> Bool) {
+        let app = self
+        whatApplies(withFixes: false) { found in
+            let all = found.filter(wanted).toArray()
+            let able = all.filter { $0.canDo }.toArray()
+            if able.count == 1 {
+                app.begin(able[0])
+            } else if !able.isEmpty {
+                app.choose(all, "Refactor")
+            } else {
+                app.notice(all.first.map { "\($0.title): \($0.refused)" } ?? nothing)
+            }
+        }
+    }
+
+    // Refactor This: the fixes and all the refactorings, those refused with
+    // why.
+    fn refactorThis() {
+        let app = self
+        whatApplies(withFixes: true) { found in
+            if found.isEmpty {
+                app.notice("Nothing can be done to what is at the caret")
+            } else {
+                app.choose(found, "Refactor This")
+            }
+        }
+    }
+
+    fn whatApplies(withFixes: Bool, _ then: @escaping (Refactoring[]) -> Void) {
+        guard let view = editor, let shown = showing, let support = support(for: shown) else {
+            return
+        }
+
+        view.document?.focus(view)
+        let app = self
+        let spot = RefactoringSpot(path: shown.path, version: shown.buffer.version, range: view.selection)
+        support.refactorings(at: spot.range, in: shown, withFixes: withFixes) { found in
+            // Typed on meanwhile: it is of another place.
+            if app.showing === shown && shown.buffer.version == spot.version && view.selection == spot.range {
+                then(found)
+            }
+        }
+    }
+
+    fn choose(_ all: Refactoring[], _ title: String) {
+        let app = self
+        var sorted = all.filter { $0.canDo }.toArray()
+        sorted.append(contentsOf: all.filter { !$0.canDo })
+        palette.toggle(sorted.map { each in
+            PaletteItem { title: each.title, detail: each.refused, icon: each.kind.hasPrefix("quickfix") ? "lightbulb-outline" : "wrench-outline", isEnabled: each.canDo, run: {
+                if each.canDo {
+                    app.begin(each)
+                } else {
+                    app.notice("\(each.title): \(each.refused)")
+                }
+            } }
+        }.toArray(), placeholder: title)
+    }
+
+    // Asks what the server has to be told, and then for the edits.
+    fn begin(_ refactoring: Refactoring) {
+        let app = self
+        match refactoring.asks {
+            case .Nothing => work(refactoring, .Null) { why in app.notice("\(refactoring.title): \(why)") }
+            case .Parameters => {
+                refactorings.change = { parameters in
+                    app.work(refactoring, SignatureParameter.options(parameters), accepted: { () in app.refactorings.isSigning.value = false }) { why in app.refactorings.failure.value = why }
+                }
+
+                refactorings.sign(refactoring.title, SignatureParameter.all(in: refactoring.parameters))
+            }
+            case .File => chooseFile(for: refactoring)
+        }
+    }
+
+    // The file a declaration goes to: one of the project's, or a new one
+    // beside it, as it is typed.
+    fn chooseFile(for refactoring: Refactoring) {
+        guard let shown = showing else {
+            return
+        }
+
+        let app = self
+        let moveTo = { (path: String) in
+            app.work(refactoring, object([member("to", .Text(value: path))])) { why in app.notice("\(refactoring.title): \(why)") }
+        }
+
+        var items: PaletteItem[] = []
+        for file in project.files() where file.kind != .Folder && file.path.hasSuffix(".sb") && file.path != shown.path && file.name != "package.sb" && file.name != "workspace.sb" {
+            items.append(PaletteItem { title: FileType.shown(file.name), detail: project.shortened(file.path), icon: file.kind.icon, run: { moveTo(file.path) } })
+        }
+
+        let folder = FilePath(shown.path).parent
+        let palette = self.palette
+        palette.toggle(items, placeholder: "Move to — or type a new file's name", search: { query in
+            let typed = query.trimmed()
+            let name = typed.hasSuffix(".sb") ? typed : "\(typed).sb"
+            guard let beside = folder else {
+                return
+            }
+
+            let path = "\(beside.appending(name))"
+            if TypeFile.isName(String(name.dropLast(3))) && !FileWork.exists(path) {
+                palette.add([PaletteItem { title: "New file \(name)", detail: app.project.shortened("\(beside)"), icon: "file-plus-outline", run: { moveTo(path) } }], for: query)
+            }
+        })
+    }
+
+    // Asks the server for the edits, and shows or makes them.
+    fn work(_ refactoring: Refactoring, _ options: JsonValue, accepted: @escaping () -> Void = { () in }, refused: @escaping (String) -> Void) {
+        guard let shown = showing, let support = support(for: shown), renaming.question == none else {
+            return
+        }
+
+        // As they are typed, not as they are saved; and what is open as it
+        // is asked: a file typed in meanwhile stops it.
+        var versions: [String: Int] = [:]
+        for each in documents?.items ?? [] {
+            versions[each.path] = each.buffer.version
+            if support.serves(each) {
+                support.tell(each)
+            }
+        }
+
+        let app = self
+        builder.say("\(refactoring.title)…", "Esc stops it", "working")
+        renaming.server = support.server
+        renaming.called = refactoring.title
+        renaming.question = support.edits(of: refactoring, options, refused: { why in
+            app.renaming.question = none
+            app.builder.say("Ready", "", "idle")
+            refused(why)
+        }) { edit in
+            guard app.renaming.question != none else {
+                return
+            }
+
+            app.renaming.question = none
+            app.builder.say("Ready", "", "idle")
+            var plan = RefactorPlan.make(refactoring.title, edit, read: { path in app.textNow(path) }, isReadOnly: { path in app.isReadOnly(path) })
+            for file in plan.files {
+                if let open = app.opened(file.path), let was = versions[file.path], open.buffer.version != was {
+                    plan.problems.append("\(open.name) was typed in since it was asked for")
+                }
+            }
+
+            if plan.problems.isEmpty && plan.changes.isEmpty {
+                plan.problems.append("there is nothing to change")
+            }
+
+            if !plan.problems.isEmpty {
+                refused(plan.problems.joined(separator: "; "))
+                return
+            }
+
+            accepted()
+            if plan.asksFirst || (app.settings.isOn("editor.renamePreview") && !app.isInView(plan)) {
+                app.refactorings.root = "\(app.project.root)"
+                app.refactorings.openPaths = (app.documents?.items ?? []).map { $0.path }.toArray()
+                app.refactorings.show(plan, of: refactoring)
+            } else {
+                app.make(plan, of: refactoring)
+            }
+        }
+    }
+
+    // Whether all that changes is on screen: in the file shown, where it is
+    // scrolled to.
+    fn isInView(_ plan: RefactorPlan) -> Bool {
+        guard let view = editor, let shown = showing, plan.files.count == 1, plan.files[0].path == shown.path else {
+            return false
+        }
+
+        let area = view.bounds
+        return plan.files[0].changes.allSatisfy { change in
+            let y = view.toScreen(TextPosition(line: change.line, column: 0)).y
+            return y >= area.y && y < area.y + area.height
+        }
+    }
+
+    // Makes a plan in every file at once, each checked again as it was read;
+    // what was extracted is then selected at each of its uses, to be named.
+    fn make(_ plan: RefactorPlan, of refactoring: Refactoring) {
+        for file in plan.files where file.isChosen && (file.isNew ? textNow(file.path) != none : textNow(file.path) != file.before) {
+            notice("\(plan.title) was not made: \(WholePath.name(file.path)) changed since it was worked out")
+            return
+        }
+
+        let changes = plan.changes
+        if changes.isEmpty {
+            return
+        }
+
+        var record = write(changes)
+        record.created = plan.created.filter { record.paths.contains($0) }.toArray()
+        record.called = plan.title
+        let isShown = showing.map { record.paths.contains($0.path) } ?? false
+
+        // In the file shown alone, the editor's own Undo is all there is.
+        renaming.record = isShown && record.paths.count == 1 ? none : record
+        renaming.versions = [:]
+        if !isShown {
+            fileActions.work.steps.append(FileStep(kind: .Renamed, title: plan.title, rename: record))
+        }
+
+        console.write("\(plan.said). \(isShown ? "Undo takes it all back" : "Undo in the project navigator takes it all back")")
+        if refactoring.isOf(["refactor.extract"]) && !refactoring.isOf(["refactor.extract.extension"]) {
+            nameExtracted(plan)
+        }
+    }
+
+    // Selects the name the server gave what it extracted, everywhere in the
+    // file shown, so that what is typed next is its name.
+    fn nameExtracted(_ plan: RefactorPlan) {
+        guard let view = editor, let shown = showing, let file = plan.files.first(where: { $0.path == shown.path }), let support = support(for: shown), let (name, line, column) = FreshName.find(before: file.before, after: shown.buffer.text) else {
+            return
+        }
+
+        let start = TextPosition(line: line, column: column)
+        let end = TextPosition(line: line, column: column + name.count)
+        view.document?.focus(view)
+        view.selections = [CodeSelection(anchor: start, caret: end)]
+        let version = shown.buffer.version
+        let app = self
+        support.places(ofNameAt: start, in: shown) { found in
+            if app.showing === shown && shown.buffer.version == version && view.selections.count == 1 && view.selection.start == start {
+                var all = [CodeSelection(anchor: start, caret: end)]
+                for each in found where each.start != start {
+                    all.append(CodeSelection(each))
+                }
+
+                view.selections = all
+            }
+        }
+    }
+
+    // Says something at the caret, until it moves or a while has passed; and
+    // in the console, to be read again.
+    fn notice(_ what: String) {
+        console.write(what, kind: "info")
+        guard let view = editor, let popover = noticePopover, let anchor = noticeAnchor else {
+            return
+        }
+
+        popover.close()
+        refactorings.notice.value = what
+        refactorings.noticedAt = .now()
+        let at = view.toScreen(view.caret)
+        anchor.offset = PointF(x: at.x - 24, y: at.y + view.rowHeight)
+        popover.show(at: anchor)
+    }
+
+    // Once a frame.
+    fn pollRefactoring() {
+        refactorings.poll(showing, editor, support(for: showing))
+        if let popover = noticePopover, popover.isOpen, Instant.now() - refactorings.noticedAt > .seconds(8) {
+            popover.close()
+        }
+    }
+
+    // The editor's context menu: what applies at the caret, those refused
+    // with why. Asked for as it opens, as the press may have moved the
+    // caret, and put in once the server answers.
+    fn addRefactorings(to menu: Menu, of view: CodeEditor) {
+        guard canRefactor, let shown = showing, let support = support(for: shown) else {
+            return
+        }
+
+        let app = self
+        let under = menu.addSubmenu("Refactor")
+        DenApp.item(in: under, "Refactor This…") { app.refactorThis() }
+        support.refactorings(at: view.selection, in: shown, withFixes: false) { found in
+            if !found.isEmpty {
+                under.addSeparator()
+            }
+
+            for each in found {
+                let item = under.addItem(each.canDo ? each.title : "\(each.title) — \(each.refused)")
+                item.isDisabled = !each.canDo
+                EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in app.begin(each) }
+            }
+        }
+    }
+}

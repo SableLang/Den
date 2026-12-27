@@ -1,0 +1,93 @@
+module Den.Toolchain
+
+/// The name the server gave what it extracted (`value`, `extracted`), which
+/// it does not say: that of the first declaration there is one more of than
+/// there was; where none is, as of a parameter, the first word that was
+/// nowhere in the file, but for Sable's own.
+public enum FreshName {
+    static let keywords: String[] = ["async", "await", "extension", "fn", "func", "get", "in", "init", "inout", "let", "mutating", "private", "protocol", "public", "return", "self", "Self", "set", "static", "struct", "throws", "throw", "try", "var", "class", "open", "final", "where", "none", "some"]
+
+    static let introducers: String[] = ["let", "var", "fn", "protocol", "class", "struct"]
+
+    /// The name, and its first place in the text after: its line and column,
+    /// from 0.
+    ///
+    /// ```sable
+    /// let found = FreshName.find(before: "fn a() -> Int {\n    return 1 + 2\n}\n", after: "fn a() -> Int {\n    let value = 1 + 2\n    return value\n}\n")!
+    /// assert(found == ("value", 1, 8))
+    /// assert(FreshName.find(before: "a b", after: "b a let") == none)
+    /// // The word may be in the file already, of something else.
+    /// let again = FreshName.find(before: "let value = 1\nlet b = 2 + 3\n", after: "let value = 1\nlet value = 2 + 3\nlet b = value\n")!
+    /// assert(again == ("value", 1, 4))
+    /// let below = FreshName.find(before: "f(1 + 2)\nlet value = 1\n", after: "let value = 1 + 2\nf(value)\nlet value = 1\n")!
+    /// assert(below == ("value", 0, 4))
+    /// ```
+    public static fn find(before: String, after: String) -> (String, Int, Int)? {
+        // What stayed as it is, above and below, says nothing of it.
+        let was = before.split("\n").map { String($0) }.toArray()
+        let now = after.split("\n").map { String($0) }.toArray()
+        let shorter = was.count < now.count ? was.count : now.count
+        var above = 0
+        while above < shorter && was[above] == now[above] {
+            above += 1
+        }
+
+        var below = 0
+        while below < shorter - above && was[was.count - 1 - below] == now[now.count - 1 - below] {
+            below += 1
+        }
+
+        let old = words(was[above..<(was.count - below)].joined(separator: "\n"))
+        let new = words(now[above..<(now.count - below)].joined(separator: "\n")).map { ($0.0, $0.1 + above, $0.2) }.toArray()
+        var declared = declarations(old).map { $0.0 }.toArray()
+        for (said, at) in declarations(new) {
+            guard let same = declared.firstIndex(of: said) else {
+                return new[at]
+            }
+
+            declared.remove(at: same)
+        }
+
+        let known = words(before).map { $0.0 }.toArray()
+        return new.first(where: { !known.contains($0.0) && !keywords.contains($0.0) })
+    }
+
+    // What is declared, as `let a`, each with where its name is among the
+    // words.
+    static fn declarations(_ words: (String, Int, Int)[]) -> (String, Int)[] {
+        var made: (String, Int)[] = []
+        for index in 0..<words.count where index > 0 && introducers.contains(words[index - 1].0) && !keywords.contains(words[index].0) {
+            made.append(("\(words[index - 1].0) \(words[index].0)", index))
+        }
+
+        return made
+    }
+
+    // The words of a text, each with its line and column.
+    static fn words(_ text: String) -> (String, Int, Int)[] {
+        var made: (String, Int, Int)[] = []
+        for (number, line) in text.split("\n").enumerated() {
+            var word = ""
+            var column = 0
+            for character in line {
+                if character == '_' || character.isLetter || (character.isDigit && !word.isEmpty) {
+                    word += "\(character)"
+                } else {
+                    if !word.isEmpty {
+                        made.append((word, number, column - word.count))
+                    }
+
+                    word = ""
+                }
+
+                column += 1
+            }
+
+            if !word.isEmpty {
+                made.append((word, number, column - word.count))
+            }
+        }
+
+        return made
+    }
+}

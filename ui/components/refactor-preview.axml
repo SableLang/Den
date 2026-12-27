@@ -1,0 +1,34 @@
+@component RefactorPreview
+@tag refactor-preview
+@param refactorings: Refactorings
+@event fileToggled: RefactorFileRow
+@event changeToggled: RefactorChangeRow
+<!-- A refactoring before it is made: every file it changes or makes, each
+     change with its lines before and after and a tick to leave it out. -->
+<style>
+    :host { @apply flex flex-col gap-2 w-[760px] h-[520px]; }
+    refactor-summary { @apply text-[12px] text-muted; }
+    refactor-files { @apply flex flex-col pr-2; }
+</style>
+<refactor-summary>@summary</refactor-summary>
+<ScrollView class="grow min-h-0">
+    <refactor-files>
+        @for (var row in rows) {
+            <RefactorFileItem row="@row" on:toggled="@toggleFile" on:changeToggled="@toggleChange"/>
+        }
+    </refactor-files>
+</ScrollView>
+
+@code {
+    var plan: RefactorPlan => refactorings.plan.value
+    var summary: String => plan.said
+    var rows: RefactorFileRow[] => plan.files.enumerated().map { at, file in RefactorFileRow(at, file, isOpen: refactorings.openPaths.contains(file.path), root: refactorings.root) }.toArray()
+
+    fn toggleFile(_ row: RefactorFileRow) {
+        fileToggled(row)
+    }
+
+    fn toggleChange(_ row: RefactorChangeRow) {
+        changeToggled(row)
+    }
+}

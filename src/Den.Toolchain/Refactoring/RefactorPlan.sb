@@ -1,0 +1,129 @@
+module Den.Toolchain
+
+import Den.Workspace
+import Sable.Serialize.Json
+
+/// A refactoring worked out before anything is edited: every file it changes
+/// or makes, and what stops it. Where `problems` is not empty, nothing is to
+/// be edited.
+///
+/// ```sable
+/// let said = try! parse("{\"documentChanges\":[{\"kind\":\"create\",\"uri\":\"file:///p/Cat.sb\"},{\"textDocument\":{\"uri\":\"file:///p/Cat.sb\"},\"edits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"struct Cat { }\\n\"}]},{\"textDocument\":{\"uri\":\"file:///p/a.sb\"},\"edits\":[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":2,\"character\":0}},\"newText\":\"\"}]}]}")
+/// var plan = RefactorPlan.make("Move 'Cat' to Cat.sb", said, read: { $0 == "/p/a.sb" ? "a\nstruct Cat { }\n" : none }, isReadOnly: { _ in false })
+/// assert(plan.problems.isEmpty && plan.files.map { $0.isNew }.toArray() == [true, false])
+/// assert(plan.changes.map { $0.1 }.toArray() == ["struct Cat { }\n", "a\n"] && plan.created == ["/p/Cat.sb"])
+/// assert(plan.said == "Move 'Cat' to Cat.sb: 2 changes in 2 files")
+/// plan.files[0].changes[0].isChosen = false
+/// assert(plan.changes.count == 1 && plan.created.isEmpty)
+///
+/// // A file that is there is not made over, and one read-only not touched.
+/// let stopped = RefactorPlan.make("Move", said, read: { _ in "a\nstruct Cat { }\n" }, isReadOnly: { $0 == "/p/a.sb" })
+/// assert(stopped.problems == ["there is a Cat.sb already", "a.sb is read-only"])
+/// let other = try! parse("{\"documentChanges\":[{\"kind\":\"delete\",\"uri\":\"file:///p/a.sb\"}]}")
+/// assert(RefactorPlan.make("Move", other, read: { _ in "" }, isReadOnly: { _ in false }).problems == ["it would delete a.sb, which Den does not do yet"])
+/// ```
+@derive(Equatable, Debug)
+public struct RefactorPlan: Sendable {
+    public let title: String
+    public var files: RefactorFile[] = []
+    public var problems: String[] = []
+
+    public init(_ title: String) {
+        self.title = title
+    }
+
+    /// Works one out from the server's `WorkspaceEdit`, reading each file it
+    /// touches as it is now.
+    public static fn make(_ title: String, _ edit: JsonValue, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RefactorPlan {
+        var plan = RefactorPlan(title)
+        var made: String[] = []
+        for each in itemsOf(field(edit, "documentChanges") ?? .Null) {
+            let kind = textOf(each, "kind")
+            if kind.isEmpty {
+                continue
+            }
+
+            let path = FileUri.path(textOf(each, kind == "rename" ? "oldUri" : "uri")) ?? ""
+            if kind != "create" {
+                plan.problems.append("it would \(kind) \(WholePath.name(path)), which Den does not do yet")
+            } else if read(path) != none {
+                plan.problems.append("there is a \(WholePath.name(path)) already")
+            } else {
+                made.append(path)
+            }
+        }
+
+        let edits = ServerEdit.all(inWorkspaceEdit: edit)
+        var paths: String[] = []
+        for each in edits where !paths.contains(each.path) {
+            paths.append(each.path)
+        }
+
+        for path in paths {
+            let name = WholePath.name(path)
+            let isNew = made.contains(path)
+            guard let text = isNew ? "" : read(path) else {
+                plan.problems.append("\(name) cannot be read")
+                continue
+            }
+
+            if isReadOnly(path) {
+                plan.problems.append("\(name) is read-only")
+                continue
+            }
+
+            let file = RefactorFile(path: path, before: text, isNew: isNew, edits.filter { $0.path == path }.toArray())
+            if file.after == none {
+                plan.problems.append("\(name) changed since the server was asked")
+                continue
+            }
+
+            // Said once: that it is there already.
+            if isNew || !plan.problems.contains("there is a \(name) already") {
+                plan.files.append(file)
+            }
+        }
+
+        return plan
+    }
+
+    /// Each file's path and its text after, where it changes.
+    public var changes: (String, String)[] {
+        get {
+            var made: (String, String)[] = []
+            for file in files where file.isChosen {
+                if let after = file.after, after != file.before {
+                    made.append((file.path, after))
+                }
+            }
+
+            return made
+        }
+    }
+
+    /// The files it makes.
+    public var created: String[] => files.filter { $0.isNew && $0.isChosen }.map { $0.path }.toArray()
+
+    /// How many changes are chosen.
+    public var count: Int {
+        get {
+            var count = 0
+            for file in files {
+                count += file.changes.filter { $0.isChosen }.toArray().count
+            }
+
+            return count
+        }
+    }
+
+    /// Whether the server wants a change of it looked at first, as one that
+    /// makes a declaration public.
+    public var asksFirst: Bool => files.contains(where: { $0.changes.contains(where: { !$0.edit.annotation.isEmpty }) })
+
+    public var said: String {
+        get {
+            let touched = changes.count
+            return "\(title): \(count) \(count == 1 ? "change" : "changes") in \(touched) \(touched == 1 ? "file" : "files")"
+        }
+    }
+}

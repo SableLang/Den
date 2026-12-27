@@ -1,7 +1,7 @@
 module Den.Workspace
 
-/// A rename made, to be undone as one: each file's text before and after,
-/// and the file it moved. Undoing it in one file (the editor's Undo) is the
+/// A rename or another refactoring made, to be undone as one: each file's
+/// text before and after, the files it made and the file it moved. Undoing it in one file (the editor's Undo) is the
 /// sign to undo it in all, while none has been edited otherwise since.
 ///
 /// ```sable
@@ -19,6 +19,14 @@ module Den.Workspace
 /// one.add("/p/New.sb", before: "a", after: "b")
 /// one.moved = RenameMove(from: "/p/Old.sb", to: "/p/New.sb")
 /// assert(one.state(now: { _ in "a" }) == .Undoing && one.left(now: { _ in "a" }).isEmpty)
+///
+/// // A file it made is undone once it is gone.
+/// var two = RenameRecord()
+/// two.add("/p/a.sb", before: "a", after: "b")
+/// two.add("/p/New.sb", before: "", after: "c")
+/// two.created = ["/p/New.sb"]
+/// assert(two.state(now: { ["/p/a.sb": "a", "/p/New.sb": "c"][$0] }) == .Undoing)
+/// assert(two.state(now: { ["/p/a.sb": "a"][$0] }) == .Gone)
 /// ```
 @derive(Equatable, Debug)
 public struct RenameRecord: Sendable {
@@ -28,6 +36,12 @@ public struct RenameRecord: Sendable {
 
     /// The file moved, as it was moved: from its old path to its new one.
     public var moved: RenameMove? = none
+
+    /// The files it made, which undoing it takes away.
+    public var created: String[] = []
+
+    /// What it is called where it is said to be undone.
+    public var called: String = "The rename"
 
     public init() { }
 
@@ -42,7 +56,7 @@ public struct RenameRecord: Sendable {
         var undone = 0
         for index in 0..<paths.count {
             let text = now(paths[index])
-            if text == befores[index] {
+            if text == befores[index] || (text == none && created.contains(paths[index])) {
                 undone += 1
             } else if text != afters[index] {
                 return .Gone
@@ -76,8 +90,12 @@ public struct RenameRecord: Sendable {
             }
 
             made.add(path, before: befores[index], after: afters[index])
+            if created.contains(paths[index]) {
+                made.created.append(path)
+            }
         }
 
+        made.called = called
         made.moved = isMovedBack ? none : moved
         return made.paths.isEmpty && made.moved == none ? none : made
     }
@@ -107,7 +125,7 @@ public struct RenameRecord: Sendable {
     /// ```
     public fn said(failed: String[]) -> String {
         let undone = paths.count - failed.count
-        return "The rename is undone in \(undone) \(undone == 1 ? "file" : "files")"
+        return "\(called) is undone in \(undone) \(undone == 1 ? "file" : "files")"
     }
 
     /// The files still renamed, each with the text to put back.

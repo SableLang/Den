@@ -1,0 +1,50 @@
+module Den.Toolchain
+
+/// One change of a refactoring in a file: the lines it takes out and those
+/// it puts in, without those that stay as they are at either end.
+///
+/// ```sable
+/// let edit = ServerEdit(path: "/p/a.sb", range: ServerRange(start: ServerPlace(line: 1, unit: 0), end: ServerPlace(line: 3, unit: 0)), text: "b\nx\ny\n")
+/// let change = RefactorChange(edit, in: ["a", "b", "c", "d"])
+/// assert(change.line == 2 && change.before == ["c"] && change.after == ["x", "y"] && change.isChosen)
+/// ```
+@derive(Equatable, Debug)
+public struct RefactorChange: Sendable {
+    public let edit: ServerEdit
+
+    /// The line it starts at, from 0.
+    public let line: Int
+    public let before: String[]
+    public let after: String[]
+    public var isChosen: Bool = true
+
+    public init(_ edit: ServerEdit, in lines: String[]) {
+        self.edit = edit
+        let first = edit.range.start.line
+        var old: String[] = []
+        for index in first...edit.range.end.line where index >= 0 && index < lines.count {
+            old.append(lines[index])
+        }
+
+        let start = old.first ?? ""
+        let end = old.last ?? ""
+        let head = start.prefix(Utf16Column.characters(to: edit.range.start.unit, in: start))
+        let tail = end.dropFirst(Utf16Column.characters(to: edit.range.end.unit, in: end))
+        var new = "\(head)\(edit.text)\(tail)".split("\n").map { String($0) }.toArray()
+        var at = first
+        while let one = old.first, one == new.first {
+            old.remove(at: 0)
+            new.remove(at: 0)
+            at += 1
+        }
+
+        while let one = old.last, one == new.last {
+            old.remove(at: old.count - 1)
+            new.remove(at: new.count - 1)
+        }
+
+        line = at
+        before = old
+        after = new
+    }
+}

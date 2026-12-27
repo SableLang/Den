@@ -1,0 +1,69 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// Something the language server offers to do to the code at a place: a code
+/// action, as it said it, and why it cannot where it applies and is refused.
+///
+/// ```sable
+/// let said = try! parse("[{\"title\":\"Extract to a local\",\"kind\":\"refactor.extract.variable\",\"data\":{\"uri\":\"u\"}},{\"title\":\"Extract to a constant\",\"kind\":\"refactor.extract.constant\",\"disabled\":{\"reason\":\"it reads 'b'\"},\"data\":{\"id\":\"extract-constant\"}},{\"title\":\"Change the signature of 'f'\",\"command\":{\"command\":\"sable.changeSignature\",\"arguments\":[{\"id\":\"change-signature\",\"parameters\":\"_ a: Int\"}]}}]")
+/// let all = Refactoring.all(in: said)
+/// assert(all.count == 3 && all[0].id.isEmpty && all[0].canDo && all[0].isOf(["refactor.extract"]))
+/// assert(!all[1].canDo && all[1].refused == "it reads 'b'" && all[1].id == "extract-constant")
+/// assert(all[2].asks == .Parameters && all[2].parameters == "_ a: Int" && !all[2].isOf(["refactor.extract"]))
+/// // A kind is it, or under it, not one that only starts as it does.
+/// assert(all[0].isOf(["refactor.extract.variable"]) && !all[0].isOf(["refactor.ex"]))
+/// ```
+public struct Refactoring: Sendable {
+    public let title: String
+
+    /// As the protocol has it, dotted: `refactor.extract.variable`.
+    public let kind: String
+
+    /// Why it cannot be done here; empty where it can.
+    public let refused: String
+
+    /// The server's own name of it, where it is asked for by one, and what
+    /// it is asked for with; and the action whole, to be resolved.
+    public let id: String
+    public let asked: JsonValue
+    public let action: JsonValue
+
+    /// The parameters of the function whose signature it changes.
+    public let parameters: String
+
+    init(_ action: JsonValue) {
+        self.action = action
+        title = textOf(action, "title")
+        refused = field(action, "disabled").map { textOf($0, "reason") } ?? ""
+        let told = field(action, "command").flatMap { field($0, "arguments") }.flatMap { itemsOf($0).first }
+        asked = field(action, "data") ?? told ?? .Null
+        id = textOf(asked, "id")
+        parameters = textOf(asked, "parameters")
+
+        // Those with a command of the client's have no kind.
+        let said = textOf(action, "kind")
+        kind = !said.isEmpty ? said : (id == "change-signature" ? "refactor.rewrite.signature" : (id == "move" ? "refactor.move.declaration" : ""))
+    }
+
+    public static fn all(in value: JsonValue) -> Refactoring[] => itemsOf(value).map { Refactoring($0) }.toArray()
+
+    public var canDo: Bool => refused.isEmpty
+
+    /// What has to be asked of the user first.
+    public var asks: RefactoringQuestion => id == "change-signature" ? .Parameters : (id == "move" ? .File : .Nothing)
+
+    /// Whether it is of one of some kinds, or of a kind under one.
+    public fn isOf(_ kinds: String[]) -> Bool => kinds.contains(where: { kind == $0 || kind.hasPrefix("\($0).") })
+
+    /// What the server is asked for its edits with, by its name, given what
+    /// it has to be told (`sable/refactor`).
+    public fn request(_ options: JsonValue = .Null) -> JsonValue => object([
+        member("uri", field(asked, "uri") ?? .Null),
+        member("range", field(asked, "range") ?? .Null),
+        member("id", text(id)),
+        member("options", options),
+    ])
+}
+
+fn textOf(_ value: JsonValue, _ name: String) -> String => field(value, name).flatMap { asText($0) } ?? ""

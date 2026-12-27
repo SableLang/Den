@@ -1,0 +1,150 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Time
+
+// What the language server can do to the code (DenApp+Refactoring): what it
+// offers where the caret rests, the change shown in the preview, the
+// parameters in Change Signature's sheet, and what is said at the caret where
+// one cannot be done.
+final class Refactorings {
+    // How long the caret rests before what applies there is asked for.
+    static let pause: Duration = .milliseconds(400)
+
+    // ---- The preview ----
+    let plan: Signal<RefactorPlan> = Signal(RefactorPlan(""))
+    let isOpen: Signal<Bool> = Signal(false)
+    var root: String = ""
+
+    // The files that are open, which are changed in their tabs.
+    var openPaths: String[] = []
+
+    // What is made of the plan shown, once it is accepted.
+    var refactoring: Refactoring? = none
+    var apply: ((RefactorPlan) -> Void)? = none
+
+    // ---- Change Signature ----
+    let isSigning: Signal<Bool> = Signal(false)
+    let signing: Signal<String> = Signal("")
+    let rows: Signal<SignatureRow[]> = Signal([], equals: { _, _ in false })
+    let failure: Signal<String> = Signal("")
+    var change: ((SignatureParameter[]) -> Void)? = none
+
+    // ---- Why not, at the caret ----
+    let notice: Signal<String> = Signal("")
+    var noticedAt: Instant = .now()
+
+    // ---- What applies at the caret ----
+    var known: Refactoring[] = []
+
+    // Where the caret is and since when, and where what is known is of: the
+    // file, its text's version and the selection.
+    var place: RefactoringSpot? = none
+    var placeSince: Instant = .now()
+    var askedOf: RefactoringSpot? = none
+    var knownOf: RefactoringSpot? = none
+
+    // Whether something of some kinds may be done at the caret: until the
+    // server has said, or where it says why not, it may be asked for.
+    fn mayDo(_ kinds: String[]) -> Bool => knownOf == none || knownOf != place || known.contains(where: { $0.isOf(kinds) })
+
+    // Once a frame: what applies is asked for once the caret rests.
+    fn poll(_ document: OpenDocument?, _ view: CodeEditor?, _ support: LanguageSupport?) {
+        guard let shown = document, let editor = view, let asking = support, asking.kind.isSable, asking.isRunning, asking.serves(shown), !editor.isReadOnly else {
+            place = none
+            knownOf = none
+            known = []
+            return
+        }
+
+        let now = Instant.now()
+        let spot = RefactoringSpot(path: shown.path, version: shown.buffer.version, range: editor.selection)
+        if spot != place {
+            place = spot
+            placeSince = now
+        }
+
+        if askedOf != spot && now - placeSince > Refactorings.pause {
+            askedOf = spot
+            let all = self
+            asking.refactorings(at: spot.range, in: shown, withFixes: false) { found in
+                if all.askedOf == spot {
+                    all.known = found
+                    all.knownOf = spot
+                }
+            }
+        }
+    }
+
+    fn show(_ worked: RefactorPlan, of refactoring: Refactoring) {
+        self.refactoring = refactoring
+        plan.value = worked
+        isOpen.value = true
+    }
+
+    fn cancel() {
+        isOpen.value = false
+    }
+
+    fn accept() {
+        isOpen.value = false
+        apply?(plan.peek())
+    }
+
+    // A file's tick is all of its changes'.
+    fn toggleFile(_ row: RefactorFileRow) {
+        var next = plan.peek()
+        let isChosen = next.files[row.index].isChosen
+        for index in 0..<next.files[row.index].changes.count {
+            next.files[row.index].changes[index].isChosen = !isChosen
+        }
+
+        plan.value = next
+    }
+
+    fn toggleChange(_ row: RefactorChangeRow) {
+        var next = plan.peek()
+        next.files[row.file].changes[row.index].isChosen = !row.change.isChosen
+        plan.value = next
+    }
+
+    // ---- The parameters ----
+
+    fn sign(_ title: String, _ parameters: SignatureParameter[]) {
+        signing.value = title
+        failure.value = ""
+        rows.value = parameters.map { SignatureRow($0) }.toArray()
+        isSigning.value = true
+    }
+
+    fn addParameter() {
+        var next = rows.peek()
+        next.append(SignatureRow(SignatureParameter()))
+        rows.value = next
+    }
+
+    fn removeParameter(_ row: SignatureRow) {
+        rows.value = rows.peek().filter { $0 !== row }.toArray()
+    }
+
+    fn raiseParameter(_ row: SignatureRow) {
+        var next = rows.peek()
+        if let at = next.firstIndex(where: { $0 === row }), at > 0 {
+            next.remove(at: at)
+            next.insert(row, at: at - 1)
+            rows.value = next
+        }
+    }
+
+    fn cancelSigning() {
+        isSigning.value = false
+    }
+
+    fn acceptSigning() {
+        failure.value = ""
+        change?(rows.peek().map { $0.parameter }.toArray())
+    }
+}
