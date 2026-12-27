@@ -1,0 +1,65 @@
+module Den.Workspace
+
+/// What an expression becomes by a name typed after it and a `.`: `ready.if`
+/// is `if ready { }`. Its body is a snippet's (`Snippet.body`), with the
+/// expression in it.
+///
+/// ```sable
+/// let name = PostfixSubject(type: "String?", kind: "optional")
+/// let all = PostfixTemplate.offered(for: name, of: "find(\"\\$\")", asStatement: true)
+/// assert(all.map { $0.name } == ["iflet", "guard", "match", "let", "var", "return", "print"])
+/// assert(all[0].body == "if let ${1:value} = find(\"\\$\") {\n\t$0\n}")
+/// assert(PostfixTemplate.offered(for: name, of: "a", asStatement: false).isEmpty)
+/// let flag = PostfixSubject(type: "Bool", kind: "struct")
+/// assert(PostfixTemplate.offered(for: flag, of: "all.contains { $0 \\}", asStatement: true)[0].body == "if (all.contains { $0 \\}) {\n\t$0\n}")
+/// ```
+@derive(Equatable, Debug)
+public struct PostfixTemplate: Sendable {
+    public let name: String
+    public let body: String
+
+    init(_ name: String, _ body: String) {
+        self.name = name
+        self.body = body
+    }
+
+    /// Those that fit what the expression is. All but `not` make a statement
+    /// of it, and go only where the expression is one by itself. The
+    /// expression is a snippet's text already (`PostfixPlace.expression`).
+    public static fn offered(for subject: PostfixSubject, of expression: String, asStatement: Bool) -> PostfixTemplate[] {
+        if !asStatement || subject.isNothing {
+            return []
+        }
+
+        // Before a block, a closure at the end would be taken for the block.
+        let head = expression.hasSuffix("}") ? "(\(expression))" : expression
+        var made: PostfixTemplate[] = []
+        if subject.isTruth {
+            made.append(PostfixTemplate("if", "if \(head) {\n\t$0\n}"))
+            made.append(PostfixTemplate("guard", "guard \(head) else {\n\treturn$0\n}"))
+        }
+
+        if subject.isOptional {
+            made.append(PostfixTemplate("iflet", "if let ${1:value} = \(head) {\n\t$0\n}"))
+            made.append(PostfixTemplate("guard", "guard let ${1:value} = \(head) else {\n\treturn$0\n}"))
+        }
+
+        if subject.isIterable {
+            let each = subject.kind == "dictionary" ? "(${1:key}, ${2:value})" : "${1:each}"
+            made.append(PostfixTemplate("for", "for \(each) in \(head) {\n\t$0\n}"))
+        }
+
+        if subject.isOptional || subject.kind == "enum" || subject.kind == "union" {
+            made.append(PostfixTemplate("match", "match \(head) {\n\tcase ${1:_} => $0\n}"))
+        }
+
+        made.append(PostfixTemplate("let", "let ${1:value} = \(expression)"))
+        made.append(PostfixTemplate("var", "var ${1:value} = \(expression)"))
+        made.append(PostfixTemplate("return", "return \(expression)"))
+        made.append(PostfixTemplate("print", "print(\(expression))"))
+        return made
+    }
+
+    /// `not`, which goes wherever a Bool does.
+    public static fn negated(_ subject: PostfixSubject, of expression: String) -> PostfixTemplate? => subject.isTruth ? PostfixTemplate("not", "!\(expression)") : none
+}

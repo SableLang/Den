@@ -1,0 +1,23 @@
+module Den.Workspace
+
+/// What the language server says the expression before a `.` is
+/// (`sable/placeKind`'s receiver): its type, the kind of type, and whether a
+/// `for` goes over it.
+@derive(Equatable, Debug)
+public struct PostfixSubject: Sendable {
+    public let type: String
+    public let kind: String
+    public let isIterable: Bool
+
+    public init(type: String, kind: String, isIterable: Bool = false) {
+        self.type = type
+        self.kind = kind
+        self.isIterable = isIterable
+    }
+
+    public var isTruth: Bool => type == "Bool"
+    public var isOptional: Bool => kind == "optional"
+
+    /// Whether it has no value to do anything with.
+    public var isNothing: Bool => type == "Void" || type == "()" || type == "Never"
+}

@@ -92,15 +92,19 @@ extension LanguageSupport {
         services.codeActions = { buffer, query, reply in support.offerActions(buffer, query, reply) }
         services.completionTriggerCharacters = LanguageSupport.wordCharacters
         services.completion = { buffer, query, reply in
-            support.places(at: query.position, in: buffer) { places in
+            support.places(at: query.position, in: buffer) { places, postfix in
                 if reply.isCancelled {
                     return
                 }
 
-                let more = support.moreCompletions?(buffer, query.position, places) ?? []
+                var more = support.moreCompletions?(buffer, query.position, places) ?? []
+                more.append(contentsOf: postfix)
                 support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, _ in
                     var list = support.completions(in: answer)
                     list.items.append(contentsOf: more)
+                    // Asked again at each letter, to know a name typed whole
+                    // (SableLang/Anbu#2997; workaround, SableLang/Den#250).
+                    list.isIncomplete = list.isIncomplete || !postfix.isEmpty
                     return list
                 }
             }
@@ -109,18 +113,52 @@ extension LanguageSupport {
         services.resolveCompletion = { buffer, query, reply in support.fill(buffer, query.item, reply) }
     }
 
-    // The kinds of place a position is, for the snippets offered there.
-    fn places(at position: TextPosition, in buffer: CodeBuffer, _ then: @escaping (SnippetPlace[]) -> Void) {
+    // The kinds of place a position is, for the snippets offered there, and
+    // what the expression before it can become.
+    fn places(at position: TextPosition, in buffer: CodeBuffer, _ then: @escaping (SnippetPlace[], CompletionItem[]) -> Void) {
         guard let document = document(of: buffer), let running = server else {
-            then(SnippetPlace.all)
+            then(SnippetPlace.all, [])
             return
         }
 
         tell(document)
+        let support = self
         running.request("sable/placeKind", whereIs(position, in: document)) { answer in
-            let kind = BuildMessage.text(of: answer ?? .Null, "kind")
-            then(kind.isEmpty ? SnippetPlace.all : SnippetPlace.of(kind: kind, statements: BuildMessage.flag(of: answer ?? .Null, "statements")))
+            let said = answer ?? .Null
+            let places = LanguageSupport.places(said)
+            guard let receiver = field(said, "receiver"), let make = support.postfixCompletions else {
+                then(places, [])
+                return
+            }
+
+            let span = support.range(.read(field(receiver, "range")), in: buffer)
+            let lines = buffer.lines.map { "\($0)" }
+            guard let place = PostfixPlace.of(lines, from: (span.start.line, span.start.column), to: (span.end.line, span.end.column), caret: (position.line, position.column), width: support.tabSize) else {
+                then(places, [])
+                return
+            }
+
+            // The server has what is after `a!` for an optional still
+            // (Rikarin/Sable#6460; workaround, SableLang/Den#249).
+            let isForced = place.receiver.hasSuffix("!")
+            let subject = isForced ? PostfixSubject(type: "", kind: "") : PostfixSubject(type: BuildMessage.text(of: receiver, "type"), kind: BuildMessage.text(of: receiver, "typeKind"), isIterable: BuildMessage.flag(of: receiver, "iterable"))
+            if !place.isLast {
+                then(places, make(buffer, position, place, subject, false))
+                return
+            }
+
+            // Whether the expression is a statement by itself.
+            let start = TextPosition(line: place.start.0, column: place.start.1)
+            running.request("sable/placeKind", support.whereIs(start, in: document)) { answer in
+                then(places, make(buffer, position, place, subject, LanguageSupport.places(answer ?? .Null).contains(.Statement)))
+            }
         }
+    }
+
+    // Every place where the server says none.
+    static fn places(_ said: JsonValue) -> SnippetPlace[] {
+        let kind = BuildMessage.text(of: said, "kind")
+        return kind.isEmpty ? SnippetPlace.all : SnippetPlace.of(kind: kind, statements: BuildMessage.flag(of: said, "statements"))
     }
 
     // What the program being debugged holds under a place, as Markdown; empty

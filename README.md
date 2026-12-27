@@ -133,6 +133,10 @@ seconds; the bar under the editor says so.
   `$CLIPBOARD`, `$TM_FILENAME_BASE`, `$MODULE`, `$TYPE` (the type at the
   caret), `$CURRENT_YEAR` and others, which the library lists. Editor ▸ Insert
   Snippet picks one by name.
+- **Postfix templates:** type `.` and a name after an expression to write what
+  goes around it: `ready.if`, `name.iflet`, `items.for`, `result.match`,
+  `load().let`, and `guard`, `var`, `return`, `print` and `not`. The list marks
+  each as a template and has only those that fit the expression's type.
 - **Surround With:** select some code, then Editor ▸ Surround With… (or the
   editor's menu) to put it inside an `if`, `if let`, `for`, `while`, `do` /
   `catch`, `defer` or a closure, or in markup an `@if`, an `@for` or an
@@ -655,8 +659,7 @@ Each has an issue with what it will take.
   such as Sable's book; running an example; and your comments redrawn as you
   write them.
 - **Snippets:** dragging one into the editor
-  ([#156](https://github.com/SableLang/Den/issues/156)) and postfix templates
-  ([#158](https://github.com/SableLang/Den/issues/158)).
+  ([#156](https://github.com/SableLang/Den/issues/156)).
 - **Files:** dragging several files, drops from outside Den, and Finder's
   clipboard ([#75](https://github.com/SableLang/Den/issues/75)).
 - **More of the terminal** ([#13](https://github.com/SableLang/Den/issues/13)):

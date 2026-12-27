@@ -153,6 +153,49 @@ final class Snippets {
         return made
     }
 
+    // What the expression before the caret's `.` can become, by the names of
+    // the templates: each takes the expression out and puts its text in.
+    fn postfixed(in buffer: CodeBuffer, at position: TextPosition, _ place: PostfixPlace, _ subject: PostfixSubject, asStatement: Bool) -> CompletionItem[] {
+        if !isOffered {
+            return []
+        }
+
+        var made = PostfixTemplate.offered(for: subject, of: place.expression, asStatement: asStatement).map { Snippets.item($0, in: buffer, at: position, from: place.start, typed: place.typed) }
+        if let negated = PostfixTemplate.negated(subject, of: place.receiver) {
+            made.append(Snippets.item(negated, in: buffer, at: position, from: place.receiverStart, typed: place.typed))
+        }
+
+        return made
+    }
+
+    static fn item(_ template: PostfixTemplate, in buffer: CodeBuffer, at position: TextPosition, from start: (Int, Int), typed: String) -> CompletionItem {
+        // Over the longer names that begin with it, which the editor finds
+        // as good (SableLang/Anbu#2997; workaround, SableLang/Den#250).
+        let sorted = typed == template.name ? " \(typed)" : "~\(template.name)"
+        let shown = Snippet(name: template.name, shortcut: template.name, body: template.body).plain
+        var item = CompletionItem(template.name, kind: .Snippet, labelDetail: " template", detail: "Postfix template", documentation: CodeMarkup(markdown: "```sable\n\(shown)\n```"), sortText: sorted, insertText: template.body, isSnippet: true)
+        let begin = TextPosition(line: start.0, column: start.1)
+        if begin.line == position.line {
+            let line = "\(buffer.lines[position.line])".toArray().map { String([$0]) }
+            var end = position.column
+            while end < line.count && Snippets.isWord(line[end]) {
+                end += 1
+            }
+
+            item.insertRange = TextRange(start: begin, end: position)
+            item.replaceRange = TextRange(start: begin, end: TextPosition(line: position.line, column: end))
+        } else {
+            // An item takes the place of what is on the caret's line alone:
+            // the lines over it go with it, as an edit of their own.
+            let last = TextPosition(line: position.line, column: 0)
+            item.insertRange = TextRange(start: last, end: position)
+            item.replaceRange = item.insertRange
+            item.additionalEdits = [CodeTextEdit(range: TextRange(start: begin, end: last), text: "")]
+        }
+
+        return item
+    }
+
     static fn isWord(_ each: String) -> Bool => (each >= "a" && each <= "z") || (each >= "A" && each <= "Z") || (each >= "0" && each <= "9") || each == "_"
 
     // ---- The window -------------------------------------------------------------------------
