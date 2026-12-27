@@ -272,6 +272,17 @@ extension LanguageSupport {
     // Not in a string or a comment, where words are not code.
     fn watchCompletion(_ view: CodeEditor) {
         let open = view.isCompleting || view.isAwaitingCompletion
+        if !kind.isSable {
+            // An attribute's value is a string, and a class in it a name. The
+            // dashes are no part of a word to the editor, so each asks.
+            let wanted = !suggestsAsTyped ? "" : (open ? "<@.#:\"-" : LanguageSupport.markupTriggers)
+            if services.completionTriggerCharacters != wanted {
+                services.completionTriggerCharacters = wanted
+            }
+
+            return
+        }
+
         let wanted = !suggestsAsTyped ? "" : open ? "." : (LanguageSupport.inWords(view) ? "" : LanguageSupport.wordCharacters)
         if services.completionTriggerCharacters != wanted {
             services.completionTriggerCharacters = wanted

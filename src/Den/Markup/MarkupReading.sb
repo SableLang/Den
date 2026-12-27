@@ -1,0 +1,19 @@
+module Den
+
+import Den.Workspace
+
+// What a file of the project says that its markup and its sheets depend on.
+struct MarkupReading: Sendable {
+    let path: String
+    let tokens: StyleToken[]
+
+    // The names it registers for markup, where it is Sable.
+    let names: String[]
+
+    init(_ path: String, _ text: String) {
+        self.path = path
+        let isSable = path.hasSuffix(".sb")
+        tokens = !text.contains("--") ? [] : (isSable ? StyleTokenReader.tokens(inSable: text) : StyleTokenReader.tokens(in: text))
+        names = isSable ? MarkupNames.registered(in: text) : []
+    }
+}

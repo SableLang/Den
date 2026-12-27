@@ -19,7 +19,6 @@ extension DenApp {
     fn wireRename(_ document: Document) {
         let app = self
         renaming.apply = { plan in app.make(plan) }
-        language?.renames = { buffer, query, reply in app.rename(buffer, query, reply) }
         // Before the field and the editor: ⌘↩ in the field asks for the
         // preview. Escape in the field is the field's, whose question is
         // then cancelled (`watchRename`); with none open, as a file's rename
@@ -42,7 +41,7 @@ extension DenApp {
     // saying so, until it is told why not or that there is nothing for the
     // editor to do, as Den makes the edits itself.
     fn rename(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeTextEdit[]>) {
-        guard let support = language, let document = support.document(of: buffer), let running = support.server else {
+        guard let shown = documents?.items.first(where: { $0.buffer === buffer }), let support = support(for: shown), let document = support.document(of: buffer), let running = support.server else {
             refuse("the language server is not running", reply)
             return
         }
@@ -54,7 +53,8 @@ extension DenApp {
             return
         }
 
-        if !TypeFile.isName(newName) {
+        let token = support.token(at: query.position, in: buffer)
+        if !(token != none ? StyleTokenReader.isName(newName) : (support.kind.isSable ? TypeFile.isName(newName) : MarkupName.isName(newName))) {
             refuse("'\(newName)' is not a name", reply)
             return
         }
@@ -62,7 +62,13 @@ extension DenApp {
         let previewing = renaming.previewAsked
         let app = self
         renaming.previewAsked = false
+        if token != none {
+            rename(token: oldName, to: newName, support, previewing: previewing, reply)
+            return
+        }
+
         support.tell(document)
+        renaming.server = running
         ask(running, document.path, support.place(query.position, in: buffer), from: oldName, to: newName, previewing: previewing, accepted: { () in
             // Closed before the text is edited: an answer about a text since
             // edited is dropped, and would leave the field open.
@@ -71,6 +77,22 @@ extension DenApp {
         }) { why in app.refuse(why, reply) }
 
         renaming.reply = reply
+    }
+
+    // A design token's, in the sheets, the documents and the Sable strings
+    // that name it.
+    fn rename(token oldName: String, to newName: String, _ support: LanguageSupport, previewing: Bool, _ reply: CodeReply<CodeTextEdit[]>) {
+        if let (path, _) = support.tokens?.index.places(of: newName, declared: true).first {
+            refuse("there is a \(newName) already, in \(project.shortened(path))", reply)
+            return
+        }
+
+        let app = self
+        let edits = support.tokenPlaces(oldName, declared: false).map { ServerEdit(path: $0.path, range: $0.range, text: newName) }.toArray()
+        answered(edits, from: oldName, to: newName, moving: none, versions: [:], previewing: previewing, accepted: { () in
+            reply.answer([])
+            EffectScheduler.shared.flush()
+        }) { why in app.refuse(why, reply) }
     }
 
     // Renaming a file named after its type offers to rename the type too,
@@ -98,6 +120,7 @@ extension DenApp {
                     app.language?.tell(open)
                 }
 
+                app.renaming.server = running
                 app.ask(running, old, place, from: oldName, to: newName, moving: RenameMove(from: old, to: new), previewing: false, accepted: { () in }) { why in
                     app.console.write("Not renamed: \(why)", kind: "warning")
                     app.confirm("\(oldName) Cannot Be Renamed to \(newName)", why, "Rename the File Only", alone)
@@ -135,12 +158,11 @@ extension DenApp {
 
             app.renaming.question = none
             app.builder.say("Ready", "", "idle")
-            app.answered(answer, from: oldName, to: newName, moving: moving, versions: versions, previewing: previewing, accepted: accepted, refused: refused)
+            app.answered(ServerEdit.all(inWorkspaceEdit: answer ?? .Null), from: oldName, to: newName, moving: moving, versions: versions, previewing: previewing, accepted: accepted, refused: refused)
         }
     }
 
-    fn answered(_ answer: JsonValue?, from oldName: String, to newName: String, moving: RenameMove?, versions: [String: Int], previewing: Bool, accepted: () -> Void, refused: (String) -> Void) {
-        let edits = ServerEdit.all(inWorkspaceEdit: answer ?? .Null)
+    fn answered(_ edits: ServerEdit[], from oldName: String, to newName: String, moving: RenameMove?, versions: [String: Int], previewing: Bool, accepted: () -> Void, refused: (String) -> Void) {
         if edits.isEmpty {
             refused("the server found no uses of \(oldName)")
             return
@@ -368,7 +390,7 @@ extension DenApp {
         }
 
         renaming.question = none
-        language?.server?.cancel(id)
+        renaming.server?.cancel(id)
         builder.say("Ready", "", "idle")
         console.write("The rename was stopped")
         return true

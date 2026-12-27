@@ -1,0 +1,64 @@
+module Den
+
+// Which language server answers of a file, and what each is told of Den.
+extension DenApp {
+    fn wireSupport(_ support: LanguageSupport) {
+        let app = self
+        support.checked = { app.diagnose() }
+        support.changed = { app.serve() }
+        support.uses = { found, title in app.relations.list(found, as: title) }
+        support.usesWanted = { position, document in app.relations.findUses(of: position, in: document) }
+        support.renames = { buffer, query, reply in app.rename(buffer, query, reply) }
+        support.moreCompletions = { buffer, position, places in app.snippets.offered(in: buffer, at: position, places) }
+    }
+
+    fn wireMarkup() {
+        let app = self
+        markups.make = {
+            let documents = app.documents!
+            let made = LanguageSupport(.markup, project: app.project, documents: documents, console: app.console, issues: app.issues)
+            made.tokens = app.markups.tokens
+            made.showsDark = { app.layout.scheme.peek() != "light" }
+            app.wireSupport(made)
+            made.isPicking = { app.colorPopover?.isOpen ?? false }
+            made.sable = app.language
+            app.tune(made)
+            return made
+        }
+
+        markups.tokens.changed = { wide in
+            for each in app.markups.all {
+                each.listTokenIssues()
+            }
+
+            if app.showing.map({ MarkupSupports.isMarkup($0.path) }) ?? false {
+                app.diagnose()
+                // The colours of the tokens.
+                if wide {
+                    app.editor?.refreshLanguageServices()
+                }
+            }
+        }
+    }
+
+    // Every language server there is.
+    var supports: LanguageSupport[] {
+        get {
+            var all = markups.all
+            if let sable = language {
+                all.append(sable)
+            }
+
+            return all
+        }
+    }
+
+    // The one that answers of a file: Sable's but for markup and sheets.
+    fn support(for document: OpenDocument?) -> LanguageSupport? {
+        guard let shown = document, MarkupSupports.isMarkup(shown.path) else {
+            return language
+        }
+
+        return markups.support(for: shown)
+    }
+}

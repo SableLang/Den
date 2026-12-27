@@ -1,0 +1,25 @@
+module Den.Workspace
+
+/// The folder whose `ui` a document or a sheet is in: what Anbu's language
+/// server is started on, as it reads the `ui` of its folder.
+public enum MarkupRoot {
+    /// Of a file, in a project's folder; the project's own where it is in no
+    /// `ui`.
+    ///
+    /// ```sable
+    /// assert(MarkupRoot.of("/p/ui/components/a.axml", in: "/p") == "/p")
+    /// assert(MarkupRoot.of("/p/app/ui/a.axml", in: "/p") == "/p/app")
+    /// assert(MarkupRoot.of("/p/docs/a.axml", in: "/p") == "/p")
+    /// ```
+    public static fn of(_ path: String, in project: String) -> String {
+        let parts = WholePath.slashed(path).split("/").map { String($0) }.toArray()
+        let above = WholePath.isBelow(path, project) ? WholePath.slashed(project).split("/").toArray().count : 1
+        if parts.count > above {
+            for at in above..<parts.count - 1 where parts[at] == "ui" {
+                return parts[0..<at].toArray().joined(separator: "/")
+            }
+        }
+
+        return project
+    }
+}

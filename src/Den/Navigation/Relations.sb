@@ -13,6 +13,12 @@ import Den.Workspace
 final class Relations: ProjectPart {
     var language: LanguageSupport? = none
 
+    // The one that answers of a file: Sable's, or that of its markup.
+    var support: ((OpenDocument) -> LanguageSupport?)? = none
+
+    // Whether the uses last asked for were of a name in markup.
+    let asksMarkup: Signal<Bool> = Signal(false)
+
     // "uses", "calls" or "types".
     let mode: Signal<String> = Signal("uses")
     let uses: Signal<NamedUse[]> = Signal([], in: .shared, equals: (a, b) => false)
@@ -83,11 +89,12 @@ final class Relations: ProjectPart {
     // ---- Uses ----------------------------------------------------------------
 
     fn findUses(of position: TextPosition, in document: OpenDocument) {
-        guard let support = language, support.asking("Find Uses") else {
+        guard let support = support?(document) ?? language, support.asking("Find Uses") else {
             return
         }
 
         asked["uses"] = AskedPlace(document, position)
+        asksMarkup.value = !support.kind.isSable
         let relations = self
         let name = support.word(at: position, in: document.buffer)
         let number = began("uses", "Uses of \(name)")

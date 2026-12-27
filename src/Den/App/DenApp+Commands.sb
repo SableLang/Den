@@ -51,7 +51,7 @@ extension DenApp {
     fn atCaret(_ id: String, _ title: String, _ chord: String, _ run: @escaping (LanguageSupport, TextPosition, OpenDocument) -> Void) {
         let app = self
         command(id, title, "Navigate", chord, when: { app.editor != none && app.showing != none }) {
-            if let view = app.editor, let shown = app.showing, let support = app.language {
+            if let view = app.editor, let shown = app.showing, let support = app.support(for: shown) {
                 run(support, view.caret, shown)
             }
         }
@@ -250,16 +250,20 @@ extension DenApp {
         editing("showHover", "Show Quick Help", "Editor", CodeEditorCommands.showHover)
         command("quickFix", "Show Code Actions…", "Editor", "Ctrl+Shift+Period") {
             if let view = app.editor {
-                app.language?.wantsActions = true
+                let support = app.support(for: app.showing)
+                support?.wantsActions = true
                 view.document?.focus(view)
                 view.showCodeActions()
-                app.language?.services.scheduler.flush()
-                app.language?.wantsActions = false
+                support?.services.scheduler.flush()
+                support?.wantsActions = false
             }
         }
 
         shownEditing.append(CodeEditorCommands.quickFix)
-        command("restartLanguageServer", "Restart Language Server", "Editor") { app.language?.start(app.project) }
+        command("restartLanguageServer", "Restart Language Server", "Editor") {
+            app.language?.start(app.project)
+            app.markups.restart()
+        }
 
         registerToolchain()
         registerSourceControl()
@@ -267,6 +271,7 @@ extension DenApp {
         registerRepositories()
         registerGitHub()
         registerFiles()
+        registerMarkup()
         registerSettings()
         registerSnippets()
         registerSymbols()
@@ -424,7 +429,7 @@ extension DenApp {
         }
 
         let palette = self.palette
-        if let support = language, support.isRunning && support.serves(shown) {
+        if let support = support(for: shown), support.isRunning && support.serves(shown) {
             support.symbols(of: shown) { found in palette.toggle(DenApp.merged(found, notes), placeholder: "Go to Symbol") }
         } else if !notes.isEmpty {
             palette.toggle(notes, placeholder: "Go to Symbol")
@@ -494,6 +499,10 @@ extension DenApp {
                 }
 
                 DenApp.item(in: menu, "New Snippet from Selection…") { app.makeSnippet() }
+            }
+
+            for (id, label) in [("editColor", "Edit Color…"), ("extractComponent", "Extract Component…")] where registry.commands.contains(where: { $0.id == id && $0.canExecute }) {
+                DenApp.item(in: menu, label) { _ = registry.execute(id) }
             }
 
             DenApp.item(in: menu, "New Template from This File…") { app.makeTemplate() }

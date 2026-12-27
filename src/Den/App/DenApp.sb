@@ -143,6 +143,7 @@ public final class DenApp {
     // Getting round by what the code means: what a name is to others, what
     // the file shown declares, what the compiler knows written into it, the
     // lines marked, and the libraries' types.
+    let markups: MarkupSupports
     let relations: Relations = Relations()
     let outline: FileOutline = FileOutline()
     let codeNotes: CodeNotes = CodeNotes()
@@ -229,7 +230,12 @@ public final class DenApp {
     var mergeClass: String => mergeShown.value.isEmpty ? "hidden" : ""
 
     // What the language server says of itself, in the bar under the editor.
-    var languageStatus: String => language?.status.value ?? ""
+    var languageStatus: String {
+        get {
+            let said = markups.status.value
+            return said.isEmpty ? language?.status.value ?? "" : said
+        }
+    }
 
     // Made once the window is open (`start`); the last two only on a Mac.
     var application: UiApplication? = none
@@ -297,6 +303,11 @@ public final class DenApp {
     // Edit Breakpoint's popover, and the point it is put under.
     var breakPopover: Popover? = none
     var breakAnchor: Element? = none
+
+    // The colour popover, and what it is moved to (DenApp+Colors).
+    var colorPopover: Popover? = none
+    var colorAnchor: Element? = none
+    let colors: ColorEditing = ColorEditing()
     var marksStale: Bool = true
 
     // The failed tests' zones in the editor (`showTestFailures`), the
@@ -404,7 +415,8 @@ public final class DenApp {
         crashes = CrashList(project: opened, archives: archives)
         compiled = CompiledCode(project: opened, console: console)
         profiler = Profiler(project: opened)
-        parts = [builder, debugger, moduleMoves, finder, todos, relations, bookmarks, libraries, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, heap, gauges, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
+        markups = MarkupSupports(project: opened)
+        parts = [builder, debugger, moduleMoves, finder, todos, markups, relations, bookmarks, libraries, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, heap, gauges, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
     }
 
     // Where the view's source is, for `--hot-reload` to read: the `ui` folder
@@ -520,7 +532,7 @@ public final class DenApp {
         palette.follow()
         let scope = rootScope()
         host.mount("app.axml", in: document.root, scope: scope)
-        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("profiler.axml", "profilerHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("organizer.axml", "organizerHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost")] {
+        for (view, hostName) in [("toolbar.axml", "toolbarHost"), ("navigator.axml", "navigatorHost"), ("editor.axml", "editorHost"), ("debug.axml", "debugHost"), ("inspectors.axml", "inspectorsHost"), ("palette.axml", "paletteHost"), ("options.axml", "optionsHost"), ("breakpoint.axml", "breakpointHost"), ("settings.axml", "settingsHost"), ("welcome.axml", "welcomeHost"), ("packages.axml", "packagesHost"), ("memory.axml", "memoryHost"), ("profiler.axml", "profilerHost"), ("coverage.axml", "coverageHost"), ("gallery.axml", "galleryHost"), ("benchmarks.axml", "benchmarksHost"), ("fuzzing.axml", "fuzzingHost"), ("bindings.axml", "bindingsHost"), ("organizer.axml", "organizerHost"), ("toolchains.axml", "toolchainsHost"), ("snippets.axml", "snippetsHost"), ("symbols.axml", "symbolsHost"), ("diagrams.axml", "diagramsHost"), ("documentation.axml", "documentationHost"), ("github.axml", "githubHost"), ("rename.axml", "renameHost"), ("color.axml", "colorHost")] {
             if let parent = scope.element(named: hostName) {
                 host.mount(view, in: parent, scope: scope)
             } else {
@@ -575,13 +587,12 @@ public final class DenApp {
         documents.caret = { app.editor?.caret ?? .start }
         documents.go = { position in app.reveal(position) }
         documents.closed = { document in
-            language.forget(document)
+            app.support(for: document)?.forget(document)
             app.forgetLines([ProjectChange(document.path, .Modified)])
         }
 
         documents.saved = { document in app.saved(document) }
-        language.checked = { app.diagnose() }
-        language.changed = { app.serve() }
+        wireSupport(language)
         issues.changed = { () in
             app.diagnose()
             app.navigator.mark(issues: app.issues.shown.peek(), path: { app.issues.path(of: $0) })
@@ -638,6 +649,7 @@ public final class DenApp {
         wireFiles()
         wireSettings()
         wireSnippets()
+        wireMarkup()
         wireSymbols()
         wireDiagrams()
         wireCanvas()
@@ -815,6 +827,7 @@ public final class DenApp {
     fn wire(_ scope: MarkupScope, _ document: Document) {
         navBar = scope.element(named: "navBar")
         wireBreakpoints(scope)
+        wireColors(scope)
         navigatorArea = scope.element(named: "navigatorHost")
         canvasHost = scope.element(named: "canvasHost")
         editorHost = scope.element(named: "editorHost")
@@ -848,7 +861,7 @@ public final class DenApp {
             let app = self
             EventRouter.addHandler(CodeLocationOpenedEvent.self, on: view) { _, event in
                 let place = event.args.location
-                if app.language?.opened(place) ?? false {
+                if app.support(for: app.showing)?.opened(place) ?? false {
                     return
                 }
 
@@ -910,6 +923,10 @@ public final class DenApp {
         let app = self
         _ = Effect {
             _ = layout.scheme.value
+            if app.showing.map({ MarkupSupports.isMarkup($0.path) }) ?? false {
+                app.editor?.refreshLanguageServices()
+            }
+
             app.applyTheme(document)
         }
 
@@ -1046,7 +1063,8 @@ public final class DenApp {
         }
 
         snippets.shownLanguage = Snippets.language(of: shown.language.name)
-        if let support = language, support.isRunning && support.serves(shown) {
+        markups.begin(for: shown)
+        if let support = support(for: shown), support.isRunning && support.serves(shown) {
             view.languageServices = support.services
         } else {
             view.languageServices = snippets.offers(shown.language.name) ? snippets.services : none
@@ -1093,7 +1111,7 @@ public final class DenApp {
     // What the language server and the last build said is wrong with the file
     // shown, under the text it is about.
     fn diagnose() {
-        guard let view = editor, let shown = showing, let support = language, !issuesHeld else {
+        guard let view = editor, let shown = showing, let support = support(for: shown), !issuesHeld else {
             return
         }
 
@@ -1383,7 +1401,7 @@ public final class DenApp {
         follow()
         language?.poll()
         if let view = editor {
-            language?.watchCompletion(view)
+            support(for: showing)?.watchCompletion(view)
         }
 
         followNavigation()

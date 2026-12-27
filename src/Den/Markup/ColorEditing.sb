@@ -1,0 +1,39 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Sable.Drawing
+
+// The colour popover's: what it was opened on, and the colour picked, put
+// in the file as it closes, so that one Undo takes it back.
+final class ColorEditing {
+    let edited: Signal<ColorEdit[]> = Signal([], equals: { _, _ in false })
+    var picked: Color? = none
+    var write: ((ColorEdit, Color) -> Void)? = none
+    var open: ((ServerLocation) -> Void)? = none
+
+    fn show(_ edit: ColorEdit) {
+        picked = none
+        edited.value = [edit]
+    }
+
+    fn pick(_ color: Color) {
+        picked = color
+    }
+
+    fn openPlace(_ place: ServerLocation) {
+        open?(place)
+    }
+
+    fn turned(_ isOpen: Bool) {
+        if isOpen {
+            return
+        }
+
+        if let edit = edited.peek().first, let color = picked, color.hex != edit.color.hex {
+            write?(edit, color)
+        }
+
+        picked = none
+    }
+}

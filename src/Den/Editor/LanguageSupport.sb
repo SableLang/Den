@@ -7,8 +7,8 @@ import Den.Workspace
 import Sable.IO
 import Sable.Serialize.Json
 
-// Sable's language server for the project open: started with the project,
-// told of every open Sable file as it is typed in, and asked on behalf of
+// A language server for the project open: Sable's, started with the project,
+// or Anbu's for its markup (MarkupSupports). It is told of every open file it serves as it is typed in, and asked on behalf of
 // the editor (`services`, in LanguageSupport+Services.sb) and of the commands
 // that go from file to file (LanguageSupport+Navigation.sb).
 //
@@ -18,10 +18,26 @@ final class LanguageSupport {
     // What a word starts with, or a member's name after.
     static let wordCharacters: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_."
 
+    let kind: ServerKind
+
+    // The folder it is started on, and the design tokens, where it is
+    // Anbu's.
+    var folder: String = ""
+    var tokens: MarkupTokens? = none
+
+    // Sable's, asked where a name is declared that Anbu's does not know.
+    var sable: LanguageSupport? = none
+
+    // Whether Den is shown dark, for a token's colour.
+    var showsDark: (() -> Bool)? = none
+
+    // Whether the colour popover is open, over which no help is shown.
+    var isPicking: (() -> Bool)? = none
+
     let documents: Documents
     let console: Console
     let issues: IssueList
-    let services: CodeLanguageServices = CodeLanguageServices("sable")
+    let services: CodeLanguageServices
 
     // What the bar under the editor says of it; empty while all is well.
     let status: Signal<String> = Signal("")
@@ -86,32 +102,38 @@ final class LanguageSupport {
     // underline it, so its uses are listed only when it is opened (`opened`).
     var declaredAt: (CodeLocation, OpenDocument, TextPosition)? = none
 
-    init(project: Project, documents: Documents, console: Console, issues: IssueList) {
+    init(_ kind: ServerKind = .sable, project: Project, documents: Documents, console: Console, issues: IssueList) {
+        self.kind = kind
+        services = CodeLanguageServices(kind.isSable ? "sable" : "axml")
         self.project = project
         self.documents = documents
         self.console = console
         self.issues = issues
-        provide()
+        if kind.isSable {
+            provide()
+        } else {
+            provideMarkup()
+        }
     }
 
     var isRunning: Bool => server?.isRunning ?? false
 
     // Whether the server is to be asked about a file: a scratch file too,
     // which it reads with the package's modules.
-    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && !document.isGenerated && !document.isUnread && !document.isLarge && document.path.hasSuffix(".sb")
+    fn serves(_ document: OpenDocument) -> Bool => !document.isUntitled && !document.isGenerated && !document.isUnread && !document.isLarge && kind.serves(document.path) && (kind.isSable || MarkupRoot.of(document.path, in: "\(project.root)") == folder)
 
     // Starts the server on a project, in the place of the one running; one
     // that is no package has none.
-    fn start(_ opened: Project) {
+    fn start(_ opened: Project, in place: String = "") {
         stop()
         project = opened
-        issues.checked = [:]
-        issues.stale = true
-        if !opened.isPackage {
+        folder = place.isEmpty ? "\(opened.root)" : place
+        issues.forget(by: kind.name)
+        if kind.isSable && !opened.isPackage {
             return
         }
 
-        let started = LanguageServer(in: "\(opened.root)", scratches: Scratches.folder)
+        let started = kind.isSable ? LanguageServer(in: folder, scratches: Scratches.folder) : LanguageServer(in: folder, program: MarkupServer.program, arguments: [MarkupServer.option])
         server = started
         readSources()
         let support = self
@@ -130,7 +152,7 @@ final class LanguageSupport {
         }
 
         started.ended = { reason in
-            support.console.write("The language server ended\(reason.isEmpty ? "" : ": \(reason)"). Editor ▸ Restart Language Server starts it again.", kind: "error")
+            support.console.write("The \(support.kind.name) language server ended\(reason.isEmpty ? "" : ": \(reason)"). Editor ▸ Restart Language Server starts it again.", kind: "error")
             support.changed?()
         }
 
@@ -143,7 +165,7 @@ final class LanguageSupport {
         questions = []
         found = [:]
         offered = [:]
-        for document in documents.items {
+        for document in documents.items where kind.serves(document.path) {
             document.toldAs = ""
         }
     }
@@ -234,7 +256,7 @@ final class LanguageSupport {
         document.checkedVersion = found[document.path] != none && !document.dirty.peek() ? version : -1
         running.notify("textDocument/didOpen", object([member("textDocument", object([
             member("uri", text(FileUri.of(document.path))),
-            member("languageId", text("sable")),
+            member("languageId", text(kind.language(of: document.path) ?? kind.name)),
             member("version", integer(version)),
             member("text", text(document.buffer.text)),
         ]))]))
@@ -243,7 +265,7 @@ final class LanguageSupport {
     // Tells the server what happened to the project's files: it reads those
     // that are not open here from the disk.
     fn follow(_ changes: ProjectChange[]) {
-        if project.isPackage && server == none {
+        if kind.isSable && project.isPackage && server == none {
             start(project)
             return
         }
@@ -256,16 +278,16 @@ final class LanguageSupport {
         for change in changes {
             // More than it can be told of by name: it reads all of it again.
             if change.kind == .Rescan {
-                start(project)
+                start(project, in: folder)
                 return
             }
 
-            if change.path.hasSuffix(".sb") || WholePath.slashed(change.path).hasSuffix("/sable.lock") {
+            if kind.serves(change.path) || (kind.isSable && WholePath.slashed(change.path).hasSuffix("/sable.lock")) {
                 told.append(event(change.path, change.kind))
             } else if change.kind == .Created {
                 // A folder moved here is told of without what is in it.
                 for file in Project.files(in: FilePath(change.path)) {
-                    if file.path.hasSuffix(".sb") && !changes.contains(where: { $0.path == file.path }) {
+                    if kind.serves(file.path) && !changes.contains(where: { $0.path == file.path }) {
                         told.append(event(file.path, .Created))
                     }
                 }
@@ -293,7 +315,7 @@ final class LanguageSupport {
     }
 
     fn readSources() {
-        sources = project.files().map { $0.path }.filter { $0.hasSuffix(".sb") }
+        sources = project.files().map { $0.path }.filter { self.kind.serves($0) }
     }
 
     // A file was closed, or saved under another name.
@@ -301,6 +323,10 @@ final class LanguageSupport {
         if !document.toldAs.isEmpty {
             server?.notify("textDocument/didClose", object([member("textDocument", object([member("uri", text(FileUri.of(document.toldAs)))]))]))
             document.toldAs = ""
+        }
+
+        if !kind.isSable && kind.serves(document.path) {
+            issues.check(project.shortened(document.path), [], by: LanguageSupport.tokensName)
         }
     }
 
@@ -331,9 +357,17 @@ final class LanguageSupport {
             }
         }
 
+        list(path)
+        if let tell = checked, documents.active?.path == path {
+            tell()
+        }
+    }
+
+    // What the server found in a file, in the issues.
+    fn list(_ path: String) {
         let file = project.shortened(path)
         var listed: Issue[] = []
-        for each in itemsOf(said) {
+        for each in problems(of: path) {
             let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
             // A hint is for the text it is under, not for a list.
             if level < 4 {
@@ -349,10 +383,7 @@ final class LanguageSupport {
             }
         }
 
-        issues.check(file, listed)
-        if let tell = checked, documents.active?.path == path {
-            tell()
-        }
+        issues.check(file, listed, by: kind.name)
     }
 
     // What the server found in a file, for the editor to underline; none
@@ -363,7 +394,7 @@ final class LanguageSupport {
             return []
         }
 
-        guard let said = found[document.path] else {
+        if found[document.path] == none {
             return []
         }
 
@@ -372,7 +403,7 @@ final class LanguageSupport {
         }
 
         var made: CodeDiagnostic[] = []
-        for each in itemsOf(said) {
+        for each in problems(of: document.path) {
             let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
             let code = field(each, "code").flatMap { asText($0) } ?? ""
             let message = field(each, "message").flatMap { asText($0) } ?? ""
@@ -383,6 +414,7 @@ final class LanguageSupport {
             ))
         }
 
+        made.append(contentsOf: tokenMarks(of: document))
         return made
     }
 

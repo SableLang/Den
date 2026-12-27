@@ -1,0 +1,27 @@
+@component ColorShadeRow
+@tag color-shade-row
+@param shade: ColorShade
+@event opened: ServerLocation
+<!-- What a design token is in one theme: its colour, and where it is given. -->
+<style>
+    /* A row of a pop-up button's list (`option` in controls.acss). */
+    :host { @apply flex items-center gap-2 text-[13px] text-fg; cursor: pointer; min-width: 220px; padding: 3px 10px; border-radius: 4px; }
+    :host:hover { background-color: var(--bezel-menu-selection); color: #ffffff; }
+    shade-swatch { @apply shrink-0 rounded-sm border border-line; width: 14px; height: 14px; }
+    shade-theme { @apply shrink-0; width: 40px; }
+    shade-value { @apply grow justify-end font-mono text-[12px]; white-space: pre; }
+</style>
+<shade-swatch use:placed="@fill" on:click="@go"/>
+<shade-theme on:click="@go">@shade.theme</shade-theme>
+<shade-value on:click="@go">@value</shade-value>
+
+@code {
+    var fill: String => "background-color: \(shade.color.map { $0.hex } ?? "transparent")"
+    var value: String => shade.value.isEmpty ? "No value" : shade.value
+
+    fn go() {
+        if let place = shade.place {
+            opened(place)
+        }
+    }
+}

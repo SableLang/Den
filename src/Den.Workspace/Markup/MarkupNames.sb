@@ -1,0 +1,61 @@
+module Den.Workspace
+
+/// What a program gives its markup by name, beyond Anbu's own: events and
+/// directives its Sable code registers, and the previews' element. The
+/// controls it declares, Anbu's language server knows.
+public enum MarkupNames {
+    static let marks: String[] = ["register(event: \"", "MarkupDirective(\""]
+
+    /// The names a Sable file registers.
+    ///
+    /// ```sable
+    /// let text = "types.register(event: \"chosen\", Chosen.self)\nMarkupDirective(\"placed\", String.self)\nPreviewTypes.register(into: &types)"
+    /// assert(MarkupNames.registered(in: text) == ["chosen", "placed", "PreviewView"])
+    /// assert(MarkupNames.registered(in: "let a = \"chosen\"").isEmpty)
+    /// ```
+    public static fn registered(in text: String) -> String[] {
+        var made: String[] = []
+        for mark in marks where text.contains(mark) {
+            for part in text.split(mark).dropFirst(1) {
+                made.append(String(String(part).prefix(while: { $0 != '"' })))
+            }
+        }
+
+        if text.contains("PreviewTypes.register(") {
+            made.append("PreviewView")
+        }
+
+        return made
+    }
+
+    /// Whether a mistake Anbu's language server says is none, as the program
+    /// has what it does not know of: by the mistake's code and its message.
+    ///
+    /// ```sable
+    /// let names = ["chosen", "placed", "PreviewView"]
+    /// assert(MarkupNames.isMistaken("M312", "'chosen' is not an event", registered: names))
+    /// assert(!MarkupNames.isMistaken("M312", "'clik' is not an event", registered: names))
+    /// assert(MarkupNames.isMistaken("M344", "'use:placed' names no directive: register it", registered: names))
+    /// assert(MarkupNames.isMistaken("M301", "'PreviewView' is not an element type", registered: names))
+    /// assert(MarkupNames.isMistaken("", "'@apply' is an at-rule this engine has no reading of, so", registered: []))
+    /// assert(!MarkupNames.isMistaken("", "'@aply' is an at-rule this engine has no reading of, so", registered: []))
+    /// ```
+    public static fn isMistaken(_ code: String, _ message: String, registered names: String[]) -> Bool {
+        let parts = message.split("'").map { String($0) }.toArray()
+        let index = message.hasPrefix("'") ? 1 : 0
+        guard parts.count > index else {
+            return false
+        }
+
+        // An empty part before the first quote may be left out.
+        let said = parts[0].isEmpty ? parts[index] : parts[0]
+        return match code {
+            case "M301", "M312" => names.contains(said)
+            case "M344"         => said.hasPrefix("use:") && names.contains(String(said.dropFirst(4)))
+            // An icon by its name: the icons there are, the program loads.
+            case "M304" => message.contains("IconArt")
+            // The utilities' at-rules, which the program's sheets are read with.
+            case _ => code.isEmpty && ["@apply", "@theme", "@utility", "@source"].contains(said) && message.contains("at-rule")
+        }
+    }
+}

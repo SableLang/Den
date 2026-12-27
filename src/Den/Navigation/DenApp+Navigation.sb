@@ -52,6 +52,7 @@ extension DenApp {
     fn wireNavigation(_ language: LanguageSupport) {
         let app = self
         relations.language = language
+        relations.support = { document in app.support(for: document) }
         relations.open = { path, line, column in app.open(path, line: line, column: column) }
         relations.present = { app.layout.show(navigator: "relations") }
         relations.rename = { path, line, column in
@@ -59,8 +60,6 @@ extension DenApp {
             app.editor?.execute(CodeEditorCommands.rename)
         }
 
-        language.uses = { found, title in app.relations.list(found, as: title) }
-        language.usesWanted = { position, document in app.relations.findUses(of: position, in: document) }
         bookmarks.keep = { all in
             app.schemes.settings.bookmarks = all
             app.schemes.keep()
@@ -78,7 +77,7 @@ extension DenApp {
 
     // Once a frame.
     fn followNavigation() {
-        outline.poll(showing, language)
+        outline.poll(showing, support(for: showing))
         if let view = editor {
             let path = showing?.path ?? ""
             codeNotes.poll(showing, in: view, language, tests: codeNotes.runs && !path.isEmpty ? tests.cases(in: path) : [], symbols: outline.symbols.peek())

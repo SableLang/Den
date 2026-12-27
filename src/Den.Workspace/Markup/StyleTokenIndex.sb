@@ -1,0 +1,190 @@
+module Den.Workspace
+
+/// The design tokens of a project: where each is given a value, in which
+/// theme, and where it is used; and what is wrong with them.
+public struct StyleTokenIndex: Sendable {
+    /// What each file names, by its path.
+    public private(set) var files: [String: StyleToken[]] = [:]
+
+    /// The tokens the toolkit gives, light and dark, which no file declares.
+    public var given: [String: (String, String)] = [:]
+
+    // Those the files declare, by name.
+    var declared: [String: StyleToken[]] = [:]
+
+    // Those a Sable file names: what the program may set.
+    var named: [String: Bool] = [:]
+
+    public init() { }
+
+    /// Takes a file's tokens, in the place of those it had; none for one
+    /// that is gone.
+    public mutating fn take(_ path: String, _ tokens: StyleToken[]?) {
+        take([(path, tokens)])
+    }
+
+    /// Several files at once.
+    public mutating fn take(_ all: (String, StyleToken[]?)[]) {
+        for (path, tokens) in all {
+            files[path] = tokens
+        }
+
+        declared = [:]
+        named = [:]
+        for (path, tokens) in files {
+            for each in tokens {
+                if each.isDeclaration {
+                    declared[each.name, default: []].append(each)
+                } else if path.hasSuffix(".sb") {
+                    named[each.name] = true
+                }
+            }
+        }
+    }
+
+    /// Forgets every file.
+    public mutating fn clear() {
+        files = [:]
+        take([])
+    }
+
+    /// Where a token is written, by file: where it is given a value alone,
+    /// or everywhere.
+    ///
+    /// ```sable
+    /// var index = StyleTokenIndex()
+    /// index.take("b.acss", StyleTokenReader.tokens(in: "x { color: var(--ink); }"))
+    /// index.take("a.acss", StyleTokenReader.tokens(in: ":root { --ink: #111; }"))
+    /// assert(index.places(of: "--ink", declared: false).map({ $0.0 }) == ["a.acss", "b.acss"])
+    /// assert(index.places(of: "--ink", declared: true).count == 1)
+    /// ```
+    public fn places(of name: String, declared only: Bool) -> (String, StyleToken)[] {
+        var made: (String, StyleToken)[] = []
+        for path in files.map({ $0.0 }).sorted() {
+            for each in files[path] ?? [] where each.name == name && (!only || each.isDeclaration) {
+                made.append((path, each))
+            }
+        }
+
+        return made
+    }
+
+    /// The token at a place of a file, its line and column from 0.
+    public fn token(at line: Int, _ column: Int, in path: String) -> StyleToken? {
+        return files[path]?.first(where: { $0.line == line && $0.column <= column && column <= $0.column + $0.name.count })
+    }
+
+    /// The names there are, for completion.
+    public var names: String[] {
+        get {
+            var made = declared.map { $0.0 }.toArray()
+            for (name, _) in given where declared[name] == none {
+                made.append(name)
+            }
+
+            return made.sorted()
+        }
+    }
+
+    /// What a token is in a theme, through the tokens its value names; none
+    /// where it is not known.
+    ///
+    /// ```sable
+    /// var index = StyleTokenIndex()
+    /// index.given["--accent"] = ("#00f", "#08f")
+    /// index.take("a", StyleTokenReader.tokens(in: ":root { --ink: #111; --edge: var(--ink); --loop: var(--loop); } .theme-dark { --ink: #eee; }"))
+    /// assert(index.value(of: "--edge", dark: false) == "#111" && index.value(of: "--edge", dark: true) == "#eee")
+    /// assert(index.value(of: "--accent", dark: true) == "#08f")
+    /// assert(index.value(of: "--loop", dark: true) == none && index.value(of: "--no", dark: true) == none)
+    /// ```
+    public fn value(of name: String, dark: Bool) -> String? {
+        var wanted = name
+        for _ in 0..<12 {
+            let all = declared[wanted] ?? []
+            let mine: StyleTheme = dark ? .Dark : .Light
+            var said = (all.first(where: { $0.theme == mine }) ?? all.first(where: { $0.theme == .Every }))?.value
+            if said == none, let (light, night) = given[wanted] {
+                said = dark ? night : light
+            }
+
+            guard let value = said else {
+                return none
+            }
+
+            guard value.hasPrefix("var("), let inner = StyleTokenReader.tokens(in: value).first else {
+                return value
+            }
+
+            wanted = inner.name
+        }
+
+        return none
+    }
+
+    /// What is wrong in a file: a token used that nothing gives a value,
+    /// and one given a value in one theme alone.
+    ///
+    /// ```sable
+    /// var index = StyleTokenIndex()
+    /// index.take("a", StyleTokenReader.tokens(in: ":root { --ink: #111; } .theme-dark { --ink: #eee; --glow: #fff; }"))
+    /// index.take("b", StyleTokenReader.tokens(in: "x { color: var(--imk); fill: var(--ink); }"))
+    /// assert(index.problems(in: "b").map({ $0.1 }) == ["no sheet gives '--imk' a value: did you mean '--ink'?"])
+    /// assert(index.problems(in: "a").map({ $0.1 }) == ["'--glow' has a value in the dark theme alone"])
+    /// ```
+    public fn problems(in path: String) -> (StyleToken, String)[] {
+        var made: (StyleToken, String)[] = []
+        for each in files[path] ?? [] {
+            if given[each.name] != none || named[each.name] != none {
+                continue
+            }
+
+            let all = declared[each.name] ?? []
+            if each.isNeeded && all.isEmpty {
+                let near = nearest(to: each.name).map { ": did you mean '\($0)'?" } ?? ""
+                made.append((each, "no sheet gives '\(each.name)' a value\(near)"))
+            } else if each.isDeclaration && each.theme != .Every && !all.contains(where: { $0.theme != each.theme }) {
+                made.append((each, "'\(each.name)' has a value in the \(each.theme == .Dark ? "dark" : "light") theme alone"))
+            }
+        }
+
+        return made
+    }
+
+    // The name one mistyped was meant to be: no more than two letters off.
+    fn nearest(to name: String) -> String? {
+        var best: String? = none
+        var least = 3
+        for each in names {
+            let far = StyleTokenIndex.distance(name.toArray(), each.toArray(), least)
+            if far < least {
+                least = far
+                best = each
+            }
+        }
+
+        return best
+    }
+
+    // How many letters are to be put in, taken out or changed; `most` where
+    // it is that many or more.
+    static fn distance(_ a: Char[], _ b: Char[], _ most: Int) -> Int {
+        if (a.count - b.count).abs() >= most {
+            return most
+        }
+
+        var row = (0...b.count).map { $0 }.toArray()
+        for i in 0..<a.count {
+            var corner = row[0]
+            row[0] = i + 1
+            for j in 0..<b.count {
+                let changed = corner + (a[i] == b[j] ? 0 : 1)
+                corner = row[j + 1]
+                var least = changed < corner + 1 ? changed : corner + 1
+                least = least < row[j] + 1 ? least : row[j] + 1
+                row[j + 1] = least
+            }
+        }
+
+        return row[b.count] < most ? row[b.count] : most
+    }
+}

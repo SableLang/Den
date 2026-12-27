@@ -1,0 +1,209 @@
+module Den.Workspace
+
+/// Reads the tokens a sheet, a document or a Sable file names, comments
+/// aside.
+public struct StyleTokenReader {
+    let text: Char[]
+    var at: Int = 0
+    var line: Int = 0
+    var lineStart: Int = 0
+    var found: StyleToken[] = []
+
+    // The rules around the place read, by what is before their `{`.
+    var preludes: String[] = []
+    var statement: Int = 0
+
+    // Whether what comes next begins a declaration.
+    var begins: Bool = true
+
+    init(_ text: String) {
+        self.text = text.toArray()
+    }
+
+    /// The tokens of a sheet or of a document of markup.
+    ///
+    /// ```sable
+    /// let sheet = ":root {\n    --ink: #111; /* --not */\n    --line: var(--ink);\n}\n.theme-dark { --ink: #eee; }\na { color: var( --ink); border: var(--gone, red); }"
+    /// let all = StyleTokenReader.tokens(in: sheet)
+    /// assert(all.map({ $0.name }) == ["--ink", "--line", "--ink", "--ink", "--ink", "--gone"])
+    /// assert(all[0].value == "#111" && all[0].line == 1 && all[0].column == 4 && all[0].theme == .Every)
+    /// assert(all[1].value == "var(--ink)" && all[2].isNeeded && all[3].theme == .Dark)
+    /// assert(all[4].isNeeded && !all[5].isNeeded)
+    /// let markup = "<!-- a --b -->\n<style>\n    x { --y: 1px; }\n</style>\n<a class=\"bg-(--z)\"/>"
+    /// assert(StyleTokenReader.tokens(in: markup).map({ $0.name }) == ["--y", "--z"])
+    /// assert(StyleTokenReader.tokens(in: "a { width: calc(1px - -2px); b: x--y; }").isEmpty)
+    /// ```
+    public static fn tokens(in text: String) -> StyleToken[] {
+        var reader = StyleTokenReader(text)
+        reader.read()
+        return reader.found
+    }
+
+    /// The tokens a Sable file names in its strings: what the program sets
+    /// or reads by name.
+    ///
+    /// ```sable
+    /// let all = StyleTokenReader.tokens(inSable: "x.set(\"--ink\", y)\nlet a = \"--ui-size=\"")
+    /// assert(all.map({ $0.name }) == ["--ink"] && all[0].column == 7)
+    /// ```
+    public static fn tokens(inSable text: String) -> StyleToken[] {
+        var made: StyleToken[] = []
+        var number = 0
+        for line in text.lines() {
+            if line.contains("\"--") {
+                let letters = line.toArray()
+                for column in 1..<letters.count where letters[column] == '-' && letters[column - 1] == '"' {
+                    let end = StyleTokenReader.nameEnd(letters, from: column)
+                    if end > column && end < letters.count && letters[end] == '"' {
+                        made.append(StyleToken(name: String(letters[column..<end].toArray()), line: number, column: column))
+                    }
+                }
+            }
+
+            number += 1
+        }
+
+        return made
+    }
+
+    /// Whether it is a token's name.
+    ///
+    /// ```sable
+    /// assert(StyleTokenReader.isName("--den-bar") && !StyleTokenReader.isName("den-bar") && !StyleTokenReader.isName("--a b"))
+    /// ```
+    public static fn isName(_ text: String) -> Bool {
+        let letters = text.toArray()
+        return letters.count > 2 && StyleTokenReader.nameEnd(letters, from: 0) == letters.count
+    }
+
+    // Where the name that starts at a place ends; the place itself where
+    // none does.
+    static fn nameEnd(_ letters: Char[], from start: Int) -> Int {
+        if start + 2 >= letters.count || letters[start] != '-' || letters[start + 1] != '-' || !(letters[start + 2].isLetter || letters[start + 2] == '_') {
+            return start
+        }
+
+        var end = start + 2
+        while end < letters.count && StyleTokenReader.isInName(letters[end]) {
+            end += 1
+        }
+
+        return end
+    }
+
+    static fn isInName(_ letter: Char) -> Bool => letter.isLetter || letter.isDigit || letter == '-' || letter == '_'
+
+    fn has(_ word: String, at place: Int) -> Bool {
+        let letters = word.toArray()
+        if place + letters.count > text.count {
+            return false
+        }
+
+        for index in 0..<letters.count where text[place + index] != letters[index] {
+            return false
+        }
+
+        return true
+    }
+
+    mutating fn step(_ by: Int) {
+        for _ in 0..<by where at < text.count {
+            if text[at] == '\n' {
+                line += 1
+                lineStart = at + 1
+            }
+
+            at += 1
+        }
+    }
+
+    mutating fn skip(to closing: String) {
+        while at < text.count && !has(closing, at: at) {
+            step(1)
+        }
+
+        step(closing.count)
+    }
+
+    mutating fn read() {
+        while at < text.count {
+            let letter = text[at]
+            if letter == '/' && has("/*", at: at) {
+                step(2)
+                skip(to: "*/")
+            } else if letter == '<' && has("<!--", at: at) {
+                step(4)
+                skip(to: "-->")
+            } else if letter == '<' && has("<style", at: at) {
+                // A document's own rules: nothing before is around them.
+                skip(to: ">")
+                preludes = []
+                statement = at
+                begins = true
+            } else if letter == '{' {
+                preludes.append(String(text[statement..<at].toArray()))
+                step(1)
+                statement = at
+                begins = true
+            } else if letter == '}' || letter == ';' {
+                if letter == '}' && !preludes.isEmpty {
+                    preludes.removeLast()
+                }
+
+                step(1)
+                statement = at
+                begins = true
+            } else if letter == '-' {
+                readName()
+            } else {
+                if !letter.isWhitespace {
+                    begins = false
+                }
+
+                step(1)
+            }
+        }
+    }
+
+    mutating fn readName() {
+        let isInside = at > 0 && StyleTokenReader.isInName(text[at - 1])
+        let end = isInside ? at : StyleTokenReader.nameEnd(text, from: at)
+        if end == at {
+            begins = false
+            step(1)
+            return
+        }
+
+        let name = String(text[at..<end].toArray())
+        let column = at - lineStart
+        var next = end
+        while next < text.count && text[next].isWhitespace {
+            next += 1
+        }
+
+        let after = next < text.count ? text[next] : ' '
+        if begins && after == ':' {
+            found.append(StyleToken(name: name, line: line, column: column, value: value(from: next + 1), theme: .of(preludes)))
+        } else {
+            var before = at - 1
+            while before > 0 && text[before].isWhitespace {
+                before -= 1
+            }
+
+            // `var(--ink)`, and a utility's `bg-(--ink)`.
+            found.append(StyleToken(name: name, line: line, column: column, isNeeded: before >= 0 && text[before] == '(' && after == ')'))
+        }
+
+        begins = false
+        step(end - at)
+    }
+
+    fn value(from start: Int) -> String {
+        var end = start
+        while end < text.count && text[end] != ';' && text[end] != '}' {
+            end += 1
+        }
+
+        return String(text[start..<end].toArray()).trimmed()
+    }
+}

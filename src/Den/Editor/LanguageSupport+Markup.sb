@@ -1,0 +1,299 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Sable.Drawing
+import Sable.Serialize.Json
+
+// What the editor asks of Anbu's language server for markup and stylesheets.
+//
+// The server knows nothing of design tokens but their names: where one is
+// declared and used, its colour in each theme, its rename, and one mistyped,
+// are read from the text (MarkupTokens). A workaround: https://github.com/SableLang/Anbu/issues/4077,
+// https://github.com/SableLang/Den/issues/258.
+extension LanguageSupport {
+    static var tokensName: String => "Tokens"
+
+    // What a name starts with, or an element, an attribute, a class after.
+    static var markupTriggers: String => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-<@.#:\" "
+
+    fn provideMarkup() {
+        let support = self
+        services.hover = { buffer, query, reply in
+            if !support.showsHelp {
+                reply.answer(CodeMarkup(""))
+                return
+            }
+
+            // None over a token's swatch, which is where its name starts: it
+            // would cover what a press there opens.
+            if let name = support.token(at: query.position, in: buffer) {
+                let isSwatch = support.nameRange(at: query.position, in: buffer)?.start == query.position
+                reply.answer(isSwatch || (support.isPicking?() ?? false) ? CodeMarkup("") : CodeMarkup(markdown: support.said(of: name)))
+                return
+            }
+
+            support.ask("textDocument/hover", buffer, reply, [support.at(query.position, buffer)], otherwise: CodeMarkup("")) { answer, _ in CodeMarkup(markdown: LanguageSupport.hoverText(answer)) }
+        }
+
+        services.definition = { buffer, query, reply in
+            guard let name = support.token(at: query.position, in: buffer), let document = support.document(of: buffer) else {
+                support.defineInMarkup(buffer, query, reply)
+                return
+            }
+
+            let here = support.place(query.position, in: buffer)
+            let found = support.tokenPlaces(name, declared: true)
+            if let mine = found.first(where: { $0.path == document.path && $0.range.start.line == here.line }) {
+                // At a declaration: its uses are listed when it is opened.
+                let place = CodeLocation(support.range(mine.range, in: buffer), in: mine.path)
+                support.declaredAt = (place, document, query.position)
+                reply.answer([place])
+            } else {
+                reply.answer(found.map { CodeLocation(support.range($0.range, in: support.buffer(of: $0.path)), in: $0.path) })
+            }
+        }
+
+        services.references = { buffer, query, reply in
+            guard let document = support.document(of: buffer) else {
+                reply.answer([])
+                return
+            }
+
+            support.references(at: query.position, in: document) { found in
+                reply.answer(found.map { support.location($0, from: document) })
+            }
+        }
+
+        services.documentHighlights = { buffer, query, reply in
+            guard support.marksUses, let document = support.document(of: buffer) else {
+                reply.answer([])
+                return
+            }
+
+            support.references(at: query.position, in: document) { found in
+                reply.answer(found.filter { $0.path == document.path }.map { CodeHighlight(range: support.range($0.range, in: buffer), kind: .Text) })
+            }
+        }
+
+        services.prepareRename = { buffer, query, reply in reply.answer(support.nameRange(at: query.position, in: buffer)) }
+        services.rename = { buffer, query, reply in
+            if let take = support.renames {
+                take(buffer, query, reply)
+            } else {
+                reply.answer([])
+            }
+        }
+
+        services.formatDocument = { buffer, query, reply in
+            support.ask("textDocument/formatting", buffer, reply, [member("options", object([]))], otherwise: []) { answer, document in
+                support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
+            }
+        }
+
+        services.colors = { buffer, query, reply in reply.answer(support.colours(in: buffer)) }
+        services.completionTriggerCharacters = LanguageSupport.markupTriggers
+        services.completion = { buffer, query, reply in
+            let more = support.moreCompletions?(buffer, query.position, SnippetPlace.all) ?? []
+            support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, document in
+                let items = itemsOf(field(answer, "items") ?? .Null).map { support.markupItem($0, in: document) }.toArray()
+                // The snippets where a word stands alone, or an `@` begins it.
+                let name = support.nameRange(at: query.position, in: buffer)?.start.column ?? query.position.column
+                let line = buffer.line(query.position.line)
+                let isDirective = name > 0 && line.slice(from: name - 1, to: name) == "@"
+                var all = items
+                if items.isEmpty || isDirective {
+                    all.append(contentsOf: more)
+                }
+
+                return CompletionList(all)
+            }
+        }
+    }
+
+    // Where the server knows no declaration, as of `den.openBookmark` in an
+    // expression, the project's Sable is asked for one by the name alone: the
+    // type before it is not looked at.
+    fn defineInMarkup(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeLocation[]>) {
+        let name = word(at: query.position, in: buffer)
+        guard let document = document(of: buffer), let running = server else {
+            reply.answer([])
+            return
+        }
+
+        tell(document)
+        running.request("textDocument/definition", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))])), at(query.position, buffer)])) { said in
+            let found = ServerLocation.all(in: said ?? .Null).map { CodeLocation(self.range($0.range, in: self.buffer(of: $0.path)), in: $0.path) }.toArray()
+            if self.declares(ServerLocation.all(in: said ?? .Null), at: query.position, in: document) {
+                self.declaredAt = (found[0], document, query.position)
+                reply.answer([found[0]])
+                return
+            }
+
+            guard found.isEmpty, TypeFile.isName(name), let other = self.sable, other.isRunning else {
+                reply.answer(found)
+                return
+            }
+
+            other.server?.request("workspace/symbol", object([member("query", text(name))])) { answer in
+                let named = itemsOf(answer ?? .Null).filter { field($0, "name").flatMap { asText($0) } == name }
+                let places = named.flatMap { ServerLocation.all(in: field($0, "location") ?? .Null) }
+                reply.answer(places.map { CodeLocation(self.range($0.range, in: self.buffer(of: $0.path)), in: $0.path) }.toArray())
+            }
+        }
+    }
+
+    // Whether the first place is the declaration asked at.
+    fn declares(_ found: ServerLocation[], at position: TextPosition, in document: OpenDocument) -> Bool {
+        let here = place(position, in: document.buffer)
+        return found.first.map { $0.path == document.path && $0.range.start.line == here.line && $0.range.start.unit <= here.unit && here.unit <= $0.range.end.unit } ?? false
+    }
+
+    // As the server says it, over what it says it is written over: a name
+    // with dashes in it is no one word to the editor.
+    fn markupItem(_ said: JsonValue, in document: OpenDocument) -> CompletionItem {
+        let edit = field(said, "textEdit") ?? .Null
+        var item = CompletionItem(
+            BuildMessage.text(of: said, "label"),
+            kind: LanguageSupport.kind(field(said, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1),
+            detail: BuildMessage.text(of: said, "detail"),
+            insertText: BuildMessage.text(of: edit, "newText")
+        )
+        if let written = field(edit, "range") {
+            item.insertRange = range(.read(written), in: document.buffer)
+        }
+
+        return item
+    }
+
+    // ---- Names --------------------------------------------------------------
+
+    fn nameRange(at position: TextPosition, in buffer: CodeBuffer) -> TextRange? {
+        return MarkupName.range(at: position.column, in: buffer.line(position.line)).map { (start, end) in
+            TextRange(start: TextPosition(line: position.line, column: start), end: TextPosition(line: position.line, column: end))
+        }
+    }
+
+    // ---- Tokens -------------------------------------------------------------
+
+    // The token named at a place; none where another thing is, or in Sable.
+    fn token(at position: TextPosition, in buffer: CodeBuffer) -> String? {
+        if kind.isSable {
+            return none
+        }
+
+        return nameRange(at: position, in: buffer).map { buffer.slice(from: $0.start, to: $0.end) }.flatMap { StyleTokenReader.isName($0) ? $0 : none }
+    }
+
+    // Where a token is written.
+    fn tokenPlaces(_ name: String, declared: Bool) -> ServerLocation[] {
+        guard let store = tokens else {
+            return []
+        }
+
+        var made: ServerLocation[] = []
+        for (path, each) in store.index.places(of: name, declared: declared) {
+            // A line's characters are its units but where one is not ASCII.
+            let start = tokenPlace(each, in: path)
+            made.append(ServerLocation(path: path, range: ServerRange(start: start, end: ServerPlace(line: start.line, unit: start.unit + name.count))))
+        }
+
+        return made
+    }
+
+    fn tokenPlace(_ token: StyleToken, in path: String) -> ServerPlace {
+        for document in documents.items where document.path == path {
+            return place(TextPosition(line: token.line, column: token.column), in: document.buffer)
+        }
+
+        return ServerPlace(line: token.line, unit: token.column)
+    }
+
+    // What a token is, light and dark.
+    fn said(of name: String) -> String {
+        let light = tokens?.index.value(of: name, dark: false)
+        let dark = tokens?.index.value(of: name, dark: true)
+        guard let day = light ?? dark else {
+            return "`\(name)`\n\nNo sheet of the project gives it a value."
+        }
+
+        return light != none && dark != none && light! == dark! ? "`\(name)`\n\n\(day)" : "`\(name)`\n\nLight: \(light ?? "no value")  \nDark: \(dark ?? "no value")"
+    }
+
+    // The tokens that are wrong in a file, as the editor underlines them;
+    // told to the issues too.
+    fn tokenMarks(of document: OpenDocument) -> CodeDiagnostic[] {
+        guard let store = tokens else {
+            return []
+        }
+
+        return store.index.problems(in: document.path).map { (token, message) in
+            let start = TextPosition(line: token.line, column: token.column)
+            return CodeDiagnostic(range: TextRange(start: start, end: start.at(column: token.column + token.name.count)), severity: .Warning, message: message)
+        }.toArray()
+    }
+
+    // What the server found in a file, but what it takes for a mistake as it
+    // knows no more than Anbu's own names. A workaround: https://github.com/SableLang/Anbu/issues/4080,
+    // https://github.com/SableLang/Den/issues/260.
+    fn problems(of path: String) -> JsonValue[] {
+        let all = itemsOf(found[path] ?? .Null)
+        guard let store = tokens else {
+            return all
+        }
+
+        let names = store.registered
+        return all.filter { each in
+            !MarkupNames.isMistaken(field(each, "code").flatMap { asText($0) } ?? "", field(each, "message").flatMap { asText($0) } ?? "", registered: names)
+        }.toArray()
+    }
+
+    // The issues again, as the tokens or the names registered changed.
+    fn listTokenIssues() {
+        guard let store = tokens else {
+            return
+        }
+
+        for document in documents.items where serves(document) {
+            if found[document.path] != none {
+                list(document.path)
+            }
+
+            let file = project.shortened(document.path)
+            issues.check(file, store.index.problems(in: document.path).map { (token, message) in
+                Issue(.Warning, code: "", message: message, file: file, line: token.line + 1, column: token.column + 1)
+            }.toArray(), by: LanguageSupport.tokensName)
+        }
+    }
+
+    // ---- Colours ------------------------------------------------------------
+
+    // The colours a file writes and the tokens it uses that are colours, in
+    // the theme Den is shown in.
+    fn colours(in buffer: CodeBuffer) -> CodeColor[] {
+        var made: CodeColor[] = []
+        let dark = showsDark?() ?? false
+        for number in 0..<buffer.lineCount {
+            let line = buffer.line(number)
+            for (start, end) in WrittenColor.places(in: line) {
+                if let color = Color.parse(line.slice(from: start, to: end)) {
+                    made.append(CodeColor(range: TextRange(start: TextPosition(line: number, column: start), end: TextPosition(line: number, column: end)), color: color))
+                }
+            }
+        }
+
+        if let store = tokens {
+            // From the text as it is: the index has it a frame later.
+            for each in StyleTokenReader.tokens(in: buffer.text) where !each.isDeclaration {
+                if let value = store.index.value(of: each.name, dark: dark), let color = Color.parse(value) {
+                    let start = TextPosition(line: each.line, column: each.column)
+                    made.append(CodeColor(range: TextRange(start: start, end: start.at(column: each.column + each.name.count)), color: color))
+                }
+            }
+        }
+
+        made.sort(by: { a, b in a.range.start < b.range.start })
+        return made
+    }
+}

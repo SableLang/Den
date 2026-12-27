@@ -1,0 +1,31 @@
+@component ColorEditor
+@tag color-editor
+@param edit: ColorEdit
+@event picked: Color
+@event opened: ServerLocation
+<!-- A colour of a stylesheet or a document: one written out in a colour
+     picker, and a design token as it is in each theme, a press on which
+     goes to where it is given. -->
+<style>
+    :host { @apply flex flex-col; }
+    color-name { @apply font-mono text-[11px] text-muted; padding: 3px 10px 5px 10px; }
+    color-picker { @apply p-2; }
+</style>
+@if (edit.isToken) {
+    <color-name>@edit.name</color-name>
+    @for (var shade in edit.shades) {
+        <ColorShadeRow shade="@shade" on:opened="@go"/>
+    }
+} else {
+    <ColorPicker showsOpacity="true" value="@edit.color" change:value="@pick"/>
+}
+
+@code {
+    fn pick(_ value: Color) {
+        picked(value)
+    }
+
+    fn go(_ place: ServerLocation) {
+        opened(place)
+    }
+}

@@ -62,6 +62,11 @@ extension LanguageSupport {
 
     // Everywhere a name is used, its declaration among them.
     fn references(at position: TextPosition, in document: OpenDocument, then: @escaping (ServerLocation[]) -> Void) {
+        if let name = token(at: position, in: document.buffer) {
+            then(tokenPlaces(name, declared: false))
+            return
+        }
+
         tell(document)
         server?.request("textDocument/references", object([
             member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
@@ -149,6 +154,10 @@ extension LanguageSupport {
     }
 
     fn word(at position: TextPosition, in buffer: CodeBuffer) -> String {
+        if !kind.isSable {
+            return nameRange(at: position, in: buffer).map { buffer.slice(from: $0.start, to: $0.end) } ?? ""
+        }
+
         let end = buffer.wordEnd(position)
         let start = buffer.wordStart(end)
         return start.line == end.line ? buffer.slice(from: start, to: end) : ""

@@ -1,0 +1,43 @@
+module Den.Workspace
+
+/// A name in markup or a sheet: a class, an element or a token, which may
+/// have dashes in it.
+public enum MarkupName {
+    /// Where the name at a column of a line starts and ends, in characters
+    /// from 0; none where there is no name.
+    ///
+    /// ```sable
+    /// let line = "nav-row.find-file { color: var(--den-ok); }"
+    /// assert(MarkupName.range(at: 10, in: line)! == (8, 17))
+    /// assert(MarkupName.range(at: 33, in: line)! == (31, 39))
+    /// assert(MarkupName.range(at: 19, in: line) == none)
+    /// ```
+    public static fn range(at column: Int, in line: String) -> (Int, Int)? {
+        let letters = line.toArray()
+        var start = column < letters.count ? column : letters.count
+        while start > 0 && StyleTokenReader.isInName(letters[start - 1]) {
+            start -= 1
+        }
+
+        var end = start
+        while end < letters.count && StyleTokenReader.isInName(letters[end]) {
+            end += 1
+        }
+
+        return end > start && end >= column ? (start, end) : none
+    }
+
+    /// Whether it can be a name there.
+    ///
+    /// ```sable
+    /// assert(MarkupName.isName("find-file") && MarkupName.isName("--ink") && !MarkupName.isName("a b") && !MarkupName.isName("2x"))
+    /// ```
+    public static fn isName(_ text: String) -> Bool {
+        let letters = text.toArray()
+        guard let first = letters.first else {
+            return false
+        }
+
+        return !first.isDigit && letters.allSatisfy { StyleTokenReader.isInName($0) }
+    }
+}

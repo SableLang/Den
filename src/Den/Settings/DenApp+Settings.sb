@@ -186,8 +186,9 @@ extension DenApp {
         }
 
         if all || key.hasPrefix("editor.tabSize") || key == "editor.insertSpaces" {
-            language?.tabSize = settings.number("editor.tabSize")
-            language?.insertSpaces = settings.isOn("editor.insertSpaces")
+            for each in supports {
+                tune(each)
+            }
         }
 
         if all || key.hasPrefix("editor.hint") || key.hasPrefix("editor.lens") {
@@ -270,11 +271,21 @@ extension DenApp {
 
     // What the settings change of Den's parts: completion and help, builds,
     // source control and GitHub.
+    // What the settings say to a language server's help.
+    fn tune(_ support: LanguageSupport) {
+        support.tabSize = settings.number("editor.tabSize")
+        support.insertSpaces = settings.isOn("editor.insertSpaces")
+        support.use(asTyped: settings.isOn("completion.asTyped"), help: settings.isOn("help.hover"), parameters: settings.isOn("help.parameters"), uses: settings.isOn("help.marksUses"))
+    }
+
     fn applyParts(_ key: String) {
         let all = key.isEmpty
         if all || key.hasPrefix("completion.") || key.hasPrefix("help.") {
             let asTyped = settings.isOn("completion.asTyped")
-            language?.use(asTyped: asTyped, help: settings.isOn("help.hover"), parameters: settings.isOn("help.parameters"), uses: settings.isOn("help.marksUses"))
+            for each in supports {
+                tune(each)
+            }
+
             snippets.use(inCompletion: settings.isOn("completion.snippets"), asTyped: asTyped)
         }
 

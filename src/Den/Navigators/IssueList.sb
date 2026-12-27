@@ -11,8 +11,9 @@ import Sable.IO
 final class IssueList {
     var items: Issue[] = []
 
-    // What the language server says of each file as it is typed, by the
-    // file's path from the project; a file it found nothing in is here too.
+    // What each language server says of each file as it is typed, by whose
+    // it is and the file's path from the project; a file it found nothing
+    // in is here too.
     var checked: [String: Issue[]] = [:]
 
     // The folder the toolchain's paths are from.
@@ -86,14 +87,24 @@ final class IssueList {
 
     // Takes what the language server says of a file now. An error a build
     // found there is the server's to say from then on.
-    fn check(_ file: String, _ found: Issue[]) {
-        let known = checked[file]
+    fn check(_ file: String, _ found: Issue[], by server: String) {
+        let key = "\(server):\(file)"
+        let known = checked[key]
         if known != none && known! == found {
             return
         }
 
-        checked[file] = found
+        checked[key] = found
         items = items.filter({ $0.file != file || $0.severity != .Error || $0.code == Issue.testFailed })
+        stale = true
+    }
+
+    // A server started again: what it said is gone.
+    fn forget(by server: String) {
+        for (key, _) in checked where key.hasPrefix("\(server):") {
+            checked[key] = none
+        }
+
         stale = true
     }
 

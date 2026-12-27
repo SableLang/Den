@@ -1,0 +1,178 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
+import Den.Toolchain
+import Den.Workspace
+import Sable.Drawing
+import Sable.IO
+
+// The colours of a stylesheet and of markup: the editor draws each before
+// its text, and a press on the swatch, or Edit Color…, opens the popover.
+//
+// The editor says nothing of a press on a swatch, so it is found by where
+// it is drawn. A workaround: https://github.com/SableLang/Anbu/issues/4079, https://github.com/SableLang/Den/issues/259.
+extension DenApp {
+    fn wireColors(_ scope: MarkupScope) {
+        colorAnchor = scope.element(named: "colorAnchor")
+        colorPopover = scope.element(named: "colorPopover") as? Popover
+        let app = self
+        colors.write = { edit, color in app.write(edit, color) }
+        colors.open = { place in
+            app.colorPopover?.close()
+            app.support(for: app.showing)?.go(to: place)
+        }
+    }
+
+    fn registerMarkup() {
+        let app = self
+        command("editColor", "Edit Color…", "Editor", when: { app.showing.map { MarkupSupports.isMarkup($0.path) } ?? false }) {
+            if let view = app.editor {
+                _ = app.editColor(at: view.caret)
+            }
+        }
+
+        command("extractComponent", "Extract Component…", "Editor", when: { app.showing.map { $0.path.hasSuffix(".axml") && !$0.isLocked } ?? false }) { app.extractComponent() }
+    }
+
+    // A press on a swatch, which takes a character's room before the colour's
+    // text, and is where the editor says the text starts.
+    fn catchSwatches(_ view: CodeEditor) {
+        let app = self
+        EventRouter.addHandler(PointerEvent.self, on: view, strategy: .Tunnel) { _, event in
+            let args = event.args
+            guard args.phase == .Down && args.button == .Primary && args.modifiers == .None, let shown = app.showing, MarkupSupports.isMarkup(shown.path), app.support(for: shown) != none else {
+                return
+            }
+
+            let place = view.toPosition(x: args.x, y: args.y)
+            guard let color = app.support(for: shown)!.colours(in: view.buffer).first(where: { $0.range.start == place }) else {
+                return
+            }
+
+            let from = view.toScreen(color.range.start).x
+            let cell = view.characterWidth
+            if args.x >= from && args.x < from + cell && app.editColor(at: place) {
+                event.handled = true
+            }
+        }
+    }
+
+    // Opens the popover on the colour at a place; whether there is one.
+    fn editColor(at place: TextPosition) -> Bool {
+        guard let shown = showing, let view = editor, let support = support(for: shown), let popover = colorPopover, let anchor = colorAnchor else {
+            return false
+        }
+
+        guard let found = support.colours(in: view.buffer).first(where: { $0.range.start <= place && place <= $0.range.end }) else {
+            return false
+        }
+
+        let written = view.buffer.slice(from: found.range.start, to: found.range.end)
+        popover.close()
+        if StyleTokenReader.isName(written) {
+            colors.show(ColorEdit(name: written, color: found.color, range: found.range, written: written, shades: [false, true].map { self.shade(support, written, dark: $0) }.toArray()))
+        } else {
+            colors.show(ColorEdit(name: "", color: found.color, range: found.range, written: written, shades: []))
+        }
+
+        let at = view.toScreen(found.range.start)
+        anchor.offset = PointF(x: at.x - 24, y: at.y + view.rowHeight)
+        popover.show(at: anchor)
+        return true
+    }
+
+    fn shade(_ support: LanguageSupport, _ name: String, dark: Bool) -> ColorShade {
+        let value = support.tokens?.index.value(of: name, dark: dark) ?? ""
+        let mine: StyleTheme = dark ? .Dark : .Light
+        let all = support.tokens?.index.places(of: name, declared: true) ?? []
+        let given = all.first(where: { $0.1.theme == mine }) ?? all.first(where: { $0.1.theme == .Every })
+        let place = given.map { (path, token) in
+            let start = support.tokenPlace(token, in: path)
+            return ServerLocation(path: path, range: ServerRange(start: start, end: start))
+        }
+
+        return ColorShade(theme: dark ? "Dark" : "Light", value: value, color: Color.parse(value), place: place)
+    }
+
+    // The colour picked, in the place of the one there was; nothing where
+    // the text has changed meanwhile.
+    fn write(_ edit: ColorEdit, _ color: Color) {
+        guard let view = editor, view.buffer.slice(from: edit.range.start, to: edit.range.end) == edit.written else {
+            return
+        }
+
+        view.applyEdits([CodeTextEdit(range: edit.range, text: color.hex)])
+    }
+
+    // ---- Extract Component ---------------------------------------------------
+
+    // The elements selected, a component of their own under `ui/components`:
+    // its name is asked for, its file made and opened beside, and its tag
+    // put in their place.
+    fn extractComponent() {
+        keepSelection()
+        guard let view = editor, let shown = showing, let chosen = view.selections.first, !chosen.isEmpty else {
+            console.write("Extract Component: select the elements to make a component of first", kind: "warning")
+            return
+        }
+
+        let text = view.buffer.text
+        let range = chosen.isReversed ? TextRange(start: chosen.caret, end: chosen.anchor) : chosen.range
+        let from = view.buffer.slice(from: TextPosition(line: 0, column: 0), to: range.start).count
+        let to = from + view.buffer.slice(from: range.start, to: range.end).count
+        if ComponentExtraction.of(text, from: from, to: to, named: "Component") == none {
+            console.write("Extract Component: what is selected is not whole elements", kind: "warning")
+            return
+        }
+
+        let app = self
+        let palette = self.palette
+        palette.toggle([], placeholder: "The component's name, as FindRow", search: { typed in
+            let name = typed.trimmed()
+            if ComponentExtraction.isName(name) {
+                palette.add([PaletteItem { title: "Extract “\(name)”", detail: "ui/components/\(ComponentExtraction.tag(name)).axml", icon: "code-tags", run: { app.extract(name, text, from, to, range, shown) } }], for: typed)
+            }
+        })
+    }
+
+    fn extract(_ name: String, _ text: String, _ from: Int, _ to: Int, _ range: TextRange, _ shown: OpenDocument) {
+        guard let view = editor, showing === shown, view.buffer.text == text, let made = ComponentExtraction.of(text, from: from, to: to, named: name) else {
+            return
+        }
+
+        let folder = "\(MarkupRoot.of(shown.path, in: "\(project.root)"))/ui/components"
+        let path = "\(folder)/\(ComponentExtraction.tag(name)).axml"
+        if File.exists(FilePath(path)) {
+            console.write("Extract Component: \(project.shortened(path)) is there already", kind: "error")
+            return
+        }
+
+        do {
+            try Directory.create(FilePath(folder))
+            try File.write(FilePath(path), made.file)
+        } catch {
+            console.write("Extract Component: \(project.shortened(path)) could not be written: \(error)", kind: "error")
+            return
+        }
+
+        // What was selected may have had spaces around it.
+        let taken = view.buffer.slice(from: range.start, to: range.end)
+        let lead = String(taken.prefix(while: { $0.isWhitespace }))
+        let trail = taken.trimmed().count + lead.count < taken.count ? String(taken.dropFirst(taken.trimmed().count + lead.count)) : ""
+        view.applyEdits([CodeTextEdit(range: range, text: lead + made.use + trail)])
+        if !made.untyped.isEmpty {
+            console.write("Extract Component: write the type of \(made.untyped.joined(separator: ", ")) in \(project.shortened(path))", kind: "warning")
+        }
+
+        if !made.left.isEmpty {
+            console.write("Extract Component: \(made.left.joined(separator: ", ")) cannot be given to a tag: move it to \(project.shortened(path)) by hand", kind: "warning")
+        }
+
+        documents?.open(path)
+    }
+}

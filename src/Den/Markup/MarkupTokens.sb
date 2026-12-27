@@ -1,0 +1,131 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The design tokens of the project open: read off the frame loop from its
+// sheets, its documents and its Sable files, then kept as files change and
+// as the open ones are typed in.
+final class MarkupTokens {
+    var index: StyleTokenIndex = StyleTokenIndex()
+    var project: Project? = none
+
+    // What a task read, with the number of the reading it was for.
+    let read: ConcurrentQueue<(Int, MarkupReading[])> = ConcurrentQueue()
+    var number: Int = 0
+
+    // The names each Sable file registers for markup.
+    var names: [String: String[]] = [:]
+
+    // The open files' versions the index has.
+    var versions: [String: Int] = [:]
+
+    // Told when the tokens have changed: whether by more than typing in an
+    // open file.
+    var changed: ((Bool) -> Void)? = none
+
+    init() {
+        let light = AdvancedTheme.light
+        let dark = AdvancedTheme.dark
+        for name in light.tokens {
+            let value = light.token(name) ?? ""
+            index.given[name] = (value, dark.token(name) ?? value)
+        }
+    }
+
+    static fn isRead(_ path: String) -> Bool => path.hasSuffix(".acss") || path.hasSuffix(".axml") || path.hasSuffix(".sb")
+
+    // Every name the project's Sable registers for its markup.
+    var registered: String[] => names.flatMap { $0.1 }.toArray()
+
+    fn take(_ all: MarkupReading[]) {
+        var tokens: (String, StyleToken[]?)[] = []
+        for each in all {
+            tokens.append((each.path, each.tokens))
+            names[each.path] = each.names.isEmpty ? none : each.names
+        }
+
+        index.take(tokens)
+    }
+
+    fn begin(_ opened: Project) {
+        if project == none {
+            project = opened
+            refresh()
+        }
+    }
+
+    // Reads the whole project again.
+    fn refresh() {
+        guard let opened = project else {
+            return
+        }
+
+        number += 1
+        let mine = number
+        let read = self.read
+        let root = opened.root
+        _ = Task.spawn {
+            var found: MarkupReading[] = []
+            for file in Project.files(in: root) where MarkupTokens.isRead(file.path) {
+                if let text = try? File.read(FilePath(file.path)), text.contains("--") || text.contains("arkup") || text.contains("register(") {
+                    found.append(MarkupReading(file.path, text))
+                }
+            }
+
+            read.enqueue((mine, found))
+        }
+    }
+
+    fn follow(_ changes: ProjectChange[]) {
+        if project == none {
+            return
+        }
+
+        if changes.contains(where: { $0.kind == .Rescan || $0.kind == .Created || $0.kind == .Removed }) {
+            refresh()
+            return
+        }
+
+        for change in changes where MarkupTokens.isRead(change.path) {
+            versions[change.path] = none
+            if let text = try? File.read(FilePath(change.path)) {
+                take([MarkupReading(change.path, text)])
+                changed?(true)
+            }
+        }
+    }
+
+    // Once a frame, with the files open.
+    fn poll(_ open: OpenDocument[]) {
+        if project == none {
+            return
+        }
+
+        while let (mine, found) = read.dequeue() {
+            if mine == number {
+                index.clear()
+                names = [:]
+                take(found)
+                versions = [:]
+                changed?(true)
+            }
+        }
+
+        for document in open where MarkupTokens.isRead(document.path) && document.isText && !document.isUnread && versions[document.path] != document.buffer.version {
+            versions[document.path] = document.buffer.version
+            take([MarkupReading(document.path, document.buffer.text)])
+            changed?(false)
+        }
+    }
+
+    fn end() {
+        project = none
+        number += 1
+        versions = [:]
+        names = [:]
+        index.clear()
+    }
+}

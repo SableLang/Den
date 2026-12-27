@@ -202,8 +202,41 @@ seconds; the bar under the editor says so.
   and replace modes, motions with counts, operators, text objects, registers,
   `.`, search, `:s`, and `:w :q :wq :e :bn`. ⌘ stays Den's.
 
-Other languages (Markdown, Anbu markup and stylesheets, JSON, …) are coloured,
-with no more than that.
+Other languages (Markdown, JSON, …) are coloured, with no more than that; Anbu
+markup and stylesheets have a section of their own, next.
+
+### Anbu markup and stylesheets
+
+In an `.axml` or `.acss` file, with nothing to install:
+
+- **As you type:** completion of elements (Anbu's controls and your own
+  components), their attributes, `@param`s and events, the names of `@code`,
+  and classes; in a stylesheet, of properties, their values, elements, classes
+  and design tokens in `var(--…)`. An element nobody declares, a `@param` not
+  given, a property or a value Anbu does not read, a token no sheet gives a
+  value, and a token with a value in the light or the dark theme alone are
+  underlined, and are in the Issues navigator while the file is open.
+- **Jump to Definition** (⌘-click): an element goes to its component's file, an
+  attribute to its `@param`, `@name` to its line in `@code`, a class to its
+  rules, a rule's class to the elements that have it, and a token to where it
+  is given its value. A name that belongs to your Sable code, as
+  `openBookmark` in `@den.openBookmark`, goes to what the project declares by
+  that name: by the name alone, so there may be several to choose from.
+- **Find Uses** (⇧F12) and **Rename** (F2) of a component, a class or a token
+  go through every document and stylesheet, and a token's through the strings
+  of the Sable code too. Hover an element, an attribute or a token for what it
+  is; a token shows its value in both themes.
+- **Colours:** a swatch before each colour written out, and before each token
+  that is one, as the theme you are in has it. Press the swatch, or Editor ▸
+  Edit Color…, to change a written colour in a picker: it is put in the file,
+  as `#rrggbb`, when the picker closes. For a token it shows both themes'
+  values; press one to go to where it is given.
+- **Extract Component:** select elements, then Editor ▸ Extract Component… and
+  name it. They move to `ui/components/`, with a `@param` for each name they
+  use and an `@event` for each function they call, and a tag takes their
+  place. A type the document does not say is left for you to write, and the
+  console says which. Rules in the document's own `<style>` do not move.
+- **Format File** lays out a document or a stylesheet.
 
 ### Files and the project navigator
 
@@ -744,6 +777,14 @@ Each has an issue with what it will take.
 - **The window:** the History inspector.
 - **Editor:** split editors and Open to the Side
   ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block.
+- **Anbu markup** ([#92](https://github.com/SableLang/Den/issues/92)): in an
+  `@code` block or an expression, what the editor knows is names, not types:
+  no errors, no hover and no completion of members
+  ([Rikarin/Sable#6498](https://github.com/Rikarin/Sable/issues/6498)). Not
+  underlined either: an attribute an element does not have, a handler `@code`
+  does not have, a class no stylesheet styles, a rule nothing matches, and an
+  icon's name mistyped
+  ([Anbu#4078](https://github.com/SableLang/Anbu/issues/4078)).
 - **Canvas:** both appearances or several sizes side by side, and
   selecting an element in the preview, are still to come
   ([#167](https://github.com/SableLang/Den/issues/167)), as is editing

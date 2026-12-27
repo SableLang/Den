@@ -1,0 +1,32 @@
+module Den.Workspace
+
+/// A design token (a custom property, `--accent`) where a file writes its
+/// name: given a value, or used.
+@derive(Equatable, Debug)
+public struct StyleToken: Sendable {
+    /// With its dashes.
+    public let name: String
+
+    /// Where it starts, its line and column from 0, in characters.
+    public let line: Int
+    public let column: Int
+
+    /// What it is given where it is declared, and in which theme.
+    public let value: String?
+    public let theme: StyleTheme
+
+    /// Whether it is read, by `var(--accent)`, with nothing to stand in for
+    /// it: a name mistyped there is a mistake.
+    public let isNeeded: Bool
+
+    public init(name: String, line: Int, column: Int, value: String? = none, theme: StyleTheme = .Every, isNeeded: Bool = false) {
+        self.name = name
+        self.line = line
+        self.column = column
+        self.value = value
+        self.theme = theme
+        self.isNeeded = isNeeded
+    }
+
+    public var isDeclaration: Bool => value != none
+}

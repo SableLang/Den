@@ -61,7 +61,7 @@ extension DenApp {
         }
 
         // A file the server does not check is never behind it.
-        let behind = language.map { $0.isRunning && $0.serves(shown) && $0.isBehind(shown) } ?? false
+        let behind = support(for: shown).map { $0.isRunning && $0.serves(shown) && $0.isBehind(shown) } ?? false
         let checking = behind || now - editedAt < .milliseconds(600)
         if checking == issuesHeld {
             return
@@ -79,7 +79,7 @@ extension DenApp {
     // Asks the language server which of the lines it has a fix for, once
     // for each set of issues, and shows the badges again with the answers.
     fn askFixes(_ lines: Int[], _ marks: CodeDiagnostic[], in view: CodeEditor) {
-        guard let support = language, let shown = showing else {
+        guard let shown = showing, let support = support(for: shown) else {
             return
         }
 
@@ -109,7 +109,7 @@ extension DenApp {
     static fn plain(_ message: String) -> String {
         let first = message.split(separator: '\n').first.map { String($0) } ?? ""
         let parts = first.split(":", maxSplits: 1, omittingEmpty: false)
-        if parts.count < 2 || parts[0].count < 2 || parts[0].count > 8 || parts[0].contains(' ') {
+        if parts.count < 2 || parts[0].count < 2 || parts[0].count > 8 || !parts[0].allSatisfy({ $0.isLetter || $0.isDigit }) {
             return first
         }
 
@@ -192,7 +192,7 @@ extension DenApp {
             menu.show(atX: x, y: y, in: document)
         }
 
-        if let support = language {
+        if let support = support(for: shown) {
             support.fixes(of: shown, line: line, open)
         } else {
             open([])

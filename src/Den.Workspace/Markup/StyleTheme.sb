@@ -1,0 +1,25 @@
+module Den.Workspace
+
+/// Which of a sheet's themes a token is given a value in, by the rule it is
+/// in: every one, where the rule names none.
+@derive(Equatable, Debug)
+public enum StyleTheme: Sendable {
+    Every
+    Light
+    Dark
+
+    /// What the preludes of the rules around it say, the outer first.
+    ///
+    /// ```sable
+    /// assert(StyleTheme.of([":root"]) == .Every)
+    /// assert(StyleTheme.of(["@media (prefers-color-scheme: dark)", ":root:not(.theme-light)"]) == .Dark)
+    /// assert(StyleTheme.of([":root.theme-light"]) == .Light)
+    /// ```
+    public static fn of(_ preludes: String[]) -> StyleTheme {
+        if preludes.contains(where: { $0.contains("dark") }) {
+            return .Dark
+        }
+
+        return preludes.contains(where: { $0.contains("light") }) ? .Light : .Every
+    }
+}

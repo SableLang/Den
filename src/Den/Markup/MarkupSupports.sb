@@ -1,0 +1,90 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// The language servers of the project's markup and stylesheets: one for each
+// folder with a `ui`, as Anbu's reads one, started when a file of it is first
+// shown; and the design tokens of them all.
+final class MarkupSupports: ProjectPart {
+    var project: Project
+    var all: LanguageSupport[] = []
+    let tokens: MarkupTokens = MarkupTokens()
+
+    // What the bar under the editor says of the one of the file shown.
+    let status: Signal<String> = Signal("")
+
+    // Makes one, wired as Sable's is.
+    var make: (() -> LanguageSupport)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    static fn isMarkup(_ path: String) -> Bool => ServerKind.markup.serves(path)
+
+    // The one that answers of a file; none before it is started.
+    fn support(for document: OpenDocument) -> LanguageSupport? {
+        let folder = MarkupRoot.of(document.path, in: "\(project.root)")
+        return all.first(where: { $0.folder == folder })
+    }
+
+    // Starts the one of a file shown, where there is none.
+    fn begin(for document: OpenDocument) {
+        if !MarkupSupports.isMarkup(document.path) || document.isUntitled || document.isGenerated || support(for: document) != none {
+            return
+        }
+
+        guard let made = make?() else {
+            return
+        }
+
+        all.append(made)
+        tokens.begin(project)
+        made.start(project, in: MarkupRoot.of(document.path, in: "\(project.root)"))
+    }
+
+    fn restart() {
+        for each in all {
+            each.start(project, in: each.folder)
+        }
+    }
+
+    fn follow(_ changes: ProjectChange[]) {
+        for each in all {
+            each.follow(changes)
+        }
+
+        tokens.follow(changes)
+    }
+
+    fn show(_ opened: Project) {
+        close()
+        project = opened
+    }
+
+    fn poll() {
+        var said = ""
+        for each in all {
+            each.poll()
+            said = said.isEmpty ? each.status.peek() : said
+        }
+
+        if status.peek() != said {
+            status.value = said
+        }
+
+        tokens.poll(all.first?.documents.items ?? [])
+    }
+
+    fn close() {
+        for each in all {
+            each.stop()
+        }
+
+        all = []
+        tokens.end()
+    }
+}

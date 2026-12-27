@@ -1,0 +1,29 @@
+module Den.Toolchain
+
+/// What a language server is for: the files it answers of, and what it
+/// calls their languages.
+public struct ServerKind: Sendable {
+    public let name: String
+
+    /// The endings of its files' names, each with its language.
+    let languages: (String, String)[]
+
+    /// Sable's: `sable lsp`.
+    public static var sable: ServerKind => ServerKind(name: "Sable", languages: [(".sb", "sable")])
+
+    /// Anbu's, of markup and stylesheets, which Den has in it.
+    public static var markup: ServerKind => ServerKind(name: "Anbu markup", languages: [(".axml", "axml"), (".acss", "acss")])
+
+    /// A file's language, as the protocol names it; none for one it is not
+    /// for.
+    ///
+    /// ```sable
+    /// assert(ServerKind.sable.language(of: "/a/b.sb") == "sable" && ServerKind.sable.language(of: "/a/b.axml") == none)
+    /// assert(ServerKind.markup.language(of: "/a/b.acss") == "acss")
+    /// ```
+    public fn language(of path: String) -> String? => languages.first(where: { path.hasSuffix($0.0) })?.1
+
+    public fn serves(_ path: String) -> Bool => language(of: path) != none
+
+    public var isSable: Bool => name == "Sable"
+}
