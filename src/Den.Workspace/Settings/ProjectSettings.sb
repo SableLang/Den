@@ -13,7 +13,7 @@ import Sable.Text
 /// one.isEnabled = false
 /// one.thread = "worker"
 /// one.group = "Parsing"
-/// kept.breakpoints = [one]
+/// kept.breakpoints = [one, Breakpoint(2, error: "")]
 /// kept.watches = ["n + 1"]
 /// var scheme = Scheme(program: "den")
 /// scheme.arguments = "--name 'a b'"
@@ -122,6 +122,10 @@ public struct ProjectSettings: Sendable {
             }
         }
 
+        if let type = one.error {
+            members.append(member("error", text(type)))
+        }
+
         if one.isOnce {
             members.append(member("once", boolean(true)))
         }
@@ -149,7 +153,8 @@ public struct ProjectSettings: Sendable {
             one.thread = word(each, "thread")
             one.group = word(each, "group")
             one.isOnce = flag(each, "once", otherwise: false)
-            if !one.function.isEmpty || (!one.path.isEmpty && one.line > 0) {
+            one.error = field(each, "error").flatMap { asText($0) }
+            if one.error != none || !one.function.isEmpty || (!one.path.isEmpty && one.line > 0) {
                 made.breakpoints.append(one)
                 id += 1
             }

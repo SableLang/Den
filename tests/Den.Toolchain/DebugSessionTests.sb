@@ -293,3 +293,46 @@ fn nothingIsAskedOfAStackWithNoAsyncFunction() {
     wire.answer("scopes")
     expect(wire.last("evaluate") < 0 && session.callers.isEmpty)
 }
+
+let thrown: String = "{\"stackFrames\":[{\"id\":1,\"name\":\"sable_will_throw\",\"line\":1},{\"id\":2,\"name\":\"P.parse\",\"line\":9,\"column\":5,\"source\":{\"path\":\"/p/src/main.sb\"}}]}"
+
+// Stopped at a `throw` of a `P.Missing`, with a breakpoint for errors of a type.
+fn throwing(_ type: String) -> (DebugSession, Asked) {
+    let (session, wire) = launched([DebugBreakpoint(4, error: type)])
+    wire.answer("setFunctionBreakpoints", "{\"breakpoints\":[{\"id\":1,\"verified\":true},{\"id\":2,\"verified\":true}]}")
+    session.hear("stopped", try! parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[2]}"))
+    wire.answer("stackTrace", thrown)
+    wire.answer("evaluate", "{\"result\":\"0x10 \\\"P.Missing\\\"\"}")
+    wire.answer("evaluate", said("{\"expression\":\"error\",\"type\":\"P.Missing\",\"value\":\"(name: 1)\",\"count\":0,\"children\":[]}"))
+    return (session, wire)
+}
+
+@test
+fn aThrownErrorStopsAtItsLineAndIsSaid() {
+    for type in ["", "Missing", "P.Missing"] {
+        let (session, wire) = throwing(type)
+        expect(session.stop == DebugStop(reason: "Throws P.Missing(name: 1)", breakpoints: [4]), type)
+        expect(session.frame?.title == "P.parse" && wire.last("threads") >= 0)
+    }
+}
+
+@test
+fn anErrorOfAnotherTypeIsGoneOnFrom() {
+    let (session, wire) = throwing("Other")
+    expect(session.state == .Running && session.stop == none && wire.commands.last == "continue")
+    // Nobody is shown a stop that is none.
+    expect(wire.last("threads") < 0)
+}
+
+@test
+fn everyErrorBreakpointIsAtOnePlace() {
+    var placed: Int[] = []
+    let (session, wire) = launched([DebugBreakpoint(4, error: "A"), DebugBreakpoint(5, error: "B"), DebugBreakpoint(6, function: "P.f")])
+    session.placed = { id, _ in placed.append(id) }
+    let asked = render(wire.arguments[wire.last("setFunctionBreakpoints")])
+    expect(asked.split(ThrownError.place).count == 2 && asked.contains("P.f"))
+    wire.answer("setFunctionBreakpoints", "{\"breakpoints\":[{\"id\":1,\"verified\":true},{\"id\":2,\"verified\":true},{\"id\":3,\"verified\":true}]}")
+    expect(placed == [4, 5, 6])
+    session.set([DebugBreakpoint(6, function: "P.f")])
+    expect(!render(wire.arguments[wire.last("setFunctionBreakpoints")]).contains(ThrownError.place))
+}

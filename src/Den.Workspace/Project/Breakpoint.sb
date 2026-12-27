@@ -1,7 +1,8 @@
 module Den.Workspace
 
 /// A place a program is to stop at when it is debugged, as it is kept with
-/// the project: a line of a file, or a function's start.
+/// the project: a line of a file, a function's start, or where an error is
+/// thrown.
 @derive(Equatable, Debug)
 public struct Breakpoint: Sendable {
     /// What it is known by while Den runs.
@@ -13,6 +14,11 @@ public struct Breakpoint: Sendable {
 
     /// The function's whole name, `Module.Type.name`; empty for a line's.
     public var function: String = ""
+
+    /// The type of the errors it stops at the `throw` of, `ParseError` or
+    /// `Main.ParseError`, empty for any; none for one that is at a place.
+    /// It has none of the options.
+    public var error: String? = none
     public var isEnabled: Bool = true
 
     /// It stops only where this holds; empty for always.
@@ -53,6 +59,11 @@ public struct Breakpoint: Sendable {
         self.function = function
     }
 
+    public init(_ id: Int, error: String) {
+        self.id = id
+        self.error = error
+    }
+
     /// The file's name.
     public var file: String => WholePath.name(path)
 
@@ -62,8 +73,11 @@ public struct Breakpoint: Sendable {
     /// let one = Breakpoint(1, path: "/p/src/main.sb", line: 12)
     /// assert(one.title == "main.sb:12" && !one.hasOptions)
     /// assert(Breakpoint(2, function: "App.run").title == "App.run")
+    /// assert(Breakpoint(3, error: "ParseError").title == "ParseError" && Breakpoint(4, error: "").title == "Any Error")
     /// ```
-    public var title: String => function.isEmpty ? "\(file):\(line)" : function
+    public var title: String => error.map { $0.isEmpty ? "Any Error" : $0 } ?? place
+
+    var place: String => function.isEmpty ? "\(file):\(line)" : function
 
     /// Takes that a file or folder was moved: whether it is in it, and so
     /// goes with it.

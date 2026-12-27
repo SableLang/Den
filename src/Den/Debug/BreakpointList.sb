@@ -30,6 +30,10 @@ final class BreakpointList: PassingBreakpoints {
     let heading: Signal<String> = Signal("")
     let summary: Signal<String> = Signal("")
     let any: Signal<Bool> = Signal(false)
+
+    // The navigator's switch for any error thrown: its flag's class. The
+    // breakpoint it turns on and off is not listed besides.
+    let anyError: Signal<String> = Signal("break-off")
     var projectName: String = ""
 
     // The files folded in the list, and the one chosen there.
@@ -49,7 +53,9 @@ final class BreakpointList: PassingBreakpoints {
     // none, by their files.
     fn show() {
         var made: (any Any)[] = []
-        let listed = items.filter { !$0.isPassing }
+        let listed = items.filter { !$0.isPassing && $0.error != "" }
+        let every = items.first(where: { $0.error == "" })
+        anyError.value = every.map { !$0.isEnabled || !areActive ? "break-off" : (isPlaced($0) ? "break-on" : "break-unplaced") } ?? "break-off"
         for group in groups {
             let members = listed.filter { $0.group == group }
             let groupFolded = !group.isEmpty && folded.contains(BreakpointList.groupKey(group))
@@ -58,10 +64,10 @@ final class BreakpointList: PassingBreakpoints {
                 var isFirst = true
                 let key = "\(group)\n\(file)"
                 let isFolded = folded.contains(key)
-                let text = file.isEmpty || groupFolded ? [] : (lines?(file) ?? [])
+                let text = file.isEmpty || file == BreakpointList.errors || groupFolded ? [] : (lines?(file) ?? [])
                 for each in members.sorted(by: { $0.line < $1.line }) {
-                    if each.path == file && (isFirst || !isFolded) && (isGroupFirst || !groupFolded) {
-                        let name = each.function.isEmpty ? SourceLine.enclosing(line: each.line - 1, in: text) : each.function
+                    if BreakpointList.section(of: each) == file && (isFirst || !isFolded) && (isGroupFirst || !groupFolded) {
+                        let name = each.function.isEmpty && each.error == none ? SourceLine.enclosing(line: each.line - 1, in: text) : each.title
                         var row = BreakpointRow { breakpoint: each, isPlaced: isPlaced(each), isActive: areActive, isFirst: isFirst, name: name, isFolded: isFolded, isChosen: each.id == chosen }
                         row.fileKey = key
                         row.group = group
@@ -129,12 +135,18 @@ final class BreakpointList: PassingBreakpoints {
     // What a group's row folds by: no file's key starts so.
     static fn groupKey(_ group: String) -> String => "\n\(group)"
 
-    // The files some of them are in, those of functions (no file) last.
+    // Where those for errors are listed, ahead of every file.
+    static let errors: String = "!"
+
+    static fn section(of one: Breakpoint) -> String => one.error == none ? one.path : errors
+
+    // The files some of them are in, those for errors first and those of
+    // functions (no file) last.
     static fn files(of listed: Breakpoint[]) -> String[] {
         var found: String[] = []
         for each in listed {
-            if !found.contains(each.path) {
-                found.append(each.path)
+            if !found.contains(section(of: each)) {
+                found.append(section(of: each))
             }
         }
 
@@ -233,6 +245,24 @@ final class BreakpointList: PassingBreakpoints {
         let wanted = name.trimmed()
         if !wanted.isEmpty && !items.contains(where: { $0.function == wanted }) {
             add(Breakpoint(nextId, function: wanted))
+        }
+    }
+
+    // One that stops where errors of a type are thrown.
+    fn add(error type: String) {
+        let wanted = type.trimmed()
+        if !wanted.isEmpty && !items.contains(where: { $0.error == wanted }) {
+            add(Breakpoint(nextId, error: wanted))
+        }
+    }
+
+    // The switch: stops where any error is thrown, or no longer.
+    fn turnAnyError() {
+        if var there = items.first(where: { $0.error == "" }) {
+            there.isEnabled = !there.isEnabled
+            change(there)
+        } else {
+            add(Breakpoint(nextId, error: ""))
         }
     }
 

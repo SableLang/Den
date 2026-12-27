@@ -67,6 +67,11 @@ public final class DebugSession {
     var sent: [String: DebugBreakpoint[]] = [:]
     var sentFunctions: DebugBreakpoint[]? = none
 
+    // Those for thrown errors, all at the one place each `throw` goes, and
+    // the adapter's id of that; 0 for none.
+    var errors: DebugBreakpoint[] = []
+    var throwing: Int = 0
+
     // Whose each of the adapter's own breakpoints is.
     var owners: [Int: Int] = [:]
 
@@ -212,7 +217,9 @@ public final class DebugSession {
         forget()
         thread = ServerRange.number(body, "threadId")
         var hit: Int[] = []
+        var isThrow = false
         for id in itemsOf(field(body, "hitBreakpointIds") ?? .Null) {
+            isThrow = isThrow || (throwing > 0 && asInteger(id, as: Int.self) == throwing)
             if let owner = owners[asInteger(id, as: Int.self) ?? 0] {
                 hit.append(owner)
             }
@@ -222,6 +229,7 @@ public final class DebugSession {
         let description = BuildMessage.text(of: body, "description")
         // lldb says a signal stopped it, or early on a step.
         let isPause = isPausing && kind != "breakpoint"
+        let wasPausing = isPausing
         isPausing = false
         let why = isPause || kind == "pause" ? DebugStop(reason: "Paused") : match kind {
             case "exception" => DebugStop(reason: description, isFatal: true)
@@ -229,13 +237,19 @@ public final class DebugSession {
             case _           => DebugStop(reason: description.hasPrefix("watchpoint") ? "Watchpoint" : "Breakpoint", breakpoints: hit)
         }
 
-        askThreads()
+        // An error of another type is gone on from, with nobody told.
+        if !isThrow {
+            askThreads()
+        }
+
         stack(of: thread, [weak self] (found) => {
             self?.frames = found
             self?.callers = []
             self?.wantsCallers = true
             if found.count > 1 && found[0].name == DebugSession.trap {
                 self?.trapped()
+            } else if isThrow && !found.isEmpty {
+                self?.thrown(why, isPause: wasPausing)
             } else {
                 self?.settle(why)
             }
@@ -295,6 +309,33 @@ public final class DebugSession {
         evaluate("(const char*)$arg1", in: frames[0].id, context: "watch", [weak self] (told) => {
             let said = told.flatMap { DebugSession.quoted($0.value) } ?? ""
             self?.settle(DebugStop(reason: said.isEmpty ? "Trapped" : said, isFatal: true))
+        })
+    }
+
+    // Where every `throw` goes: asks what is thrown, and goes on where none of
+    // the breakpoints is for it.
+    fn thrown(_ why: DebugStop, isPause: Bool) {
+        let at = frames[0].id
+        evaluate(ThrownError.typeName, in: at, context: "watch", [weak self] (told) => {
+            let type = told.flatMap { DebugSession.quoted($0.value) } ?? ""
+            self?.readSable("error", in: at, from: 0, atMost: 1) { read, parts, _ in
+                guard let session = self else {
+                    return
+                }
+
+                let held = type == ThrownError.holder ? parts.first : read
+                let error = ThrownError(type: type.isEmpty || type == ThrownError.holder ? held?.type ?? "" : type, value: held?.value ?? "")
+                let hit = session.errors.filter { error.isOf($0.error ?? "") }.map { $0.id }
+                if hit.isEmpty && why.breakpoints.isEmpty && !isPause {
+                    session.resume()
+                    return
+                }
+
+                session.askThreads()
+                var all = why.breakpoints
+                all.append(contentsOf: hit)
+                session.settle(hit.isEmpty && isPause ? DebugStop(reason: "Paused") : DebugStop(reason: error.type.isEmpty ? "Throws" : "Throws \(error.shown)", breakpoints: all))
+            }
         })
     }
 
@@ -684,12 +725,15 @@ public final class DebugSession {
     fn sendBreakpoints() {
         var files: [String: DebugBreakpoint[]] = [:]
         var functions: DebugBreakpoint[] = []
+        var errors: DebugBreakpoint[] = []
         for (path, _) in sent {
             files[path] = []
         }
 
         for each in breakpoints {
-            if each.function.isEmpty {
+            if each.error != none {
+                errors.append(each)
+            } else if each.function.isEmpty {
                 files[each.path, default: []].append(each)
             } else {
                 functions.append(each)
@@ -703,16 +747,21 @@ public final class DebugSession {
             }
         }
 
-        if sentFunctions == none || sentFunctions! != functions {
+        if sentFunctions == none || sentFunctions! != functions || self.errors != errors {
             sentFunctions = functions
-            send("setFunctionBreakpoints", [], functions, after: 1)
+            self.errors = errors
+            send("setFunctionBreakpoints", [], functions, after: errors.isEmpty ? 1 : 2)
         }
     }
 
-    // The trap's own is the first of the functions'.
+    // The trap's own is the first of the functions', and the errors' next.
     fn send(_ command: String, _ about: Member[], _ wanted: DebugBreakpoint[], after first: Int) {
         var written = wanted.map { $0.json }
-        if first == 1 {
+        if first > 1 {
+            written.insert(object([member("name", text(ThrownError.place))]), at: 0)
+        }
+
+        if first > 0 {
             written.insert(object([member("name", text(DebugSession.trap))]), at: 0)
         }
 
@@ -720,6 +769,13 @@ public final class DebugSession {
         members.append(member("breakpoints", array(written)))
         wire.request(command, object(members), [weak self] (answer) => {
             let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
+            if first > 0 {
+                self?.throwing = first > 1 && said.count > 1 ? ServerRange.number(said[1], "id") : 0
+                for each in self?.errors ?? [] where first > 1 && said.count > 1 {
+                    self?.placed?(each.id, .read(said[1]))
+                }
+            }
+
             var at = first
             while at < said.count && at - first < wanted.count {
                 let owner = wanted[at - first].id

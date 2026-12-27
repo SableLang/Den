@@ -1,0 +1,55 @@
+module Den.Toolchain
+
+/// An error as a `throw` is about to throw it: its type's whole name, and it
+/// as the debugger shows it.
+///
+/// ```sable
+/// let one = ThrownError(type: "Main.Missing", value: "(name: \"ann\")")
+/// assert(one.shown == "Main.Missing(name: \"ann\")")
+/// assert(one.isOf("") && one.isOf("Missing") && one.isOf("Main.Missing") && !one.isOf("ing") && !one.isOf("Other"))
+/// assert(ThrownError(type: "Main.E", value: "Empty").shown == "Main.E.Empty")
+/// assert(ThrownError(type: "Main.E", value: "\"x\"").shown == "Main.E: \"x\"")
+/// assert(ThrownError(type: "Main.E", value: "<null>").shown == "Main.E")
+/// ```
+@derive(Equatable, Debug)
+public struct ThrownError: Sendable {
+    public let type: String
+    public let value: String
+
+    /// Where each `throw` of a build with debug information goes first, with
+    /// where the error is and its type's metadata.
+    public static let place: String = "sable_will_throw"
+
+    // Its type's name, in C for lldb: the plugin takes a union with one
+    // String for that String. Until
+    // https://github.com/Rikarin/Sable/issues/6469
+    // is fixed; https://github.com/SableLang/Den/issues/252.
+    static let typeName: String = "(const char*)$arg2 + 40 + *(long long*)((char*)$arg2 + 40)"
+
+    // What one caught and thrown again is of: it holds the error.
+    static let holder: String = "any$Error"
+
+    public init(type: String, value: String) {
+        self.type = type
+        self.value = value
+    }
+
+    /// What is said where it is thrown.
+    public var shown: String {
+        get {
+            if value.hasPrefix("(") {
+                return "\(type)\(value)"
+            }
+
+            if value.isEmpty || value == type || value.hasPrefix("<") {
+                return type
+            }
+
+            return value.hasPrefix("\"") ? "\(type): \(value)" : "\(type).\(value)"
+        }
+    }
+
+    /// Whether it is of a type, by its whole name or the end of it; empty for
+    /// any.
+    public fn isOf(_ wanted: String) -> Bool => wanted.isEmpty || type == wanted || type.hasSuffix(".\(wanted)")
+}

@@ -330,6 +330,10 @@ Debug (⇧⌘R) builds the program and starts it under the debugger.
   off and on; Edit Breakpoint gives it a condition in Sable (`names.count > 2`),
   hits to ignore, a message to log instead of stopping, a thread, or a group.
   The Breakpoints navigator lists them.
+- **Errors:** the switch at the top of the Breakpoints navigator stops where any
+  error is thrown, caught or not, the standard library's too. The button under
+  the list stops only at those of one type (`ParseError`). The error is shown
+  at the line.
 - **Stopped:** the line and why are shown in the editor, with what its names
   hold. The variables can be opened and changed; the console evaluates, and
   takes lldb's own commands after `lldb`.
@@ -695,8 +699,8 @@ Each has an issue with what it will take.
 - **Building and testing:** running on a destination other than this
   computer; dependencies in the navigator and the profiler
   ([#80](https://github.com/SableLang/Den/issues/80)).
-- **Debugging:** stopping where an error is thrown, and debugging on
-  Linux and Windows ([#11](https://github.com/SableLang/Den/issues/11)).
+- **Debugging:** debugging on Linux and Windows
+  ([#11](https://github.com/SableLang/Den/issues/11)).
 - **Source Control:** what is left for several repositories
   ([#127](https://github.com/SableLang/Den/issues/127)); pull requests and
   issues of their own ([#25](https://github.com/SableLang/Den/issues/25)).

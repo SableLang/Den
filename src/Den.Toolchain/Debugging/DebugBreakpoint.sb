@@ -2,8 +2,8 @@ module Den.Toolchain
 
 import Sable.Serialize.Json
 
-/// A breakpoint as a session is given it: at a line of a file, or where a
-/// function starts.
+/// A breakpoint as a session is given it: at a line of a file, where a
+/// function starts, or where an error is thrown.
 ///
 /// A condition goes in a comment lldb sees nothing in, for Sable's plugin to
 /// read: C, which lldb reads, may mean another thing by it.
@@ -24,6 +24,10 @@ public struct DebugBreakpoint: Sendable {
 
     /// The function's whole name, as the debugger has it.
     public var function: String = ""
+
+    /// The type of the errors it stops at the `throw` of, empty for any; none
+    /// for one that is at a place. It has no condition.
+    public var error: String? = none
 
     /// It stops only where this holds, as Sable reads it; empty for always.
     public var condition: String = ""
@@ -49,6 +53,11 @@ public struct DebugBreakpoint: Sendable {
     public init(_ id: Int, function: String) {
         self.id = id
         self.function = function
+    }
+
+    public init(_ id: Int, error: String) {
+        self.id = id
+        self.error = error
     }
 
     /// As the protocol writes it.

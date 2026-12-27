@@ -60,6 +60,24 @@ extension DenApp {
         popover.show(at: anchor)
     }
 
+    // An error's type to stop at, typed in the palette.
+    fn chooseError() {
+        let list = debugger.breakpoints
+        let palette = self.palette
+        let app = self
+        let isOn = list.items.contains(where: { $0.error == "" && $0.isEnabled })
+        let every = PaletteItem { title: isOn ? "Do Not Stop at Any Error" : "Stop at Any Error", detail: "", icon: "label-outline", run: { list.turnAnyError() } }
+        palette.toggle([every], placeholder: "The type of an error to stop at, as ParseError", search: { typed in
+            let wanted = typed.trimmed()
+            if !wanted.isEmpty && !list.items.contains(where: { $0.error == wanted }) {
+                palette.add([PaletteItem { title: "Stop Where “\(wanted)” Is Thrown", detail: "", icon: "label-outline", run: {
+                    list.add(error: wanted)
+                    app.layout.show(navigator: "breakpoints")
+                } }], for: typed)
+            }
+        })
+    }
+
     // A group for a breakpoint, in the palette: one there is, or a new one
     // by the name typed.
     fn chooseGroup(for one: Breakpoint) {
@@ -88,7 +106,10 @@ extension DenApp {
         let list = debugger.breakpoints
         let menu = ContextMenu(classes: ["breakpoint-menu"])
         let others = list.items.contains(where: { $0.id != one.id && !$0.isPassing && $0.isEnabled })
-        DenApp.item(in: menu, "Edit Breakpoint…") { app.editBreakpoint(one, atX: x, y: y) }
+        if one.error == none {
+            DenApp.item(in: menu, "Edit Breakpoint…") { app.editBreakpoint(one, atX: x, y: y) }
+        }
+
         DenApp.item(in: menu, one.isEnabled ? "Disable Breakpoint" : "Enable Breakpoint") {
             var made = one
             made.isEnabled = !one.isEnabled

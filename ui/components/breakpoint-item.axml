@@ -41,14 +41,15 @@
 
 @code {
     var one: Breakpoint => row.breakpoint
-    var isLine: Bool => one.function.isEmpty
-    var file: String => isLine ? one.file : "Functions"
-    var fileIcon: String => isLine ? "sable" : "flash-outline"
+    var isError: Bool => one.error != none
+    var isLine: Bool => one.function.isEmpty && !isError
+    var file: String => isError ? "Errors Thrown" : (isLine ? one.file : "Functions")
+    var fileIcon: String => isError ? "alert-circle-outline" : (isLine ? "sable" : "flash-outline")
     var isFirst: Bool => row.isFirst
     var isFolded: Bool => row.isFolded
     var foldClass: String => isFolded ? "folded" : ""
     var isPlaced: Bool => row.isPlaced
-    var title: String => isLine ? "\(row.name.isEmpty ? "unknown" : row.name) \(one.line)" : one.function
+    var title: String => isLine ? "\(row.name.isEmpty ? "unknown" : row.name) \(one.line)" : one.title
     var isGrouped: Bool => !row.group.isEmpty
     var isGroupFirst: Bool => row.isGroupFirst
     var isGroupFolded: Bool => row.isGroupFolded
@@ -62,7 +63,7 @@
     var groupHelp: String => "\(row.isGroupOn ? "Disable" : "Enable") the group's breakpoints"
     var classes: String => "break\(isGrouped ? " grouped" : "")\(one.isEnabled && row.isActive ? "" : " off")\(row.isChosen ? " chosen" : "")\(isPlaced ? "" : " unplaced")"
     var mark: String => !one.isEnabled || !row.isActive ? "break-off" : (isPlaced ? (one.hasOptions ? "break-options" : "break-on") : "break-unplaced")
-    var flagHelp: String => "\(one.isEnabled ? "Disable" : "Enable") it\(isPlaced ? "" : "; no code is at its line")\(one.hasOptions ? "; \(one.summary)" : "")"
+    var flagHelp: String => "\(one.isEnabled ? "Disable" : "Enable") it\(isPlaced ? "" : (isError ? "; the program has no debug information to stop by" : "; no code is at its line"))\(one.hasOptions ? "; \(one.summary)" : "")"
 
     fn open() {
         opened(one)

@@ -2,14 +2,24 @@ module Den.Toolchain
 
 /// Sable's plugin for lldb, as Den loads it.
 public enum DebugPlugin {
-    /// The plugin's text, asking lldb for the types of every object file: it
-    /// asks for so many that lldb stops at the first file with any, and a
-    /// package's async callers have no line and no variables. Until
-    /// https://github.com/Rikarin/Sable/issues/6464
-    /// is fixed; https://github.com/SableLang/Den/issues/251.
+    /// The plugin's text without two faults; https://github.com/SableLang/Den/issues/251
+    /// is to take each out again.
+    ///
+    /// It asks lldb for so many types that lldb stops at the first object
+    /// file with any, and a package's async callers have no line and no
+    /// variables: https://github.com/Rikarin/Sable/issues/6464. And what
+    /// reads a thrown error lacks a method lldb asks for, which is written to
+    /// the console at each `throw`:
+    /// https://github.com/Rikarin/Sable/issues/6470.
     ///
     /// ```sable
     /// assert(DebugPlugin.mended("f(t, \"sable.debug.types\", 1 << 20)\nX = 1 << 20") == "f(t, \"sable.debug.types\", 0xFFFFFFFF)\nX = 1 << 20")
+    /// let told = DebugPlugin.mended("class A:\n    def get_recognized_arguments(self, frame):\n")
+    /// assert(told.contains("    def should_hide(self, frame):\n        return False\n\n    def get_recognized_arguments") && DebugPlugin.mended(told) == told)
     /// ```
-    public static fn mended(_ text: String) -> String => text.replacing("\"sable.debug.types\", 1 << 20", with: "\"sable.debug.types\", 0xFFFFFFFF")
+    public static fn mended(_ text: String) -> String {
+        let whole = text.replacing("\"sable.debug.types\", 1 << 20", with: "\"sable.debug.types\", 0xFFFFFFFF")
+        let method = "    def get_recognized_arguments(self, frame):"
+        return whole.contains("def should_hide(") ? whole : whole.replacing(method, with: "    def should_hide(self, frame):\n        return False\n\n\(method)")
+    }
 }

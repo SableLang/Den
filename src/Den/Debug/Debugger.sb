@@ -409,6 +409,11 @@ final class Debugger: ProjectPart {
     fn wanted(of program: DebuggedProgram) -> DebugBreakpoint[] {
         var made: DebugBreakpoint[] = []
         for each in rules.given(breakpoints.items, areActive: breakpoints.areActive) {
+            if let type = each.error {
+                made.append(DebugBreakpoint(each.id, error: type))
+                continue
+            }
+
             var one = each.function.isEmpty ? DebugBreakpoint(each.id, path: Debugger.source(program.debuggee.built(each.path)), line: program.debuggee.builtLines[each.id] ?? each.line) : DebugBreakpoint(each.id, function: each.function)
             one.condition = each.condition
             one.hitCount = each.hitCount
