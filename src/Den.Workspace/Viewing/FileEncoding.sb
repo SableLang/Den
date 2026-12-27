@@ -1,0 +1,104 @@
+module Den.Workspace
+
+import Sable.IO
+import Sable.Text
+
+/// How a text file's characters are written as bytes: those Den reads and
+/// writes back.
+///
+/// ```sable
+/// assert(FileEncoding.Latin1.text([0x63, 0xE9]) == "cé" && FileEncoding.Latin1.bytes(of: "cé") == [0x63, 0xE9])
+/// assert(FileEncoding.Latin1.bytes(of: "€") == none && FileEncoding.Windows1252.bytes(of: "€") == [0x80])
+/// assert(FileEncoding.Utf8.text([0x63, 0xE9]) == none)
+/// assert(FileEncoding.Utf16Little.bytes(of: "h") == [0x68, 0] && FileEncoding.Utf16Big.text([0, 0x68]) == "h")
+/// ```
+@derive(Equatable, Debug)
+public enum FileEncoding: Sendable {
+    Utf8
+    Utf16Little
+    Utf16Big
+    Latin1
+
+    /// Latin-1 with letters, dashes and quotes in place of its second row
+    /// of control characters: what an old file on Windows is.
+    Windows1252
+
+    public var title: String {
+        get {
+            return match self {
+                case .Utf8        => "UTF-8"
+                case .Utf16Little => "UTF-16 LE"
+                case .Utf16Big    => "UTF-16 BE"
+                case .Latin1      => "Latin-1"
+                case .Windows1252 => "Windows-1252"
+            }
+        }
+    }
+
+    /// The bytes a file in it may begin with to say so.
+    public var mark: U8[] {
+        get {
+            return match self {
+                case .Utf8        => [0xEF, 0xBB, 0xBF]
+                case .Utf16Little => [0xFF, 0xFE]
+                case .Utf16Big    => [0xFE, 0xFF]
+                case _            => []
+            }
+        }
+    }
+
+    var inSable: TextEncoding {
+        get {
+            return match self {
+                case .Utf8        => .Utf8
+                case .Utf16Little => .Utf16LittleEndian
+                case .Utf16Big    => .Utf16BigEndian
+                case .Latin1      => .Latin1
+                case .Windows1252 => .codePage(.Windows1252)
+            }
+        }
+    }
+
+    /// The text some bytes are; none where they are not in it.
+    public fn text(_ bytes: U8[]) -> String? {
+        if self == .Utf8 {
+            return try? .fromUtf8(bytes)
+        }
+
+        guard let read = decoded(bytes), encoded(read) == bytes else {
+            return none
+        }
+
+        return read
+    }
+
+    /// A text's bytes; none where it has a character it cannot write.
+    public fn bytes(of text: String) -> U8[]? {
+        if self == .Utf8 {
+            return text.utf8Bytes()
+        }
+
+        guard let made = encoded(text), decoded(made) == text else {
+            return none
+        }
+
+        return made
+    }
+
+    fn decoded(_ bytes: U8[]) -> String? {
+        var reader = TextReader(MemoryStream(bytes), encoding: inSable, detectingByteOrderMark: false)
+        return try? reader.readToEnd()
+    }
+
+    fn encoded(_ text: String) -> U8[]? {
+        var writer = EncodingWriter(MemoryStream(), encoding: inSable)
+        do {
+            try writer.write(text)
+            try writer.flush()
+        } catch {
+            return none
+        }
+
+        return writer.inner.bytes
+    }
+}

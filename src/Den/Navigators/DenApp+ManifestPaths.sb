@@ -91,7 +91,11 @@ extension DenApp {
         }
 
         do {
-            try File.write(FilePath(path), text)
+            if let why = try WholeFile.rewrite(text, in: path, charset: UserSettings.charset(for: path)) {
+                console.write("\(path) could not be written: \(why)", kind: "error")
+                return false
+            }
+
             return true
         } catch {
             console.write("\(path) could not be written: \(error)", kind: "error")

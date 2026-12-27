@@ -18,7 +18,8 @@
     </Inspect>
     @if (isText) {
         <Inspect title="Text Settings">
-            <Field label="Encoding">Unicode (UTF-8)</Field>
+            <Field label="Encoding">@encoding</Field>
+            <Field label="Endings">@endings</Field>
             <Field label="Language">@language</Field>
             <Field label="Lines">@lines</Field>
         </Inspect>
@@ -39,6 +40,8 @@
     var isText: Bool => document?.view == none
     var isMemory: Bool => document?.memory != none
     var kind: String => isMemory ? "Memory" : compared != none ? "Comparison" : document?.merge != none ? "Merge" : (document?.view.map { $0.pair != none ? "Pictures of a Test" : $0.viewer.title }) ?? (isSaved ? FileType.of(path).name : (document?.isGenerated ?? false ? "Shown by the Debugger" : "Not saved"))
+    var encoding: String => isMemory ? "—" : document?.form.value.title ?? ""
+    var endings: String => isMemory ? "—" : document?.form.value.ending.title ?? ""
     var language: String => isMemory ? "—" : compared.map { Language.of($0.relative).name } ?? document?.merge.map { Language.of($0.relative).name } ?? document?.language.name ?? ""
     var lines: String => isMemory ? "\(document?.memory?.lines.value.count ?? 0)" : "\(document?.compared?.lineCount ?? document?.merge?.view.result.buffer.lineCount ?? document?.buffer.lineCount ?? 0)"
 

@@ -7,6 +7,7 @@ import Anbu.Reactive
 import Den.Workspace
 import Platform
 import Sable.IO
+import Sable.Text
 
 // The files open in the editor, in tab order, and which one is shown. Open,
 // save and close go through the platform: its pickers for a path, its file
@@ -188,14 +189,17 @@ final class Documents {
             let head = try file.read(at: 0, upTo: FileViewer.headLength)
             let choices = FileViewer.choices(path, head: head, size: size)
             let viewer = wanted.flatMap { choices.contains($0) ? $0 : none } ?? choices[0]
-            let made = OpenDocument(path: path, title: title, text: viewer == .Text ? try File.read(FilePath(path)) : "")
+            let made = OpenDocument(path: path, title: title, text: "")
             made.choices = choices
             if viewer == .Text {
+                let bytes = try File.readBytes(FilePath(path))
+                let read = TextForm.read(bytes, charset: UserSettings.charset(for: path))
+                made.start(with: read?.0 ?? .fromUtf8Lossy(bytes), read?.1 ?? TextForm())
                 made.isLarge = size > FileViewer.largeText
-                made.isLocked = made.isLarge || FileViewer.isBinary(head)
+                made.isLocked = made.isLarge || read == none || FileViewer.isBinary(head)
                 made.stamp = made.isLarge ? ViewedFile.stamp(of: path) : ""
                 if made.isLocked {
-                    console.write("\(title) is opened to be read alone: \(made.isLarge ? "it is large, \(FileSize.said(size))" : "it is a binary file, and saving it as text would spoil it")", kind: "warning")
+                    console.write("\(title) is opened to be read alone: \(made.isLarge ? "it is large, \(FileSize.said(size))" : "it is no text Den can write back, and saving it as text would spoil it")", kind: "warning")
                 }
             } else {
                 made.isUnread = true
@@ -376,6 +380,10 @@ final class Documents {
                     return
                 }
 
+                if document.isUntitled, let form = TextForm.of(charset: UserSettings.charset(for: path)) {
+                    document.form.value = form
+                }
+
                 document.path = path
                 document.title.value = FileType.shown(FilePath(path).fileName ?? path)
                 done(documents.write(document))
@@ -398,8 +406,10 @@ final class Documents {
     fn keep(_ document: OpenDocument) {
         let text = document.buffer.text
         do {
-            try File.write(FilePath(document.path), text)
-            document.onDisk = text
+            if !(try put(text, of: document)) {
+                return
+            }
+
             document.dirty.value = false
             refresh()
         } catch {
@@ -422,8 +432,10 @@ final class Documents {
                 }
             }
 
-            try File.write(FilePath(document.path), text)
-            document.onDisk = text
+            if !(try put(text, of: document)) {
+                return false
+            }
+
             document.isGone = false
             document.dirty.value = false
             console.write("Saved \(document.path)")
@@ -435,6 +447,58 @@ final class Documents {
             return false
         }
     }
+
+    // What the settings end a file's lines with; none for as it has them.
+    var endsLines: ((String) -> LineEnding?)? = none
+
+    // Puts a text in a document's file, in the file's encoding and with its
+    // line endings, or those the settings give. Where the encoding has not
+    // every character of it nothing is written, and whether to write UTF-8
+    // is asked, once for a text.
+    fn put(_ text: String, of document: OpenDocument) throws -> Bool {
+        var form = document.form.peek()
+        if let wanted = endsLines?(document.path) {
+            form.ending = wanted
+        }
+
+        guard let bytes = form.bytes(of: text) else {
+            refuse(document, form, form.missing(in: text) ?? "")
+            return false
+        }
+
+        try File.writeBytes(FilePath(document.path), bytes)
+        document.onDisk = text
+        document.form.value = form
+        return true
+    }
+
+    fn refuse(_ document: OpenDocument, _ form: TextForm, _ missing: String) {
+        console.write("\(document.name) was not saved: \(form.title), its encoding, has no \(missing)", kind: "error")
+        if document.askedOf == document.buffer.version {
+            return
+        }
+
+        document.askedOf = document.buffer.version
+        var options = MessageBoxOptions()
+        options.title = "\(document.name) cannot be saved in \(form.title)"
+        options.message = "The file's encoding, \(form.title), has no \(missing). Save it in UTF-8 instead, which has every character?"
+        options.buttons = .YesNo
+        options.severity = .Warning
+        let documents = self
+        dialogs.message(options, yes: "Save in UTF-8", no: "Don't Save") { answer in
+            document.askedOf = -1
+            if answer == .Yes {
+                document.form.value = TextForm(ending: form.ending)
+                _ = documents.write(document)
+            } else {
+                document.askedOf = document.buffer.version
+            }
+        }
+    }
+
+    // A file's text as it is now, and how the file has it, by its
+    // encoding's name in .editorconfig; none where it cannot be read.
+    static fn text(at path: String) -> (String, TextForm)? => try? WholeFile.read(path, charset: UserSettings.charset(for: path))
 
     // ---- Changed elsewhere ---------------------------------------------------
 
@@ -458,8 +522,9 @@ final class Documents {
     // A large file is read again only once its size or date has changed.
     fn checkLarge(_ document: OpenDocument) {
         let now = ViewedFile.stamp(of: document.path)
-        if !now.isEmpty && now != document.stamp, let text = try? File.read(FilePath(document.path)) {
+        if !now.isEmpty && now != document.stamp, let (text, form) = Documents.text(at: document.path) {
             document.stamp = now
+            document.form.value = form
             document.take(text)
             console.write("Read \(document.path) again: it was changed elsewhere")
         }
@@ -467,7 +532,7 @@ final class Documents {
 
     fn check(_ document: OpenDocument) {
         let path = FilePath(document.path)
-        guard let text = try? File.read(path) else {
+        guard let (text, form) = Documents.text(at: document.path) else {
             if !document.isGone && !File.exists(path) {
                 document.isGone = true
                 document.dirty.value = true
@@ -479,6 +544,7 @@ final class Documents {
 
         let wasGone = document.isGone
         document.isGone = false
+        document.form.value = form
         if text == document.onDisk {
             if wasGone {
                 document.dirty.value = document.buffer.text != text

@@ -1,0 +1,114 @@
+module Den.Workspace
+
+/// How a file has its text: its encoding, whether a byte order mark says so
+/// at its start, and what ends its lines; kept as it is saved.
+///
+/// ```sable
+/// import Sable.Text
+///
+/// // Windows' text, saved as it was.
+/// let old: U8[] = [0x63, 0x61, 0x66, 0xE9, 0x0D, 0x0A]
+/// let (text, form) = TextForm.read(old)!
+/// assert(text == "café\n" && form == TextForm(.Windows1252, ending: .CrLf) && form.bytes(of: text) == old)
+/// assert(form.missing(in: "a → b") == "→" && form.missing(in: text) == none)
+/// // A mark is no part of the text, and stays.
+/// let marked: U8[] = [0xFF, 0xFE, 0x68, 0, 0x0A, 0]
+/// let (hi, wide) = TextForm.read(marked)!
+/// assert(hi == "h\n" && wide == TextForm(.Utf16Little, hasMark: true) && wide.bytes(of: hi) == marked)
+/// // .editorconfig's charset, where the file does not say otherwise.
+/// assert(TextForm.read("é".utf8Bytes(), charset: "latin1")!.0 == "Ã©")
+/// assert(TextForm.read([0xE9], charset: "utf-8")!.1.encoding == .Windows1252)
+/// assert(TextForm.read("a".utf8Bytes(), charset: "utf-16le")!.1.encoding == .Utf8)
+/// assert(TextForm.read([], charset: "utf-8-bom")!.1 == TextForm(.Utf8, hasMark: true))
+/// // Half a character: no text Den could write back.
+/// assert(TextForm.read([0xFF, 0xFE, 0x68]) == none)
+/// ```
+@derive(Equatable, Debug)
+public struct TextForm: Sendable {
+    public var encoding: FileEncoding
+    public var hasMark: Bool
+    public var ending: LineEnding
+
+    public init(_ encoding: FileEncoding = .Utf8, hasMark: Bool = false, ending: LineEnding = .Lf) {
+        self.encoding = encoding
+        self.hasMark = hasMark
+        self.ending = ending
+    }
+
+    /// What the inspector says of the encoding.
+    public var title: String => hasMark && encoding == .Utf8 ? "UTF-8 with BOM" : encoding.title
+
+    /// A file's text, its lines ended by `\n`, and how it has it: as its
+    /// mark says, then as .editorconfig's `charset` does, where the bytes
+    /// are that, then UTF-8, then Windows-1252. None where its text could
+    /// not be written back as it was.
+    public static fn read(_ bytes: U8[], charset: String = "") -> (String, TextForm)? {
+        for encoding in [FileEncoding.Utf8, .Utf16Little, .Utf16Big] {
+            if !encoding.mark.isEmpty && bytes.starts(with: encoding.mark) {
+                return encoding.text(bytes.dropFirst(encoding.mark.count).toArray()).map { TextForm.made($0, encoding, hasMark: true) }
+            }
+        }
+
+        if let wanted = TextForm.of(charset: charset) {
+            // Text with no zero byte in it is no UTF-16.
+            let isWide = wanted.encoding == .Utf16Little || wanted.encoding == .Utf16Big
+            if !isWide || bytes.isEmpty || bytes.contains(0), let text = wanted.encoding.text(bytes) {
+                return TextForm.made(text, wanted.encoding, hasMark: wanted.hasMark && (bytes.isEmpty || wanted.encoding == .Utf8))
+            }
+        }
+
+        for encoding in [FileEncoding.Utf8, .Windows1252, .Latin1] {
+            if let text = encoding.text(bytes) {
+                return TextForm.made(text, encoding, hasMark: false)
+            }
+        }
+
+        return none
+    }
+
+    static fn made(_ text: String, _ encoding: FileEncoding, hasMark: Bool) -> (String, TextForm) => (LineEnding.plain(text), TextForm(encoding, hasMark: hasMark, ending: .of(text)))
+
+    /// What .editorconfig's `charset` asks of a new file; none for one it
+    /// does not know.
+    public static fn of(charset: String) -> TextForm? {
+        return match charset.lowercased() {
+            case "utf-8"     => TextForm()
+            case "utf-8-bom" => TextForm(.Utf8, hasMark: true)
+            case "utf-16le"  => TextForm(.Utf16Little, hasMark: true)
+            case "utf-16be"  => TextForm(.Utf16Big, hasMark: true)
+            case "latin1"    => TextForm(.Latin1)
+            case _           => none
+        }
+    }
+
+    /// A text's bytes in the file; none where the encoding cannot write all
+    /// of it (`missing(in:)`).
+    public fn bytes(of text: String) -> U8[]? {
+        guard let made = encoding.bytes(of: ending.ending(text)) else {
+            return none
+        }
+
+        if !hasMark {
+            return made
+        }
+
+        var marked = encoding.mark
+        marked.append(contentsOf: made)
+        return marked
+    }
+
+    /// The first character of a text the encoding cannot write.
+    public fn missing(in text: String) -> String? {
+        if encoding.bytes(of: text) != none {
+            return none
+        }
+
+        for each in text {
+            if encoding.bytes(of: "\(each)") == none {
+                return "\(each)"
+            }
+        }
+
+        return none
+    }
+}

@@ -218,6 +218,11 @@ A file opens as what it is, by its name and what it begins with:
 | **Other binary files** | said to be so, with their size, and shown as text only if you ask |
 | **Anything** | as **Hex**: its bytes, with the offset and the text beside |
 
+- **A text file keeps its encoding and its line endings** as you save it:
+  UTF-8 with or without a byte order mark, UTF-16, Latin-1 or Windows-1252.
+  The file inspector says which. An old file does not say its encoding: Den
+  takes it for Windows-1252 unless `.editorconfig` gives a `charset`. Type a
+  character the encoding has not, and saving asks whether to write UTF-8.
 - **Open it as something else** with Open With in the navigator's menu, or the
   buttons over the file: an SVG as its text to change it, and Show as Picture
   in the jump bar to go back.
@@ -521,7 +526,11 @@ Settings (⌘,) has a page for each part of Den, with a search across them.
   picker, its last strip for how far it lets what is under it through, or type
   it (`#rrggbb`), and the editor follows at once; Reset gives it Den's own
   colour again. Import… and Export… take a theme from a file and write it to one. A
-  theme is for light or for dark, and you choose one for each.
+  theme is for light or for dark, and you choose one for each. **Interface
+  size** draws all of Den larger or smaller, from 70 to 200 hundredths; View ▸
+  Interface Size changes it a step at a time.
+- **Saving:** besides formatting and tidying, the line endings a file is
+  written with: those it has, or always LF or CRLF.
 - **Completion and Help:** whether the list opens as you type or only with
   ⌃Space, whether it has snippets, and which help comes by itself.
 - **Build and Run:** saving first, what opens as something starts or fails,
@@ -542,7 +551,7 @@ Settings come in layers, each over the one before:
 3. yours **for one language**, under a `[sable]` (or `[markdown]`, `[axml]`, …)
    line in the same file;
 4. what the project's **`.editorconfig`** says: indentation, trailing spaces,
-   the final newline and the line length;
+   the final newline, line endings, the encoding and the line length;
 5. **the project's**, in `.den/settings`, which you can commit so everyone
    working on it gets them;
 6. the project's for one language.
@@ -707,8 +716,7 @@ Each has an issue with what it will take.
 - **Settings:** more accounts than GitHub's
   ([#25](https://github.com/SableLang/Den/issues/25)); import from VS Code
   ([#147](https://github.com/SableLang/Den/issues/147)),
-  line endings and encoding
-  ([#150](https://github.com/SableLang/Den/issues/150)), and a language's
+  and a language's
   settings in the window ([#151](https://github.com/SableLang/Den/issues/151)).
 
 ## Working on Den

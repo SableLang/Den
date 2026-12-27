@@ -215,7 +215,10 @@ extension DenApp {
                 }
             } else {
                 do {
-                    try WholeFile.write(after, in: path)
+                    if let why = try WholeFile.rewrite(after, in: path, charset: UserSettings.charset(for: path)) {
+                        console.write("\(path) could not be written: \(why); the files before it are changed, Undo takes them back", kind: "error")
+                        break
+                    }
                 } catch {
                     console.write("\(path) could not be written: \(error); the files before it are changed, Undo takes them back", kind: "error")
                     break
@@ -331,7 +334,7 @@ extension DenApp {
         let refused = record.putBack(now: { path in self.textNow(path) }) { path, before in self.putBack(before, in: path) }
         for index in 0..<record.paths.count {
             let path = record.paths[index]
-            if let open = opened(path), (try? File.read(FilePath(path))) == record.afters[index] {
+            if let open = opened(path), Documents.text(at: path)?.0 == record.afters[index] {
                 _ = documents?.write(open)
             }
         }
@@ -352,8 +355,7 @@ extension DenApp {
         }
 
         do {
-            try WholeFile.write(text, in: path)
-            return none
+            return try WholeFile.rewrite(text, in: path, charset: UserSettings.charset(for: path))
         } catch {
             return "\(error)"
         }
@@ -389,7 +391,7 @@ extension DenApp {
             return open.buffer.text
         }
 
-        return try? File.read(FilePath(path))
+        return Documents.text(at: path)?.0
     }
 
     fn isReadOnly(_ path: String) -> Bool {

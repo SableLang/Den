@@ -20,6 +20,12 @@ final class OpenDocument {
     var onDisk: String
     var isGone: Bool = false
 
+    // How the file has its text, as it was read; `onDisk` and the buffer
+    // have `\n` alone. And the version of the text its encoding could not
+    // write, which is asked about once.
+    let form: Signal<TextForm> = Signal(TextForm())
+    var askedOf: Int = -1
+
     // Where the editor was in it when another tab was chosen: the scroll, the
     // carets and the folds.
     var viewState: CodeEditorViewState? = none
@@ -81,6 +87,14 @@ final class OpenDocument {
     var path: String {
         get => location.value
         set => location.value = newValue
+    }
+
+    // The text it opens with, which is no change to it.
+    fn start(with text: String, _ how: TextForm) {
+        buffer.text = text
+        onDisk = buffer.text
+        form.value = how
+        dirty.value = false
     }
 
     // Takes the file's text as it is now for its own. Only the lines that

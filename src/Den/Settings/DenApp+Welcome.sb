@@ -14,8 +14,14 @@ import Sable.Math.Geometry
 // over a project, a window of its own. Closing the project's window closes
 // the project and shows it.
 extension DenApp {
-    // The welcome window's size, as Xcode's.
-    static var welcomeSize: Int2 => Int2(800, 480)
+    // The welcome window's size, as Xcode's, and as much larger or smaller as
+    // the interface is.
+    var welcomeSize: Int2 {
+        get {
+            let size = I32(settings.number("appearance.interfaceSize"))
+            return Int2(800 * size / 100, 480 * size / 100)
+        }
+    }
 
     fn registerWelcome() {
         let app = self
@@ -393,8 +399,8 @@ extension DenApp {
         projectFrame = (place, size)
         var resized = window
         resized.isResizable = false
-        resized.size = DenApp.welcomeSize
-        resized.position = Int2(place.x + (size.x - DenApp.welcomeSize.x) / 2, place.y + (size.y - DenApp.welcomeSize.y) / 2)
+        resized.size = welcomeSize
+        resized.position = Int2(place.x + (size.x - welcomeSize.x) / 2, place.y + (size.y - welcomeSize.y) / 2)
         resized.title = "Welcome to Den"
     }
 
@@ -407,8 +413,8 @@ extension DenApp {
         }
 
         let main = application.host.mainWindow.bounds
-        let width = F32(DenApp.welcomeSize.x)
-        let height = F32(DenApp.welcomeSize.y)
+        let width = F32(welcomeSize.x)
+        let height = F32(welcomeSize.y)
         var request = WindowRequest(title: "Welcome to Den", bounds: RectF(x: main.x + (main.width - width) / 2, y: main.y + (main.height - height) / 2, width: width, height: height))
         request.isResizable = false
         application.host.titleBar = .DrawnCompact

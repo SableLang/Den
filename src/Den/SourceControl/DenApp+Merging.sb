@@ -85,6 +85,12 @@ extension DenApp {
             return
         }
 
+        // git's versions are read as UTF-8: another encoding's letters are lost.
+        if [base, ours, theirs].contains(where: { $0?.contains("\u{FFFD}") ?? false }) {
+            console.write("\(name) is not in UTF-8, so it cannot be merged here: resolve it in the editor, or take Ours or Theirs of it", kind: "warning")
+            return
+        }
+
         _ = start(MergeTab(git: git, relative: relative, base: base, ours: ours, theirs: theirs), called: name, asks: true)
     }
 
@@ -93,7 +99,7 @@ extension DenApp {
     // there is no tab yet.
     fn start(_ made: MergeTab, called name: String, asks: Bool) -> OpenDocument? {
         let path = made.path
-        let held = documents?.items.first(where: { $0.path == path && !$0.isGenerated && !$0.isUnread })?.buffer.text ?? (try? File.read(FilePath(path)))
+        let held = documents?.items.first(where: { $0.path == path && !$0.isGenerated && !$0.isUnread })?.buffer.text ?? Documents.text(at: path)?.0
         match ConflictText.start(from: held, untouched: made.untouched) {
             case .Merged => return add(made, called: name)
             case .Text(let lines) => {
@@ -186,7 +192,10 @@ extension DenApp {
     // A text put in a file, and in its tab where it has one.
     fn write(_ text: String, to path: String) -> Bool {
         do {
-            try File.write(FilePath(path), text)
+            if let why = try WholeFile.rewrite(LineEnding.plain(text), in: path, charset: UserSettings.charset(for: path)) {
+                console.write("Could not save \(path): \(why)", kind: "error")
+                return false
+            }
         } catch {
             console.write("Could not save \(path): \(error)", kind: "error")
             return false

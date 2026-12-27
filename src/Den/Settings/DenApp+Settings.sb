@@ -39,6 +39,9 @@ extension DenApp {
 
         command("increaseFontSize", "Increase Font Size", "Editor", "Ctrl+Equals") { app.grow(1) }
         command("decreaseFontSize", "Decrease Font Size", "Editor", "Ctrl+Minus") { app.grow(-1) }
+        command("largerInterface", "Larger Interface", "View") { app.size(by: 10) }
+        command("smallerInterface", "Smaller Interface", "View") { app.size(by: -10) }
+        command("resetInterface", "Interface at Its Own Size", "View") { app.settings.set("appearance.interfaceSize", "100") }
     }
 
     fn wireSettings() {
@@ -64,6 +67,13 @@ extension DenApp {
 
         wireThemes()
         documents?.tidy = { text, path in app.tidy(text, path) }
+        documents?.endsLines = { path in app.lineEnding(of: path) }
+        fileActions.written = { text, path in
+            var form = TextForm.of(charset: UserSettings.charset(for: path)) ?? TextForm()
+            form.ending = app.lineEnding(of: path) ?? .Lf
+            return form.bytes(of: text)
+        }
+
         readKeys()
         apply("")
     }
@@ -116,6 +126,13 @@ extension DenApp {
         }
     }
 
+    // The whole interface larger or smaller, by hundredths, within the
+    // setting's bounds.
+    fn size(by step: Int) {
+        let size = settings.number("appearance.interfaceSize") + step
+        settings.set("appearance.interfaceSize", "\(size < 70 ? 70 : (size > 200 ? 200 : size))")
+    }
+
     // What a setting changes, or every one with "".
     fn apply(_ key: String) {
         let all = key.isEmpty
@@ -124,6 +141,10 @@ extension DenApp {
         }
 
         if let document = application?.document {
+            if all || key == "appearance.interfaceSize" {
+                document.zoom = F32(settings.number("appearance.interfaceSize")) / 100
+            }
+
             if all || key == "appearance.accent" {
                 applyAccent(document)
             }
@@ -381,6 +402,10 @@ extension DenApp {
             _ = documents?.saveAll()
         }
     }
+
+    // What the settings in force for a file end its lines with; none for
+    // what it has.
+    fn lineEnding(of path: String) -> LineEnding? => LineEnding.named(settings.inForce(for: path, language: Language.of(path).name).value("saving.lineEndings"))
 
     // A file's text as it is saved: trailing spaces off, one newline at its
     // end, as the settings in force for it say.

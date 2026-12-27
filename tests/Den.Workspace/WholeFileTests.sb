@@ -1,0 +1,48 @@
+module WholeFileTests
+
+// WholeFile and TextForm (Den.Workspace): a file that is not open, written
+// again by a rename, stays in its encoding and with its line endings.
+
+import Den.Workspace
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+@test
+fn aFileWrittenAgainKeepsItsForm() {
+    let folder = try! Temp.directory(startingWith: "den-whole-")
+    let file = folder.path.appending("old.txt")
+    let forms = [TextForm(), TextForm(.Utf8, hasMark: true, ending: .CrLf), TextForm(.Utf16Little, hasMark: true, ending: .CrLf), TextForm(.Utf16Big, hasMark: true), TextForm(.Windows1252, ending: .CrLf), TextForm(.Windows1252, ending: .Cr)]
+    for form in forms {
+        try! File.writeBytes(file, form.bytes(of: "é one\ntwo\n")!)
+        expect(try! WholeFile.rewrite("é three\ntwo\n", in: "\(file)") == none)
+        let (text, now) = (try! WholeFile.read("\(file)"))!
+        expect(text == "é three\ntwo\n" && now == form)
+    }
+}
+
+@test
+fn whatTheEncodingHasNotIsNotWritten() {
+    let folder = try! Temp.directory(startingWith: "den-whole-")
+    let file = folder.path.appending("old.txt")
+    try! File.writeBytes(file, [0xE9, 0x0A])
+    expect((try! WholeFile.rewrite("→\n", in: "\(file)")) == "Windows-1252, its encoding, has no →")
+    expect(try! File.readBytes(file) == [0xE9, 0x0A])
+}
+
+@test
+fn everyByteOfAnOldFileComesBack() {
+    var all: U8[] = []
+    for byte in 1..<256 where byte != 13 {
+        all.append(.truncating(byte))
+    }
+
+    let (text, form) = TextForm.read(all)!
+    expect(form.bytes(of: text) == all)
+}
+
+@test
+fn mixedLineEndingsBecomeTheMostUsed() {
+    let (text, form) = TextForm.read("a\r\nb\r\nc\n".utf8Bytes())!
+    expect(text == "a\nb\nc\n" && form.bytes(of: text) == "a\r\nb\r\nc\r\n".utf8Bytes())
+}

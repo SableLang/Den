@@ -8,6 +8,7 @@ import Den.Toolchain
 import Den.Workspace
 import Platform
 import Sable.IO
+import Sable.Text
 
 // What the project navigator does to files and folders: makes them, with a
 // row to type the name in where they go; renames, moves, copies, pastes,
@@ -60,6 +61,10 @@ final class FileActions {
     // Puts a template's text in a file made for it and opened, given its
     // path and its module.
     var fill: ((Snippet, String, String) -> Void)? = none
+
+    // A new file's bytes, in the encoding and with the line endings
+    // .editorconfig and the settings give it.
+    var written: ((String, String) -> U8[]?)? = none
 
     // Asked before a file is renamed, given its path, the new one, and what
     // renames it alone: whether the rename is taken over, to rename the type
@@ -209,7 +214,8 @@ final class FileActions {
 
                 let stem = FilePath(path).stem ?? name
                 unit = kind == .Test && !folder.contains("/src") ? "\(project.name)Tests" : FileNaming.module(of: "\(parent)", root: "\(project.root)")
-                try File.write(FilePath(path), kind?.text(name: stem, in: unit) ?? "")
+                let filled = kind?.text(name: stem, in: unit) ?? ""
+                try File.writeBytes(FilePath(path), written?(filled, path) ?? filled.utf8Bytes())
             } else {
                 try Directory.create(FilePath(path), recursive: true)
             }

@@ -1,13 +1,43 @@
 module Den.Workspace
 
 import Sable.IO
+import Sable.Text
 
-/// Writes a file whole or not at all: beside it first, then in its place.
+/// Reads a file's text with how the file has it, and writes a file whole or
+/// not at all: beside it first, then in its place.
 public enum WholeFile {
+    /// Its text, the lines ended by `\n`, and how it has it; none for one
+    /// whose text could not be written back.
+    public static fn read(_ path: String, charset: String = "") throws -> (String, TextForm)? => TextForm.read(try File.readBytes(FilePath(path)), charset: charset)
+
     public static fn write(_ text: String, in path: String) throws {
+        try write(bytes: text.utf8Bytes(), in: path)
+    }
+
+    /// Writes a file's text again as the file has it; what is wrong where
+    /// its encoding cannot write it.
+    public static fn rewrite(_ text: String, in path: String, charset: String = "") throws -> String? {
+        guard File.exists(FilePath(path)) else {
+            try write(text, in: path)
+            return none
+        }
+
+        guard let (_, form) = try read(path, charset: charset) else {
+            return "its text cannot be read"
+        }
+
+        guard let bytes = form.bytes(of: text) else {
+            return "\(form.title), its encoding, has no \(form.missing(in: text) ?? "such character")"
+        }
+
+        try write(bytes: bytes, in: path)
+        return none
+    }
+
+    static fn write(bytes: U8[], in path: String) throws {
         let between = FilePath("\(path).renaming")
         do {
-            try File.write(between, text)
+            try File.writeBytes(between, bytes)
             try File.rename(from: between, to: FilePath(path), overwrite: true)
         } catch {
             _ = try? File.remove(between)

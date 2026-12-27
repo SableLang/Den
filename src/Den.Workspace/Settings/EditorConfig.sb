@@ -134,6 +134,7 @@ public struct EditorConfig: Sendable {
     /// assert(made == ["editor.insertSpaces": "false", "editor.tabSize": "8", "editor.rulers": "100"])
     /// assert(EditorConfig.settings(["indent_size": "tab", "tab_width": "3"])["editor.tabSize"] == "3")
     /// assert(EditorConfig.settings(["max_line_length": "off"]).isEmpty)
+    /// assert(EditorConfig.settings(["end_of_line": "crlf"]) == ["saving.lineEndings": "CRLF"])
     /// ```
     public static fn settings(_ properties: [String: String]) -> [String: String] {
         var made: [String: String] = [:]
@@ -163,6 +164,10 @@ public struct EditorConfig: Sendable {
             if let value = given(property), value == "true" || value == "false" {
                 made[key] = value
             }
+        }
+
+        if let ending = given("end_of_line"), LineEnding.named(ending.uppercased()) != none {
+            made["saving.lineEndings"] = ending.uppercased()
         }
 
         if let length = given("max_line_length"), let number = try? Int.parse(length), number > 0 {

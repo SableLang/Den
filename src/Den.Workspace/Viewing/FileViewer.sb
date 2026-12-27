@@ -73,32 +73,56 @@ public enum FileViewer: Sendable {
         return all
     }
 
-    /// Whether a file beginning so is no text: it has a zero byte, or is not
-    /// UTF-8. A character cut off at the end is let pass.
+    /// Whether a file beginning so is no text: it has a zero byte and no
+    /// mark of UTF-16's, or is neither UTF-8 nor like an older text. A
+    /// character cut off at the end is let pass.
     ///
     /// ```sable
     /// import Sable.Text
     ///
     /// assert(!FileViewer.isBinary("Grüße 🎉".utf8Bytes()) && !FileViewer.isBinary([]) && !FileViewer.isBinary([0x61, 0xC3]))
     /// assert(FileViewer.isBinary([0x61, 0, 0x62]) && FileViewer.isBinary([0x61, 0xFF]) && FileViewer.isBinary([0xC3, 0x61]))
+    /// // "Grüße" in Latin-1, and "h" in UTF-16.
+    /// assert(!FileViewer.isBinary([0x47, 0x72, 0xFC, 0xDF, 0x65, 0x0D, 0x0A]) && !FileViewer.isBinary([0xFF, 0xFE, 0x68, 0]))
+    /// assert(FileViewer.isBinary([0x61, 0x62, 0x03, 0xE9, 0x63]))
     /// ```
     public static fn isBinary(_ head: U8[]) -> Bool {
+        if head.starts(with: [0xFF, 0xFE]) && !head.starts(with: [0xFF, 0xFE, 0, 0]) || head.starts(with: [0xFE, 0xFF]) {
+            return false
+        }
+
+        return head.contains(0) || (!isUtf8(head) && !isOldText(head))
+    }
+
+    // Whether bytes that are not UTF-8 are a text in Latin-1 or the like:
+    // few letters outside ASCII, and no control character a text has not.
+    static fn isOldText(_ head: U8[]) -> Bool {
+        var high = 0
+        for byte in head {
+            if byte >= 0x80 {
+                high += 1
+            } else if byte == 0x7F || (byte < 0x20 && !(byte >= 0x09 && byte <= 0x0D) && byte != 0x1B) {
+                return false
+            }
+        }
+
+        return high * 3 <= head.count
+    }
+
+    static fn isUtf8(_ head: U8[]) -> Bool {
         var at = 0
         while at < head.count {
             let byte = head[at]
-            if byte == 0 {
-                return true
-            }
 
             let more = byte < 0x80 ? 0 : (byte >= 0xC2 && byte < 0xE0 ? 1 : (byte >= 0xE0 && byte < 0xF0 ? 2 : (byte >= 0xF0 && byte < 0xF5 ? 3 : -1)))
             if more < 0 {
-                return true
+                return false
             }
 
             var next = 1
             while next <= more && at + next < head.count {
                 if head[at + next] < 0x80 || head[at + next] >= 0xC0 {
-                    return true
+                    return false
                 }
 
                 next += 1
@@ -107,7 +131,7 @@ public enum FileViewer: Sendable {
             at += more + 1
         }
 
-        return false
+        return true
     }
 
     static fn isFont(_ head: U8[]) -> Bool {
