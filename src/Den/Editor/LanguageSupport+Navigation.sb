@@ -45,7 +45,7 @@ extension LanguageSupport {
         }
 
         declaredAt = none
-        findUses(of: position, in: document)
+        usesWanted?(position, document)
         return true
     }
 
@@ -60,23 +60,71 @@ extension LanguageSupport {
         documents.jump(to: target.path) { self.position(target.range.start, in: $0) }
     }
 
-    fn findUses(of position: TextPosition, in document: OpenDocument) {
-        let support = self
-        let word = word(at: position, in: document.buffer)
+    // Everywhere a name is used, its declaration among them.
+    fn references(at position: TextPosition, in document: OpenDocument, then: @escaping (ServerLocation[]) -> Void) {
+        tell(document)
         server?.request("textDocument/references", object([
             member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
             at(position, document.buffer),
             LanguageSupport.declared,
         ])) { answer in
-            support.usesAsked = (document.path, position.line + 1, position.column + 1)
-            support.list(ServerLocation.all(in: answer ?? .Null), as: "uses of \(word)")
-            support.usesAsked = none
+            then(ServerLocation.all(in: answer ?? .Null))
         }
     }
 
-    // Lists places in the find navigator, under what they are; none found
-    // is said too.
+    // Where the project extends a type: its uses leave those out.
+    fn extensions(of name: String, then: @escaping (ServerLocation[]) -> Void) {
+        guard let running = server else {
+            then([])
+            return
+        }
+
+        running.request("workspace/symbol", object([member("query", text("extension \(name)"))])) { answer in
+            let named = itemsOf(answer ?? .Null).filter { field($0, "name").flatMap { asText($0) } == "extension \(name)" }
+            then(named.flatMap { ServerLocation.all(in: field($0, "location") ?? .Null) }.toArray())
+        }
+    }
+
+    // Which of a name's uses are read and which written, file by file as
+    // each is answered: "read", "written" or "declared", by "line:column" from 1.
+    fn marksOf(_ found: ServerLocation[], then: @escaping (String, [String: String]) -> Void) {
+        guard let running = server else {
+            return
+        }
+
+        let support = self
+        var paths: String[] = []
+        for each in found where !paths.contains(each.path) && each.path.hasSuffix(".sb") {
+            paths.append(each.path)
+            running.request("textDocument/documentHighlight", object([
+                member("textDocument", object([member("uri", text(FileUri.of(each.path)))])),
+                member("position", each.range.start.json),
+            ])) { answer in
+                var how: [String: String] = [:]
+                let buffer = support.buffer(of: each.path)
+                for mark in itemsOf(answer ?? .Null) {
+                    let level = field(mark, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1
+                    let place = support.range(.read(field(mark, "range")), in: buffer)
+                    let start = place.start
+                    let line = buffer.line(start.line)
+                    // Rikarin/Sable#4489, SableLang/Den#257.
+                    let isWritten = level == 2 && WrittenUse.isWritten(before: String(line.prefix(start.column)), after: String(line.dropFirst(place.end.column)))
+                    how["\(start.line + 1):\(start.column + 1)"] = level == 3 ? "declared" : (isWritten ? "written" : (level == 2 ? "read" : ""))
+                }
+
+                then(each.path, how)
+            }
+        }
+    }
+
+    // Lists places in the relations navigator, under what they are; none
+    // found is said too.
     fn list(_ found: ServerLocation[], as title: String) {
+        uses?(found, title)
+    }
+
+    // Places with the text of their lines.
+    fn matches(_ found: ServerLocation[]) -> TextMatch[] {
         var matches: TextMatch[] = []
         var texts: [String: CodeBuffer] = [:]
         for each in found {
@@ -86,9 +134,7 @@ extension LanguageSupport {
             matches.append(TextMatch(path: each.path, line: place.start.line + 1, column: place.start.column + 1, text: known.line(place.start.line).trimmed()))
         }
 
-        if let tell = uses {
-            tell(matches, title)
-        }
+        return matches
     }
 
     // A file's text: as it is typed where it is open, else as it is on disk.
@@ -110,13 +156,16 @@ extension LanguageSupport {
 
     // ---- Symbols --------------------------------------------------------------
 
+    // As many as are ranked: the server lists them by file.
+    static var symbolsAtMost: Int => 300
+
     // Finds what the project declares by a name.
     fn symbols(named query: String, _ then: @escaping (PaletteItem[]) -> Void) {
         let support = self
         server?.request("workspace/symbol", object([member("query", text(query))])) { answer in
             var items: PaletteItem[] = []
             for each in itemsOf(answer ?? .Null) {
-                if items.count == Palette.shown {
+                if items.count == LanguageSupport.symbolsAtMost {
                     break
                 }
 
@@ -152,19 +201,6 @@ extension LanguageSupport {
     fn item(_ symbol: JsonValue, detail: String, _ target: ServerLocation) -> PaletteItem {
         let support = self
         let kind = field(symbol, "kind").flatMap { asInteger($0, as: Int.self) } ?? 0
-        let icon = match kind {
-            case 2, 3, 4  => "symbol-module"
-            case 5, 23    => "symbol-class"
-            case 6, 9, 12 => "symbol-method"
-            case 8        => "symbol-field"
-            case 10, 22   => "symbol-enum"
-            case 11       => "symbol-interface"
-            case 13       => "symbol-variable"
-            case 14       => "symbol-constant"
-            case 26       => "symbol-type-parameter"
-            case _        => "symbol-property"
-        }
-
-        return PaletteItem { title: BuildMessage.text(of: symbol, "name"), detail: detail, icon: icon, run: { support.go(to: target) }, line: target.range.start.line }
+        return PaletteItem { title: BuildMessage.text(of: symbol, "name"), detail: detail, icon: SymbolIcon.of(kind), run: { support.go(to: target) }, line: target.range.start.line }
     }
 }

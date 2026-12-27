@@ -1,0 +1,69 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Toolchain
+import Sable.Time
+
+// What the file shown declares, as the language server says, asked again
+// once it has been typed in and left alone a moment: the structure view, the
+// jump bar's last steps and the code lenses are of it.
+final class FileOutline {
+    static let quiet: Duration = .milliseconds(400)
+
+    let symbols: Signal<FileSymbol[]> = Signal([])
+
+    // The file they are of.
+    var path: String = ""
+    var version: Int = -1
+    var question: Int? = none
+    var seen: Int = -1
+    var since: Instant = .now()
+
+    // Once a frame, with the file shown.
+    fn poll(_ shown: OpenDocument?, _ language: LanguageSupport?) {
+        guard let document = shown, let support = language, let server = support.server, support.serves(document), document.isText else {
+            clear()
+            return
+        }
+
+        if document.path != path {
+            clear()
+            path = document.path
+        }
+
+        let now = document.buffer.version
+        if now != seen {
+            seen = now
+            since = .now()
+            return
+        }
+
+        if version == now || server.capabilities == none || (version >= 0 && Instant.now() - since < FileOutline.quiet) {
+            return
+        }
+
+        version = now
+        if let before = question {
+            server.cancel(before)
+        }
+
+        let outline = self
+        let asked = path
+        question = support.declared(in: document) { found in
+            outline.question = none
+            if outline.path == asked {
+                outline.symbols.value = found
+            }
+        }
+    }
+
+    fn clear() {
+        path = ""
+        version = -1
+        seen = -1
+        if !symbols.peek().isEmpty {
+            symbols.value = []
+        }
+    }
+}

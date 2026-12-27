@@ -1,0 +1,169 @@
+@component RelationsPanel
+@tag relations-view
+@param relations: Relations
+@param project: Project?
+@event modeChosen: String
+@event useOpened: TextMatch
+@event renamed
+@event rowOpened: RelationRow
+@event rowTurned: RelationRow
+@event libraryToggled
+@event directionTurned
+@event asked
+<!-- The relations navigator: the uses of a name, who calls a function or
+     what it calls, and a type's hierarchy, each kept until another is asked
+     for. Over them, what they are of, and whether a file has changed since. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    relation-head { @apply flex flex-col shrink-0 gap-1.5 p-2 border-b border-line; }
+    relation-said { @apply flex items-center gap-2 px-1 min-h-[18px] text-[11px] text-muted; }
+    relation-title { @apply grow min-w-0 truncate; }
+    relation-act { @apply shrink-0 text-accent; }
+    relation-behind { @apply flex items-center gap-2 px-1 text-[11px] text-warning; }
+</style>
+<relation-head>
+    <SegmentedControl value="@mode" on:chosen="@chooseMode">
+        <Segment value="uses" label="Uses"/>
+        <Segment value="calls" label="Calls"/>
+        <Segment value="types" label="Types"/>
+    </SegmentedControl>
+    @if (isWaiting) {
+        <relation-said><relation-title>@waiting</relation-title></relation-said>
+    } else if (hasTitle) {
+        <relation-said>
+            <relation-title>@title</relation-title>
+            @if (canRename) {
+                <relation-act on:click="@rename" use:help="Rename it everywhere it is used">Rename…</relation-act>
+            }
+            @if (isCalls) {
+                <relation-act on:click="@turnDirection" use:help="@turnHelp">@turnLabel</relation-act>
+            }
+        </relation-said>
+    }
+    @if (isBehind) {
+        <relation-behind>
+            <relation-title>A file listed has changed since</relation-title>
+            @if (canAsk) {
+                <relation-act on:click="@ask">Ask Again</relation-act>
+            }
+        </relation-behind>
+    }
+</relation-head>
+@if (isUses) {
+    <ScrollView class="grow min-h-0 py-1">
+        @if (hasUses) {
+            <UseFiles uses="@uses" chosen="@chosenUse" project="@project" on:opened="@openUse"/>
+        } else {
+            <Empty title="@emptyTitle">Navigate ▸ Find Uses of Name lists here where the name at the caret is used.</Empty>
+        }
+    </ScrollView>
+} else {
+    <ScrollView class="grow min-h-0 py-1">
+        @for (var row in rows) {
+            <RelationItem row="@row" chosen="@chosenRow" on:opened="@openRow" on:turned="@turnRow"/>
+        } @empty {
+            <Empty title="@emptyTitle">@emptyText</Empty>
+        }
+    </ScrollView>
+}
+@if (isCalls) {
+    <nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+        <tool-button class="small library @libraryClass" on:click="@toggleLibrary" use:help="List the standard library's functions too"><Icon name="bookshelf"/></tool-button>
+        <relation-title class="text-[11px] text-muted">@librarySaid</relation-title>
+    </nav-filter>
+}
+
+@code {
+    var mode: String => relations.mode.value
+    var isUses: Bool => mode == "uses"
+    var isCalls: Bool => mode == "calls"
+    var tree: RelationTree => mode == "types" ? relations.types : relations.calls
+    var uses: NamedUse[] => relations.uses.value
+    var hasUses: Bool => !uses.isEmpty
+    var chosenUse: Int => relations.chosen.value
+    var rows: RelationRow[] => tree.rows.value
+    var chosenRow: Int => tree.chosen.value
+    var isBehind: Bool => isUses ? relations.files.isBehind.value : tree.files.isBehind.value
+
+    // Not every list is of a place that can be asked about again.
+    var canAsk: Bool => relations.asked[mode] != none
+    var isIncoming: Bool => relations.incoming.value
+    var turnLabel: String => isIncoming ? "Show Callees" : "Show Callers"
+    var turnHelp: String => isIncoming ? "What it calls" : "Who calls it"
+    var showsLibrary: Bool => tree.showsLibrary.value
+    var libraryClass: String => "\(showsLibrary)"
+    var librarySaid: String => showsLibrary ? "With the standard library" : "Without the standard library"
+
+    var isWaiting: Bool => !relations.waiting.value.isEmpty
+    var waiting: String => "\(relations.waiting.value)…"
+    var said: String => isUses ? relations.title.value : tree.title.value
+    var hasTitle: Bool => !said.isEmpty && (hasUses || !isUses)
+
+    var title: String {
+        get {
+            if !isUses {
+                return said
+            }
+
+            var files: String[] = []
+            for each in uses where !files.contains(each.found.path) {
+                files.append(each.found.path)
+            }
+
+            let written = uses.filter { $0.how == "written" }.count
+            return "\(uses.count) \(said) in \(files.count) \(files.count == 1 ? "file" : "files")\(written > 0 ? ", \(written) written" : "")"
+        }
+    }
+
+    var emptyTitle: String {
+        get {
+            if isWaiting {
+                return "Asking…"
+            }
+
+            if isUses {
+                return said.isEmpty ? "No Uses" : "No \(said)"
+            }
+
+            return said.isEmpty ? (isCalls ? "No Calls" : "No Types") : said
+        }
+    }
+
+    var emptyText: String => isCalls ? "Navigate ▸ Find Callers and Find Callees show here who calls the function at the caret, and what it calls." : "Navigate ▸ Type Hierarchy shows here what the type at the caret is a kind of, what is a kind of it, and its members."
+
+    var canRename: Bool => isUses && relations.asked["uses"] != none
+
+    fn chooseMode(_ event: RoutedEvent<ValueChangedEvent<String>>) {
+        if event.args.value != mode {
+            modeChosen(event.args.value)
+        }
+    }
+
+    fn rename() {
+        renamed()
+    }
+
+    fn turnDirection() {
+        directionTurned()
+    }
+
+    fn ask() {
+        asked()
+    }
+
+    fn openUse(_ found: TextMatch) {
+        useOpened(found)
+    }
+
+    fn openRow(_ row: RelationRow) {
+        rowOpened(row)
+    }
+
+    fn turnRow(_ row: RelationRow) {
+        rowTurned(row)
+    }
+
+    fn toggleLibrary() {
+        libraryToggled()
+    }
+}

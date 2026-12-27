@@ -1,0 +1,83 @@
+@component BookmarkList
+@tag bookmark-view
+@param bookmarks: Bookmarks
+@param project: Project?
+@event opened: Bookmark
+@event removed: Int
+@event allRemoved
+@event named: BookmarkName
+<!-- The bookmarks navigator: the lines marked, by file, as the filter under
+     them has them. A press goes to one; its pencil names it. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<ScrollView class="grow min-h-0 py-1">
+    @for (var group in groups) {
+        <nav-row class="find-file"><Icon name="@group.icon"/><row-title>@group.name</row-title><row-detail>@group.path</row-detail></nav-row>
+        @for (var mark in group.marks) {
+            <BookmarkRow mark="@mark" on:opened="@open" on:removed="@remove" on:named="@name"/>
+        }
+    } @empty {
+        <Empty title="@emptyTitle">Navigate ▸ Add or Remove Bookmark marks the caret's line.</Empty>
+    }
+</ScrollView>
+<nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+    <SearchBox class="filter grow" placeholder="Filter" bind:value="@filter"/>
+    <tool-button class="small" on:click="@removeAll" use:help="Remove all"><Icon name="trash-can-outline"/></tool-button>
+</nav-filter>
+
+@code {
+    var filter = ""
+
+    struct Shown {
+        let name: String
+        let icon: String
+        let path: String
+        var marks: BookmarkPlace[]
+    }
+
+    var groups: Shown[] {
+        get {
+            let wanted = filter.lowercased()
+            var made: Shown[] = []
+            var paths: String[] = []
+            for (at, mark) in bookmarks.listed.value.enumerated() {
+                if !wanted.isEmpty && !"\(mark.name) \(mark.text) \(mark.path)".lowercased().contains(wanted) {
+                    continue
+                }
+
+                let place = paths.firstIndex(of: mark.path) ?? paths.count
+                if place == paths.count {
+                    paths.append(mark.path)
+                    made.append(Shown(name: FileType.shown(WholePath.name(mark.path)), icon: FileType.of(mark.path).icon, path: project?.shortened(mark.path) ?? mark.path, marks: []))
+                }
+
+                made[place].marks.append(BookmarkPlace(at: at, mark: mark))
+            }
+
+            return made.map { group in
+                var sorted = group
+                sorted.marks = group.marks.sorted(by: { a, b in a.mark.line < b.mark.line })
+                return sorted
+            }
+        }
+    }
+
+    var emptyTitle: String => filter.isEmpty ? "No Bookmarks" : "No Matches"
+
+    fn open(_ mark: Bookmark) {
+        opened(mark)
+    }
+
+    fn remove(_ at: Int) {
+        removed(at)
+    }
+
+    fn name(_ given: BookmarkName) {
+        named(given)
+    }
+
+    fn removeAll() {
+        allRemoved()
+    }
+}

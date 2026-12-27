@@ -1,37 +1,69 @@
 module Den
 
+import Den.Toolchain
 import Den.Workspace
+import Sable.IO
 
-// A step of the jump bar on the way to a file.
+// A step of the jump bar on the way to a file, and in it to what the caret
+// is in.
 @derive(Equatable)
 struct PathStep {
     let title: String
-    let type: FileType
+    let icon: String
+    var kind: String = ""
     var isLast: Bool = false
 
-    // The project or the package a file is in, the folders, and the file.
-    static fn all(to shown: OpenDocument?, in project: Project?) -> PathStep[] {
+    // The folder its menu lists, which it is in; empty for none.
+    var folder: String = ""
+
+    // For what the file declares: how deep it is, from 0; -1 for a file.
+    var level: Int = -1
+
+    // The project or the package a file is in, the folders, the file, and
+    // the declarations a line of it, from 0, is in.
+    static fn all(to shown: OpenDocument?, in project: Project?, declared: FileSymbol[] = [], at line: Int = 0) -> PathStep[] {
         guard let document = shown else {
             return []
         }
 
         if document.isUntitled {
-            return [PathStep { title: document.title.value, type: .Other, isLast: true }]
+            return [PathStep(title: document.title.value, icon: FileType.Other.icon, kind: FileType.Other.className, isLast: true)]
         }
 
         let package = PackageFile.of(document.path)
         let path = package?.path ?? project?.shortened(document.path) ?? document.path
         var steps: PathStep[] = []
         if path != document.path {
-            steps.append(PathStep { title: package?.package ?? project?.name ?? "", type: .Manifest })
+            steps.append(PathStep(title: package?.package ?? project?.name ?? "", icon: FileType.Manifest.icon, kind: FileType.Manifest.className))
         }
 
-        let parts = WholePath.slashed(path).split("/", omittingEmpty: true)
-        var at = 0
-        while at < parts.count {
-            let isLast = at + 1 == parts.count
-            steps.append(PathStep { title: isLast ? FileType.shown(parts[at]) : parts[at], type: isLast ? .of(path) : .Folder, isLast: isLast })
-            at += 1
+        // The folder each step is in, from the file's own up.
+        let parts = WholePath.slashed(path).split("/", omittingEmpty: true).map { String($0) }
+        var folders: String[] = []
+        var at = FilePath(document.path).parent
+        while folders.count < parts.count, let folder = at {
+            folders.insert("\(folder)", at: 0)
+            at = folder.parent
+        }
+
+        let isDeclared = !declared.isEmpty
+        for index in 0..<parts.count {
+            let isFile = index + 1 == parts.count
+            let type: FileType = isFile ? .of(path) : .Folder
+            steps.append(PathStep(title: isFile ? FileType.shown(parts[index]) : parts[index], icon: type.icon, kind: type.className, isLast: isFile && !isDeclared, folder: index < folders.count && folders.count == parts.count ? folders[index] : ""))
+        }
+
+        if !isDeclared {
+            return steps
+        }
+
+        let chain = FileSymbol.chain(at: line, in: declared)
+        for (level, symbol) in chain.enumerated() {
+            steps.append(PathStep(title: symbol.name, icon: SymbolIcon.of(symbol.kind), kind: "declared", isLast: level + 1 == chain.count, level: level))
+        }
+
+        if chain.isEmpty {
+            steps.append(PathStep(title: "No Selection", icon: "", kind: "declared none", isLast: true, level: 0))
         }
 
         return steps

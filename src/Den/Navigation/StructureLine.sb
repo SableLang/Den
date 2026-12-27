@@ -1,0 +1,31 @@
+module Den
+
+import Den.Toolchain
+import Den.Workspace
+
+// A row of the structure view: what is declared, how deep, and whether the
+// caret is in it, and in nothing within it that is listed.
+struct StructureLine {
+    let symbol: FileSymbol
+    let depth: Int
+    let isAtCaret: Bool
+
+    // All of a file's in order; with a name typed, those it fits.
+    static fn all(of symbols: FileSymbol[], at line: Int, named typed: String) -> StructureLine[] {
+        let innermost = FileSymbol.chain(at: line, in: symbols).last
+        var made: StructureLine[] = []
+        fill(&made, symbols, 0, innermost, typed.trimmed())
+        return made
+    }
+
+    static fn fill(_ made: inout StructureLine[], _ symbols: FileSymbol[], _ depth: Int, _ innermost: FileSymbol?, _ typed: String) {
+        for symbol in symbols {
+            if typed.isEmpty || QuickMatch.score(typed, in: symbol.name) != none {
+                let isAt = innermost.map { $0.name == symbol.name && $0.named.start.line == symbol.named.start.line && $0.named.start.unit == symbol.named.start.unit } ?? false
+                made.append(StructureLine(symbol: symbol, depth: typed.isEmpty ? depth : 0, isAtCaret: isAt))
+            }
+
+            fill(&made, symbol.children, depth + 1, innermost, typed)
+        }
+    }
+}

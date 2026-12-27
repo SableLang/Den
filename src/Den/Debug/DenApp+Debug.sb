@@ -518,6 +518,7 @@ extension DenApp {
     fn markDebugging() {
         for document in documents?.items ?? [] {
             debugger.breakpoints.follow(document)
+            bookmarks.follow(document)
         }
 
         if let view = editor, let shown = showing {
@@ -548,6 +549,10 @@ extension DenApp {
                 let kind = !each.isEnabled || !list.areActive ? "break-off" : (isPlaced ? (each.hasOptions ? "break-options" : "break-on") : "break-unplaced")
                 made.append(CodeDecoration(range: range, lineNumberClass: kind, glyphClass: kind))
             }
+        }
+
+        for line in bookmarks.lines(in: shown.path) where line <= view.buffer.lineCount {
+            made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line - 1, column: 0)), lineNumberClass: "bookmarked"))
         }
 
         // In the disassembly: the instruction the frame is at, and those

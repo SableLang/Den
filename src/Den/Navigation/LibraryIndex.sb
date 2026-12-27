@@ -1,0 +1,99 @@
+module Den
+
+import Anbu.Reactive
+import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
+
+// The types the project's dependencies and the standard library declare,
+// for Open Quickly: read from their source in a task, when first asked for.
+final class LibraryIndex: ProjectPart {
+    var project: Project
+    let types: Signal<LibraryType[]> = Signal([])
+    let isReading: Signal<Bool> = Signal(false)
+    let read: ConcurrentQueue<(Int, LibraryType[])> = ConcurrentQueue()
+    var number: Int = 0
+    var readFrom: String = ""
+
+    // Told once they are there.
+    var filled: (() -> Void)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    fn show(_ opened: Project) {
+        project = opened
+        close()
+        types.value = []
+        readFrom = ""
+    }
+
+    // A read under way is let finish, and dropped.
+    fn close() {
+        number += 1
+        isReading.value = false
+    }
+
+    // The folders of the libraries, by the package each is.
+    var folders: (String, String)[] {
+        get {
+            var made: (String, String)[] = []
+            for package in project.tree?.resolved ?? [] {
+                let isMember = project.tree?.members.contains(where: { $0.directory == package.directory }) ?? false
+                if !isMember && !package.directory.isEmpty {
+                    made.append((package.name, package.directory))
+                }
+            }
+
+            // Where the language server puts the standard library's source.
+            let standard = Environment.temporaryDirectory.appending("sable-lsp").appending("lib").appending("lib")
+            if Directory.exists(standard) {
+                made.append(("Sable", "\(standard)"))
+            }
+
+            return made
+        }
+    }
+
+    // Reads them, unless they are read already.
+    fn load() {
+        let wanted = folders
+        let key = wanted.map { $0.1 }.joined(separator: "\n")
+        if key == readFrom {
+            return
+        }
+
+        readFrom = key
+        number += 1
+        isReading.value = true
+        let mine = number
+        let read = self.read
+        _ = Task.spawn {
+            var made: LibraryType[] = []
+            var seen: [String: Bool] = [:]
+            for (name, folder) in wanted {
+                for type in LibraryType.all(under: folder, package: name) {
+                    // A package in the checkout of another is in both.
+                    let place = "\(type.path):\(type.line)"
+                    if seen[place] == none {
+                        seen[place] = true
+                        made.append(type)
+                    }
+                }
+            }
+
+            read.enqueue((mine, made))
+        }
+    }
+
+    fn poll() {
+        while let (asked, found) = read.dequeue() {
+            if asked == number {
+                isReading.value = false
+                types.value = found
+                filled?()
+            }
+        }
+    }
+}

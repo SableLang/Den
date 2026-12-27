@@ -32,10 +32,6 @@ final class LanguageSupport {
     var project: Project
     var server: LanguageServer? = none
 
-    // Where Find Uses was asked, from 1, while its list is given: a rename
-    // can start there.
-    var usesAsked: (String, Int, Int)? = none
-
     // Who makes a rename the editor asks for (DenApp+Rename).
     var renames: ((CodeBuffer, CodeQuery, CodeReply<CodeTextEdit[]>) -> Void)? = none
 
@@ -77,10 +73,13 @@ final class LanguageSupport {
     var wantsActions: Bool = false
 
     // Told that the file shown has been checked; that the server has come or
-    // gone; and the uses of a name to list.
+    // gone; and places to list, under what they are.
     var checked: (() -> Void)? = none
     var changed: (() -> Void)? = none
-    var uses: ((TextMatch[], String) -> Void)? = none
+    var uses: ((ServerLocation[], String) -> Void)? = none
+
+    // Told to list the uses of the name at a place.
+    var usesWanted: ((TextPosition, OpenDocument) -> Void)? = none
 
     // The last declaration whose definition was asked for at itself: where
     // it is, the file it is in and the place asked. Holding ⌘ asks too, to

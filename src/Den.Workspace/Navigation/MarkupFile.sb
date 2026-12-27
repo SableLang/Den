@@ -1,0 +1,78 @@
+module Den.Workspace
+
+/// What an `.axml` document is: the component it declares, the types its
+/// parameters are of, and where its style and its code begin.
+///
+/// ```sable
+/// let file = MarkupFile("@component MatchRow\n@tag match-row\n@param found: TextMatch\n@param all: Int[]\n<style>\n</style>\n<a/>\n\n@code {\n}")
+/// assert(file.component == "MatchRow" && file.tag == "match-row" && file.types == ["TextMatch", "Int"])
+/// assert(file.style == 5 && file.code == 9)
+/// assert(MarkupFile.uses("MatchRow", in: "<a/>\n  <MatchRow found=\"x\"/>\n<MatchRows/>") == [2])
+/// ```
+public struct MarkupFile: Sendable {
+    public private(set) var component: String = ""
+    public private(set) var tag: String = ""
+    public private(set) var types: String[] = []
+
+    /// The lines `<style>` and `@code` are at, from 1; 0 for none.
+    public private(set) var style: Int = 0
+    public private(set) var code: Int = 0
+
+    public init(_ text: String) {
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            let words = line.trimmed().splitWhitespace().map { String($0) }
+            guard let first = words.first else {
+                continue
+            }
+
+            if first == "@component" && words.count > 1 {
+                component = words[1]
+            } else if first == "@tag" && words.count > 1 {
+                tag = words[1]
+            } else if first == "@param" && words.count > 2 {
+                let type = MarkupFile.name(words[2])
+                if !type.isEmpty && !types.contains(type) {
+                    types.append(type)
+                }
+            } else if first.hasPrefix("<style") && style == 0 {
+                style = number
+            } else if first.hasPrefix("@code") && code == 0 {
+                code = number
+            }
+        }
+    }
+
+    // A type's name without what makes it a list or an optional.
+    static fn name(_ type: String) -> String {
+        var made: Char[] = []
+        for letter in type {
+            if !letter.isLetter && !letter.isDigit && letter != '_' {
+                break
+            }
+
+            made.append(letter)
+        }
+
+        return String(made)
+    }
+
+    /// The lines, from 1, of a document that have a component in them.
+    public static fn uses(_ component: String, in text: String) -> Int[] {
+        var made: Int[] = []
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            for (index, part) in line.split("<\(component)").enumerated() where index > 0 {
+                let next = part.first ?? ' '
+                if !next.isLetter && !next.isDigit && next != '_' {
+                    made.append(number)
+                    break
+                }
+            }
+        }
+
+        return made
+    }
+}

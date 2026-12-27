@@ -1,0 +1,400 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// Getting round the project: the relations navigator and what is listed in
+// it, recent files and places, bookmarks, what belongs to a type or a
+// component, the jump bar's menus, and the notes in the code.
+extension DenApp {
+    fn registerNavigation() {
+        let app = self
+        command("peekUses", "Peek Uses", "Navigate", "Alt+Space", when: { app.editor != none && app.showing != none }) {
+            if let view = app.editor {
+                view.document?.focus(view)
+                view.peekReferences()
+            }
+        }
+
+        editing("peekDefinition", "Peek Definition", "Navigate", CodeEditorCommands.peekDefinition)
+        command("nextListed", "Next in Relations", "Navigate", "Ctrl+Meta+Down") { app.relations.step(1) }
+        command("previousListed", "Previous in Relations", "Navigate", "Ctrl+Meta+Up") { app.relations.step(-1) }
+        command("recentFiles", "Recent Files…", "Navigate", "Ctrl+E") { app.showRecentFiles() }
+        command("recentPlaces", "Recent Places…", "Navigate", "Ctrl+Shift+E") { app.showRecentPlaces() }
+        command("relatedItems", "Related Items…", "Navigate", "Meta+Number1", when: { app.showing != none }) { app.showRelated() }
+        command("toggleBookmark", "Add or Remove Bookmark", "Navigate", "Ctrl+Alt+K", when: { app.showing.map { !$0.isUntitled && $0.isText } ?? false }) { app.toggleBookmark() }
+        command("nextBookmark", "Next Bookmark", "Navigate", "Ctrl+Alt+L", when: { !app.bookmarks.listed.peek().isEmpty }) { app.stepBookmark(1) }
+        command("previousBookmark", "Previous Bookmark", "Navigate", "Ctrl+Alt+Shift+L", when: { !app.bookmarks.listed.peek().isEmpty }) { app.stepBookmark(-1) }
+        command("removeBookmarks", "Remove All Bookmarks", "Navigate", when: { !app.bookmarks.listed.peek().isEmpty }) { app.bookmarks.removeAll() }
+        command("structure", "Show Structure", "Navigate", "Ctrl+F12") {
+            app.layout.inspectStructure()
+            app.layout.inspectorsShown.value = true
+        }
+
+        command("findStructure", "Find by Structure…", "Find", "Ctrl+Alt+Shift+F") {
+            if !app.finder.byStructure.peek() {
+                app.finder.turnStructure()
+            }
+
+            app.showFind()
+        }
+
+        command("hintTypes", "Types in the Code", "View") { app.flip("editor.hintTypes") }
+        command("hintParameters", "Parameter Names in Calls", "View") { app.flip("editor.hintParameters") }
+        command("lensUses", "Uses over Declarations", "View") { app.flip("editor.lensUses") }
+        command("lensTests", "Run and Debug over Tests", "View") { app.flip("editor.lensTests") }
+    }
+
+    fn wireNavigation(_ language: LanguageSupport) {
+        let app = self
+        relations.language = language
+        relations.open = { path, line, column in app.open(path, line: line, column: column) }
+        relations.present = { app.layout.show(navigator: "relations") }
+        relations.rename = { path, line, column in
+            app.open(path, line: line, column: column)
+            app.editor?.execute(CodeEditorCommands.rename)
+        }
+
+        language.uses = { found, title in app.relations.list(found, as: title) }
+        language.usesWanted = { position, document in app.relations.findUses(of: position, in: document) }
+        bookmarks.keep = { all in
+            app.schemes.settings.bookmarks = all
+            app.schemes.keep()
+        }
+
+        bookmarks.marked = { app.marksStale = true }
+        if let view = editor {
+            EventRouter.addHandler(CodeLensChosenEvent.self, on: view) { _, event in
+                if let at = try? Int.parse(event.args.lens.command) {
+                    app.chooseNote(at)
+                }
+            }
+        }
+    }
+
+    // Once a frame.
+    fn followNavigation() {
+        outline.poll(showing, language)
+        if let view = editor {
+            let path = showing?.path ?? ""
+            codeNotes.poll(showing, in: view, language, tests: codeNotes.runs && !path.isEmpty ? tests.cases(in: path) : [], symbols: outline.symbols.peek())
+        }
+    }
+
+    // A code lens pressed.
+    fn chooseNote(_ at: Int) {
+        guard at < codeNotes.notes.count, let view = editor, let shown = showing else {
+            return
+        }
+
+        let note = codeNotes.notes[at]
+        // Its line may have moved since it was asked for.
+        let place = view.codeLenses.first(where: { $0.command == "\(at)" })?.range.start ?? note.range.start
+        match note.kind {
+            case "uses"            => relations.findUses(of: place, in: shown)
+            case "implementations" => language?.implementations(at: place, in: shown)
+            case "test" => {
+                if let test = tests.cases(in: shown.path).first(where: { $0.name == note.name }), isIdle() {
+                    tests.run(test: test)
+                }
+            }
+            case _ => {
+                let app = self
+                if isIdle() {
+                    debugWith { app.debugger.start(test: note.name) }
+                }
+            }
+        }
+    }
+
+    // ---- Lists --------------------------------------------------------------
+
+    // The dependencies' and the standard library's types, in Open Quickly
+    // where they are asked for, after the project's own.
+    fn offerLibraries(beside items: PaletteItem[]) {
+        let app = self
+        let palette = self.palette
+        if !palette.isOpen.peek() {
+            return
+        }
+
+        palette.option.value = "Libraries"
+        let fill = {
+            var all = items
+            if palette.optionOn.peek() {
+                all.append(contentsOf: app.libraries.types.peek().map { type in
+                    PaletteItem(title: type.name, detail: "\(type.kind) · \(type.package)", icon: "symbol-\(type.kind == "protocol" ? "interface" : (type.kind == "enum" ? "enum" : "class"))", rank: -400, run: { app.open(type.path, line: type.line, column: type.column) })
+                })
+            }
+
+            palette.refill(all)
+        }
+
+        libraries.filled = {
+            if palette.isOpen.peek() && !palette.option.peek().isEmpty {
+                fill()
+            }
+        }
+
+        palette.optionTurned = { on in
+            if on {
+                app.libraries.load()
+            }
+
+            fill()
+        }
+
+        if palette.optionOn.peek() {
+            libraries.load()
+            fill()
+        }
+    }
+
+    // The files shown, the last first: Enter goes to the one before.
+    fn showRecentFiles() {
+        let app = self
+        var items: PaletteItem[] = []
+        for path in documents?.recent ?? [] where path != documents?.active?.path && File.exists(FilePath(path)) {
+            let shown = PackageFile.of(path).map { "\($0.package) · \($0.path)" } ?? project.shortened(path)
+            items.append(PaletteItem(title: FileType.shown(WholePath.name(path)), detail: shown, icon: FileType.of(path).icon, run: { app.documents?.open(path) }))
+        }
+
+        palette.toggle(items, placeholder: "Recent Files")
+    }
+
+    // The places gone from and to, the last first, each by its line.
+    fn showRecentPlaces() {
+        guard let documents = self.documents, let support = language else {
+            return
+        }
+
+        documents.leave()
+        var items: PaletteItem[] = []
+        var seen: String[] = []
+        for place in documents.trail.reversed() {
+            guard let position = place.position else {
+                continue
+            }
+
+            let key = "\(place.path):\(position.line)"
+            if seen.contains(key) || (place.path == documents.active?.path && position.line == editor?.caret.line) {
+                continue
+            }
+
+            seen.append(key)
+            let buffer = support.buffer(of: place.path)
+            if position.line < buffer.lineCount {
+                let line = buffer.line(position.line).trimmed()
+                items.append(PaletteItem(title: line.isEmpty ? "An empty line" : line, detail: "\(FileType.shown(WholePath.name(place.path))), line \(position.line + 1)", icon: FileType.of(place.path).icon, run: { documents.jump(to: place.path) { $0.clamp(position) } }))
+            }
+        }
+
+        palette.toggle(items, placeholder: "Recent Places")
+    }
+
+    // ---- Bookmarks -----------------------------------------------------------
+
+    fn toggleBookmark() {
+        if let view = editor, let shown = showing {
+            let line = view.caret.line
+            bookmarks.toggle(shown.path, line + 1, text: view.buffer.line(line))
+        }
+    }
+
+    fn stepBookmark(_ by: Int) {
+        if let next = bookmarks.next(from: showing?.path ?? "", (editor?.caret.line ?? -1) + 1, by: by) {
+            open(next.path, line: next.line, column: 1)
+        }
+    }
+
+    // A row of the structure view: the caret goes to its name.
+    fn openDeclared(_ symbol: FileSymbol) {
+        if let shown = showing {
+            language?.go(to: ServerLocation(path: shown.path, range: symbol.named))
+        }
+    }
+
+    fn openBookmark(_ one: Bookmark) {
+        open(one.path, line: one.line, column: 1)
+    }
+
+    // ---- The jump bar --------------------------------------------------------
+
+    // The menu of a step: what is beside it, in its folder or in the
+    // declaration it is in. A folder chosen lists what is in it.
+    fn showJump(_ place: JumpPlace) {
+        guard let document = application?.document else {
+            return
+        }
+
+        let app = self
+        let menu = freshJumpMenu(in: document)
+        if place.step.level >= 0 {
+            guard let shown = showing else {
+                return
+            }
+
+            var beside = outline.symbols.peek()
+            let chain = FileSymbol.chain(at: caret.peek().line, in: beside)
+            for symbol in chain.prefix(place.step.level) {
+                beside = symbol.children
+            }
+
+            for symbol in beside {
+                let target = ServerLocation(path: shown.path, range: symbol.named)
+                DenApp.item(in: menu, symbol.detail.isEmpty || symbol.kind == 5 ? symbol.name : "\(symbol.name)   \(symbol.detail)") { app.language?.go(to: target) }
+            }
+        } else if place.step.folder.isEmpty {
+            DenApp.item(in: menu, "Reveal in Project Navigator") { _ = app.commands.execute("reveal") }
+        } else {
+            fillJump(menu, with: place.step.folder, atX: place.x, y: place.y)
+        }
+
+        menu.show(atX: place.x, y: place.y, in: document)
+    }
+
+    fn freshJumpMenu(in document: Document) -> ContextMenu {
+        for each in document.root.children.toArray() where each.hasClass("jump-menu") {
+            document.root.remove(each)
+        }
+
+        return ContextMenu(classes: ["jump-menu"])
+    }
+
+    fn fillJump(_ menu: ContextMenu, with folder: String, atX x: F32, y: F32) {
+        let app = self
+        for entry in Project.entries(of: FilePath(folder)) {
+            if entry.isFolder {
+                DenApp.item(in: menu, "\(entry.name) ▸") {
+                    if let document = app.application?.document {
+                        let next = app.freshJumpMenu(in: document)
+                        app.fillJump(next, with: entry.path, atX: x, y: y)
+                        next.show(atX: x, y: y, in: document)
+                    }
+                }
+            } else {
+                DenApp.item(in: menu, FileType.shown(entry.name)) { app.documents?.open(entry.path) }
+            }
+        }
+
+        if menu.children.isEmpty {
+            DenApp.item(in: menu, "Empty", enabled: false) { }
+        }
+    }
+
+    // ---- Related items ----------------------------------------------------------
+
+    // What belongs with the file shown: of a type, its extensions, its tests
+    // and the documents that use it; of a document under ui/, its code, its
+    // style, the types it is given and where it is used.
+    fn showRelated() {
+        guard let shown = showing else {
+            return
+        }
+
+        if shown.path.hasSuffix(".axml") {
+            showRelated(ofMarkup: shown)
+            return
+        }
+
+        guard let support = language, support.serves(shown), support.asking("Related Items") else {
+            console.write("Related Items are of a Sable file or an .axml document", kind: "info")
+            return
+        }
+
+        // The type the caret is in, or the file's first.
+        let all = outline.symbols.peek()
+        let chain = FileSymbol.chain(at: caret.peek().line, in: all)
+        guard let type = chain.last(where: { DenApp.typeKinds.contains($0.kind) }) ?? all.first(where: { DenApp.typeKinds.contains($0.kind) }) else {
+            console.write("Related Items: no type is declared here", kind: "info")
+            return
+        }
+
+        let app = self
+        let name = type.name.hasPrefix("extension ") ? String(type.name.dropFirst(10)) : type.name
+        support.references(at: support.position(type.named.start, in: shown.buffer), in: shown) { found in
+            support.extensions(of: name) { extended in
+                app.offerRelated(name, uses: support.matches(found), extensions: support.matches(extended), declared: (shown.path, type.named.start.line + 1))
+            }
+        }
+    }
+
+    fn offerRelated(_ name: String, uses: TextMatch[], extensions: TextMatch[], declared: (String, Int)) {
+        let app = self
+        var items: PaletteItem[] = []
+        let add = { (place: TextMatch, kind: String, rank: Int) in
+            items.append(PaletteItem(title: FileType.shown(WholePath.name(place.path)), detail: "\(kind) · \(app.project.shortened(place.path)):\(place.line)", icon: FileType.of(place.path).icon, rank: rank, run: { app.open(place.path, line: place.line, column: place.column) }))
+        }
+
+        for place in extensions {
+            add(place, "Extension", 3)
+        }
+
+        // One line of each file is enough.
+        var files: String[] = []
+        for place in uses {
+            if place.path == declared.0 && place.line == declared.1 {
+                add(place, "Declaration", 4)
+                continue
+            }
+
+            let inside = "/\(WholePath.slashed(project.shortened(place.path)))"
+            let kind = place.path.hasSuffix(".axml") ? "Markup" : (inside.contains("/tests/") ? "Test" : "")
+            if !kind.isEmpty && !files.contains(place.path) {
+                files.append(place.path)
+                add(place, kind, kind == "Test" ? 2 : 1)
+            }
+        }
+
+        palette.toggle(items, placeholder: "Related to \(name)")
+    }
+
+    // A class, an enum, a protocol, a struct; and an extension of one.
+    static var typeKinds: Int[] => [5, 10, 11, 19, 23]
+
+    fn showRelated(ofMarkup shown: OpenDocument) {
+        let app = self
+        let file = MarkupFile(shown.buffer.text)
+        let name = file.component.isEmpty ? FileType.shown(shown.name) : file.component
+        var items = [PaletteItem(title: "Markup", detail: "This document's elements", icon: FileType.of(shown.path).icon, rank: 5, run: { app.open(shown.path, line: 1, column: 1) })]
+        for (title, line) in [("Code", file.code), ("Style", file.style)] where line > 0 {
+            items.append(PaletteItem(title: title, detail: "line \(line)", icon: title == "Code" ? "symbol-method" : "symbol-property", rank: 4, run: { app.open(shown.path, line: line, column: 1) }))
+        }
+
+        if !file.component.isEmpty {
+            for other in project.files() where other.path.hasSuffix(".axml") && other.path != shown.path {
+                if let text = documents?.items.first(where: { $0.path == other.path })?.buffer.text ?? (try? File.read(FilePath(other.path))) {
+                    for line in MarkupFile.uses(file.component, in: text) {
+                        items.append(PaletteItem(title: FileType.shown(other.name), detail: "Uses it · \(project.shortened(other.path)):\(line)", icon: other.kind.icon, rank: 1, run: { app.open(other.path, line: line, column: 1) }))
+                    }
+                }
+            }
+        }
+
+        // Its parameters' types, where the project declares them.
+        guard let support = language, support.isRunning, !file.types.isEmpty else {
+            palette.toggle(items, placeholder: "Related to \(name)")
+            return
+        }
+
+        var left = file.types.count
+        for type in file.types {
+            support.symbols(named: type) { found in
+                if var one = found.first(where: { $0.title == type }) {
+                    one.detail = "A parameter's type · \(one.detail)"
+                    one.rank = 3
+                    items.append(one)
+                }
+
+                left -= 1
+                if left == 0 {
+                    app.palette.toggle(items, placeholder: "Related to \(name)")
+                }
+            }
+        }
+    }
+}

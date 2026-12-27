@@ -2,9 +2,11 @@ module Den
 
 import Anbu.Reactive
 import Den.Workspace
+import Sable.Concurrency
+import Sable.IO
 
-// The find navigator: a text looked for in the project's files when Enter is
-// pressed, and its matches by file. What it says of them is worked out by
+// The find navigator: a text, or a piece of code by its shape, looked for in
+// the project's files when Enter is pressed, and its matches by file. What it says of them is worked out by
 // its view (FindStatus).
 final class FindNavigator: ProjectPart {
     var project: Project
@@ -14,15 +16,19 @@ final class FindNavigator: ProjectPart {
     let query: Signal<String> = Signal("")
 
     // What was found; the text it was found for, empty where nothing was
-    // looked for; and the name whose uses they are, for Find Uses.
+    // looked for.
     let matches: Signal<TextMatch[]> = Signal([])
     let searched: Signal<String> = Signal("")
-    let usesOf: Signal<String> = Signal("")
 
-    // Where the uses listed were asked for, to rename from: a file, a line
-    // and a column from 1; none for another list.
-    var usesPlace: (String, Int, Int)? = none
-    var rename: ((String, Int, Int) -> Void)? = none
+    // Whether the query is a piece of code looked for by its shape
+    // (`StructurePattern`), not a text; and what is wrong with it.
+    let byStructure: Signal<Bool> = Signal(false)
+    let problem: Signal<String> = Signal("")
+
+    // What a search by structure found, in a task, with its number.
+    let answers: ConcurrentQueue<(Int, TextMatch[])> = ConcurrentQueue()
+    let isLooking: Signal<Bool> = Signal(false)
+    var number: Int = 0
 
     // The folder looked in, by Find in Folder; empty for the whole project.
     let folder: Signal<String> = Signal("")
@@ -40,16 +46,54 @@ final class FindNavigator: ProjectPart {
         project = opened
         query.value = ""
         searched.value = ""
-        usesOf.value = ""
         matches.value = []
         folder.value = ""
     }
 
     fn search() {
         let wanted = query.peek()
+        problem.value = ""
+        number += 1
+        isLooking.value = false
+        if byStructure.peek() {
+            searchStructure(wanted)
+            return
+        }
+
         matches.value = TextSearch.matches(of: wanted, in: project, under: folder.peek())
         searched.value = wanted
-        usesOf.value = ""
+    }
+
+    // Every file is read and taken apart, so a task does it.
+    fn searchStructure(_ wanted: String) {
+        matches.value = []
+        searched.value = ""
+        guard let pattern = StructurePattern.read(wanted) else {
+            problem.value = wanted.trimmed().isEmpty ? "" : "A pattern begins with something to look for: run(…, changes: false)"
+            return
+        }
+
+        isLooking.value = true
+        let mine = number
+        let answers = self.answers
+        let under = folder.peek().isEmpty ? project.root : FilePath(folder.peek())
+        _ = Task.spawn { answers.enqueue((mine, pattern.matches(under: under))) }
+    }
+
+    fn poll() {
+        while let (asked, found) = answers.dequeue() {
+            if asked == number {
+                isLooking.value = false
+                matches.value = found
+                searched.value = query.peek()
+            }
+        }
+    }
+
+    // By text or by structure, what is typed looked for again.
+    fn turnStructure() {
+        byStructure.value = !byStructure.peek()
+        search()
     }
 
     // Looks in one folder alone, or the whole project again.
@@ -60,26 +104,14 @@ final class FindNavigator: ProjectPart {
         }
     }
 
-    // Nothing of its own runs.
-    fn close() { }
-
-    // A list the language server gave: "uses of X", "callers of X", ….
-    fn show(_ found: TextMatch[], as title: String) {
-        usesPlace = none
-        query.value = ""
-        searched.value = ""
-        matches.value = found
-        usesOf.value = title
+    // A search under way is let finish; what it finds is dropped.
+    fn close() {
+        number += 1
+        isLooking.value = false
     }
 
     fn searchWholeProject() {
         look(in: "\(project.root)")
-    }
-
-    fn renameUses() {
-        if let (path, line, column) = usesPlace, let start = rename {
-            start(path, line, column)
-        }
     }
 
     fn openMatch(_ hit: TextMatch) {

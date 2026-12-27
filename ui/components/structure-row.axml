@@ -1,0 +1,28 @@
+@component StructureRow
+@tag structure-row
+@param row: StructureLine
+@event opened: FileSymbol
+<!-- What a file declares: a type, a member, by its name and its type. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<nav-row class="@classes" on:click="@open">
+    @for (var step in steps) {
+        <indent-step data-step="@step"/>
+    }
+    <Icon name="@icon"/>
+    <row-title>@title</row-title>
+    <row-detail>@detail</row-detail>
+</nav-row>
+
+@code {
+    var title: String => row.symbol.name
+    var detail: String => row.symbol.detail
+    var icon: String => SymbolIcon.of(row.symbol.kind)
+    var classes: String => row.isAtCaret ? "declared chosen" : "declared"
+    var steps: String[] => (0..<row.depth).map { "\($0)" }.toArray()
+
+    fn open() {
+        opened(row.symbol)
+    }
+}

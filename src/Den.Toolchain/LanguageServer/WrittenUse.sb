@@ -1,0 +1,27 @@
+module Den.Toolchain
+
+/// Whether a name is written where it is used, by the text around it: the
+/// language server calls every use a read, an assignment too. A workaround:
+/// Rikarin/Sable#4489, SableLang/Den#257.
+///
+/// ```sable
+/// assert(WrittenUse.isWritten(before: "    ", after: " -= 1"))
+/// assert(WrittenUse.isWritten(before: "self.", after: " = none"))
+/// assert(WrittenUse.isWritten(before: "fill(&", after: ", 0)"))
+/// assert(!WrittenUse.isWritten(before: "if ", after: " == 1 {"))
+/// assert(!WrittenUse.isWritten(before: "a &&", after: " { }"))
+/// assert(!WrittenUse.isWritten(before: "{ (a, ", after: ") => a }"))
+/// ```
+public enum WrittenUse {
+    static let operators: String[] = ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "??="]
+
+    /// The line's text before the name, and after it.
+    public static fn isWritten(before: String, after: String) -> Bool {
+        let rest = after.trimmed()
+        if rest.hasPrefix("=") {
+            return !rest.hasPrefix("==") && !rest.hasPrefix("=>")
+        }
+
+        return operators.contains(where: { rest.hasPrefix($0) }) || (before.hasSuffix("&") && !before.hasSuffix("&&"))
+    }
+}

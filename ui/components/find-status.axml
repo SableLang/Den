@@ -2,7 +2,7 @@
 @tag find-status
 @param find: FindNavigator
 @event wholeProject
-@event renamed
+@event structureTurned
 <!-- Under the find box: the folder looked in, where Find in Folder chose
      one, and how much was found in how many files. -->
 <style>
@@ -16,9 +16,7 @@
 }
 <find-summary class="flex items-center gap-2 px-1 text-[11px] text-muted">
     <find-count class="grow truncate">@summary</find-count>
-    @if (canRename) {
-        <find-rename class="text-accent cursor-pointer" on:click="@renameIt" use:help="Rename it everywhere it is used">Rename…</find-rename>
-    }
+    <find-way class="shrink-0 text-accent" on:click="@turnStructure" use:help="@wayHelp">@way</find-way>
 </find-summary>
 
 @code {
@@ -29,10 +27,17 @@
     var summary: String {
         get {
             let found = find.matches.value
-            let name = find.usesOf.value
+            if !find.problem.value.isEmpty {
+                return find.problem.value
+            }
+
+            if find.isLooking.value {
+                return "Looking…"
+            }
+
             let searched = find.searched.value
-            if name.isEmpty && searched.isEmpty {
-                return ""
+            if searched.isEmpty {
+                return find.byStructure.value ? "_ is anything, … any others" : ""
             }
 
             var files: String[] = []
@@ -41,18 +46,16 @@
             }
 
             let inFiles = "in \(files.count) \(files.count == 1 ? "file" : "files")"
-            if !name.isEmpty {
-                return found.isEmpty ? "No \(name)" : "\(found.count) \(name) \(inFiles)"
-            }
-
             return "\(found.count)\(found.count == TextSearch.matchesAtMost ? "+" : "") results \(inFiles)"
         }
     }
 
-    var canRename: Bool => find.usesOf.value.hasPrefix("uses of ") && !find.matches.value.isEmpty
+    // By its text, or as code by its shape.
+    var way: String => find.byStructure.value ? "By Structure" : "By Text"
+    var wayHelp: String => find.byStructure.value ? "Looks for code of this shape: run(…, changes: false). Press to look for text" : "Looks for the text. Press to look for code by its shape"
 
-    fn renameIt() {
-        renamed()
+    fn turnStructure() {
+        structureTurned()
     }
 
     fn lookEverywhere() {

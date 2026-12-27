@@ -1,0 +1,54 @@
+module Den
+
+import Anbu.Reactive
+
+// Whether a list of places is behind its files: one of them has been changed
+// since the list was made.
+final class ListedFiles {
+    let isBehind: Signal<Bool> = Signal(false)
+
+    // The files, each with the version of its text where it is open; -1 for
+    // one that is not.
+    var versions: [String: Int] = [:]
+
+    fn start(_ paths: String[], open documents: OpenDocument[]) {
+        versions = [:]
+        isBehind.value = false
+        add(paths, open: documents)
+    }
+
+    fn add(_ paths: String[], open documents: OpenDocument[]) {
+        for path in paths where versions[path] == none {
+            versions[path] = documents.first(where: { $0.path == path }).map { $0.buffer.version } ?? -1
+        }
+    }
+
+    // Once a frame: what is typed.
+    fn check(_ documents: OpenDocument[]) {
+        if isBehind.peek() || versions.isEmpty {
+            return
+        }
+
+        for document in documents {
+            guard let known = versions[document.path] else {
+                continue
+            }
+
+            let now = document.buffer.version
+            if known < 0 {
+                versions[document.path] = now
+            } else if known != now {
+                isBehind.value = true
+            }
+        }
+    }
+
+    // What changed on the disk; a file open here is known by its text.
+    fn changed(_ paths: String[], open documents: OpenDocument[]) {
+        if paths.contains(where: { path in
+            versions[path] != none && !documents.contains(where: { $0.path == path })
+        }) {
+            isBehind.value = true
+        }
+    }
+}

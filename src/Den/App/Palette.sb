@@ -28,6 +28,12 @@ final class Palette {
     let finds: Signal<Int> = Signal(0)
     var search: ((String) -> Void)? = none
 
+    // What a switch beside the box adds to the list, and whether it is on;
+    // empty for a list with none.
+    let option: Signal<String> = Signal("")
+    let optionOn: Signal<Bool> = Signal(false)
+    var optionTurned: ((Bool) -> Void)? = none
+
     // Told to put the focus in the palette's box once it is shown.
     var focus: (() -> Void)? = none
 
@@ -45,6 +51,8 @@ final class Palette {
 
         source.items = items
         source.found = []
+        option.value = ""
+        optionTurned = none
         self.search = search
         placeholder.value = text
         query.value = ""
@@ -61,6 +69,18 @@ final class Palette {
             source.found = items
             finds.value = finds.peek() + 1
         }
+    }
+
+    // The items of a list that is open, more of them than there were.
+    fn refill(_ items: PaletteItem[]) {
+        source.items = items
+        finds.value = finds.peek() + 1
+    }
+
+    fn turnOption() {
+        optionOn.value = !optionOn.peek()
+        optionTurned?(optionOn.peek())
+        focus?()
     }
 
     fn close() {

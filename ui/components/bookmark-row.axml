@@ -1,0 +1,50 @@
+@component BookmarkRow
+@tag bookmark-row
+@param mark: BookmarkPlace
+@event opened: Bookmark
+@event removed: Int
+@event named: BookmarkName
+<!-- A bookmark: its name, or the text of its line, and the line's number. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+@if (isNaming) {
+    <nav-row class="bookmark">
+        <Icon name="bookmark-outline"/>
+        <TextBox class="entry grow" placeholder="Its name" bind:value="@typed" on:submit="@keep"/>
+    </nav-row>
+} else {
+    <nav-row class="bookmark" on:click="@open">
+        <Icon name="bookmark-outline"/>
+        <row-title>@title</row-title>
+        <bookmark-act on:click.stop="@name" use:help="Name it"><Icon name="pencil-outline"/></bookmark-act>
+        <bookmark-act on:click.stop="@remove" use:help="Remove it"><Icon name="close"/></bookmark-act>
+        <row-detail>@line</row-detail>
+    </nav-row>
+}
+
+@code {
+    var isNaming = false
+    var typed = ""
+
+    var title: String => !mark.mark.name.isEmpty ? mark.mark.name : (mark.mark.text.isEmpty ? "An empty line" : mark.mark.text)
+    var line: String => "\(mark.mark.line)"
+
+    fn open() {
+        opened(mark.mark)
+    }
+
+    fn remove() {
+        removed(mark.at)
+    }
+
+    fn name() {
+        typed = mark.mark.name
+        isNaming = true
+    }
+
+    fn keep() {
+        isNaming = false
+        named(BookmarkName(at: mark.at, name: typed.trimmed()))
+    }
+}

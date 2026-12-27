@@ -1,0 +1,256 @@
+module Den
+
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Sable.Serialize.Json
+import Sable.Time
+
+// What the compiler knows, written into the code shown: the types it worked
+// out and the parameters' names (inlay hints), and over a declaration how
+// often it is used, what implements it, and a test's Run and Debug (code
+// lenses). Each is turned on in the settings, and asked for again once the
+// text has been left alone a moment.
+final class CodeNotes {
+    static let quiet: Duration = .milliseconds(500)
+
+    var types: Bool = false
+    var parameters: Bool = false
+    var uses: Bool = false
+    var runs: Bool = false
+
+    var hints: CodeDecorationSet? = none
+    var notes: CodeNote[] = []
+
+    // The file they are of, its version, and since when it has been that.
+    var path: String = ""
+    var version: Int = -1
+    var seen: Int = -1
+
+    // The tests they were made with, by name and line: the list of them may
+    // come after the file is shown.
+    var testsSeen: String = ""
+    var since: Instant = .now()
+
+    // The questions under way: a newer one takes their place.
+    var number: Int = 0
+    var questions: Int[] = []
+    var isAsking: Bool = false
+
+    var wantsHints: Bool => types || parameters
+    var wantsLenses: Bool => uses || runs
+
+    // Another file is shown, or a setting changed: all of it goes.
+    fn clear(in view: CodeEditor, _ language: LanguageSupport?) {
+        cancel(language)
+        path = ""
+        version = -1
+        seen = -1
+        notes = []
+        hints?.set([])
+        view.setCodeLenses([])
+    }
+
+    fn cancel(_ language: LanguageSupport?) {
+        number += 1
+        isAsking = false
+        for each in questions {
+            language?.server?.cancel(each)
+        }
+
+        questions = []
+    }
+
+    // Once a frame, with the file shown and the tests declared in it.
+    fn poll(_ shown: OpenDocument?, in view: CodeEditor, _ language: LanguageSupport?, tests: TestCase[], symbols: FileSymbol[]) {
+        guard let document = shown, let support = language, let server = support.server, wantsHints || wantsLenses, support.serves(document), document.isText, document.buffer === view.buffer else {
+            if !path.isEmpty {
+                clear(in: view, language)
+            }
+
+            return
+        }
+
+        if document.path != path {
+            clear(in: view, language)
+            path = document.path
+        }
+
+        let now = document.buffer.version
+        if now != seen {
+            seen = now
+            since = .now()
+            return
+        }
+
+        let declared = runs ? tests.map { "\($0.name):\($0.line)" }.joined(separator: " ") : ""
+        if declared != testsSeen {
+            testsSeen = declared
+            version = -1
+        }
+
+        if version != now {
+            if server.capabilities != none && (version < 0 || Instant.now() - since >= CodeNotes.quiet) {
+                version = now
+                ask(document, support, tests)
+            }
+
+            return
+        }
+
+        count(document, support, view, symbols)
+    }
+
+    fn ask(_ document: OpenDocument, _ support: LanguageSupport, _ tests: TestCase[]) {
+        cancel(support)
+        let mine = number
+        let codeNotes = self
+        let buffer = document.buffer
+        let file = member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))
+        support.tell(document)
+        if wantsHints, let running = support.server {
+            questions.append(running.request("textDocument/inlayHint", object([file, member("range", support.json(TextRange(start: .start, end: buffer.end), in: buffer))])) { answer in
+                if codeNotes.number == mine {
+                    codeNotes.take(ServerHint.all(in: answer ?? .Null), support, buffer)
+                }
+            })
+        } else {
+            hints?.set([])
+        }
+
+        if uses, let running = support.server {
+            questions.append(running.request("textDocument/codeLens", object([file])) { answer in
+                if codeNotes.number == mine {
+                    codeNotes.takeLenses(itemsOf(answer ?? .Null), support, buffer, tests)
+                }
+            })
+        } else {
+            takeLenses([], support, buffer, tests)
+        }
+    }
+
+    fn take(_ found: ServerHint[], _ support: LanguageSupport, _ buffer: CodeBuffer) {
+        var made: CodeDecoration[] = []
+        for hint in found where hint.isType ? types : parameters {
+            made.append(CodeDecoration(range: TextRange(at: support.position(hint.place, in: buffer)), inlineClass: "hint", inlay: hint.text))
+        }
+
+        hints?.set(made)
+    }
+
+    // The lenses' places are known at once, so that what they say, asked one
+    // by one, moves no line as it comes.
+    fn takeLenses(_ found: JsonValue[], _ support: LanguageSupport, _ buffer: CodeBuffer, _ tests: TestCase[]) {
+        var before: [String: String] = [:]
+        for note in notes {
+            before["\(note.kind) \(note.name)"] = note.title
+        }
+
+        var made: CodeNote[] = []
+        if runs {
+            for test in tests where test.line > 0 && test.line <= buffer.lineCount {
+                let range = TextRange(at: TextPosition(line: test.line - 1, column: 0))
+                made.append(CodeNote(range: range, kind: "test", name: test.name, title: "Run Test"))
+                made.append(CodeNote(range: range, kind: "debug", name: test.name, title: "Debug Test"))
+            }
+        }
+
+        for each in found {
+            let range = support.range(.read(field(each, "range")), in: buffer)
+            // A test is used by the harness alone.
+            if tests.contains(where: { $0.line == range.start.line + 1 || $0.line == range.start.line }) {
+                continue
+            }
+
+            let name = buffer.slice(from: range.start, to: range.end)
+            made.append(CodeNote(range: range, kind: "uses", name: name, title: before["uses \(name)"] ?? "Uses…"))
+        }
+
+        notes = made
+    }
+
+    // What each lens says, asked one at a time, those in view first.
+    fn count(_ document: OpenDocument, _ support: LanguageSupport, _ view: CodeEditor, _ symbols: FileSymbol[]) {
+        show(in: view)
+        if isAsking {
+            return
+        }
+
+        let line = CodeNotes.middle(of: view)
+        var next = -1
+        for at in 0..<notes.count where notes[at].kind == "uses" && !notes[at].isAsked {
+            if next < 0 || (notes[at].range.start.line - line).magnitude < (notes[next].range.start.line - line).magnitude {
+                next = at
+            }
+        }
+
+        guard next >= 0, let running = support.server else {
+            return
+        }
+
+        notes[next].isAsked = true
+        isAsking = true
+        let mine = number
+        let codeNotes = self
+        let place = notes[next].range.start
+        let kind = FileSymbol.chain(at: place.line, in: symbols)
+        // Asked as Find Uses asks: the server's own count leaves out the
+        // tests, the documents and the workspace's other members.
+        questions.append(running.request("textDocument/references", object([
+            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+            support.at(place, document.buffer),
+            member("context", object([member("includeDeclaration", boolean(false))])),
+        ])) { answer in
+            if codeNotes.number != mine {
+                return
+            }
+
+            codeNotes.notes[next].title = CodeNotes.uses(itemsOf(answer ?? .Null).count)
+            // What a protocol's name, or one of its requirements, is met by.
+            if kind.contains(where: { $0.kind == 11 }) {
+                codeNotes.countImplementations(at: next, support, document)
+            } else {
+                codeNotes.isAsking = false
+            }
+        })
+    }
+
+    static fn uses(_ count: Int) -> String => count == 0 ? "No uses" : (count == 1 ? "1 use" : "\(count) uses")
+
+    fn countImplementations(at index: Int, _ support: LanguageSupport, _ document: OpenDocument) {
+        guard let running = support.server else {
+            return
+        }
+
+        let mine = number
+        let codeNotes = self
+        let range = notes[index].range
+        let name = notes[index].name
+        questions.append(running.request("textDocument/implementation", support.whereIs(range.start, in: document)) { answer in
+            if codeNotes.number != mine {
+                return
+            }
+
+            // Only now the next one is asked: a lens put in moves those
+            // after it.
+            codeNotes.isAsking = false
+            let count = ServerLocation.all(in: answer ?? .Null).count
+            if count > 0 {
+                codeNotes.notes.insert(CodeNote(range: range, kind: "implementations", name: name, title: count == 1 ? "1 implementation" : "\(count) implementations"), at: index + 1)
+            }
+        })
+    }
+
+    // The editor says nothing changed where nothing did.
+    fn show(in view: CodeEditor) {
+        view.setCodeLenses(notes.enumerated().map { (at, note) in CodeLens(range: note.range, title: note.title, command: "\(at)") }.toArray())
+    }
+
+    // The line about the middle of the view: near enough to say which lenses
+    // are asked of first.
+    static fn middle(of view: CodeEditor) -> Int {
+        let scroller = view.scroller
+        let height = scroller.contentHeight
+        return height <= 0 ? 0 : Int((scroller.scrollTop + scroller.bounds.height / 2) / height * F32(view.buffer.lineCount))
+    }
+}

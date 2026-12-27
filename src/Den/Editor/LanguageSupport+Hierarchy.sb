@@ -4,10 +4,11 @@ import Anbu.Controls.Advanced
 import Den.Toolchain
 import Sable.Serialize.Json
 
-// What the code means, asked of the language server at the caret: the
-// implementations of a name, who calls it and what it calls, its supertypes
-// and subtypes, each listed in the find navigator; the uses of the name in
-// the file, marked; and the syntax around the caret, for Expand Selection.
+// What the code means, asked of the language server: the implementations of
+// a name and the type of one; who calls a function and what it calls, a
+// type's supertypes, subtypes and members, for the relations navigator; the
+// uses of the name in the file, marked; and the syntax around the caret, for
+// Expand Selection.
 extension LanguageSupport {
     // Says where there is no server to ask, rather than nothing.
     fn asking(_ what: String) -> Bool {
@@ -46,49 +47,81 @@ extension LanguageSupport {
         }
     }
 
-    // Find Callers and Find Callees: the item at the caret, then its calls.
-    fn calls(incoming: Bool, at position: TextPosition, in document: OpenDocument) {
-        guard asking(incoming ? "Find Callers" : "Find Callees"), let running = server else {
+    // Jump to Type: where the type of the name at a place is declared.
+    fn jumpToType(at position: TextPosition, in document: OpenDocument) {
+        guard asking("Jump to Type"), let running = server else {
             return
         }
 
         let support = self
         let name = word(at: position, in: document.buffer)
-        let title = incoming ? "callers of \(name)" : "callees of \(name)"
         tell(document)
-        running.request("textDocument/prepareCallHierarchy", whereIs(position, in: document)) { prepared in
-            let items = itemsOf(prepared ?? .Null)
-            guard let item = items.first else {
-                support.list([], as: title)
-                return
-            }
-
-            running.request(incoming ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls", object([member("item", item)])) { answer in
-                let said = answer ?? .Null
-                support.list(incoming ? ServerLocation.callers(in: said) : ServerLocation.callees(in: said), as: title)
+        running.request("textDocument/typeDefinition", whereIs(position, in: document)) { answer in
+            if let found = ServerLocation.all(in: answer ?? .Null).first {
+                support.go(to: found)
+            } else {
+                support.console.write(name.isEmpty ? "Jump to Type: the caret is on no name" : "Jump to Type: no declaration of the type of \(name) is known", kind: "warning")
             }
         }
     }
 
-    // Find Supertypes and Find Subtypes of the type at the caret.
-    fn types(up: Bool, at position: TextPosition, in document: OpenDocument) {
-        guard asking(up ? "Find Supertypes" : "Find Subtypes"), let running = server else {
+    // The function or the type at a place, as the server names it to be
+    // asked about.
+    fn hierarchyItem(_ method: String, at position: TextPosition, in document: OpenDocument, then: @escaping (HierarchyItem?) -> Void) {
+        guard let running = server else {
+            then(none)
             return
         }
 
-        let support = self
-        let name = word(at: position, in: document.buffer)
-        let title = up ? "supertypes of \(name)" : "subtypes of \(name)"
         tell(document)
-        running.request("textDocument/prepareTypeHierarchy", whereIs(position, in: document)) { prepared in
-            guard let item = itemsOf(prepared ?? .Null).first else {
-                support.list([], as: title)
-                return
-            }
+        running.request(method, whereIs(position, in: document)) { prepared in
+            then(HierarchyItem.all(in: prepared ?? .Null).first)
+        }
+    }
 
-            running.request(up ? "typeHierarchy/supertypes" : "typeHierarchy/subtypes", object([member("item", item)])) { answer in
-                support.list(ServerLocation.items(in: itemsOf(answer ?? .Null)), as: title)
-            }
+    // Who calls a function, or what it calls.
+    fn calls(of item: HierarchyItem, incoming: Bool, then: @escaping (HierarchyCall[]) -> Void) {
+        guard let running = server else {
+            then([])
+            return
+        }
+
+        running.request(incoming ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls", object([member("item", item.json)])) { answer in
+            let said = answer ?? .Null
+            then(incoming ? HierarchyCall.incoming(in: said) : HierarchyCall.outgoing(in: said, from: item.place.path))
+        }
+    }
+
+    // The types one above a type, or one below.
+    fn types(of item: HierarchyItem, up: Bool, then: @escaping (HierarchyItem[]) -> Void) {
+        guard let running = server else {
+            then([])
+            return
+        }
+
+        running.request(up ? "typeHierarchy/supertypes" : "typeHierarchy/subtypes", object([member("item", item.json)])) { answer in
+            then(HierarchyItem.all(in: answer ?? .Null))
+        }
+    }
+
+    // What is declared in a type, where it is declared itself.
+    fn members(of item: HierarchyItem, then: @escaping (FileSymbol[]) -> Void) {
+        guard let running = server else {
+            then([])
+            return
+        }
+
+        running.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(item.place.path)))]))])) { answer in
+            let line = item.place.range.start.line
+            then(FileSymbol.chain(at: line, in: FileSymbol.all(in: answer ?? .Null)).last(where: { $0.name == item.name })?.children ?? [])
+        }
+    }
+
+    // What a file declares; the question's number, to cancel it.
+    fn declared(in document: OpenDocument, then: @escaping (FileSymbol[]) -> Void) -> Int? {
+        tell(document)
+        return server?.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])) { answer in
+            then(FileSymbol.all(in: answer ?? .Null))
         }
     }
 

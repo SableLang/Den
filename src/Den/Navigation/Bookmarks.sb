@@ -1,0 +1,160 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Workspace
+import Sable.IO
+
+// The lines marked to come back to: kept with the project, and moved with
+// their text as it is typed.
+final class Bookmarks: ProjectPart {
+    let listed: Signal<Bookmark[]> = Signal([])
+
+    // Where the line of each is in the text of an open file, by its place in
+    // the list.
+    var tracked: (CodeBuffer, TrackedRange)?[] = []
+
+    // Told to keep them, and that the editor's marks have changed.
+    var keep: ((Bookmark[]) -> Void)? = none
+    var marked: (() -> Void)? = none
+
+    init() { }
+
+    // The project's are given once they are read (`take`).
+    fn show(_ opened: Project) {
+        take([])
+    }
+
+    fn close() { }
+
+    fn take(_ kept: Bookmark[]) {
+        drop()
+        listed.value = kept
+        tracked = kept.map { _ in none }
+        marked?()
+    }
+
+    fn drop() {
+        for each in tracked {
+            if let (buffer, range) = each {
+                buffer.untrack(range)
+            }
+        }
+    }
+
+    fn set(_ all: Bookmark[], _ marks: (CodeBuffer, TrackedRange)?[]) {
+        tracked = marks
+        listed.value = all
+        keep?(all)
+        marked?()
+    }
+
+    fn at(_ path: String, _ line: Int) -> Int? => listed.peek().firstIndex(where: { $0.path == path && $0.line == line })
+
+    fn lines(in path: String) -> Int[] => listed.peek().filter { $0.path == path }.map { $0.line }
+
+    // Marks a line, from 1, or takes its mark away.
+    fn toggle(_ path: String, _ line: Int, text: String) {
+        if let there = at(path, line) {
+            remove(there)
+            return
+        }
+
+        var all = listed.peek()
+        var marks = tracked
+        all.append(Bookmark(path: path, line: line, text: text.trimmed()))
+        marks.append(none)
+        set(all, marks)
+    }
+
+    fn remove(_ at: Int) {
+        var all = listed.peek()
+        var marks = tracked
+        if at < 0 || at >= all.count {
+            return
+        }
+
+        if let (buffer, range) = marks[at] {
+            buffer.untrack(range)
+        }
+
+        all.remove(at: at)
+        marks.remove(at: at)
+        set(all, marks)
+    }
+
+    fn removeAll() {
+        drop()
+        set([], [])
+    }
+
+    fn name(_ given: BookmarkName) {
+        let at = given.at
+        let name = given.name
+        var all = listed.peek()
+        if at >= 0 && at < all.count && all[at].name != name {
+            all[at].name = name
+            set(all, tracked)
+        }
+    }
+
+    // The one after a place, or before it, by file and line, round again.
+    fn next(from path: String, _ line: Int, by step: Int) -> Bookmark? {
+        let all = listed.peek().sorted(by: { a, b in Bookmarks.isBefore((a.path, a.line), (b.path, b.line)) })
+        if step > 0 {
+            return all.first(where: { Bookmarks.isBefore((path, line), ($0.path, $0.line)) }) ?? all.first
+        }
+
+        return all.last(where: { Bookmarks.isBefore(($0.path, $0.line), (path, line)) }) ?? all.last
+    }
+
+    static fn isBefore(_ a: (String, Int), _ b: (String, Int)) -> Bool => a.0 == b.0 ? a.1 < b.1 : a.0 < b.0
+
+    // Once a frame, for each open file: where its lines are now.
+    fn follow(_ document: OpenDocument) {
+        var all = listed.peek()
+        var moved = false
+        for at in 0..<all.count where all[at].path == document.path {
+            guard let (buffer, range) = tracked[at], buffer === document.buffer else {
+                if let (old, range) = tracked[at] {
+                    old.untrack(range)
+                }
+
+                let last = document.buffer.lineCount
+                let line = (all[at].line <= last ? all[at].line : last) - 1
+                // The whole line: text put in before it moves it down.
+                let whole = TextRange(TextPosition(line: line, column: 0), TextPosition(line: line, column: document.buffer.lines[line].count))
+                tracked[at] = (document.buffer, document.buffer.track(whole))
+                continue
+            }
+
+            let line = range.range.start.line
+            let text = document.buffer.line(line).trimmed()
+            if line + 1 != all[at].line || text != all[at].text {
+                all[at].line = line + 1
+                all[at].text = text
+                moved = true
+            }
+        }
+
+        if moved {
+            set(all, tracked)
+        }
+    }
+
+    // Takes those of a file or a folder moved with it.
+    fn follow(_ from: String, to: String) {
+        var all = listed.peek()
+        var moved = false
+        for at in 0..<all.count {
+            if let path = WholePath.moved(all[at].path, from: from, to: to) {
+                all[at].path = path
+                moved = true
+            }
+        }
+
+        if moved {
+            set(all, tracked)
+        }
+    }
+}

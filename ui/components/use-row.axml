@@ -1,0 +1,28 @@
+@component UseRow
+@tag use-row
+@param one: UseLine
+@event opened: TextMatch
+<!-- A use of a name: the text of its line, what is done with it, and the
+     line's number. A press goes there. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+<nav-row class="@classes" on:click="@open">
+    <row-title>@text</row-title>
+    @if (hasHow) {
+        <use-how class="@how">@how</use-how>
+    }
+    <row-detail>@line</row-detail>
+</nav-row>
+
+@code {
+    var text: String => one.use.found.text
+    var how: String => one.use.how
+    var hasHow: Bool => !how.isEmpty
+    var line: String => "\(one.use.found.line)"
+    var classes: String => one.isChosen ? "use chosen" : "use"
+
+    fn open() {
+        opened(one.use.found)
+    }
+}

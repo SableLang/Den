@@ -1,0 +1,152 @@
+module Den.Workspace
+
+/// A word, a number, a string or a mark of Sable code, and where it is: what
+/// a search by structure compares. Comments and space are none.
+///
+/// ```sable
+/// let all = CodeToken.all(in: "run(\"a \\(b(\"c\")) d\", x: 1.5) // no\n/* nor */ go")
+/// assert(all.map { $0.text } == ["run", "(", "\"a \\(b(\"c\")) d\"", ",", "x", ":", "1.5", ")", "go"])
+/// assert(all[8].line == 2 && all[8].column == 11)
+/// assert(CodeToken.all(in: "let q = '\"'").last!.text == "'\"'")
+/// ```
+@derive(Equatable, Debug)
+public struct CodeToken: Sendable {
+    public let text: String
+
+    /// From 1.
+    public let line: Int
+    public let column: Int
+
+    public static fn all(in source: String) -> CodeToken[] {
+        let letters = source.toArray()
+        var made: CodeToken[] = []
+        var at = 0
+        var line = 1
+        var lineStart = 0
+        while at < letters.count {
+            let letter = letters[at]
+            if letter == '\n' {
+                line += 1
+                at += 1
+                lineStart = at
+                continue
+            }
+
+            if letter.isWhitespace {
+                at += 1
+                continue
+            }
+
+            let next = at + 1 < letters.count ? letters[at + 1] : ' '
+            if letter == '/' && next == '/' {
+                while at < letters.count && letters[at] != '\n' {
+                    at += 1
+                }
+
+                continue
+            }
+
+            if letter == '/' && next == '*' {
+                at += 2
+                while at < letters.count && !(letters[at] == '*' && at + 1 < letters.count && letters[at + 1] == '/') {
+                    if letters[at] == '\n' {
+                        line += 1
+                        lineStart = at + 1
+                    }
+
+                    at += 1
+                }
+
+                at += 2
+                continue
+            }
+
+            let start = at
+            let startLine = line
+            let column = at - lineStart + 1
+            if letter == '"' || letter == '\'' {
+                at = end(of: letters, from: at)
+            } else if isWord(letter) {
+                while at < letters.count && (isWord(letters[at]) || (letters[start].isDigit && letters[at] == '.' && at + 1 < letters.count && letters[at + 1].isDigit)) {
+                    at += 1
+                }
+            } else {
+                at += 1
+            }
+
+            // A string over several lines.
+            for index in start..<at where letters[index] == '\n' {
+                line += 1
+                lineStart = index + 1
+            }
+
+            made.append(CodeToken(text: String(letters[start..<at].toArray()), line: startLine, column: column))
+        }
+
+        return made
+    }
+
+    static fn isWord(_ letter: Char) -> Bool => letter.isLetter || letter.isDigit || letter == '_' || letter == '$'
+
+    // Past the end of a string or a character, what is put in it by `\(…)`
+    // among it.
+    static fn end(of letters: Char[], from start: Int) -> Int {
+        let quote = letters[start]
+        let isLong = quote == '"' && start + 2 < letters.count && letters[start + 1] == quote && letters[start + 2] == quote
+        var at = start + (isLong ? 3 : 1)
+        while at < letters.count {
+            if letters[at] == '\\' && at + 1 < letters.count {
+                if letters[at + 1] == '(' {
+                    at = closing(letters, from: at + 1)
+                } else {
+                    at += 2
+                }
+
+                continue
+            }
+
+            if letters[at] == quote {
+                if !isLong {
+                    return at + 1
+                }
+
+                if at + 2 < letters.count && letters[at + 1] == quote && letters[at + 2] == quote {
+                    return at + 3
+                }
+            }
+
+            // One not closed ends with its line.
+            if letters[at] == '\n' && !isLong {
+                return at
+            }
+
+            at += 1
+        }
+
+        return letters.count
+    }
+
+    static fn closing(_ letters: Char[], from start: Int) -> Int {
+        var depth = 0
+        var at = start
+        while at < letters.count {
+            if letters[at] == '"' {
+                at = end(of: letters, from: at)
+                continue
+            }
+
+            if letters[at] == '(' {
+                depth += 1
+            } else if letters[at] == ')' {
+                depth -= 1
+                if depth == 0 {
+                    return at + 1
+                }
+            }
+
+            at += 1
+        }
+
+        return letters.count
+    }
+}

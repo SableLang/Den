@@ -73,14 +73,55 @@ On Linux and Windows, read ⌘ as Ctrl throughout.
 | Part | Show or hide | What is in it |
 |---|---|---|
 | Toolbar | | Run (⌘R), Debug (⇧⌘R), Stop (⌘.), the scheme (⌃0) and destination (⌃⇧0), and the activity view: what is running, how a build went, a line along its bottom while a build runs, and the error and warning counts |
-| Navigators | ⌘0; ⌘1–⌘9 the first nine | Project, Source Control, Find, Issues, TODO, Tests, Debug, Breakpoints, Reports |
+| Navigators | ⌘0; ⌘1–⌘9 nine of them | Project, Source Control, Bookmarks, Find, Issues, TODO, Tests, Debug, Breakpoints, Reports, Relations |
 | Editor | | tabs (⌘W closes; ⇧⌘[ and ⇧⌘] move between), the jump bar, the file |
 | Debug area | ⇧⌘Y | variables and watches, the console with a filter, the REPL, the terminal (⌃`) |
-| Inspectors | ⌥⌘0 | the file, Quick Help |
+| Inspectors | ⌥⌘0 | the file, Quick Help, the file's structure |
 
 Two commands reach everything else: **Open Quickly** (⇧⌘O) finds a file or a
 symbol by name, and **Quick Actions** (⇧⌘A) runs any command by name, any
 setting, or any `sable …` you type.
+
+### Finding your way
+
+- **Open Quickly** (⇧⌘O): parts of a name are enough, so `PrWa` finds
+  `ProjectWatcher`. Files you were in lately come first. **Libraries**,
+  beside the box, adds the types of your dependencies and of the standard
+  library, after the project's own.
+- **Uses** (⇧F12): Find Uses of Name lists every use by file, with its line and
+  whether it is read or written there, in `.axml` documents too. The list
+  stays until you ask for another; ⌃⌘↓ and ⌃⌘↑ go through it. Peek Uses
+  (⌥Space) shows them in place.
+- **Calls:** Find Callers (⌃⇧⌘H) and Find Callees show a tree: open a function
+  for its own callers, as far as you want. A press goes to the call itself.
+  The button under the tree adds the standard library's functions.
+- **Types:** Type Hierarchy (⌃⌘T) shows what a type is a kind of, what is a
+  kind of it, and the members of each. A protocol or a class of a dependency
+  shows the types of your project that are one directly. In a workspace, ask
+  where a type is used to find those of the other members: asked where it is
+  declared, the list has its own member's alone.
+- These three are in the Relations navigator, which says when a file it lists
+  has changed since; Ask Again brings it up to date.
+- **The jump bar** ends with the type and the member the caret is in. Press a
+  step for what is beside it: the files of a folder, the members of a type.
+- **Structure** (⌘F12) lists what the file declares, beside the editor, and
+  follows the caret.
+- **Where you were:** Recent Files (⌘E) and Recent Places (⇧⌘E), each place
+  shown by its line.
+- **Bookmarks:** ⌥⌘K marks the caret's line, and takes the mark away; ⌥⌘L goes
+  to the next. The Bookmarks navigator lists them, and names them. Den keeps
+  them with the project, for you alone, and they move with their lines.
+- **Related Items** (⌃1): of a type, its extensions, its tests, the documents
+  that use it; of an `.axml` document: its code, its style, the types it is
+  given, and where it is used.
+- **Find by Structure** (⌥⇧⌘F) looks for code by its shape: `_` stands for
+  anything and `…` for any other arguments, so `run(…, changes: false)` finds
+  the calls of `run` given `changes: false`. It compares names, not what they
+  mean: another function called `run` is found too.
+- **Notes in the code** (View ▸ Notes in the Code, or Settings ▸ Editor): the
+  types the compiler worked out, the names of parameters in calls, how often
+  each declaration is used and what implements a protocol, and Run and Debug
+  over each test. They are off until you turn them on.
 
 ### Writing code
 
@@ -93,10 +134,10 @@ seconds; the bar under the editor says so.
   and warnings underlined with the line tinted and the worst message at its
   end, and the uses of the name at the caret marked.
 - **Moving around:** ⌘-click to a definition (also in dependencies and the
-  standard library, read-only), Find Uses, Jump to Implementation, Find
-  Callers and Callees, Find Supertypes and Subtypes, Go to Symbol in File
-  (⌥⇧⌘O), Next Issue (⌘'), Back and Forward (⌃⌘← and ⌃⌘→, or the mouse's side
-  buttons).
+  standard library, read-only), Jump to Implementation (⌃⌘I), Jump to Type
+  (⌃⇧⌘J: the type of the name at the caret), Go to Symbol in File (⌥⇧⌘O), Next
+  Issue (⌘'), Back and Forward (⌃⌘← and ⌃⌘→, or the mouse's side buttons).
+  See [Finding your way](#finding-your-way) for the rest.
 - **Diagrams:** Navigate ▸ Module Dependencies draws the project's modules,
   each above the ones it imports, coloured by member, with the packages they
   use; imports that go round in a cycle are marked, and a switch adds the
@@ -690,7 +731,7 @@ sable run --release -- <folder> [options]
   with commas between (`build`, `test`, …); `@120x80` points there, `!120x80`
   presses there (`!Right+120x80` with the right button, `!Alt+120x80` with ⌥
   held), `!120x80>200x80` drags, `+120x80>/a/file` drops a file there from
-  outside, `~text` types and `^Ctrl+S` presses keys.
+  outside, `~text` types, `^Ctrl+S` presses keys and `%20` waits twenty seconds.
 - `--hot-reload`: read Den's own markup and stylesheets again as they are
   saved, for working on Den.
 - `--ui-capture <folder> --ui-frames N --ui-size WxH`: draw with no window and
@@ -700,11 +741,9 @@ sable run --release -- <folder> [options]
 
 Each has an issue with what it will take.
 
-- **The window:** the Bookmarks navigator and the History inspector.
+- **The window:** the History inspector.
 - **Editor:** split editors and Open to the Side
-  ([#87](https://github.com/SableLang/Den/issues/87)); inlay hints and code
-  lenses ([#83](https://github.com/SableLang/Den/issues/83)); the call and
-  type hierarchies as trees; in Vim's keys, macros, marks and visual block.
+  ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block.
 - **Canvas:** both appearances or several sizes side by side, and
   selecting an element in the preview, are still to come
   ([#167](https://github.com/SableLang/Den/issues/167)), as is editing

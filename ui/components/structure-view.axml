@@ -1,0 +1,31 @@
+@component StructureView
+@tag structure-view
+@param outline: FileOutline
+@param line: Int
+@event opened: FileSymbol
+<!-- The structure inspector: what the file shown declares, the one the caret
+     is in marked. A press goes to one. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+</style>
+<ScrollView class="grow min-h-0 py-1">
+    @for (var row in rows) {
+        <StructureRow row="@row" on:opened="@open"/>
+    } @empty {
+        <Empty title="No Structure">@emptyText</Empty>
+    }
+</ScrollView>
+<nav-filter class="flex items-center shrink-0 gap-1.5 p-1.5 border-t border-line">
+    <SearchBox class="filter grow" placeholder="Filter" bind:value="@filter"/>
+</nav-filter>
+
+@code {
+    var filter = ""
+
+    var rows: StructureLine[] => StructureLine.all(of: outline.symbols.value, at: line, named: filter)
+    var emptyText: String => filter.isEmpty ? "What a Sable file declares is listed here, once the language server has read it." : "Nothing here is called that."
+
+    fn open(_ symbol: FileSymbol) {
+        opened(symbol)
+    }
+}

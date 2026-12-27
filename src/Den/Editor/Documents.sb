@@ -31,6 +31,9 @@ final class Documents {
     // them the one shown is.
     var trail: TrailPlace[] = []
     var place: Int = -1
+
+    // The files shown, the last first.
+    var recent: String[] = []
     var dirtyCount: Int = 0
 
     // The one whose unsaved changes are being asked about, its file having
@@ -252,6 +255,7 @@ final class Documents {
             return
         }
 
+        leave()
         activeIndex.value = index
         var at = 0
         while at < items.count {
@@ -269,6 +273,14 @@ final class Documents {
 
     // Remembers a file shown, after the one shown before it.
     fn visit(_ path: String) {
+        if !path.isEmpty {
+            recent = recent.filter { $0 != path }
+            recent.insert(path, at: 0)
+            if recent.count > 100 {
+                recent.remove(at: recent.count - 1)
+            }
+        }
+
         if path.isEmpty || (place >= 0 && trail[place].path == path) {
             return
         }

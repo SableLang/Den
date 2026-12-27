@@ -1,0 +1,142 @@
+module Den
+
+import Anbu.Reactive
+import Den.Toolchain
+
+// A hierarchy shown as a tree: its rows as they are open, each level asked
+// for as it is opened. An answer for a tree replaced meanwhile is dropped.
+final class RelationTree {
+    let title: Signal<String> = Signal("")
+    let rows: Signal<RelationRow[]> = Signal([], in: .shared, equals: (a, b) => false)
+
+    // Whether what is the standard library's is among them.
+    let showsLibrary: Signal<Bool> = Signal(false)
+    let chosen: Signal<Int> = Signal(-1)
+    let files: ListedFiles = ListedFiles()
+    var root: RelationNode? = none
+    var nextId: Int = 0
+
+    // The documents open, for the versions of their texts.
+    var documents: () -> OpenDocument[] = { [] }
+
+    fn node(_ title: String, detail: String = "", icon: String = "", place: ServerLocation? = none, isLibrary: Bool = false) -> RelationNode {
+        nextId += 1
+        return RelationNode(nextId, title, detail: detail, icon: icon, place: place, isLibrary: isLibrary)
+    }
+
+    fn clear(_ said: String) {
+        root = none
+        title.value = said
+        rows.value = []
+        files.start([], open: [])
+    }
+
+    fn show(_ top: RelationNode, as said: String) {
+        root = top
+        title.value = said
+        chosen.value = -1
+        files.start([], open: [])
+        open(top)
+    }
+
+    fn turn(_ id: Int) {
+        guard let node = find(id, under: root) else {
+            return
+        }
+
+        if node.isOpen {
+            node.isOpen = false
+            fill()
+        } else {
+            open(node)
+        }
+    }
+
+    fn open(_ node: RelationNode) {
+        node.isOpen = true
+        if node.children == none && !node.isAsked, let ask = node.asks {
+            node.isAsked = true
+            let tree = self
+            let top = root
+            ask { made in
+                node.children = made
+                if tree.root === top {
+                    // Headings are there to be read under.
+                    for child in made where child.kind == "group" && child.isOpen {
+                        tree.open(child)
+                    }
+
+                    tree.fill()
+                }
+            }
+        }
+
+        fill()
+    }
+
+    fn toggleLibrary() {
+        showsLibrary.value = !showsLibrary.peek()
+        fill()
+    }
+
+    fn find(_ id: Int, under node: RelationNode?) -> RelationNode? {
+        guard let here = node else {
+            return none
+        }
+
+        if here.id == id {
+            return here
+        }
+
+        for child in here.children ?? [] {
+            if let found = find(id, under: child) {
+                return found
+            }
+        }
+
+        return none
+    }
+
+    fn fill() {
+        var made: RelationRow[] = []
+        var paths: String[] = []
+        if let top = root {
+            add(top, 0, &made, &paths)
+        }
+
+        files.add(paths, open: documents())
+        rows.value = made
+    }
+
+    fn add(_ node: RelationNode, _ depth: Int, _ made: inout RelationRow[], _ paths: inout String[]) {
+        let all = node.children ?? []
+        let shown = showsLibrary.peek() ? all : all.filter { !$0.isLibrary }
+        let isEmpty = node.children != none && all.isEmpty
+        made.append(RelationRow(id: node.id, depth: depth, title: node.title, detail: node.detail, icon: node.icon, fold: node.asks == none || isEmpty ? "none" : (node.isOpen ? "open" : "closed"), kind: node.kind))
+        if let place = node.place, !paths.contains(place.path) {
+            paths.append(place.path)
+        }
+
+        if !node.isOpen {
+            return
+        }
+
+        for child in shown {
+            add(child, depth + 1, &made, &paths)
+        }
+
+        // What is not there is said.
+        var said = ""
+        if node.children == none && node.isAsked {
+            said = "Asking…"
+        } else if isEmpty && depth <= 1 {
+            said = "None"
+        } else if shown.count < all.count {
+            said = "\(all.count - shown.count) in the standard library"
+        }
+
+        if !said.isEmpty {
+            made.append(RelationRow(id: -node.id, depth: depth + 1, title: said, detail: "", icon: "", fold: "none", kind: "note"))
+        }
+    }
+}

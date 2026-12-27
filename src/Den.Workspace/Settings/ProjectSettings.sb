@@ -4,7 +4,8 @@ import Sable.Serialize.Json
 import Sable.Text
 
 /// What Den keeps of a project from one launch to the next, outside it: its
-/// schemes and the one chosen, and the debugger's breakpoints and watches.
+/// schemes and the one chosen, the debugger's breakpoints and watches, and
+/// the bookmarks.
 ///
 /// ```sable
 /// var kept = ProjectSettings()
@@ -22,6 +23,7 @@ import Sable.Text
 /// kept.chosen = "den"
 /// kept.destination = "wasm32-wasi"
 /// kept.swaps = [SwappedDependency(manifest: "/p/package.sb", name: "m", kind: "dev", was: ".registry(\"m\", \"1\")", now: ".path(\"m\", \"../m\")")]
+/// kept.bookmarks = [Bookmark(path: "/p/src/main.sb", line: 9, text: "fn main() {", name: "Start")]
 /// assert(ProjectSettings.read(kept.written) == kept)
 /// assert(ProjectSettings.read("no JSON") == ProjectSettings())
 /// ```
@@ -45,6 +47,9 @@ public struct ProjectSettings: Sendable {
 
     /// The dependencies read from a folder on disk for now.
     public var swaps: SwappedDependency[] = []
+
+    /// The lines marked, in the order they were.
+    public var bookmarks: Bookmark[] = []
 
     public init() { }
 
@@ -111,6 +116,7 @@ public struct ProjectSettings: Sendable {
                 member("chosen", text(chosen)),
                 member("destination", text(destination)),
                 member("swaps", array(swaps.map { object([member("manifest", text($0.manifest)), member("name", text($0.name)), member("kind", text($0.kind)), member("was", text($0.was)), member("now", text($0.now))]) })),
+                member("bookmarks", array(bookmarks.map { object([member("path", text($0.path)), member("line", integer($0.line)), member("text", text($0.text)), member("name", text($0.name))]) })),
             ]), pretty(2))
         }
     }
@@ -171,6 +177,7 @@ public struct ProjectSettings: Sendable {
         made.chosen = word(said, "chosen")
         made.destination = word(said, "destination")
         made.swaps = itemsOf(field(said, "swaps") ?? .Null).map { SwappedDependency(manifest: word($0, "manifest"), name: word($0, "name"), kind: word($0, "kind"), was: word($0, "was"), now: word($0, "now")) }
+        made.bookmarks = itemsOf(field(said, "bookmarks") ?? .Null).map { Bookmark(path: word($0, "path"), line: field($0, "line").flatMap { asInteger($0, as: Int.self) } ?? 0, text: word($0, "text"), name: word($0, "name")) }.filter { !$0.path.isEmpty && $0.line > 0 }
         return made
     }
 

@@ -1,0 +1,51 @@
+@component UseFiles
+@tag use-files
+@param uses: NamedUse[]
+@param chosen: Int
+@param project: Project?
+@event opened: TextMatch
+<!-- The uses of a name under the file each is in, each its line and whether
+     it is read, written or declared there. -->
+<style>
+    :host { @apply flex flex-col; }
+</style>
+@for (var file in files) {
+    <nav-row class="find-file"><Icon name="@file.icon"/><row-title>@file.name</row-title><row-detail>@file.path</row-detail></nav-row>
+    @for (var one in file.uses) {
+        <UseRow one="@one" on:opened="@open"/>
+    }
+}
+
+@code {
+    struct UseFile {
+        let name: String
+        let icon: String
+        let path: String
+        var uses: UseLine[]
+    }
+
+    var files: UseFile[] {
+        get {
+            var made: UseFile[] = []
+            var places: [String: Int] = [:]
+            for (at, use) in uses.enumerated() {
+                let path = use.found.path
+                let place = places[path] ?? made.count
+                if place == made.count {
+                    places[path] = place
+                    let package = PackageFile.of(path)
+                    let shown = package.map { "\($0.package) · \($0.path)" } ?? project?.shortened(path) ?? path
+                    made.append(UseFile(name: FileType.shown(WholePath.name(path)), icon: FileType.of(path).icon, path: shown, uses: []))
+                }
+
+                made[place].uses.append(UseLine(use: use, isChosen: at == chosen))
+            }
+
+            return made
+        }
+    }
+
+    fn open(_ found: TextMatch) {
+        opened(found)
+    }
+}

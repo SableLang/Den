@@ -174,7 +174,7 @@ extension DenApp {
         command("themeSystem", "Appearance: Follow the System", "View") { app.settings.set("appearance.theme", "system") }
 
         var number = 1
-        for (name, title) in [("project", "Project"), ("source", "Source Control"), ("bookmarks", "Bookmarks"), ("find", "Find"), ("issues", "Issues"), ("todos", "TODO"), ("tests", "Tests"), ("debug", "Debug"), ("breakpoints", "Breakpoints"), ("reports", "Reports")] {
+        for (name, title) in [("project", "Project"), ("source", "Source Control"), ("bookmarks", "Bookmarks"), ("find", "Find"), ("issues", "Issues"), ("todos", "TODO"), ("tests", "Tests"), ("debug", "Debug"), ("breakpoints", "Breakpoints"), ("reports", "Reports"), ("relations", "Relations")] {
             command("\(name)Navigator", "\(title) Navigator", "Navigate", number <= 9 ? "Ctrl+Number\(number)" : "") { layout.show(navigator: name) }
             number += 1
         }
@@ -187,12 +187,15 @@ extension DenApp {
         }
 
         editing("jumpToDefinition", "Jump to Definition", "Navigate", CodeEditorCommands.goToDefinition)
-        editing("findUses", "Find Uses of Name", "Navigate", CodeEditorCommands.goToReferences)
-        atCaret("jumpToImplementation", "Jump to Implementation", "Ctrl+Alt+B") { support, at, document in support.implementations(at: at, in: document) }
-        atCaret("findCallers", "Find Callers", "Ctrl+Meta+Shift+H") { support, at, document in support.calls(incoming: true, at: at, in: document) }
-        atCaret("findCallees", "Find Callees", "") { support, at, document in support.calls(incoming: false, at: at, in: document) }
-        atCaret("findSupertypes", "Find Supertypes", "") { support, at, document in support.types(up: true, at: at, in: document) }
-        atCaret("findSubtypes", "Find Subtypes", "") { support, at, document in support.types(up: false, at: at, in: document) }
+        registerNavigation()
+        atCaret("findUses", "Find Uses of Name", "Shift+F12") { _, at, document in app.relations.findUses(of: at, in: document) }
+        shownEditing.append(CodeEditorCommands.goToReferences)
+        CodeEditorCommands.keys.bind(CodeEditorCommands.goToReferences, .unbound)
+        atCaret("jumpToImplementation", "Jump to Implementation", "Ctrl+Meta+I") { support, at, document in support.implementations(at: at, in: document) }
+        atCaret("findCallers", "Find Callers", "Ctrl+Meta+Shift+H") { _, at, document in app.relations.showCalls(incoming: true, at: at, in: document) }
+        atCaret("findCallees", "Find Callees", "") { _, at, document in app.relations.showCalls(incoming: false, at: at, in: document) }
+        atCaret("typeHierarchy", "Type Hierarchy", "Ctrl+Meta+T") { _, at, document in app.relations.showTypes(at: at, in: document) }
+        atCaret("jumpToType", "Jump to Type", "Ctrl+Meta+Shift+J") { support, at, document in support.jumpToType(at: at, in: document) }
         editing("nextUse", "Next Use in File", "Navigate", CodeEditorCommands.nextHighlight)
         editing("previousUse", "Previous Use in File", "Navigate", CodeEditorCommands.previousHighlight)
         command("goToSymbol", "Go to Symbol in File…", "Navigate", "Ctrl+Alt+Shift+O") { app.goToSymbol() }
@@ -321,9 +324,14 @@ extension DenApp {
     fn openQuickly() {
         let app = self
         var items: PaletteItem[] = []
+        let recent = documents?.recent ?? []
         for file in project.files() {
             if file.kind != .Folder {
-                items.append(PaletteItem { title: FileType.shown(file.name), detail: project.shortened(file.path), icon: file.kind.icon, run: { app.documents?.open(file.path) } })
+                // Those shown lately first, the last of them after the one
+                // that is shown now.
+                let at = recent.firstIndex(of: file.path) ?? -1
+                let rank = at < 0 ? 0 : (at == 0 ? 1 : (at < 30 ? 150 - at * 4 : 20))
+                items.append(PaletteItem(title: FileType.shown(file.name), detail: project.shortened(file.path), icon: file.kind.icon, rank: rank, run: { app.documents?.open(file.path) }))
             }
         }
 
@@ -338,6 +346,8 @@ extension DenApp {
         palette.toggle(items, placeholder: "Open Quickly", search: { query in
             support?.symbols(named: query) { found in palette.add(found, for: query) }
         })
+
+        offerLibraries(beside: items)
     }
 
     // The projects opened before, to switch to one: as fast as a file is
@@ -474,7 +484,7 @@ extension DenApp {
             app.addCompiledItems(to: menu)
             // What the language server knows of the name at the caret.
             let registry = app.commands
-            for (id, label) in [("rename", "Rename…"), ("jumpToImplementation", "Jump to Implementation"), ("findCallers", "Find Callers"), ("findCallees", "Find Callees"), ("findSupertypes", "Find Supertypes"), ("findSubtypes", "Find Subtypes")] {
+            for (id, label) in [("rename", "Rename…"), ("jumpToImplementation", "Jump to Implementation"), ("findCallers", "Find Callers"), ("findCallees", "Find Callees"), ("typeHierarchy", "Type Hierarchy"), ("jumpToType", "Jump to Type"), ("findUses", "Find Uses of Name"), ("peekUses", "Peek Uses"), ("relatedItems", "Related Items…"), ("toggleBookmark", "Add or Remove Bookmark")] {
                 DenApp.item(in: menu, label) { _ = registry.execute(id) }
             }
 

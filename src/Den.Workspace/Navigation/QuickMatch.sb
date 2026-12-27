@@ -1,0 +1,85 @@
+module Den.Workspace
+
+/// How well a name answers what is typed in Open Quickly: whole, from its
+/// start, from one of its words, or by the starts of its words (`PrWa` for
+/// `ProjectWatcher`). Letters picked from anywhere in it are no match.
+///
+/// ```sable
+/// let score = { (typed: String, name: String) in QuickMatch.score(typed, in: name) ?? -1 }
+/// assert(score("PrWa", "ProjectWatcher") > 0 && score("prwa", "ProjectWatcher") > 0 && score("pw", "ProjectWatcher") > 0)
+/// assert(score("PrWa", "ProgramsAway") == -1 && score("pt", "Project") == -1)
+/// assert(score("take", "take") > score("take", "takeAll") && score("take", "takeAll") > score("take", "retake"))
+/// assert(score("watch", "ProjectWatcher") > score("atch", "ProjectWatcher"))
+/// assert(score("ui", "open_user_interface") > 0 && score("", "a") == 0)
+/// ```
+public enum QuickMatch {
+    /// How well one word typed fits a name, more being better; none where it
+    /// does not.
+    public static fn score(_ typed: String, in name: String) -> Int? {
+        if typed.isEmpty {
+            return 0
+        }
+
+        let wanted = typed.lowercased()
+        let lowered = name.lowercased()
+        let longer = name.count > 60 ? 60 : name.count
+        if lowered == wanted {
+            return 1000
+        }
+
+        if lowered.hasPrefix(wanted) {
+            return 800 - longer
+        }
+
+        let letters = name.toArray()
+        if let (before, _) = lowered.splitOnce(wanted) {
+            let at = before.count
+            return (at < letters.count && isStart(at, letters) ? 600 : 300) - longer
+        }
+
+        let typedLetters = wanted.toArray()
+        let small = letters.map { String([$0]).lowercased().first ?? $0 }
+        for at in 0..<letters.count where isStart(at, letters) && small[at] == typedLetters[0] {
+            if goesOn(typedLetters, 1, letters, small, at + 1) {
+                return (at == 0 ? 500 : 400) - longer
+            }
+        }
+
+        return none
+    }
+
+    // Whether the letters from `next` on are found: each right after the one
+    // before it, or at the start of a later word.
+    static fn goesOn(_ typed: Char[], _ next: Int, _ letters: Char[], _ small: Char[], _ from: Int) -> Bool {
+        if next == typed.count {
+            return true
+        }
+
+        var at = from
+        while at < letters.count {
+            if small[at] == typed[next] && (at == from || isStart(at, letters)) && goesOn(typed, next + 1, letters, small, at + 1) {
+                return true
+            }
+
+            at += 1
+        }
+
+        return false
+    }
+
+    // Whether a word of a name starts there: its first letter, a capital
+    // after a small one, or what follows a mark.
+    static fn isStart(_ at: Int, _ letters: Char[]) -> Bool {
+        if at == 0 {
+            return true
+        }
+
+        let here = letters[at]
+        let before = letters[at - 1]
+        if !before.isLetter && !before.isDigit {
+            return here.isLetter || here.isDigit
+        }
+
+        return here.isUppercase && (!before.isUppercase || (at + 1 < letters.count && letters[at + 1].isLowercase))
+    }
+}

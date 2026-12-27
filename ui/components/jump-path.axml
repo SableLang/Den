@@ -2,15 +2,22 @@
 @tag jump-path
 @param document: OpenDocument?
 @param project: Project?
+@param outline: FileOutline
+@param line: Int
+@event pressed: JumpPlace
 <!-- The jump bar's steps to a file: the project or the package it is in, the
-     folders, and the file. -->
+     folders, and the file; then the type and the member the caret is in. -->
 <style>
-    :host { @apply flex items-center shrink-0 gap-1; }
+    :host { @apply flex items-center shrink min-w-0 overflow-hidden gap-1; }
 </style>
 @for (var step in steps) {
-    <JumpStep step="@step"/>
+    <JumpStep step="@step" on:pressed="@press"/>
 }
 
 @code {
-    var steps: PathStep[] => PathStep.all(to: document, in: project)
+    var steps: PathStep[] => PathStep.all(to: document, in: project, declared: outline.symbols.value, at: line)
+
+    fn press(_ place: JumpPlace) {
+        pressed(place)
+    }
 }

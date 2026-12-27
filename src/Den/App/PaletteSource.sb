@@ -1,56 +1,83 @@
 module Den
 
+import Den.Workspace
+
 // The items a palette chooses from, and those its query leaves.
 final class PaletteSource {
     var items: PaletteItem[] = []
     var matches: PaletteItem[] = []
 
-    // What was found elsewhere for the query: after the items' own titles.
+    // What was found elsewhere for the query, which goes before an item as
+    // good.
     var found: PaletteItem[] = []
 
-    // Keeps the items with every word of a query in them, those whose title
-    // has them all first, up to `Palette.shown`.
+    // Keeps the items every word of a query is in, those whose titles answer
+    // it best first (`QuickMatch`) and as they were given where they are as
+    // good, up to `Palette.shown`.
     fn filter(_ query: String) {
-        let words = query.lowercased().splitWhitespace()
-        var titled: PaletteItem[] = []
-        var others: PaletteItem[] = []
-        // What was found for what is typed comes first: a command typed, or
-        // a name.
-        for item in found {
-            if titled.count < Palette.shown && PaletteSource.has(words, in: item.title.lowercased()) {
-                titled.append(item)
+        let words = query.splitWhitespace().map { String($0) }
+        var best: (Int, PaletteItem)[] = []
+        for list in [found, items] {
+            for item in list {
+                guard let fits = PaletteSource.score(words, of: item) else {
+                    continue
+                }
+
+                let score = fits + item.rank
+                if best.count == Palette.shown && best[best.count - 1].0 >= score {
+                    continue
+                }
+
+                let at = best.firstIndex(where: { $0.0 < score }) ?? best.count
+                best.insert((score, item), at: at)
+                if best.count > Palette.shown {
+                    best.remove(at: best.count - 1)
+                }
             }
         }
 
-        for item in items {
-            if titled.count == Palette.shown {
-                break
-            }
-
-            let title = item.title.lowercased()
-            if PaletteSource.has(words, in: title) {
-                titled.append(item)
-            } else if PaletteSource.has(words, in: "\(title) \(item.detail.lowercased())") {
-                others.append(item)
-            }
-        }
-
-        for item in others {
-            if titled.count < Palette.shown {
-                titled.append(item)
-            }
-        }
-
-        matches = titled
+        matches = best.map { $0.1 }
     }
 
-    static fn has(_ words: String[], in text: String) -> Bool {
+    // How well an item answers what is typed: as well as its worst word. One
+    // that only what is said beside the title has is worse than any title's.
+    static fn score(_ words: String[], of item: PaletteItem) -> Int? {
+        var least = 1000
+        var detail = ""
         for word in words {
-            if !text.contains(word) {
-                return false
+            if let fits = QuickMatch.score(word, in: item.title) {
+                least = fits < least ? fits : least
+                continue
+            }
+
+            if let fits = item.title.contains(" ") ? titleWords(word, in: item.title) : none {
+                least = fits < least ? fits : least
+                continue
+            }
+
+            if detail.isEmpty {
+                detail = item.detail.lowercased()
+            }
+
+            if !detail.contains(word.lowercased()) {
+                return none
+            }
+
+            least = least < 50 ? least : 50
+        }
+
+        return words.isEmpty ? 0 : least
+    }
+
+    // A command's title is words apart: the best of them.
+    static fn titleWords(_ typed: String, in title: String) -> Int? {
+        var best: Int? = none
+        for word in title.split(" ") {
+            if let fits = QuickMatch.score(typed, in: String(word)), fits > (best ?? -1) {
+                best = fits
             }
         }
 
-        return true
+        return best.map { $0 / 2 }
     }
 }

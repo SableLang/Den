@@ -15,6 +15,7 @@
         <nav-tab class="debug" on:click="@cmd.debugNavigator" use:help="Debug"><Icon name="bug-outline"/></nav-tab>
         <nav-tab class="breakpoints" on:click="@cmd.breakpointsNavigator" use:help="Breakpoints"><Icon name="label-outline"/></nav-tab>
         <nav-tab class="reports" on:click="@cmd.reportsNavigator" use:help="Reports"><Icon name="text-box-outline"/></nav-tab>
+        <nav-tab class="relations" on:click="@cmd.relationsNavigator" use:help="Uses, Calls and Types"><Icon name="sitemap-outline"/></nav-tab>
     </navigator-tabs>
 
     <nav-panel class="project">
@@ -37,7 +38,7 @@
     <nav-panel class="find">
         <find-bar class="flex flex-col shrink-0 gap-1.5 p-2 border-b border-line">
             <SearchBox class="w-full" ref="@findBox" placeholder="Find in project, then Enter" bind:value="@den.finder.query" on:submit="@den.finder.search"/>
-            <FindStatus find="@(den.finder)" on:wholeProject="@den.finder.searchWholeProject" on:renamed="@den.finder.renameUses"/>
+            <FindStatus find="@(den.finder)" on:wholeProject="@den.finder.searchWholeProject" on:structureTurned="@den.finder.turnStructure"/>
         </find-bar>
         <ScrollView class="grow min-h-0">
             <MatchFiles matches="@(den.finder.matches.value)" project="@(den.openProject.value)" on:opened="@den.finder.openMatch"/>
@@ -63,7 +64,14 @@
     <nav-panel class="source">
         <SourceControlPanel git="@(den.repository)" bind:message="@den.repository.message" bind:amends="@den.repository.amends" bind:signsOff="@den.repository.signsOff" on:changesShown="@den.repository.showChanges" on:historyShown="@den.repository.showWholeHistory" on:comparedShown="@den.repository.showCompared" on:comparedClosed="@den.repository.closeCompared" on:retried="@den.repository.retry" on:chosen="@den.repository.chooseFile" on:staged="@den.repository.stage" on:unstaged="@den.repository.unstage" on:discarded="@den.repository.discard" on:tookOurs="@den.repository.takeOurs" on:tookTheirs="@den.repository.takeTheirs" on:commitChosen="@den.repository.chooseCommit" on:committed="@den.repository.makeCommit" on:committedAndPushed="@den.repository.commitAndPush" on:branchesToggled="@den.repository.toggleAllBranches" on:fetched="@cmd.fetch" on:continued="@cmd.continueOperation" on:skipped="@cmd.skipOperation" on:aborted="@cmd.abortOperation" on:stopped="@den.repository.stop" on:repositoriesShown="@cmd.chooseRepository"/>
     </nav-panel>
-    <nav-panel class="bookmarks"><Empty title="Bookmarks">Not built yet.</Empty></nav-panel>
+    <nav-panel class="bookmarks">
+        <BookmarkList bookmarks="@(den.bookmarks)" project="@(den.openProject.value)" on:opened="@den.openBookmark" on:removed="@den.bookmarks.remove" on:allRemoved="@den.bookmarks.removeAll" on:named="@den.bookmarks.name"/>
+    </nav-panel>
+
+    <nav-panel class="relations">
+        <RelationsPanel relations="@(den.relations)" project="@(den.openProject.value)" on:modeChosen="@den.relations.turn" on:useOpened="@den.relations.openUse" on:renamed="@den.relations.renameUses" on:rowOpened="@den.relations.press" on:rowTurned="@den.relations.turnRow" on:libraryToggled="@den.relations.toggleLibrary" on:directionTurned="@den.relations.turnDirection" on:asked="@den.relations.askAgain"/>
+    </nav-panel>
+
     <nav-panel class="tests">
         <TestList tests="@(den.tests)" fuzz="@(den.fuzzing)" on:chosen="@den.tests.choose" on:ran="@den.tests.runRow" on:menu="@den.tests.menuWanted" on:allRun="@den.tests.runAll" on:failedRun="@den.tests.runFailed" on:reportOpened="@den.tests.openReport" on:coverageToggled="@den.tests.toggleCoverage"/>
     </nav-panel>

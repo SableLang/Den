@@ -1,0 +1,407 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+
+// The relations navigator: what the language server says of a name. Its
+// uses by file, read or written; who calls a function, and what it calls, as
+// far as wanted; and a type's supertypes, subtypes and members. Each is kept
+// until another is asked for, says what it is of, and says when a file it
+// lists has changed.
+final class Relations: ProjectPart {
+    var language: LanguageSupport? = none
+
+    // "uses", "calls" or "types".
+    let mode: Signal<String> = Signal("uses")
+    let uses: Signal<NamedUse[]> = Signal([], in: .shared, equals: (a, b) => false)
+    let title: Signal<String> = Signal("")
+    let chosen: Signal<Int> = Signal(-1)
+    let files: ListedFiles = ListedFiles()
+
+    // What is asked and not answered yet: "Callers of take"; empty for none.
+    let waiting: Signal<String> = Signal("")
+    let calls: RelationTree = RelationTree()
+    let types: RelationTree = RelationTree()
+
+    // Whether the calls are those of it, or those it makes.
+    let incoming: Signal<Bool> = Signal(true)
+
+    // The place each was asked of, to ask again; and where a rename can
+    // start: a file, a line and a column from 1.
+    var asked: [String: AskedPlace] = [:]
+    var usesPlace: (String, Int, Int)? = none
+    var asks: Int = 0
+
+    // Told to show a place in a file, from 1; to be shown; and to rename.
+    var open: ((String, Int, Int) -> Void)? = none
+    var present: (() -> Void)? = none
+    var rename: ((String, Int, Int) -> Void)? = none
+
+    init() {
+        let relations = self
+        for tree in [calls, types] {
+            tree.documents = { relations.language?.documents.items ?? [] }
+        }
+    }
+
+    fn show(_ opened: Project) {
+        close()
+        uses.value = []
+        title.value = ""
+        files.start([], open: [])
+        calls.clear("")
+        types.clear("")
+    }
+
+    fn close() {
+        asked = [:]
+        asks += 1
+        waiting.value = ""
+    }
+
+    fn poll() {
+        let documents = language?.documents.items ?? []
+        files.check(documents)
+        calls.files.check(documents)
+        types.files.check(documents)
+    }
+
+    fn follow(_ changes: ProjectChange[]) {
+        let documents = language?.documents.items ?? []
+        let paths = changes.map { $0.path }
+        for each in [files, calls.files, types.files] {
+            each.changed(paths, open: documents)
+        }
+    }
+
+    fn turn(to wanted: String) {
+        mode.value = wanted
+    }
+
+    // ---- Uses ----------------------------------------------------------------
+
+    fn findUses(of position: TextPosition, in document: OpenDocument) {
+        guard let support = language, support.asking("Find Uses") else {
+            return
+        }
+
+        asked["uses"] = AskedPlace(document, position)
+        let relations = self
+        let name = support.word(at: position, in: document.buffer)
+        let number = began("uses", "Uses of \(name)")
+        support.references(at: position, in: document) { found in
+            if relations.asks == number {
+                relations.waiting.value = ""
+                relations.list(found, as: "uses of \(name)", from: (document.path, position.line + 1, position.column + 1))
+                let listed = relations.asks
+                support.marksOf(found) { path, how in
+                    if relations.asks == listed {
+                        relations.learn(path, how)
+                    }
+                }
+            }
+        }
+    }
+
+    // Lists places under what they are: uses, or the implementations of
+    // something.
+    fn list(_ found: ServerLocation[], as said: String, from place: (String, Int, Int)? = none) {
+        guard let support = language else {
+            return
+        }
+
+        usesPlace = place
+        if place == none {
+            asked["uses"] = none
+        }
+
+        let listed = support.matches(found).map { NamedUse(found: $0) }
+        asks += 1
+        waiting.value = ""
+        uses.value = listed
+        title.value = said
+        chosen.value = -1
+        var paths: String[] = []
+        for each in listed where !paths.contains(each.found.path) {
+            paths.append(each.found.path)
+        }
+
+        files.start(paths, open: support.documents.items)
+        mode.value = "uses"
+        present?()
+    }
+
+    // Which uses in a file are read and which written.
+    fn learn(_ path: String, _ how: [String: String]) {
+        var changed = false
+        var all = uses.peek()
+        for at in 0..<all.count where all[at].found.path == path {
+            if let said = how["\(all[at].found.line):\(all[at].found.column)"], all[at].how != said {
+                all[at].how = said
+                changed = true
+            }
+        }
+
+        if changed {
+            uses.value = all
+        }
+    }
+
+    fn openUse(_ found: TextMatch) {
+        let at = uses.peek().firstIndex(where: { $0.found.path == found.path && $0.found.line == found.line && $0.found.column == found.column }) ?? -1
+        chosen.value = at
+        open?(found.path, found.line, found.column)
+    }
+
+    // The next of what is listed, or the one before, from the first again.
+    fn step(_ by: Int) {
+        if mode.peek() == "uses" {
+            let all = uses.peek()
+            if !all.isEmpty {
+                let at = chosen.peek()
+                openUse(all[(at < 0 && by < 0 ? all.count - 1 : at + by + all.count) % all.count].found)
+            }
+
+            return
+        }
+
+        let tree = mode.peek() == "calls" ? calls : types
+        let rows = tree.rows.peek().filter { tree.find($0.id, under: tree.root)?.place != none }
+        if !rows.isEmpty {
+            let at = rows.firstIndex(where: { $0.id == tree.chosen.peek() }) ?? -1
+            press(rows[(at < 0 && by < 0 ? rows.count - 1 : at + by + rows.count) % rows.count])
+        }
+    }
+
+    fn renameUses() {
+        if let (path, line, column) = usesPlace, let start = rename {
+            start(path, line, column)
+        }
+    }
+
+    // ---- Calls ----------------------------------------------------------------
+
+    fn showCalls(incoming wanted: Bool, at position: TextPosition, in document: OpenDocument) {
+        guard let support = language, support.asking(wanted ? "Find Callers" : "Find Callees") else {
+            return
+        }
+
+        incoming.value = wanted
+        asked["calls"] = AskedPlace(document, position)
+        let relations = self
+        let name = support.word(at: position, in: document.buffer)
+        let number = began("calls", "\(wanted ? "Callers" : "Callees") of \(name)")
+        support.hierarchyItem("textDocument/prepareCallHierarchy", at: position, in: document) { found in
+            if relations.asks != number {
+                return
+            }
+
+            relations.waiting.value = ""
+            guard let item = found else {
+                relations.calls.clear(name.isEmpty ? "The caret is on no function's name" : "\(name) is no function")
+                return
+            }
+
+            relations.calls.show(relations.caller(item, sites: [], above: []), as: "\(wanted ? "Callers" : "Callees") of \(item.name)")
+        }
+    }
+
+    // A function of a call hierarchy: under it its calls, each its line,
+    // where there are several, and its own callers or callees.
+    fn caller(_ item: HierarchyItem, sites: ServerLocation[], above: String[]) -> RelationNode {
+        let count = sites.count > 1 ? "\(item.owner.isEmpty ? "" : "\(item.owner) · ")\(sites.count) calls" : item.owner
+        let isAgain = above.contains(item.key)
+        let node = calls.node(item.name, detail: isAgain ? "\(count) · again" : count, icon: SymbolIcon.of(item.kind), place: sites.first ?? item.place, isLibrary: item.isLibrary)
+        if isAgain {
+            return node
+        }
+
+        let relations = self
+        var path = above
+        path.append(item.key)
+        let isIncoming = incoming.peek()
+        node.asks = { done in
+            let list = { (answered: HierarchyCall[]) in
+                var made: RelationNode[] = []
+                if sites.count > 1 {
+                    for found in relations.language?.matches(sites) ?? [] {
+                        let line = relations.calls.node(found.text, detail: "\(found.line)", place: sites[made.count])
+                        line.kind = "site"
+                        made.append(line)
+                    }
+                }
+
+                for call in answered {
+                    made.append(relations.caller(call.item, sites: call.sites, above: path))
+                }
+
+                done(made)
+            }
+
+            relations.language?.calls(of: item, incoming: isIncoming) { answered in
+                // Those in another package than the function's are left out
+                // of the answer (Rikarin/Sable#3133, SableLang/Den#256).
+                if isIncoming && above.isEmpty, let place = relations.asked["calls"] {
+                    relations.language?.callersByUse(at: place.position, in: place.document) { more in
+                        list(LanguageSupport.joined(answered, more, by: { $0.item.key }))
+                    }
+                } else {
+                    list(answered)
+                }
+            }
+        }
+
+        return node
+    }
+
+    fn turnDirection() {
+        if let place = asked["calls"] {
+            showCalls(incoming: !incoming.peek(), at: place.position, in: place.document)
+        }
+    }
+
+    // ---- Types ----------------------------------------------------------------
+
+    fn showTypes(at position: TextPosition, in document: OpenDocument) {
+        guard let support = language, support.asking("Type Hierarchy") else {
+            return
+        }
+
+        asked["types"] = AskedPlace(document, position)
+        let relations = self
+        let name = support.word(at: position, in: document.buffer)
+        let number = began("types", "Hierarchy of \(name)")
+        support.hierarchyItem("textDocument/prepareTypeHierarchy", at: position, in: document) { found in
+            if relations.asks != number {
+                return
+            }
+
+            relations.waiting.value = ""
+            guard let item = found else {
+                relations.types.clear(name.isEmpty ? "The caret is on no type's name" : "\(name) is no type")
+                return
+            }
+
+            let node = relations.typeNode(item)
+            node.asks = { done in
+                done([relations.group("Supertypes", of: item, up: true), relations.group("Subtypes", of: item, up: false), relations.members(of: item)])
+            }
+
+            relations.types.show(node, as: "Hierarchy of \(item.name)")
+        }
+    }
+
+    fn typeNode(_ item: HierarchyItem) -> RelationNode {
+        return types.node(item.name, detail: item.isLibrary ? "\(item.owner) · Sable" : item.owner, icon: SymbolIcon.of(item.kind), place: item.place)
+    }
+
+    fn group(_ called: String, of item: HierarchyItem, up: Bool) -> RelationNode {
+        let relations = self
+        let node = types.node(called)
+        node.kind = "group"
+        node.isOpen = true
+        node.asks = { done in relations.level(of: item, up: up, above: [item.key], done) }
+        return node
+    }
+
+    // The types one up or down from a type; each has its members first, then
+    // the types beyond it.
+    fn level(of item: HierarchyItem, up: Bool, above: String[], _ done: @escaping (RelationNode[]) -> Void) {
+        let relations = self
+        let list = { (found: HierarchyItem[]) in
+            done(found.map { each in
+                let node = relations.typeNode(each)
+                if !above.contains(each.key) {
+                    var path = above
+                    path.append(each.key)
+                    node.asks = { then in
+                        relations.level(of: each, up: up, above: path) { beyond in
+                            var made = [relations.members(of: each)]
+                            made.append(contentsOf: beyond)
+                            then(made)
+                        }
+                    }
+                }
+
+                return node
+            })
+        }
+
+        language?.types(of: item, up: up) { found in
+            // Those in another package than the type's are left out of the
+            // answer (Rikarin/Sable#3133, SableLang/Den#256).
+            if !up && above.count == 1, let place = relations.asked["types"] {
+                relations.language?.typesByUse(at: place.position, in: place.document) { more in
+                    list(LanguageSupport.joined(found, more, by: { $0.key }))
+                }
+            } else {
+                list(found)
+            }
+        }
+    }
+
+    fn members(of item: HierarchyItem) -> RelationNode {
+        let relations = self
+        let node = types.node("Members")
+        node.kind = "group"
+        node.asks = { done in
+            relations.language?.members(of: item) { found in
+                done(found.map { each in
+                    relations.types.node(each.name, detail: each.detail, icon: SymbolIcon.of(each.kind), place: ServerLocation(path: item.place.path, range: each.named))
+                })
+            }
+        }
+
+        return node
+    }
+
+    // ---- Both -----------------------------------------------------------------
+
+    // Goes to a row's place: the call itself, or the declaration.
+    fn press(_ row: RelationRow) {
+        let tree = mode.peek() == "calls" ? calls : types
+        guard let node = tree.find(row.id, under: tree.root) else {
+            return
+        }
+
+        guard let place = node.place, let support = language else {
+            tree.turn(row.id)
+            return
+        }
+
+        tree.chosen.value = row.id
+        support.go(to: place)
+    }
+
+    fn turnRow(_ row: RelationRow) {
+        (mode.peek() == "calls" ? calls : types).turn(row.id)
+    }
+
+    fn toggleLibrary() {
+        calls.toggleLibrary()
+    }
+
+    fn askAgain() {
+        guard let place = asked[mode.peek()] else {
+            return
+        }
+
+        match mode.peek() {
+            case "calls" => showCalls(incoming: incoming.peek(), at: place.position, in: place.document)
+            case "types" => showTypes(at: place.position, in: place.document)
+            case _       => findUses(of: place.position, in: place.document)
+        }
+    }
+
+    // A question asked, and said to be: an answer to one before it is
+    // dropped.
+    fn began(_ about: String, _ said: String) -> Int {
+        asks += 1
+        waiting.value = said
+        mode.value = about
+        present?()
+        return asks
+    }
+}

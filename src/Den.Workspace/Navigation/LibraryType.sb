@@ -1,0 +1,68 @@
+module Den.Workspace
+
+import Sable.IO
+
+/// A type a library declares for others to use, found in its source: what
+/// Open Quickly has of the dependencies and the standard library, which the
+/// language server lists no symbols of.
+///
+/// ```sable
+/// let found = LibraryType.all(in: "module A\n\n/// public class Not { }\n@derive(Debug)\npublic final class Box<T>: Debug {\n    public struct Lid { }\n}\npublic enum Kind { }\nstruct Own { }", path: "/a/Box.sb", package: "a")
+/// assert(found.map { $0.name } == ["Box", "Kind"] && found[0].kind == "class" && found[0].line == 5 && found[0].column == 20)
+/// ```
+@derive(Equatable, Debug)
+public struct LibraryType: Sendable {
+    public let name: String
+    public let kind: String
+    public let package: String
+    public let path: String
+
+    /// Where its name is, from 1.
+    public let line: Int
+    public let column: Int
+
+    static let kinds: String[] = ["class", "struct", "enum", "protocol", "union", "actor"]
+
+    /// The types a file declares at its top.
+    public static fn all(in text: String, path: String, package: String) -> LibraryType[] {
+        var made: LibraryType[] = []
+        var number = 0
+        for line in text.lines() {
+            number += 1
+            if !line.hasPrefix("public ") {
+                continue
+            }
+
+            let words = line.split(" ").map { String($0) }
+            guard let at = words.firstIndex(where: { kinds.contains($0) }), at + 1 < words.count, at < 4 else {
+                continue
+            }
+
+            let name = MarkupFile.name(words[at + 1])
+            if !name.isEmpty {
+                let before = words[0...at].toArray().joined(separator: " ")
+                made.append(LibraryType(name: name, kind: words[at], package: package, path: path, line: number, column: before.count + 2))
+            }
+        }
+
+        return made
+    }
+
+    /// Those of every source file under a library's folder, but for its
+    /// tests and examples.
+    public static fn all(under folder: String, package: String) -> LibraryType[] {
+        var made: LibraryType[] = []
+        for file in Project.files(in: FilePath(folder)) where file.path.hasSuffix(".sb") {
+            let inside = "/\(WholePath.slashed(WholePath.inside(file.path, of: folder) ?? ""))"
+            if inside.contains("/tests/") || inside.contains("/examples/") || inside.contains("/samples/") {
+                continue
+            }
+
+            if let text = try? File.read(FilePath(file.path)) {
+                made.append(contentsOf: all(in: text, path: file.path, package: package))
+            }
+        }
+
+        return made
+    }
+}

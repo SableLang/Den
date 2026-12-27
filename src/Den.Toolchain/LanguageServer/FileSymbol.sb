@@ -1,0 +1,60 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// Something a file declares, with what is declared in it: the structure
+/// view's rows and the jump bar's last steps.
+///
+/// ```sable
+/// let line = { (n: Int) in "{\"start\":{\"line\":\(n),\"character\":0},\"end\":{\"line\":\(n + 4),\"character\":1}}" }
+/// let said = try! parse("[{\"name\":\"Box\",\"kind\":5,\"range\":\(line(2)),\"selectionRange\":\(line(2)),\"children\":[{\"name\":\"take\",\"detail\":\"fn()\",\"kind\":6,\"range\":\(line(3)),\"selectionRange\":\(line(3))}]}]")
+/// let all = FileSymbol.all(in: said)
+/// assert(all[0].name == "Box" && all[0].children[0].name == "take")
+/// assert(FileSymbol.chain(at: 4, in: all).map { $0.name } == ["Box", "take"])
+/// assert(FileSymbol.chain(at: 2, in: all).map { $0.name } == ["Box"] && FileSymbol.chain(at: 40, in: all).isEmpty)
+/// ```
+@derive(Equatable, Debug)
+public struct FileSymbol: Sendable {
+    public let name: String
+    public let detail: String
+
+    /// The kind of symbol, by the protocol's number.
+    public let kind: Int
+
+    /// All of it, and its name alone.
+    public let range: ServerRange
+    public let named: ServerRange
+    public let children: FileSymbol[]
+
+    public static fn all(in value: JsonValue) -> FileSymbol[] {
+        var made: FileSymbol[] = []
+        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
+            guard let name = field(each, "name").flatMap({ asText($0) }) else {
+                continue
+            }
+
+            made.append(FileSymbol(
+                name: name,
+                detail: field(each, "detail").flatMap { asText($0) } ?? "",
+                kind: field(each, "kind").flatMap { asInteger($0, as: Int.self) } ?? 0,
+                range: .read(field(each, "range")),
+                named: .read(field(each, "selectionRange") ?? field(each, "range")),
+                children: all(in: field(each, "children") ?? .Null)
+            ))
+        }
+
+        return made
+    }
+
+    /// Those a line, from 0, is in, the outermost first.
+    public static fn chain(at line: Int, in symbols: FileSymbol[]) -> FileSymbol[] {
+        // The last to begin: two on one line are told apart by no caret's line.
+        guard let here = symbols.last(where: { $0.range.start.line <= line && line <= $0.range.end.line }) else {
+            return []
+        }
+
+        var made = [here]
+        made.append(contentsOf: chain(at: line, in: here.children))
+        return made
+    }
+}

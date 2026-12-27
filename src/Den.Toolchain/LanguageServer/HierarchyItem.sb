@@ -1,0 +1,56 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A function or a type as the language server names it in a call or a type
+/// hierarchy: what it is asked about again with (`json`), for the next level.
+///
+/// ```sable
+/// let said = try! parse("{\"name\":\"take\",\"kind\":6,\"detail\":\"Den.Workspace.ProjectWatcher\",\"uri\":\"file:///w.sb\",\"range\":{\"start\":{\"line\":65,\"character\":4},\"end\":{\"line\":83,\"character\":5}},\"selectionRange\":{\"start\":{\"line\":65,\"character\":14},\"end\":{\"line\":65,\"character\":18}},\"data\":{\"offset\":2249}}")
+/// let item = HierarchyItem.read(said)!
+/// assert(item.name == "take" && item.owner == "ProjectWatcher" && item.place.path == "/w.sb" && item.place.range.start.line == 65 && !item.isLibrary)
+/// assert(item.key == "/w.sb:65:14")
+///
+/// let library = try! parse("{\"name\":\"now\",\"kind\":6,\"detail\":\"Sable.Time.Instant (standard library)\",\"uri\":\"file:///i.sb\",\"data\":{\"library\":true}}")
+/// assert(HierarchyItem.read(library)!.isLibrary && HierarchyItem.read(library)!.owner == "Instant")
+/// assert(HierarchyItem.read(.Null) == none)
+/// ```
+public struct HierarchyItem: Sendable {
+    public let name: String
+
+    /// The kind of symbol, by the protocol's number.
+    public let kind: Int
+
+    /// The module and the types it is in.
+    public let detail: String
+    public let place: ServerLocation
+
+    /// Whether it is the standard library's.
+    public let isLibrary: Bool
+    public let json: JsonValue
+
+    public static fn read(_ value: JsonValue) -> HierarchyItem? {
+        guard let name = field(value, "name").flatMap({ asText($0) }), let path = field(value, "uri").flatMap({ asText($0) }).flatMap({ FileUri.path($0) }) else {
+            return none
+        }
+
+        let library = field(value, "data").flatMap { field($0, "library") }.flatMap { asBool($0) } ?? false
+        return HierarchyItem(
+            name: name,
+            kind: field(value, "kind").flatMap { asInteger($0, as: Int.self) } ?? 0,
+            detail: field(value, "detail").flatMap { asText($0) } ?? "",
+            place: ServerLocation(path: path, range: .read(field(value, "selectionRange") ?? field(value, "range"))),
+            isLibrary: library,
+            json: value
+        )
+    }
+
+    /// The items an answer is.
+    public static fn all(in value: JsonValue) -> HierarchyItem[] => kindOf(value) == "array" ? itemsOf(value).compactMap { HierarchyItem.read($0) } : []
+
+    /// The type it is in, or its module: the last word of `detail`.
+    public var owner: String => detail.split(" ").first.flatMap { $0.split(".").last }.map { String($0) } ?? ""
+
+    /// What tells it from the others.
+    public var key: String => "\(place.path):\(place.range.start.line):\(place.range.start.unit)"
+}

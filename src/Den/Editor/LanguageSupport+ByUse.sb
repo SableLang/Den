@@ -1,0 +1,123 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Toolchain
+import Sable.Serialize.Json
+
+// The subtypes and the callers of what is declared outside the package,
+// which the server leaves out of its hierarchies: made of the implementations
+// and the uses it does find. A workaround: Rikarin/Sable#3133,
+// SableLang/Den#256.
+extension LanguageSupport {
+    // What conforms to or derives from the type at a place.
+    fn typesByUse(at position: TextPosition, in document: OpenDocument, then: @escaping (HierarchyItem[]) -> Void) {
+        guard let running = server else {
+            then([])
+            return
+        }
+
+        let support = self
+        tell(document)
+        running.request("textDocument/implementation", whereIs(position, in: document)) { answer in
+            support.items("textDocument/prepareTypeHierarchy", at: ServerLocation.all(in: answer ?? .Null), then: { found in
+                then(found.compactMap { $0 })
+            })
+        }
+    }
+
+    // The functions the one at a place is used in, with where.
+    fn callersByUse(at position: TextPosition, in document: OpenDocument, then: @escaping (HierarchyCall[]) -> Void) {
+        let support = self
+        references(at: position, in: document) { found in
+            let uses = found.filter { $0.path.hasSuffix(".sb") }
+            support.enclosing(uses) { places in
+                support.items("textDocument/prepareCallHierarchy", at: places.map { $0.1 }) { items in
+                    var made: (HierarchyItem, ServerLocation[])[] = []
+                    for (at, item) in items.enumerated() {
+                        guard let caller = item else {
+                            continue
+                        }
+
+                        let use = places[at].0
+                        // Its own declaration is no call of it.
+                        if caller.place.path == use.path && caller.place.range.start.line == use.range.start.line && caller.place.range.start.unit == use.range.start.unit {
+                            continue
+                        }
+
+                        if let there = made.firstIndex(where: { $0.0.key == caller.key }) {
+                            made[there].1.append(use)
+                        } else {
+                            made.append((caller, [use]))
+                        }
+                    }
+
+                    then(made.map { HierarchyCall(item: $0.0, sites: $0.1) })
+                }
+            }
+        }
+    }
+
+    // Each use with the name of the innermost declaration it is in.
+    fn enclosing(_ uses: ServerLocation[], then: @escaping ((ServerLocation, ServerLocation)[]) -> Void) {
+        var paths: String[] = []
+        for each in uses where !paths.contains(each.path) {
+            paths.append(each.path)
+        }
+
+        guard let running = server, !paths.isEmpty else {
+            then([])
+            return
+        }
+
+        var made: (ServerLocation, ServerLocation)[] = []
+        var left = paths.count
+        for path in paths {
+            running.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(path)))]))])) { answer in
+                let symbols = FileSymbol.all(in: answer ?? .Null)
+                for use in uses where use.path == path {
+                    if let around = FileSymbol.chain(at: use.range.start.line, in: symbols).last {
+                        made.append((use, ServerLocation(path: path, range: around.named)))
+                    }
+                }
+
+                left -= 1
+                if left == 0 {
+                    then(made)
+                }
+            }
+        }
+    }
+
+    // What the server names each place, in their order.
+    fn items(_ method: String, at places: ServerLocation[], then: @escaping (HierarchyItem?[]) -> Void) {
+        guard let running = server, !places.isEmpty else {
+            then([])
+            return
+        }
+
+        var made: HierarchyItem?[] = places.map { _ in none }
+        var left = places.count
+        for (at, place) in places.enumerated() {
+            running.request(method, object([
+                member("textDocument", object([member("uri", text(FileUri.of(place.path)))])),
+                member("position", place.range.start.json),
+            ])) { answer in
+                made[at] = HierarchyItem.all(in: answer ?? .Null).first
+                left -= 1
+                if left == 0 {
+                    then(made)
+                }
+            }
+        }
+    }
+
+    // An answer, and what of another has a key none of it has.
+    static fn joined<T>(_ answer: T[], _ others: T[], by key: (T) -> String) -> T[] {
+        var all = answer
+        for each in others where !all.contains(where: { key($0) == key(each) }) {
+            all.append(each)
+        }
+
+        return all
+    }
+}

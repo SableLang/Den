@@ -1,0 +1,44 @@
+module Den.Toolchain
+
+import Sable.Serialize.Json
+
+/// A level of a call hierarchy: a function that calls the one asked about,
+/// or that it calls, and where each of the calls is.
+///
+/// ```sable
+/// let range = "{\"start\":{\"line\":4,\"character\":2},\"end\":{\"line\":4,\"character\":3}}"
+/// let incoming = try! parse("[{\"from\":{\"name\":\"f\",\"uri\":\"file:///c.sb\"},\"fromRanges\":[\(range)]}]")
+/// let caller = HierarchyCall.incoming(in: incoming)[0]
+/// assert(caller.item.name == "f" && caller.sites[0].path == "/c.sb" && caller.sites[0].range.start.line == 4)
+///
+/// // What a function calls is called in the function's own file.
+/// let outgoing = try! parse("[{\"to\":{\"name\":\"g\",\"uri\":\"file:///d.sb\"},\"fromRanges\":[\(range)]}]")
+/// let callee = HierarchyCall.outgoing(in: outgoing, from: "/c.sb")[0]
+/// assert(callee.item.place.path == "/d.sb" && callee.sites[0].path == "/c.sb")
+/// ```
+public struct HierarchyCall: Sendable {
+    public let item: HierarchyItem
+    public let sites: ServerLocation[]
+
+    /// The callers an answer to `callHierarchy/incomingCalls` has.
+    public static fn incoming(in value: JsonValue) -> HierarchyCall[] => all(in: value, "from", path: none)
+
+    /// The callees of a function in the file at `path`, of an answer to
+    /// `callHierarchy/outgoingCalls`.
+    public static fn outgoing(in value: JsonValue, from path: String) -> HierarchyCall[] => all(in: value, "to", path: path)
+
+    static fn all(in value: JsonValue, _ key: String, path: String?) -> HierarchyCall[] {
+        var made: HierarchyCall[] = []
+        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
+            guard let item = field(each, key).flatMap({ HierarchyItem.read($0) }) else {
+                continue
+            }
+
+            let file = path ?? item.place.path
+            let ranges = field(each, "fromRanges").map { itemsOf($0) } ?? []
+            made.append(HierarchyCall(item: item, sites: ranges.map { ServerLocation(path: file, range: .read($0)) }))
+        }
+
+        return made
+    }
+}
