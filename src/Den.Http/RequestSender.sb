@@ -129,12 +129,22 @@ public final class RequestSender {
         }
 
         var method = request.method
-        var body = request.body
+        var (body, unread) = request.body.read()
+        if !unread.isEmpty {
+            answer.failure = "Not sent: \(unread)"
+            return answer
+        }
+
+        let type = headers["Content-Type"] ?? (request.body.hasFile ? "application/octet-stream" : "text/plain; charset=utf-8")
+        let start = Instant.now()
+        var before = Duration.zero
+        var timer = HttpRequestTimer()
         let client = HttpClient(pipeline, timeout: patience)
         var hops = 0
         do {
             while true {
-                let sent = HttpRequest(HttpMethod(method), url, headers: headers, body: body.isEmpty ? none : HttpBody(text: body, contentType: headers["Content-Type"] ?? "text/plain; charset=utf-8"))
+                var sent = HttpRequest(HttpMethod(method), url, headers: headers, body: body.isEmpty ? none : HttpBody(bytes: body[0..<body.count], contentType: type))
+                sent.timer = timer
                 let response = try await client.send(sent)
                 let status = response.status.code
                 let place = response.headers["Location"] ?? ""
@@ -146,11 +156,13 @@ public final class RequestSender {
                         // for the two made to keep it.
                         if status == 303 && method != "HEAD" || (status == 301 || status == 302) && method == "POST" {
                             method = "GET"
-                            body = ""
+                            body = []
                             headers.remove("Content-Type")
                         }
 
                         url = next
+                        before = Instant.now() - start
+                        timer = HttpRequestTimer()
                         continue
                     }
 
@@ -167,7 +179,7 @@ public final class RequestSender {
                     let left = limit - answer.body.count
                     let step = try await RequestSender.more(of: response.body, upTo: left < 65536 ? left : 65536)
                     if step.isEmpty {
-                        return answer
+                        return timed(answer, timer, before, start)
                     }
 
                     answer.body.append(contentsOf: step)
@@ -175,7 +187,7 @@ public final class RequestSender {
 
                 answer.isCut = !(try await RequestSender.more(of: response.body, upTo: 1)).isEmpty
                 response.body.close()
-                return answer
+                return timed(answer, timer, before, start)
             }
         } catch {
             let said = RequestSender.why(error, patience)
@@ -187,8 +199,15 @@ public final class RequestSender {
                 answer.note = "The body ended early: \(said)"
             }
 
-            return answer
+            return timed(answer, timer, before, start)
         }
+    }
+
+    // An answer with where its time went.
+    static fn timed(_ answer: RequestAnswer, _ timer: HttpRequestTimer, _ before: Duration, _ start: Instant) -> RequestAnswer {
+        var made = answer
+        made.timing = RequestTiming.steps(timer.timings, after: before, until: Instant.now() - start, failed: !answer.failure.isEmpty)
+        return made
     }
 
     // Whether what was sent to one address may be sent to the other: the

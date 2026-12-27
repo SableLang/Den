@@ -15,12 +15,13 @@ import Sable.Text
 /// var answer = RequestAnswer()
 /// answer.status = 200
 /// answer.fields = [RequestVariable("Set-Cookie", "id=abc")]
+/// answer.timing = [RequestTiming("Sending", 7)]
 /// answer.body = "you sent t0k".utf8Bytes()
 /// var history = RequestHistory()
 /// history.keep(sent, answer, file: "/p/a.http", environment: "dev", at: 5)
 /// assert(!history.json.contains("t0k") && !history.json.contains("abc"))
 /// let kept = RequestHistory(json: history.json).of("/p/a.http", "Me")
-/// assert(kept.count == 1 && kept[0].answer.text == "you sent •••" && kept[0].written == "GET http://localhost/{{token}}")
+/// assert(kept.count == 1 && kept[0].answer.timing == answer.timing && kept[0].answer.text == "you sent •••" && kept[0].written == "GET http://localhost/{{token}}")
 /// ```
 @derive(Equatable, Debug)
 public struct RequestHistory: Sendable {
@@ -79,6 +80,10 @@ public struct RequestHistory: Sendable {
             answer.note = word(one, "note")
             answer.body = word(one, "body").utf8Bytes()
             answer.isCut = field(one, "cut").flatMap { asBool($0) } ?? false
+            for step in itemsOf(field(one, "timing") ?? .Null) {
+                answer.timing.append(RequestTiming(word(step, "name"), count(step, "microseconds")))
+            }
+
             for pair in itemsOf(field(one, "fields") ?? .Null) {
                 answer.fields.append(RequestVariable(word(pair, "name"), word(pair, "value")))
             }
@@ -92,6 +97,7 @@ public struct RequestHistory: Sendable {
             var made: JsonValue[] = []
             for each in records {
                 let fields = each.answer.fields.map { object([member("name", text($0.name)), member("value", text($0.value))]) }
+                let timing = each.answer.timing.map { object([member("name", text($0.name)), member("microseconds", integer($0.microseconds))]) }
                 made.append(object([
                     member("file", text(each.file)),
                     member("title", text(each.title)),
@@ -101,6 +107,7 @@ public struct RequestHistory: Sendable {
                     member("status", integer(each.answer.status)),
                     member("reason", text(each.answer.reason)),
                     member("milliseconds", integer(each.answer.milliseconds)),
+                    member("timing", array(timing)),
                     member("failure", text(each.answer.failure)),
                     member("note", text(each.answer.note)),
                     member("fields", array(fields)),

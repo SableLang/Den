@@ -3,7 +3,8 @@ module Den.Http
 /// A `.http` file, in the format Rider, Visual Studio and VS Code's REST
 /// Client share: requests parted by `###`, each a method and an address,
 /// header fields, an empty line and a body; `@name = value` declares a
-/// variable, and `#` and `//` begin a comment before the body.
+/// variable, and `#` and `//` begin a comment before the body. A line of a
+/// body may name a file to read there (`RequestPiece`).
 ///
 /// ```sable
 /// let file = RequestFile("@host = http://localhost:8080\n\n### Sign in\nPOST {{host}}/login\nContent-Type: application/json\n\n{ \"name\": \"me\" }\n\n###\n{{host}}/orders\n    ?page=1\n    &size=5\n")
@@ -80,12 +81,23 @@ public struct RequestFile: Sendable {
                 }
             }
 
-            if part != .Fields && (bare == "<" || bare.hasPrefix("< ") || bare.hasPrefix("<@")) {
-                let isScript = bare.hasPrefix("< {%")
-                entry.problems.append(RequestProblem(line: at, text: isScript ? "Den runs no scripts, so this request is not sent" : "Den does not read a body from a file yet, so this request is not sent", stops: true))
-                inScript = isScript && !bare.hasSuffix("%}")
+            if part != .Fields && bare.hasPrefix("< {%") {
+                entry.problems.append(RequestProblem(line: at, text: "Den runs no scripts, so this request is not sent", stops: true))
+                inScript = !bare.hasSuffix("%}")
                 at += 1
                 continue
+            }
+
+            if part != .Fields && RequestPiece.names(line) {
+                if part == .Before {
+                    entry.problems.append(RequestProblem(line: at, text: "A body's file comes after the request's address and an empty line, so this request is not sent", stops: true))
+                    at += 1
+                    continue
+                }
+
+                if RequestPiece.file(line) == none {
+                    entry.problems.append(RequestProblem(line: at, text: "This names no file Den can read: < and a path, or <@ and the path of a UTF-8 text with variables in it", stops: true))
+                }
             }
 
             match part {

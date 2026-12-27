@@ -45,7 +45,7 @@ final class Requests: ProjectPart {
     let sending: Signal<String> = Signal("")
     var sendingFrom: String = ""
 
-    // What is shown of an answer: "body", "fields" or "history", or "form",
+    // What is shown of an answer: "body", "fields", "timing" or "history", or "form",
     // the request itself; why a
     // request was not sent; and a count that changes with any of it.
     let part: Signal<String> = Signal("body")
@@ -216,7 +216,7 @@ final class Requests: ProjectPart {
         }
 
         let name = environment.peek()
-        let (made, why) = ReadyRequest.make(entry, in: file.peek(), environments, name)
+        let (made, why) = ReadyRequest.make(entry, in: file.peek(), environments, name, folder: FilePath(path).parent.map { "\($0)" } ?? root)
         refusal.value = why
         guard let ready = made else {
             changed()
@@ -246,7 +246,7 @@ final class Requests: ProjectPart {
         // As the file has it: no value of a variable is in the console.
         let took = answer.failure.isEmpty ? " in \(answer.took)" : ""
         console.write(sent.secrets.hidden("\(sent.written): \(answer.said)\(took)"), kind: answer.failure.isEmpty ? "" : "error")
-        if part.peek() != "fields" {
+        if part.peek() != "fields" && part.peek() != "timing" {
             part.value = "body"
         }
 

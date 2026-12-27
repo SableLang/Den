@@ -7,8 +7,8 @@
 @event sent
 <!-- Beside a .http file (Requests): the environment its requests are sent
      in, the one at the caret as a form (RequestForm), and the last one's
-     answer: its status, time and size, then its body, header fields or those
-     before it. The text itself is the answerEditor
+     answer: its status, time and size, then its body, header fields, where its
+     time went or those before it. The text itself is the answerEditor
      under this (ui/editor.axml). -->
 <style>
     :host { @apply flex flex-col shrink-0 min-w-0 text-[12px] bg-side; }
@@ -49,6 +49,7 @@
     <answer-part class="@bodyClass" on:click="@showBody">Answer</answer-part>
     @if (hasParts) {
         <answer-part class="@fieldsClass" on:click="@showFields">Header Fields</answer-part>
+        <answer-part class="@timingClass" on:click="@showTiming">Timing</answer-part>
         <answer-part class="@historyClass" on:click="@showHistory">History</answer-part>
         <answer-gap/>
         @if (canSave) {
@@ -64,6 +65,13 @@
 }
 @if (hasPicture) {
     <answer-picture><Image source="@picture" description="The picture the request was answered with"/></answer-picture>
+}
+@if (showsTiming) {
+    <ScrollView class="grow min-h-0">
+        @for (var step in steps) {
+            <RequestStep step="@step" whole="@whole"/>
+        }
+    </ScrollView>
 }
 @if (showsHistory) {
     <ScrollView class="grow min-h-0">
@@ -150,6 +158,10 @@
     var formClass: String => showsForm ? "chosen" : ""
     var bodyClass: String => part == "body" ? "chosen" : ""
     var fieldsClass: String => part == "fields" ? "chosen" : ""
+    var timingClass: String => part == "timing" ? "chosen" : ""
+    var steps: RequestTiming[] => record?.answer.timing ?? []
+    var whole: Int => steps.reduce(0) { $0 + $1.microseconds }
+    var showsTiming: Bool => hasParts && part == "timing" && !steps.isEmpty
     var historyClass: String => part == "history" ? "chosen" : ""
     var canSave: Bool => !(record?.answer.body.isEmpty ?? true)
     var picture: String => requests.picture.value
@@ -168,6 +180,10 @@
 
             guard let shown = record else {
                 return "Press the mark beside a request to send it. Nothing is sent until you do."
+            }
+
+            if part == "timing" {
+                return steps.isEmpty ? "It was not timed" : ""
             }
 
             if part == "history" || requests.text != none || !picture.isEmpty {
@@ -208,6 +224,10 @@
 
     fn showFields() {
         requests.part.value = "fields"
+    }
+
+    fn showTiming() {
+        requests.part.value = "timing"
     }
 
     fn showHistory() {

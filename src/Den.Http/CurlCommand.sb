@@ -5,7 +5,8 @@ import Sable.Net
 /// Requests as `curl` commands: one written for a shell, and one read into
 /// a request.
 public enum CurlCommand {
-    /// The command for a request, or why there is none. The private file's
+    /// The command for a request, or why there is none; with one that sends a
+    /// file, where it is to be run. The private file's
     /// values are left as `{{name}}` unless they are asked for, as a command
     /// is made to be given to somebody.
     ///
@@ -15,6 +16,8 @@ public enum CurlCommand {
     /// assert(CurlCommand.text(file.requests[0], in: file, known, "dev").0 == "curl 'http://h/a' \\\n  -H 'X-Key: {{key}}' \\\n  -H 'Content-Type: text/plain; charset=utf-8' \\\n  --data-raw 'it'\\''s'")
     /// assert(CurlCommand.text(file.requests[0], in: file, known, "dev", withPrivate: true).0.contains("X-Key: k3y"))
     /// assert(CurlCommand.text(file.requests[0], in: file, known, "").1 == "Not copied: {{key}} has no value")
+    /// let sent = RequestFile("PUT http://h/a\nContent-Type: a/b\n\n< ./a.bin\n")
+    /// assert(CurlCommand.text(sent.requests[0], in: sent, known, "").0 == "curl -X 'PUT' 'http://h/a' \\\n  -H 'Content-Type: a/b' \\\n  --data-binary '@./a.bin'")
     /// ```
     public static fn text(_ entry: RequestEntry, in file: RequestFile, _ environments: RequestEnvironments, _ environment: String, withPrivate: Bool = false) -> (String, String) {
         if let problem = entry.problems.first(where: { $0.stops }) {
@@ -26,10 +29,17 @@ public enum CurlCommand {
         let url = values.fill(entry.url)
         var parts: String[] = []
         var hasType = false
+        let type = values.fill(entry.fields.first(where: { $0.name.lowercased() == "content-type" })?.value ?? "")
+        let form = MultipartForm.read(entry.body, type: type)
         for each in entry.fields {
             let name = values.fill(each.name)
             let value = values.fill(each.value)
             let lower = name.lowercased()
+            // curl writes one with a boundary of its own.
+            if form != none && lower == "content-type" {
+                continue
+            }
+
             hasType = hasType || lower == "content-type"
             if lower == "authorization", let user = basicUser(value) {
                 parts.append("-u \(quoted(user))")
@@ -39,19 +49,38 @@ public enum CurlCommand {
             }
         }
 
+        let pieces = RequestPiece.of(entry.body)
         let body = values.fill(entry.body)
+        let formed = (form?.parts ?? []).map { formOption($0, &values) }
         let missing = values.missing.filter { !hidden.contains($0) }
         if !missing.isEmpty {
             let names = missing.map { "{{\($0)}}" }.joined(separator: ", ")
             return ("", "Not copied: \(names) \(missing.count == 1 ? "has" : "have") no value\(environment.isEmpty ? "" : " in \(environment)")")
         }
 
-        if !body.isEmpty {
+        var note = ""
+        if form != none {
+            parts.append(contentsOf: formed)
+            note = form!.parts.contains(where: { !$0.path.isEmpty }) ? inFolder : ""
+        } else if pieces.count == 1, case .File(let path, let isFilled) = pieces[0] {
+            if isFilled {
+                return ("", "Not copied: curl does not put variables in a file, as <@ does")
+            }
+
+            if !hasType {
+                parts.append("-H 'Content-Type: application/octet-stream'")
+            }
+
+            parts.append("--data-binary \(quoted("@\(values.fill(path))"))")
+            note = inFolder
+        } else if RequestPiece.isIn(entry.body) {
+            return ("", "Not copied: curl sends a file as the whole body or as a part of a form, not among other lines")
+        } else if !body.isEmpty {
             if !hasType {
                 parts.append("-H 'Content-Type: text/plain; charset=utf-8'")
             }
 
-            parts.append("--data-raw \(quoted(body))")
+            parts.append("--data-raw \(quoted(MultipartForm.isOne(type) ? body.replacing("\n", with: "\r\n") + "\r\n" : body))")
         }
 
         var first = "curl"
@@ -72,7 +101,108 @@ public enum CurlCommand {
 
         first += url.hasPrefix("-") ? " --url \(quoted(url))" : " \(quoted(url))"
         parts.insert(first, at: 0)
-        return (parts.joined(separator: " \\\n  "), "")
+        return (parts.joined(separator: " \\\n  "), note)
+    }
+
+    static let inFolder: String = "The paths of its files are from the .http file's folder: run it there"
+
+    // A part of a form as curl has it; a value begun with @ or < is a file
+    // to it, and what is after a ; its own, unless it is in quotes.
+    static fn formOption(_ part: FormPart, _ values: inout RequestValues) -> String {
+        let name = values.fill(part.name)
+        let type = values.fill(part.type)
+        let inQuotes: (String) -> String = { "\"" + $0.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }
+        let ending = type.isEmpty ? "" : ";type=\(type)"
+        if !part.path.isEmpty {
+            let path = inQuotes(values.fill(part.path))
+            return part.fileName.isEmpty ? "-F \(quoted("\(name)=<\(path)\(ending)"))" : "-F \(quoted("\(name)=@\(path)\(ending);filename=\(inQuotes(values.fill(part.fileName)))"))"
+        }
+
+        let text = values.fill(part.text)
+        return type.isEmpty ? "--form-string \(quoted("\(name)=\(text)"))" : "-F \(quoted("\(name)=\(inQuotes(text))\(ending)"))"
+    }
+
+    // A form's part read from curl's -F, or why it is not.
+    static fn formPart(_ said: String, isPlain: Bool) -> (FormPart?, String) {
+        guard let (first, rest) = said.splitOnce("=") else {
+            return (none, "curl's -F has no value for \(said)")
+        }
+
+        let name = String(first)
+        let given = String(rest)
+        if isPlain {
+            return (FormPart(name: name, text: given), "")
+        }
+
+        let isFile = given.hasPrefix("@")
+        let isRead = given.hasPrefix("<")
+        var characters: Char[] = []
+        for each in isFile || isRead ? String(given.dropFirst(1)) : given {
+            characters.append(each)
+        }
+
+        // The value and what is after each ;, a ; within quotes not one.
+        var words = [""]
+        var at = 0
+        var inQuotes = false
+        while at < characters.count {
+            let each = characters[at]
+            let begins = words[words.count - 1].isEmpty || words[words.count - 1] == "filename="
+            if inQuotes && each == '\\' && at + 1 < characters.count {
+                at += 1
+                words[words.count - 1] += "\(characters[at])"
+            } else if each == '"' && (inQuotes || begins) {
+                inQuotes = !inQuotes
+            } else if each == ';' && !inQuotes {
+                words.append("")
+            } else {
+                words[words.count - 1] += "\(each)"
+            }
+
+            at += 1
+        }
+
+        let value = words[0]
+        var part = isFile || isRead ? FormPart(name: name, path: value, fileName: isFile ? String(value.replacing("\\", with: "/").split("/").last ?? "") : "") : FormPart(name: name, text: value)
+        for word in words.dropFirst(1) {
+            if word.hasPrefix("type=") {
+                part.type = String(word.dropFirst(5))
+            } else if word.hasPrefix("filename=") && isFile {
+                part.fileName = String(word.dropFirst(9))
+            } else if isFile || isRead {
+                return (none, "Den does not know what is after the ; of curl's -F: \(word)")
+            } else {
+                // Of a text it is the text's own, as curl has it.
+                part.text += ";\(word)"
+            }
+        }
+
+        if isFile || isRead {
+            if value.isEmpty || value == "-" {
+                return (none, "Den does not read a file of a form from standard input")
+            }
+
+            if isFile && part.type.isEmpty {
+                part.type = mediaType(value)
+            }
+        }
+
+        return (part, "")
+    }
+
+    // As curl says it by a file's name.
+    static fn mediaType(_ path: String) -> String {
+        return match String(path.lowercased().split(".").last ?? "") {
+            case "gif"         => "image/gif"
+            case "jpg", "jpeg" => "image/jpeg"
+            case "png"         => "image/png"
+            case "svg"         => "image/svg+xml"
+            case "txt"         => "text/plain"
+            case "htm", "html" => "text/html"
+            case "pdf"         => "application/pdf"
+            case "xml"         => "application/xml"
+            case _             => "application/octet-stream"
+        }
     }
 
     /// A command read into a request, with what is to be known of it; or
@@ -81,7 +211,9 @@ public enum CurlCommand {
     /// ```sable
     /// let (entry, _) = CurlCommand.read("curl -X PUT http://h/a -H 'Accept: */*' --json '{\"n\": 1}' -s")
     /// assert(entry!.written == "### PUT /a\nPUT http://h/a\nAccept: */*\nContent-Type: application/json\n\n{\"n\": 1}\n")
-    /// assert(CurlCommand.read("curl -F a=@b http://h").1 == ["Den does not know curl's -F yet"])
+    /// assert(CurlCommand.read("curl --data-binary @a.bin http://h").0!.body == "< a.bin")
+    /// let form = CurlCommand.read("curl -F 'photo=@\"a b.png\";type=image/x' -F note=hi http://h").0!
+    /// assert(MultipartForm.read(form.body, type: form.fields[0].value)!.parts == [FormPart(name: "photo", path: "a b.png", fileName: "a b.png", type: "image/x"), FormPart(name: "note", text: "hi")])
     /// ```
     public static fn read(_ text: String) -> (RequestEntry?, String[]) {
         let words = CurlWords(text.trimmed())
@@ -101,6 +233,8 @@ public enum CurlCommand {
         entry.method = ""
         var notes: String[] = []
         var data: String[] = []
+        var file = ""
+        var form = MultipartForm()
         var isQuery = false
         var isJson = false
         var isHead = false
@@ -202,7 +336,7 @@ public enum CurlCommand {
                 }
                 case "--data-urlencode" => {
                     if value.contains("@") && !value.contains("=") {
-                        return (none, ["Den does not read a body from a file yet"])
+                        return (none, ["Den does not encode a file for an address, as curl's --data-urlencode does"])
                     }
 
                     if let (field, rest) = value.splitOnce("=") {
@@ -211,13 +345,35 @@ public enum CurlCommand {
                         data.append(encoded(value))
                     }
                 }
-                case _ => {
-                    // The kinds of --data, of which one takes an @ as it is.
-                    if value.hasPrefix("@") && name != "--data-raw" {
-                        return (none, ["Den does not read a body from a file yet"])
+                case "-F", "--form", "--form-string" => {
+                    let (part, why) = formPart(value, isPlain: name == "--form-string")
+                    guard let made = part else {
+                        return (none, [why])
                     }
 
+                    form.parts.append(made)
+                }
+                case _ => {
                     isJson = isJson || name == "--json"
+                    // The kinds of --data, of which one takes an @ as it is.
+                    if value.hasPrefix("@") && name != "--data-raw" {
+                        file = String(value.dropFirst(1)).trimmed()
+                        if file.isEmpty || file == "-" {
+                            return (none, ["Den does not read a body from standard input"])
+                        }
+
+                        if name == "-d" || name == "--data" || name == "--data-ascii" {
+                            notes.append("curl leaves the line breaks of \(file) out: Den sends it as it is")
+                        }
+
+                        data.append("< \(file)")
+                        continue
+                    }
+
+                    if RequestPiece.isIn(value) {
+                        return (none, ["The body has a line that begins with <, which a .http file reads as a file's name"])
+                    }
+
                     data.append(value)
                 }
             }
@@ -232,7 +388,37 @@ public enum CurlCommand {
         }
 
         entry.url = entry.url.replacing(" ", with: "%20")
-        let body = data.joined(separator: isJson ? "" : "&")
+        if !file.isEmpty && (data.count > 1 || isQuery) {
+            return (none, ["Den sends a file as the whole body: not with other data, nor in the address"])
+        }
+
+        if !form.parts.isEmpty {
+            if !data.isEmpty {
+                return (none, ["The curl command has both a form and other data"])
+            }
+
+            while form.parts.contains(where: { $0.text.contains(form.boundary) }) {
+                form.boundary += "-"
+            }
+
+            if let why = form.unwritable {
+                return (none, [why])
+            }
+
+            entry.fields.removeAll(where: { $0.name.lowercased() == "content-type" })
+            put("Content-Type", form.type, in: &entry)
+            entry.body = form.written
+        }
+
+        if !file.isEmpty || form.parts.contains(where: { !$0.path.isEmpty }) {
+            notes.append("The paths of the request's files are from the .http file's folder")
+        }
+
+        // A form a browser has written out ends its lines so; it is sent so
+        // again (`RequestBody`).
+        let isWritten = entry.fields.contains(where: { $0.name.lowercased() == "content-type" && MultipartForm.isOne($0.value) })
+        let joined = data.joined(separator: isJson ? "" : "&")
+        let body = isWritten ? joined.replacing("\r\n", with: "\n").trimmedEnd() : joined
         if isQuery && !body.isEmpty {
             entry.url += (entry.url.contains("?") ? "&" : "?") + body
         } else if !data.isEmpty {
@@ -247,7 +433,7 @@ public enum CurlCommand {
         }
 
         if entry.method.isEmpty {
-            entry.method = isHead ? "HEAD" : (data.isEmpty || isQuery ? "GET" : "POST")
+            entry.method = isHead ? "HEAD" : ((data.isEmpty || isQuery) && form.parts.isEmpty ? "GET" : "POST")
         }
 
         if !entry.method.allSatisfy({ $0 >= 'A' && $0 <= 'Z' }) {
@@ -270,8 +456,8 @@ public enum CurlCommand {
     // so that it comes back as it is.
     static fn read(words: String[]) -> (RequestEntry?, String[]) => read(words.map { quoted($0) }.joined(separator: " "))
 
-    static let taking: String[] = ["-X", "-H", "-d", "-u", "-A", "-e", "-b"]
-    static let takingLong: String[] = ["--request", "--header", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "--user", "--oauth2-bearer", "--user-agent", "--referer", "--cookie", "--url"]
+    static let taking: String[] = ["-X", "-H", "-d", "-u", "-A", "-e", "-b", "-F"]
+    static let takingLong: String[] = ["--request", "--header", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "--user", "--oauth2-bearer", "--user-agent", "--referer", "--cookie", "--url", "--form", "--form-string"]
 
     // What says how curl shows an answer or connects, and changes nothing of
     // the request.

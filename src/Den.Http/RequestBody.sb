@@ -1,0 +1,86 @@
+module Den.Http
+
+import Sable.IO
+import Sable.Text
+
+/// A request's body with its variables in, but for its files, which are read
+/// as it is sent (`read`).
+///
+/// ```sable
+/// let folder = try! Temp.directory()
+/// try! File.write(folder.path.appending("a.txt"), "{{name}} {{no}}")
+/// let values = RequestValues(file: [RequestVariable("name", "me")], environment: [])
+/// let plain = RequestBody(pieces: RequestPiece.of("x\n< a.txt"), folder: "\(folder.path)", isMultipart: false, values: values)
+/// assert(plain.read() == ("x\n{{name}} {{no}}".utf8Bytes(), ""))
+/// let filled = RequestBody(pieces: RequestPiece.of("<@ a.txt"), folder: "\(folder.path)", isMultipart: false, values: values)
+/// assert(filled.read().1 == "{{no}} has no value, in a.txt")
+/// ```
+public struct RequestBody: Sendable {
+    public let pieces: RequestPiece[]
+
+    /// The `.http` file's folder, which its files' paths are from.
+    public let folder: String
+
+    /// Whether its lines end as a form's of several parts must.
+    public let isMultipart: Bool
+    let values: RequestValues
+
+    public init(pieces: RequestPiece[], folder: String, isMultipart: Bool, values: RequestValues) {
+        self.pieces = pieces
+        self.folder = folder
+        self.isMultipart = isMultipart
+        self.values = values
+    }
+
+    public var isEmpty: Bool => pieces.isEmpty
+
+    public var hasFile: Bool => pieces.contains(where: {
+        if case .File(_, _) = $0 {
+            return true
+        }
+
+        return false
+    })
+
+    /// Its bytes, or why there are none. It reads its files, and so is not
+    /// for the frame loop.
+    public fn read() -> (U8[], String) {
+        var made: U8[] = []
+        let ending = isMultipart ? "\r\n" : "\n"
+        for (at, piece) in pieces.enumerated() {
+            if at > 0 {
+                made.append(contentsOf: ending.utf8Bytes())
+            }
+
+            match piece {
+                case .Text(let text) => made.append(contentsOf: text.utf8Bytes())
+                case .File(let path, let isFilled) => {
+                    let named = FilePath(path)
+                    let place = named.isAbsolute || folder.isEmpty ? named : FilePath(folder).appending(named).lexicallyNormalized()
+                    do {
+                        if !isFilled {
+                            made.append(contentsOf: try File.readBytes(place))
+                            continue
+                        }
+
+                        var values = self.values
+                        let text = values.fill(try File.read(place))
+                        if !values.missing.isEmpty {
+                            return ([], "\(values.lacking), in \(path)")
+                        }
+
+                        made.append(contentsOf: text.utf8Bytes())
+                    } catch {
+                        return ([], "\(path) could not be read: \(error.description())")
+                    }
+                }
+            }
+        }
+
+        if isMultipart && !made.isEmpty {
+            made.append(contentsOf: "\r\n".utf8Bytes())
+        }
+
+        return (made, "")
+    }
+}

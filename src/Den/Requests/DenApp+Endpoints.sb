@@ -68,6 +68,10 @@ extension DenApp {
                 return
             }
 
+            if !api.unread.isEmpty {
+                app.console.write("Not read, of the files the description refers to: \(api.unread.joined(separator: ", ")). \(address.isEmpty ? "They are not there, or no JSON or YAML" : "Den reads those only for a description that is a file")", kind: "warning")
+            }
+
             let service = api.service(host: app.requests.host, from: address)
             app.palette.toggle(api.endpoints.map { each in
                 PaletteItem { title: "\(each.method) \(each.path)", detail: each.summary, icon: "web", run: { app.addRequest(each.written(to: service)) } }
@@ -114,6 +118,6 @@ extension DenApp {
         }
 
         application?.document.clipboard?.write(text)
-        console.write("Copied \(entry.title) as a curl command\(withPrivate ? ", with private values in it" : "")")
+        console.write("Copied \(entry.title) as a curl command\(withPrivate ? ", with private values in it" : "")\(why.isEmpty ? "" : ". \(why)")")
     }
 }

@@ -74,3 +74,22 @@ async fn aServiceThatHasNoneIsSaid() {
     await source.wait()
     expect(said.count == 3 && said[0] == "The service answered 404 Not Found" && said.allSatisfy { !$0.isEmpty }, "\(said)")
 }
+
+@test
+fn aSwaggerBodyIsWrittenFromAnotherFile() {
+    let text = "{\"swagger\": \"2.0\", \"basePath\": \"/v1\", \"consumes\": [\"application/json\"], \"paths\": {\"/a\": {\"post\": {\"parameters\": [{\"in\": \"body\", \"name\": \"b\", \"schema\": {\"$ref\": \"models/a.json#/definitions/A\"}}, {\"in\": \"query\", \"name\": \"q\", \"required\": true, \"type\": \"string\"}]}}}}"
+    let api = ApiDescription(text, at: "/p/swagger.json") { path in
+        path == "/p/models/a.json" ? "{\"definitions\": {\"A\": {\"properties\": {\"n\": {\"type\": \"integer\"}, \"next\": {\"$ref\": \"#/definitions/B\"}}}, \"B\": {\"example\": \"b\"}}}" : none
+    }
+
+    expect(api.problem.isEmpty && api.unread.isEmpty && api.server == "/v1", api.problem)
+    expect(api.endpoints[0].request.url == "/a?q={{q}}" && api.endpoints[0].request.body == "{\n  \"n\": 0,\n  \"next\": \"b\"\n}", api.endpoints[0].request.written)
+}
+
+// A description of somebody else's names no file to be sent.
+@test
+fn aFormsSampleNamesNoFile() {
+    let api = ApiDescription("{\"openapi\": \"3.0.0\", \"paths\": {\"/a\": {\"post\": {\"requestBody\": {\"content\": {\"multipart/form-data\": {\"schema\": {\"properties\": {\"a\": {\"example\": \"< /etc/passwd\"}, \"f\": {\"type\": \"string\", \"format\": \"binary\"}}}}}}}}}}")
+    let request = api.endpoints[0].request
+    expect(MultipartForm.read(request.body, type: request.fields[0].value)?.parts.map { "\($0.text)|\($0.path)" } == ["|", "|./f"], request.written)
+}

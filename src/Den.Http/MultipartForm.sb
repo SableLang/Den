@@ -1,0 +1,141 @@
+module Den.Http
+
+/// A `multipart/form-data` body as a `.http` file has it: each part's fields
+/// written out between lines of its boundary, and a file sent with it as a
+/// line that names it (`RequestPiece`).
+///
+/// ```sable
+/// var form = MultipartForm()
+/// form.parts = [FormPart(name: "title", text: "a\nb"), FormPart(name: "photo", path: "./me.png", fileName: "me.png", type: "image/png")]
+/// let text = form.written
+/// assert(text == "--den-form\nContent-Disposition: form-data; name=\"title\"\n\na\nb\n--den-form\nContent-Disposition: form-data; name=\"photo\"; filename=\"me.png\"\nContent-Type: image/png\n\n< ./me.png\n--den-form--")
+/// assert(MultipartForm.read(text, type: form.type) == form)
+/// assert(MultipartForm.read(text, type: "multipart/form-data") == none && MultipartForm.read("x", type: form.type) == none)
+/// ```
+@derive(Equatable, Debug)
+public struct MultipartForm: Sendable {
+    public var parts: FormPart[] = []
+    public var boundary: String = "den-form"
+
+    public init() { }
+
+    /// What its request's Content-Type is.
+    public var type: String => "multipart/form-data; boundary=\(boundary)"
+
+    /// Whether a Content-Type is of a body in several parts, of any kind.
+    public static fn isOne(_ type: String) -> Bool => type.trimmed().lowercased().hasPrefix("multipart/")
+
+    /// Its body, whose lines a request that is sent ends as a form must
+    /// (`RequestBody`).
+    public var written: String {
+        get {
+            var lines: String[] = []
+            for each in parts {
+                lines.append("--\(boundary)")
+                let file = each.fileName.isEmpty ? "" : "; filename=\"\(MultipartForm.escaped(each.fileName))\""
+                lines.append("Content-Disposition: form-data; name=\"\(MultipartForm.escaped(each.name))\"\(file)")
+                if !each.type.isEmpty {
+                    lines.append("Content-Type: \(RequestEntry.line(each.type))")
+                }
+
+                lines.append("")
+                lines.append(each.path.isEmpty ? each.text : "< \(each.path)")
+            }
+
+            lines.append("--\(boundary)--")
+            return lines.joined(separator: "\n")
+        }
+    }
+
+    /// Why a `.http` file cannot have it: a value with a line that would be
+    /// read as something else. None where one can.
+    public var unwritable: String? {
+        get {
+            let texts = parts.filter { $0.path.isEmpty }.map { $0.text }
+            if texts.contains(where: { RequestPiece.isIn($0) }) {
+                return "A value of the form has a line that begins with <, which a .http file reads as a file's name"
+            }
+
+            return texts.contains(where: { "\n\($0)".contains("\n--\(boundary)") }) ? "A value of the form has the line that parts it from the next" : none
+        }
+    }
+
+    /// Read from a body whose request has the type; none where it is no such
+    /// form, or has a part with more to it than a `FormPart`.
+    public static fn read(_ body: String, type: String) -> MultipartForm? {
+        guard type.trimmed().lowercased().hasPrefix("multipart/form-data"), let (_, after) = type.splitOnce("boundary=") else {
+            return none
+        }
+
+        var made = MultipartForm()
+        made.boundary = String(String(after).split(";").first ?? "").trimmed().replacing("\"", with: "")
+        let mark = "--\(made.boundary)"
+        var lines: String[] = []
+        for each in body.split("\n") {
+            lines.append(String(each))
+        }
+
+        if made.boundary.isEmpty || lines.first?.trimmedEnd() != mark || lines.last?.trimmedEnd() != "\(mark)--" {
+            return none
+        }
+
+        var at = 1
+        while at < lines.count {
+            var part = FormPart(name: "", text: "")
+            while at < lines.count && !lines[at].trimmed().isEmpty {
+                guard let (field, value) = RequestFile.halves(lines[at], at: ':') else {
+                    return none
+                }
+
+                match field.lowercased() {
+                    case "content-disposition" => {
+                        part.name = parameter("name", of: value) ?? ""
+                        part.fileName = parameter("filename", of: value) ?? ""
+                    }
+                    case "content-type" => part.type = value
+                    case _              => return none
+                }
+
+                at += 1
+            }
+
+            at += 1
+            var text: String[] = []
+            while at < lines.count && !lines[at].hasPrefix(mark) {
+                text.append(lines[at])
+                at += 1
+            }
+
+            if part.name.isEmpty || at >= lines.count {
+                return none
+            }
+
+            match RequestPiece.of(text.joined(separator: "\n")) {
+                case []                                 => { }
+                case [.Text(let said)]                  => part.text = said
+                case [.File(let path, isFilled: false)] => part.path = path
+                case _                                  => return none
+            }
+
+            made.parts.append(part)
+            if lines[at].trimmedEnd() == "\(mark)--" {
+                return made
+            }
+
+            at += 1
+        }
+
+        return none
+    }
+
+    // A quoted parameter of a field: `name="a"`.
+    static fn parameter(_ name: String, of value: String) -> String? {
+        guard let (_, after) = value.replacing("; ", with: ";").splitOnce(";\(name)=\"") else {
+            return none
+        }
+
+        return String(after).splitOnce("\"").map { String($0.0).replacing("%22", with: "\"") }
+    }
+
+    static fn escaped(_ name: String) -> String => RequestEntry.line(name).replacing("\"", with: "%22")
+}

@@ -45,15 +45,15 @@ public final class EndpointSource {
             } else if answer.isCut {
                 source.done.enqueue((id, ApiDescription(problem: "The description is too long to read")))
             } else {
-                source.read(id) { answer.text }
+                source.read(id, "") { answer.text }
             }
         }
     }
 
-    /// The description a file has.
+    /// The description a file has, and those files it refers to.
     public fn read(file path: String, then: @escaping (ApiDescription) -> Void) {
         begin(then)
-        read(number) { try File.read(path) }
+        read(number, path) { try File.read(path) }
     }
 
     /// Ends what is under way, which is told nothing more.
@@ -87,11 +87,11 @@ public final class EndpointSource {
     }
 
     // In a task, as a description may be long.
-    fn read(_ id: Int, _ text: @escaping @Sendable () throws -> String) {
+    fn read(_ id: Int, _ path: String, _ text: @escaping @Sendable () throws -> String) {
         let done = self.done
         _ = Task.spawn {
             do {
-                done.enqueue((id, ApiDescription(try text())))
+                done.enqueue((id, ApiDescription(try text(), at: path) { try? File.read($0) }))
             } catch {
                 done.enqueue((id, ApiDescription(problem: "The description could not be read: \(error)")))
             }

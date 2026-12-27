@@ -7,7 +7,7 @@ public struct ReadyRequest: Sendable {
     public let method: String
     public let url: String
     public let fields: RequestVariable[]
-    public let body: String
+    public let body: RequestBody
     public let followsRedirects: Bool
     public let takesAnyCertificate: Bool
 
@@ -19,7 +19,8 @@ public struct ReadyRequest: Sendable {
     /// What is taken out of what is kept of it and its answer.
     public let secrets: RequestSecrets
 
-    /// Made ready, or why it is not sent.
+    /// Made ready, or why it is not sent. The paths of its body's files are
+    /// from the folder.
     ///
     /// ```sable
     /// let file = RequestFile("@a = 1\nGET http://localhost/{{a}}\nAuthorization: Basic me {{password}}\n")
@@ -30,7 +31,7 @@ public struct ReadyRequest: Sendable {
     /// assert(ready.url == "http://localhost/1" && ready.fields[0].value == "Basic bWU6cHc=" && ready.written == "GET http://localhost/{{a}}")
     /// assert(ready.secrets.hidden("bWU6cHc=") == "•••")
     /// ```
-    public static fn make(_ entry: RequestEntry, in file: RequestFile, _ environments: RequestEnvironments, _ environment: String) -> (ReadyRequest?, String) {
+    public static fn make(_ entry: RequestEntry, in file: RequestFile, _ environments: RequestEnvironments, _ environment: String, folder: String = "") -> (ReadyRequest?, String) {
         if let problem = entry.problems.first(where: { $0.stops }) {
             return (none, "Not sent, for line \(problem.line + 1): \(problem.text)")
         }
@@ -52,10 +53,17 @@ public struct ReadyRequest: Sendable {
             fields.append(RequestVariable(values.fill(each.name), value))
         }
 
-        let body = values.fill(entry.body)
+        // Taken apart before the values are in it: none of them names a file.
+        let isMultipart = fields.contains(where: { $0.name.lowercased() == "content-type" && MultipartForm.isOne($0.value) })
+        let pieces = RequestPiece.of(entry.body).map { piece in
+            return match piece {
+                case .Text(let text)               => RequestPiece.Text(text: values.fill(isMultipart ? text.replacing("\n", with: "\r\n") : text))
+                case .File(let path, let isFilled) => .File(path: values.fill(path), isFilled: isFilled)
+            }
+        }
+
         if !values.missing.isEmpty {
-            let names = values.missing.map { "{{\($0)}}" }.joined(separator: ", ")
-            return (none, "Not sent: \(names) \(values.missing.count == 1 ? "has" : "have") no value\(environment.isEmpty ? "" : " in \(environment)")")
+            return (none, "Not sent: \(values.lacking)\(environment.isEmpty ? "" : " in \(environment)")")
         }
 
         // A value with a line break would write fields of its own.
@@ -63,6 +71,7 @@ public struct ReadyRequest: Sendable {
             return (none, "Not sent: a header field's value has a line break in it")
         }
 
+        let body = RequestBody(pieces: pieces, folder: folder, isMultipart: isMultipart, values: values)
         let made = ReadyRequest(method: entry.method, url: url, fields: fields, body: body, followsRedirects: entry.followsRedirects, takesAnyCertificate: environments.takesAnyCertificate(environment), title: entry.title, written: "\(entry.method) \(entry.url)", secrets: RequestSecrets(secrets))
         return (made, "")
     }

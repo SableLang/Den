@@ -1,0 +1,73 @@
+module Den.Http
+
+import Sable.Net.Http
+import Sable.Time
+
+/// A step of a request and how long it took.
+@derive(Equatable, Debug)
+public struct RequestTiming: Sendable {
+    public var name: String
+    public var microseconds: Int
+
+    public init(_ name: String, _ microseconds: Int) {
+        self.name = name
+        self.microseconds = microseconds
+    }
+
+    /// `0.4 ms`, `12 ms`, `1.2 s`.
+    ///
+    /// ```sable
+    /// assert(RequestTiming("", 449).took == "0.4 ms" && RequestTiming("", 12_900).took == "12 ms" && RequestTiming("", 1_250_000).took == "1.2 s")
+    /// ```
+    public var took: String {
+        get {
+            if microseconds < 10_000 {
+                return "\(microseconds / 1000).\(microseconds % 1000 / 100) ms"
+            }
+
+            return microseconds < 1_000_000 ? "\(microseconds / 1000) ms" : "\(microseconds / 1_000_000).\(microseconds % 1_000_000 / 100_000) s"
+        }
+    }
+
+    /// The steps of the last exchange, by its moments, after what was before
+    /// it, up to the end of it all; none where nothing was timed.
+    ///
+    /// ```sable
+    /// import Sable.Net.Http
+    /// import Sable.Time
+    /// var timings = HttpTimings()
+    /// timings.began = .zero
+    /// timings.connected = .milliseconds(2)
+    /// timings.requestSent = .milliseconds(3)
+    /// timings.firstByte = .milliseconds(9)
+    /// let steps = RequestTiming.steps(timings, after: .milliseconds(5), until: .milliseconds(20), failed: false)
+    /// assert(steps.map { "\($0.name) \($0.microseconds / 1000)" } == ["Redirects 5", "Connecting 2", "Sending 1", "Waiting for the service 6", "Reading the body 6"])
+    /// assert(RequestTiming.steps(HttpTimings(), after: .zero, until: .milliseconds(1), failed: false).isEmpty)
+    /// ```
+    public static fn steps(_ timings: HttpTimings, after before: Duration, until end: Duration, failed: Bool) -> RequestTiming[] {
+        var made: RequestTiming[] = []
+        if timings.began == none {
+            return made
+        }
+
+        if before > .zero {
+            made.append(RequestTiming("Redirects", before.totalMicroseconds))
+        }
+
+        var last = Duration.zero
+        for (name, moment) in [("Finding the address", timings.nameResolved), ("Connecting", timings.connected), ("Securing the connection", timings.secured), ("Sending", timings.requestSent), ("Waiting for the service", timings.firstByte)] {
+            // The answer may begin before all is sent.
+            if let at = moment, at >= last {
+                made.append(RequestTiming(name, (at - last).totalMicroseconds))
+                last = at
+            }
+        }
+
+        let rest = end - before - last
+        if rest > .zero {
+            made.append(RequestTiming(timings.firstByte == none || failed ? "Until it ended" : "Reading the body", rest.totalMicroseconds))
+        }
+
+        return made
+    }
+}

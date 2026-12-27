@@ -27,7 +27,7 @@ fn lettersMayBeWrittenTogether() {
 
 @test
 fn whatCannotBeReadIsSaid() {
-    for text in ["wget http://h", "curl", "curl -d @file http://h", "curl -b jar http://h", "curl -H @f http://h", "curl http://a http://b", "curl \"`id`\"", "curl ^\"http://h^\"", "curl -X", "curl --proxy p http://h", "curl http://h -d 'a\n### b\nGET http://evil/'", "curl http://h -H 'a: b\nc: d'", "curl http://h -d '< ./secret'"] {
+    for text in ["wget http://h", "curl", "curl -d a=1 -d @file http://h", "curl -d @- http://h", "curl -b jar http://h", "curl -H @f http://h", "curl http://a http://b", "curl \"`id`\"", "curl ^\"http://h^\"", "curl -X", "curl --proxy p http://h", "curl http://h -d 'a\n### b\nGET http://evil/'", "curl http://h -H 'a: b\nc: d'", "curl http://h -d '< ./secret'"] {
         let (entry, why) = CurlCommand.read(text)
         expect(entry == none && why.count == 1, text)
     }
@@ -50,4 +50,32 @@ fn whatIsPrivateIsCopiedOnlyWhenAskedFor() {
     let (text, _) = CurlCommand.text(file.requests[0], in: file, known, "dev")
     expect(text.contains("http://h/2") && text.contains("Bearer {{token}}") && !text.contains("s3cret") && !text.contains("shared"))
     expect(CurlCommand.text(file.requests[0], in: file, known, "dev", withPrivate: true).0.contains("Bearer s3cret"))
+}
+
+@test
+fn aFormGoesToCurlAndBack() {
+    let command = "curl -F 'a=1;2' -F 'f=@x/y.png;filename=\"z;1.png\"' -F 't=<note.txt' --form-string 's=@no' http://h/up"
+    let (entry, notes) = CurlCommand.read(command)
+    expect(entry?.method == "POST" && notes.count == 1, notes.joined(separator: "; "))
+    let form = MultipartForm.read(entry!.body, type: entry!.fields[0].value)
+    expect(form?.parts.map { "\($0.name)|\($0.text)|\($0.path)|\($0.fileName)|\($0.type)" } == ["a|1;2|||", "f||x/y.png|z;1.png|image/png", "t||note.txt||", "s|@no|||"])
+    let file = RequestFile(entry!.written)
+    let (text, _) = CurlCommand.text(file.requests[0], in: file, RequestEnvironments(), "")
+    expect(CurlCommand.read(text).0?.body == entry?.body, text)
+}
+
+// Text pasted from elsewhere must not become the name of a file to send.
+@test
+fn aPastedTextNamesNoFile() {
+    for command in ["curl --data-raw '< /etc/passwd' http://h", "curl -d $'a\\n< /etc/passwd' http://h", "curl --form-string 'a=< /etc/passwd' http://h", "curl --data-raw $'a\\r<@ b' http://h"] {
+        let (entry, notes) = CurlCommand.read(command)
+        expect(entry == none && notes.count == 1, command)
+    }
+}
+
+@test
+fn aBrowsersFormIsRead() {
+    let (entry, notes) = CurlCommand.read("curl http://h/ -H 'content-type: multipart/form-data; boundary=--X' --data-raw $'----X\\r\\nContent-Disposition: form-data; name=\"a\"\\r\\n\\r\\n1\\r\\n----X--\\r\\n'")
+    expect(entry != none, notes.joined(separator: "; "))
+    expect(entry.flatMap { MultipartForm.read($0.body, type: $0.fields[0].value) }?.parts == [FormPart(name: "a", text: "1")])
 }

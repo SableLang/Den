@@ -4,15 +4,17 @@ import Sable.Net
 import Sable.Serialize.Json
 import Sable.Serialize.Yaml
 
-/// A service's endpoints, read from its OpenAPI 3 description, in JSON or
-/// YAML: `Sable.Web` serves one with `mapOpenApi`.
+/// A service's endpoints, read from its description in OpenAPI 3 or
+/// Swagger 2, in JSON or YAML: `Sable.Web` serves one with `mapOpenApi`.
 ///
 /// ```sable
 /// let yaml = "openapi: 3.0.3\nservers:\n  - url: https://api.example.org/v1\npaths:\n  /orders:\n    post:\n      operationId: addOrder\n      requestBody:\n        content:\n          application/json:\n            schema:\n              $ref: '#/components/schemas/Order'\ncomponents:\n  schemas:\n    Order:\n      type: object\n      properties:\n        name: {type: string}\n        count: {type: integer, default: 2}\n"
 /// let api = ApiDescription(yaml)
 /// assert(api.problem.isEmpty && api.server == "https://api.example.org/v1")
 /// assert(api.endpoints[0].request.written == "### addOrder\nPOST /orders\nContent-Type: application/json\n\n{\n  \"name\": \"\",\n  \"count\": 2\n}\n")
-/// assert(ApiDescription("{\"swagger\": \"2.0\"}").problem == "This describes a service in Swagger 2: Den reads OpenAPI 3")
+/// let old = ApiDescription("swagger: '2.0'\nhost: h:81\nbasePath: /v1\nschemes: [http]\nsecurityDefinitions:\n  own: {type: basic}\nsecurity:\n  - own: []\npaths:\n  /me:\n    put:\n      consumes: [multipart/form-data]\n      parameters:\n        - {in: formData, name: title, type: string, default: Sir}\n        - {in: formData, name: photo, type: file}\n")
+/// assert(old.server == "http://h:81/v1" && old.endpoints[0].request.fields.map { $0.value } == ["Basic {{user}}:{{password}}", "multipart/form-data; boundary=den-form"])
+/// assert(old.endpoints[0].request.body.contains("name=\"title\"\n\nSir\n--den-form\n") && old.endpoints[0].request.body.contains("\n< ./photo\n"))
 /// ```
 public struct ApiDescription: Sendable {
     public private(set) var endpoints: ApiEndpoint[] = []
@@ -23,6 +25,9 @@ public struct ApiDescription: Sendable {
 
     /// Why it cannot be read; empty where it can.
     public private(set) var problem: String = ""
+
+    /// The files it names that were not read, as it names them.
+    public private(set) var unread: String[] = []
 
     static let methods: String[] = ["get", "post", "put", "patch", "delete", "head", "options", "trace"]
 
@@ -41,36 +46,25 @@ public struct ApiDescription: Sendable {
         self.problem = problem
     }
 
-    public init(_ text: String) {
-        let bare = text.replacing("\u{FEFF}", with: "").trimmed()
-        var document = null()
-        if bare.hasPrefix("{") {
-            do {
-                document = try parse(bare)
-            } catch {
-                problem = "This is no JSON that can be read: \(error.description())"
-                return
-            }
-        } else {
-            do {
-                document = ApiDescription.json(try Yaml.parse(bare))
-            } catch {
-                problem = "This is no YAML that can be read: \(error.description())"
-                return
-            }
-        }
-
-        if field(document, "swagger") != none {
-            problem = "This describes a service in Swagger 2: Den reads OpenAPI 3"
+    /// From its text; with its file's path and what reads another, those it
+    /// refers to are read too.
+    public init(_ text: String, at path: String = "", _ load: (String) -> String? = { _ in none }) {
+        let (read, why) = ApiDocuments.read(text)
+        guard let first = read else {
+            problem = why
             return
         }
 
-        if field(document, "openapi") == none {
+        let isSwagger = field(first, "swagger") != none
+        if !isSwagger && field(first, "openapi") == none {
             problem = "This is no OpenAPI description"
             return
         }
 
-        server = field(document, "servers").flatMap { itemsOf($0).first }.flatMap { field($0, "url") }.flatMap { asText($0) } ?? ""
+        let documents = ApiDocuments(first, at: path, load)
+        let document = documents.whole
+        unread = documents.unread
+        server = isSwagger ? ApiDescription.swaggerServer(document) : field(document, "servers").flatMap { itemsOf($0).first }.flatMap { field($0, "url") }.flatMap { asText($0) } ?? ""
         for path in membersOf(field(document, "paths") ?? null()) {
             let item = ApiDescription.followed(path.value, in: document)
             for method in ApiDescription.methods {
@@ -83,6 +77,17 @@ public struct ApiDescription: Sendable {
         if endpoints.isEmpty {
             problem = "The OpenAPI description has no endpoints"
         }
+    }
+
+    // A Swagger 2 description has its service's address in three parts.
+    static fn swaggerServer(_ document: JsonValue) -> String {
+        let path = said(document, "basePath") ?? ""
+        guard let host = said(document, "host") else {
+            return path
+        }
+
+        let schemes = itemsOf(field(document, "schemes") ?? null()).compactMap { asText($0) }
+        return "\(schemes.contains("https") ? "https" : (schemes.first(where: { $0 == "http" }) ?? "http"))://\(host)\(path)"
     }
 
     /// What to write before an endpoint's path: `{{host}}` where the file has
@@ -155,17 +160,71 @@ public struct ApiDescription: Sendable {
         if let body = field(operation, "requestBody") {
             let kinds = membersOf(field(followed(body, in: document), "content") ?? null())
             if let kind = kinds.first(where: { $0.key.lowercased().contains("json") }) ?? kinds.first {
-                entry.fields.append(RequestVariable("Content-Type", one(kind.key)))
+                let schema = followed(field(kind.value, "schema") ?? null(), in: document)
                 let sample = example(of: kind.value, in: document)
-                if kind.key.lowercased().contains("json") {
-                    entry.body = plain(renderWith(sample ?? object([]), pretty(2)))
-                } else if kind.key.lowercased().hasPrefix("application/x-www-form-urlencoded"), let made = sample {
-                    entry.body = membersOf(made).map { "\(PercentEncoding.encode($0.key, .Component))=\(PercentEncoding.encode(scalar($0.value) ?? "", .Component))" }.joined(separator: "&")
-                }
+                write(sample, as: kind.key, files: fileNames(schema, in: document), in: &entry)
             }
         }
 
+        // Swagger 2 has a body among the parameters.
+        let consumed = itemsOf(field(operation, "consumes") ?? field(document, "consumes") ?? null()).compactMap { asText($0) }
+        if let body = parameters.first(where: { said($0, "in") == "body" }) {
+            var left = 500
+            let sample = field(body, "schema").map { sample($0, in: document, depth: 0, &left) }
+            write(sample, as: consumed.first(where: { $0.lowercased().contains("json") }) ?? consumed.first ?? "application/json", files: [], in: &entry)
+        }
+
+        let forms = parameters.filter { said($0, "in") == "formData" }
+        if !forms.isEmpty {
+            let files = forms.filter { said($0, "type") == "file" }.compactMap { said($0, "name") }
+            let isMultipart = !files.isEmpty || consumed.contains(where: { MultipartForm.isOne($0) })
+            let sample = object(forms.map { each in
+                var left = 500
+                return member(said(each, "name") ?? "", sample(each, in: document, depth: 0, &left))
+            })
+
+            write(sample, as: isMultipart ? "multipart/form-data" : "application/x-www-form-urlencoded", files: files, in: &entry)
+        }
+
         return ApiEndpoint(method: method, path: one(path), summary: summary, request: entry)
+    }
+
+    // A body of a media type, and its Content-Type; of those named, a file.
+    static fn write(_ sample: JsonValue?, as kind: String, files: String[], in entry: inout RequestEntry) {
+        let lower = kind.lowercased()
+        if lower.hasPrefix("multipart/form-data") {
+            var form = MultipartForm()
+            for each in membersOf(sample ?? null()) {
+                let name = one(each.key)
+                if files.contains(each.key) {
+                    form.parts.append(FormPart(name: name, path: "./\(variable(name))", fileName: variable(name), type: "application/octet-stream"))
+                } else {
+                    // Nothing of a description's names a file to be sent.
+                    let value = one(scalar(each.value) ?? render(each.value))
+                    form.parts.append(FormPart(name: name, text: RequestPiece.isIn(value) || value.hasPrefix("--") || value.hasPrefix("###") || value.hasPrefix(">") ? "" : value))
+                }
+            }
+
+            entry.fields.append(RequestVariable("Content-Type", form.type))
+            entry.body = form.parts.isEmpty ? "" : form.written
+            return
+        }
+
+        entry.fields.append(RequestVariable("Content-Type", one(kind)))
+        if lower.contains("json") {
+            entry.body = plain(renderWith(sample ?? object([]), pretty(2)))
+        } else if lower.hasPrefix("application/x-www-form-urlencoded"), let made = sample {
+            entry.body = membersOf(made).map { "\(PercentEncoding.encode($0.key, .Component))=\(PercentEncoding.encode(scalar($0.value) ?? "", .Component))" }.joined(separator: "&")
+        }
+    }
+
+    // The properties of a form's schema that are files.
+    static fn fileNames(_ schema: JsonValue, in document: JsonValue) -> String[] {
+        return membersOf(field(schema, "properties") ?? null()).filter { each in
+            let one = followed(each.value, in: document)
+            let isFile: (JsonValue) -> Bool = { said($0, "format") == "binary" || said($0, "contentMediaType") != none }
+            return isFile(one) || isFile(followed(field(one, "items") ?? null(), in: document))
+        }.map { $0.key }
     }
 
     // What the first of the ways to be let in needs, as names to give
@@ -175,7 +234,7 @@ public struct ApiDescription: Sendable {
             return
         }
 
-        let schemes = field(document, "components").flatMap { field($0, "securitySchemes") } ?? null()
+        let schemes = field(document, "components").flatMap { field($0, "securitySchemes") } ?? field(document, "securityDefinitions") ?? null()
         for need in membersOf(first) {
             guard let named = field(schemes, need.key) else {
                 continue
@@ -187,6 +246,7 @@ public struct ApiDescription: Sendable {
                     let isBasic = (said(scheme, "scheme") ?? "").lowercased() == "basic"
                     entry.fields.append(RequestVariable("Authorization", isBasic ? "Basic {{user}}:{{password}}" : "Bearer {{token}}"))
                 }
+                case "basic"                   => entry.fields.append(RequestVariable("Authorization", "Basic {{user}}:{{password}}"))
                 case "oauth2", "openIdConnect" => entry.fields.append(RequestVariable("Authorization", "Bearer {{token}}"))
                 case "apiKey" => {
                     let name = one(said(scheme, "name") ?? "")
@@ -228,13 +288,15 @@ public struct ApiDescription: Sendable {
             return value
         }
 
-        guard let schema = field(thing, "schema") else {
+        // Swagger 2 has no schema of a parameter's: it is one itself.
+        let isParameter = field(thing, "in") != none
+        guard let schema = field(thing, "schema") ?? (isParameter ? thing : none) else {
             return none
         }
 
         // Of a parameter only what the schema itself says: a value made up
         // would be sent for one that is to be given.
-        if field(thing, "in") != none {
+        if isParameter {
             let read = followed(schema, in: document)
             return field(read, "example") ?? field(read, "default")
         }
@@ -302,7 +364,7 @@ public struct ApiDescription: Sendable {
     }
 
     // What a `$ref` within the description names; itself for no reference,
-    // or one elsewhere, which is not fetched.
+    // or one of a file that was not read (`ApiDocuments`).
     static fn followed(_ value: JsonValue, in document: JsonValue) -> JsonValue {
         var at = value
         for _ in 0..<8 {

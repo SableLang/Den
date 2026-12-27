@@ -5,8 +5,10 @@ module RequestSenderTests
 
 import Den.Http
 import Sable.Concurrency
+import Sable.IO
 import Sable.Net.Http
 import Sable.Testing
+import Sable.Text
 import Sable.Time
 
 fn ready(_ text: String, _ environments: RequestEnvironments = RequestEnvironments(), _ name: String = "") -> ReadyRequest {
@@ -147,4 +149,28 @@ fn aHistoryHasItsLimits() {
     expect(RequestHistory(json: "no").records.isEmpty)
     history.forget("/a.http", request.title)
     expect(history.records.isEmpty)
+}
+
+@test
+async fn aFormIsSentWithItsFiles() {
+    let folder = try! Temp.directory()
+    try! File.writeBytes(folder.path.appending("a.bin"), [0, 10, 255])
+    let file = RequestFile("POST http://localhost/\nContent-Type: multipart/form-data; boundary=b\n\n--b\nContent-Disposition: form-data; name=\"n\"\n\n{{v}}\n--b\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\n\n< ./a.bin\n--b--\n")
+    // A value that looks like a file's line is only text.
+    let known = RequestEnvironments(shared: "{\"dev\": {\"v\": \"x\\n< ./a.bin\"}}")
+    let request = ReadyRequest.make(file.requests[0], in: file, known, "dev", folder: "\(folder.path)").0!
+    let fake = FakeHttpHandler()
+    fake.respond(.ok)
+    expect((await answer(request, fake)).said == "200 OK")
+    var wanted = "--b\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\nx\n< ./a.bin\r\n--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n".utf8Bytes()
+    wanted.append(contentsOf: [0, 10, 255])
+    wanted.append(contentsOf: "\r\n--b--\r\n".utf8Bytes())
+    expect((try! await fake.requests[0].body!.bytes()) == wanted)
+}
+
+@test
+async fn aFileThatIsNotThereStopsTheRequest() {
+    let fake = FakeHttpHandler()
+    let got = await answer(ready("POST http://localhost/\n\n< ./not/there\n"), fake)
+    expect(got.failure.hasPrefix("Not sent: ./not/there could not be read") && fake.requests.isEmpty, got.failure)
 }

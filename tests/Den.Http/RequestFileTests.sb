@@ -19,11 +19,11 @@ fn commentsNamesAndBodies() {
 
 @test
 fn whatIsNotDoneIsSaid() {
-    let file = RequestFile("< {%\n request.x = 1\n%}\nGET http://x/1\n\n> {%\n client.log(1)\n%}\n### B\nPOST http://x/2\n\n< ./body.json\n### C\n# @timeout 5\nGET http://x/3\nnonsense\n### D\nGRPC x/y\n")
+    let file = RequestFile("< {%\n request.x = 1\n%}\nGET http://x/1\n\n> {%\n client.log(1)\n%}\n### B\nPOST http://x/2\n\n<@latin1 ./body.json\n### C\n# @timeout 5\nGET http://x/3\nnonsense\n### D\nGRPC x/y\n")
     expect(file.requests.count == 4)
     expect(file.problems.map { $0.line } == [0, 5, 11, 13, 15, 17])
     expect(file.problems.map { $0.stops } == [true, false, true, false, true, true])
-    expect(file.requests[0].body.isEmpty && file.requests[1].body.isEmpty)
+    expect(file.requests[0].body.isEmpty && file.requests[1].body == "<@latin1 ./body.json")
     for entry in file.requests {
         let (made, why) = ReadyRequest.make(entry, in: file, RequestEnvironments(), "")
         expect(made == none && why.hasPrefix("Not sent, for line "), why)

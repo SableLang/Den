@@ -1,25 +1,39 @@
 module Den.Http
 
+import Sable.Time
+
 /// The values `{{name}}` stands for: the file's own variables, then the
-/// chosen environment's. A variable's value may have others in it.
+/// chosen environment's, and those made as it is sent (`GeneratedValue`). A
+/// variable's value may have others in it; it is worked out once, so that
+/// `@id = {{$uuid}}` is the same id wherever a request has `{{id}}`.
 ///
 /// ```sable
 /// var values = RequestValues(file: [RequestVariable("host", "http://{{name}}:80"), RequestVariable("a", "{{b}}"), RequestVariable("b", "{{a}}")], environment: [RequestVariable("name", "localhost")])
 /// assert(values.fill("{{host}}/x?{{ name }}") == "http://localhost:80/x?localhost" && values.missing.isEmpty)
 /// _ = values.fill("{{token}} {{a}} {{token}}")
-/// assert(values.missing == ["token", "a"])
+/// assert(values.missing == ["token", "a"] && values.lacking == "{{token}}, {{a}} have no value")
+/// var made = RequestValues(file: [RequestVariable("id", "{{$uuid}}")], environment: [], at: 5000)
+/// assert(made.fill("{{id}}") == made.fill("{{id}}") && made.fill("{{$timestamp}} {{$no}}") == "5 {{$no}}" && made.missing == ["$no"])
 /// ```
 public struct RequestValues: Sendable {
     let known: RequestVariable[]
 
+    // When it is, in milliseconds since 1970; and what was worked out.
+    let now: Int
+    var found: [String: String] = [:]
+
     /// The names asked for that have no value, each once.
     public private(set) var missing: String[] = []
 
-    public init(file: RequestVariable[], environment: RequestVariable[]) {
+    public init(file: RequestVariable[], environment: RequestVariable[], at now: Int = UtcDateTime.now().unixMilliseconds) {
+        self.now = now
         var all = file
         all.append(contentsOf: environment)
         known = all
     }
+
+    /// That they are missing, said.
+    public var lacking: String => "\(missing.map { "{{\($0)}}" }.joined(separator: ", ")) \(missing.count == 1 ? "has" : "have") no value"
 
     /// The text with the values in; a name with none stays, and is missing.
     public mutating fn fill(_ text: String) -> String => fill(text, within: [])
@@ -34,10 +48,20 @@ public struct RequestValues: Sendable {
             }
 
             let name = String(inside).trimmed()
-            if !names.contains(name), let found = known.first(where: { $0.name == name }) {
+            if let value = found[name] {
+                made += value
+            } else if !names.contains(name), let variable = known.first(where: { $0.name == name }) {
                 var within = names
                 within.append(name)
-                made += fill(found.value, within: within)
+                let lacked = missing.count
+                let value = fill(variable.value, within: within)
+                if missing.count == lacked && !value.contains("{{") {
+                    found[name] = value
+                }
+
+                made += value
+            } else if name.hasPrefix("$"), let value = GeneratedValue.of(name, at: now) {
+                made += value
             } else {
                 // One that stands for itself has no value either.
                 let said = names.first ?? name

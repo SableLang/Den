@@ -1,0 +1,134 @@
+module Den.Http
+
+import Sable.IO
+import Sable.Net
+import Sable.Serialize.Json
+import Sable.Serialize.Yaml
+import Sable.Text
+
+/// The files an API's description is written over, as one: what a `$ref` of
+/// another file names is put in the first, and the `$ref` says where.
+///
+/// ```sable
+/// let files = ["/p/order.yaml": "Order:\n  properties:\n    of: {$ref: 'common/id.json#/Id'}\n", "/p/common/id.json": "{\"Id\": {\"example\": 7}}"]
+/// let (first, _) = ApiDocuments.read("{\"a\": {\"$ref\": \"order.yaml#/Order\"}, \"b\": {\"$ref\": \"no.yaml\"}, \"c\": {\"$ref\": \"http://h/c.json\"}}")
+/// let all = ApiDocuments(first!, at: "/p/openapi.json") { files[$0] }
+/// let order = ApiDescription.followed(field(all.whole, "a")!, in: all.whole)
+/// let id = field(field(order, "properties")!, "of")!
+/// assert(field(ApiDescription.followed(id, in: all.whole), "example").flatMap { asInteger($0, as: Int.self) } == 7)
+/// assert(all.unread == ["no.yaml", "http://h/c.json"])
+/// ```
+public struct ApiDocuments {
+    static let key: String = "x-den-files"
+
+    /// The most files that are read for one.
+    static let most: Int = 200
+
+    public private(set) var whole: JsonValue
+
+    /// What files were named and not read, as they were named.
+    public private(set) var unread: String[] = []
+
+    let root: String
+    var waiting: String[] = []
+    var read: [String: JsonValue] = [:]
+
+    /// With what reads a file by its path, none for one that cannot be; the
+    /// path is empty for a description that is no file, of which none is.
+    public init(_ document: JsonValue, at path: String, _ load: (String) -> String?) {
+        whole = document
+        root = path.isEmpty ? "" : "\(FilePath(path).lexicallyNormalized())"
+        whole = pointed(document, from: root, load)
+        var files: Member[] = []
+        while let next = waiting.last {
+            waiting.removeLast()
+            files.append(member(next, pointed(read[next] ?? null(), from: next, load)))
+        }
+
+        if !files.isEmpty {
+            var all = membersOf(whole)
+            all.append(member(ApiDocuments.key, object(files)))
+            whole = object(all)
+        }
+    }
+
+    /// A text of JSON or YAML, or why it cannot be read.
+    public static fn read(_ text: String) -> (JsonValue?, String) {
+        let bare = text.replacing("\u{FEFF}", with: "").trimmed()
+        if bare.hasPrefix("{") {
+            do {
+                return (try parse(bare), "")
+            } catch {
+                return (none, "This is no JSON that can be read: \(error.description())")
+            }
+        }
+
+        do {
+            return (ApiDescription.json(try Yaml.parse(bare)), "")
+        } catch {
+            return (none, "This is no YAML that can be read: \(error.description())")
+        }
+    }
+
+    // A value with its references said from the whole.
+    mutating fn pointed(_ value: JsonValue, from file: String, _ load: (String) -> String?) -> JsonValue {
+        match value {
+            case .Array(let items) => {
+                var made: JsonValue[] = []
+                for each in items {
+                    made.append(pointed(each, from: file, load))
+                }
+
+                return array(made)
+            }
+            case .Object(let members) => {
+                var made: Member[] = []
+                for each in members {
+                    if each.key == "$ref", let place = asText(each.value) {
+                        made.append(member("$ref", text(self.place(place, from: file, load))))
+                    } else {
+                        made.append(member(each.key, pointed(each.value, from: file, load)))
+                    }
+                }
+
+                return object(made)
+            }
+            case _ => return value
+        }
+    }
+
+    mutating fn place(_ said: String, from file: String, _ load: (String) -> String?) -> String {
+        let (name, inside) = said.splitOnce("#").map { (String($0.0), String($0.1)) } ?? (said, "")
+        var path = file
+        if !name.isEmpty {
+            let own = String.fromUtf8Lossy(PercentEncoding.decode(name))
+            let lower = own.lowercased()
+            let isRead = !file.isEmpty && !own.contains("://") && [".json", ".yaml", ".yml"].contains(where: { lower.hasSuffix($0) })
+            path = isRead ? "\((FilePath(file).parent ?? FilePath("")).appending(FilePath(own)).lexicallyNormalized())" : ""
+            if path.isEmpty || !isKnown(path, load) {
+                if !unread.contains(name) {
+                    unread.append(name)
+                }
+
+                return said
+            }
+        }
+
+        return path == root ? "#\(inside)" : "#/\(ApiDocuments.key)/\(path.replacing("~", with: "~0").replacing("/", with: "~1"))\(inside)"
+    }
+
+    // Whether a file is had, read the first time it is named.
+    mutating fn isKnown(_ path: String, _ load: (String) -> String?) -> Bool {
+        if path == root || read[path] != none {
+            return true
+        }
+
+        guard read.count < ApiDocuments.most, let written = load(path), let document = ApiDocuments.read(written).0 else {
+            return false
+        }
+
+        read[path] = document
+        waiting.append(path)
+        return true
+    }
+}

@@ -1,0 +1,69 @@
+module Den.Http
+
+/// A piece of a request's body: text, or a file its line names, with `<` as
+/// it is or with `<@` as text that has variables in it. Between two pieces is
+/// a line break.
+///
+/// ```sable
+/// assert(RequestPiece.of("a\nb\n< ./c d.json\n<@ e.txt\nf") == [.Text(text: "a\nb"), .File(path: "./c d.json", isFilled: false), .File(path: "e.txt", isFilled: true), .Text(text: "f")])
+/// assert(RequestPiece.of("") == [] && RequestPiece.file("<p>") == none && RequestPiece.file("  < a") == none)
+/// assert(RequestPiece.file("<@utf-8 a") == .File(path: "a", isFilled: true) && RequestPiece.file("<@latin1 a") == none)
+/// ```
+@derive(Equatable, Debug)
+public union RequestPiece: Sendable {
+    Text(text: String)
+    File(path: String, isFilled: Bool)
+
+    /// The file a line of a body names; none for a line that is text.
+    public static fn file(_ line: String) -> RequestPiece? {
+        if !names(line) {
+            return none
+        }
+
+        guard let (mark, rest) = line.splitOnce(" ") else {
+            return none
+        }
+
+        let path = String(rest).trimmed()
+        let encoding = String(mark).lowercased()
+        if path.isEmpty || path.hasPrefix("{%") {
+            return none
+        }
+
+        return encoding == "<" ? .File(path: path, isFilled: false) : (["<@", "<@utf-8", "<@utf8"].contains(encoding) ? .File(path: path, isFilled: true) : none)
+    }
+
+    /// Whether a line is meant to name a file, also where Den cannot read it.
+    static fn names(_ line: String) -> Bool => line.trimmedEnd() == "<" || line.hasPrefix("< ") || line.hasPrefix("<@")
+
+    /// Whether a text has a line that would be read as a file's.
+    static fn isIn(_ text: String) -> Bool => text.replacing("\r", with: "\n").split("\n").contains(where: { names(String($0)) })
+
+    public static fn of(_ body: String) -> RequestPiece[] {
+        var made: RequestPiece[] = []
+        if body.isEmpty {
+            return made
+        }
+
+        var lines: String[] = []
+        for each in body.split("\n") {
+            let line = String(each)
+            if let named = file(line) {
+                if !lines.isEmpty {
+                    made.append(.Text(text: lines.joined(separator: "\n")))
+                    lines = []
+                }
+
+                made.append(named)
+            } else {
+                lines.append(line)
+            }
+        }
+
+        if !lines.isEmpty {
+            made.append(.Text(text: lines.joined(separator: "\n")))
+        }
+
+        return made
+    }
+}

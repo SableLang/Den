@@ -444,21 +444,52 @@ Authorization: Bearer {{token}}
   sent until you do, and Stop ends one that takes too long.
 - **The answer** is beside the file: status, time and size, the body (JSON
   indented, pictures drawn), its header fields, and the last five answers under
-  History. Save As… saves the body, up to 32 MB of it.
+  History. Timing has where the time went: finding the address, connecting,
+  waiting for the service, reading the body. Save As… saves the body, up to
+  32 MB of it.
+- **Send a file:** write `< ./photo.png` as the body, with the file's path from
+  the `.http` file's folder. `<@ ./order.json` puts the variables in the file's
+  text first.
+- **Send a form with files** as Rider and VS Code write one, a file's line in
+  the place of its value:
+
+  ```http
+  POST {{host}}/photos
+  Content-Type: multipart/form-data; boundary=part
+
+  --part
+  Content-Disposition: form-data; name="title"
+
+  The sea
+  --part
+  Content-Disposition: form-data; name="photo"; filename="sea.png"
+  Content-Type: image/png
+
+  < ./sea.png
+  --part--
+  ```
+
+- **Values made as you send:** `{{$uuid}}`, `{{$timestamp}}` (or
+  `{{$timestamp -1 d}}`), `{{$isoTimestamp}}`, `{{$datetime rfc1123}}`,
+  `{{$randomInt 1 10}}`, `{{$random.alphanumeric(8)}}`, `{{$random.email}}` and
+  others of Rider's and VS Code's. With `@id = {{$uuid}}`, `{{id}}` is the same
+  all through a request.
 - **Go between requests** by the last step of the jump bar.
 - **A form in place of the text:** press Request over the answer for the request
   the caret is in: its method and address, parameters, authorization, header
   fields and body. What you change is written into the file as you press Enter or
   leave a field, and undone in the editor as any edit is.
 - **Your service's own endpoints:** Editor ▸ Add Request for an Endpoint… lists
-  them from its OpenAPI 3 description, and writes the request for the one you
-  choose, with a body to fill in. The description is a file of the project's
-  with `openapi` in its name (JSON or YAML), or the running service's own, which
-  a `Sable.Web` service has with `mapOpenApi`.
+  them from its OpenAPI 3 or Swagger 2 description, and writes the request for
+  the one you choose, with a body to fill in. The description is a file of the
+  project's with `openapi` or `swagger` in its name (JSON or YAML), read with
+  the files it refers to, or the running service's own, which a `Sable.Web`
+  service has with `mapOpenApi`.
 - **`curl` commands:** Editor ▸ Paste curl Command as Request takes one from a
   browser or a manual. Editor ▸ Copy Request as curl makes one for a macOS or
   Linux shell, with your private values left as `{{name}}`; the command below it
-  puts them in.
+  puts them in. Files (`-d @file`) and forms (`-F`) go both ways; their paths
+  are from the `.http` file's folder.
 - **Environments** give `{{name}}` its value: press the globe over the answer
   to choose one, such as `dev` or `staging`, or to edit its variables. What
   everyone may see goes in `http-client.env.json`; passwords and tokens go in
@@ -659,9 +690,10 @@ Each has an issue with what it will take.
   web in a Markdown preview, whose words are shown instead.
 - **Compiled code:** the LLVM IR of a test, which `sable` does not print by
   name ([Rikarin/Sable#6306](https://github.com/Rikarin/Sable/issues/6306)).
-- **HTTP requests** ([#234](https://github.com/SableLang/Den/issues/234)): bodies
-  read from files, `{{$uuid}}` and its like, and descriptions in Swagger 2.
-  Scripts, WebSocket and gRPC are not planned.
+- **HTTP requests** ([#234](https://github.com/SableLang/Den/issues/234)):
+  `{{$processEnv}}` and `{{$dotenv}}`, dates in a pattern of your own, and the
+  other files of a description a running service has. Scripts, WebSocket and
+  gRPC are not planned.
 - **Den in the system** ([#100](https://github.com/SableLang/Den/issues/100)):
   Open With Den in the Finder and other file managers, folders dropped on its
   icon, and `den://` links pressed in a browser, which wait on Den being an

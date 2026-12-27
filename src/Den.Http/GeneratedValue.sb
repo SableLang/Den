@@ -1,0 +1,101 @@
+module Den.Http
+
+import Sable.Time
+
+/// The values `{{$name}}` stands for, made as a request is sent, by the names
+/// Rider, Visual Studio and VS Code have for them.
+public enum GeneratedValue {
+    static let digits: String = "0123456789"
+    static let letters: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+    /// The value of a name, its `$` with it, at a time in milliseconds since
+    /// 1970; none for one Den does not know.
+    ///
+    /// ```sable
+    /// let at = 1_795_000_000_123
+    /// assert(GeneratedValue.of("$timestamp", at: at) == "1795000000" && GeneratedValue.of("$timestamp -1 d", at: at) == "1794913600")
+    /// assert(GeneratedValue.of("$isoTimestamp", at: 0) == "1970-01-01T00:00:00Z" && GeneratedValue.of("$datetime rfc1123 1 h", at: 0) == "Thu, 01 Jan 1970 01:00:00 GMT")
+    /// assert(GeneratedValue.of("$uuid", at: at)!.count == 36 && GeneratedValue.of("$random.integer(3, 4)", at: at) == "3" && GeneratedValue.of("$randomInt 7 8", at: at) == "7")
+    /// assert(GeneratedValue.of("$random.hexadecimal(5)", at: at)!.count == 5 && GeneratedValue.of("$random.email", at: at)!.hasSuffix("@example.com"))
+    /// assert(GeneratedValue.of("$randomInt 8 7", at: at) == none && GeneratedValue.of("$processEnv HOME", at: at) == none && GeneratedValue.of("$timestamp 1 y", at: at) == none)
+    /// ```
+    public static fn of(_ said: String, at milliseconds: Int) -> String? {
+        let words = said.split(where: { $0 == ' ' || $0 == '(' || $0 == ')' || $0 == ',' }).map { String($0) }.filter { !$0.isEmpty }
+        guard let name = words.first else {
+            return none
+        }
+
+        let given = words.dropFirst(1).toArray()
+        match name {
+            case "$uuid", "$guid", "$random.uuid" => return given.isEmpty ? "\(UUID.random())" : none
+            case "$timestamp"                     => return moved(milliseconds, by: given).map { "\($0 / 1000)" }
+            case "$isoTimestamp"                  => return moved(milliseconds, by: given).map { UtcDateTime.fromUnixMilliseconds($0).iso8601() }
+            case "$datetime" => {
+                guard let form = given.first, let at = moved(milliseconds, by: given.dropFirst(1).toArray()) else {
+                    return none
+                }
+
+                let time = UtcDateTime.fromUnixMilliseconds(at)
+                return form == "iso8601" ? time.iso8601() : (form == "rfc1123" ? time.format(pattern: "ddd, dd MMM yyyy HH:mm:ss 'GMT'") : none)
+            }
+            case "$randomInt", "$random.integer" => {
+                if given.isEmpty {
+                    return "\(Int.random(in: 0..<1000))"
+                }
+
+                guard given.count == 2, let low = try? Int.parse(given[0]), let high = try? Int.parse(given[1]), low < high else {
+                    return none
+                }
+
+                return "\(Int.random(in: low..<high))"
+            }
+            case "$random.alphabetic"   => return picked(given, of: letters)
+            case "$random.alphanumeric" => return picked(given, of: letters + digits)
+            case "$random.hexadecimal"  => return picked(given, of: "\(digits)abcdef")
+            case "$random.email"        => return given.isEmpty ? picked(["10"], of: letters).map { "\($0.lowercased())@example.com" } : none
+            case _                      => return none
+        }
+    }
+
+    // So many characters, picked.
+    static fn picked(_ given: String[], of alphabet: String) -> String? {
+        guard given.count == 1, let count = try? Int.parse(given[0]), count > 0 && count <= 100_000 else {
+            return none
+        }
+
+        var all: Char[] = []
+        for each in alphabet {
+            all.append(each)
+        }
+
+        var made = ""
+        for _ in 0..<count {
+            made += "\(all[Int.random(in: 0..<all.count)])"
+        }
+
+        return made
+    }
+
+    // A time and what is said to be added to it: `-1 d`.
+    static fn moved(_ milliseconds: Int, by given: String[]) -> Int? {
+        if given.isEmpty {
+            return milliseconds
+        }
+
+        guard given.count == 2, let count = try? Int.parse(given[0]), count > -1_000_000_000 && count < 1_000_000_000 else {
+            return none
+        }
+
+        let unit = match given[1] {
+            case "ms" => 1
+            case "s"  => 1000
+            case "m"  => 60_000
+            case "h"  => 3_600_000
+            case "d"  => 86_400_000
+            case "w"  => 604_800_000
+            case _    => 0
+        }
+
+        return unit == 0 ? none : milliseconds + count * unit
+    }
+}
