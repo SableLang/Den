@@ -14,7 +14,7 @@ extension LanguageSupport {
             // What it holds first, where the program is stopped.
             support.value(at: query.position, in: buffer) { held in
                 if !support.showsHelp {
-                    reply.answer(CodeMarkup(markdown: held))
+                    reply.succeed(CodeMarkup(markdown: held))
                     return
                 }
 
@@ -43,12 +43,12 @@ extension LanguageSupport {
             if support.marksUses {
                 support.highlight(buffer, query, reply)
             } else {
-                reply.answer([])
+                reply.succeed([])
             }
         }
 
         services.selectionRanges = { buffer, query, reply in support.surround(buffer, query, reply) }
-        services.documentText = { buffer, query, reply in reply.answer(support.buffer(of: query.text).text) }
+        services.documentText = { buffer, query, reply in reply.succeed(support.buffer(of: query.text).text) }
         services.signatureTriggerCharacters = "(,"
         services.signatureHelp = { buffer, query, reply in
             support.ask("textDocument/signatureHelp", buffer, reply, [support.at(query.position, buffer)], otherwise: none) { answer, _ in
@@ -58,7 +58,7 @@ extension LanguageSupport {
 
         services.prepareRename = { buffer, query, reply in
             support.ask("textDocument/prepareRename", buffer, reply, [support.at(query.position, buffer)], otherwise: none) { answer, document in
-                field(answer, "range").map { support.range(.read($0), in: document.buffer) }
+                answer["range"].map { support.range(.read($0), in: document.buffer) }
             }
         }
 
@@ -67,18 +67,18 @@ extension LanguageSupport {
             if let take = support.renames {
                 take(buffer, query, reply)
             } else {
-                reply.answer([])
+                reply.succeed([])
             }
         }
 
         services.formatDocument = { buffer, query, reply in
-            support.ask("textDocument/formatting", buffer, reply, [member("options", object([member("tabSize", integer(support.tabSize)), member("insertSpaces", boolean(support.insertSpaces))]))], otherwise: []) { answer, document in
+            support.ask("textDocument/formatting", buffer, reply, [Member("options", .Object(members: [Member("tabSize", .integer(support.tabSize)), Member("insertSpaces", .Bool(value: support.insertSpaces))]))], otherwise: []) { answer, document in
                 support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
             }
         }
 
         services.formatRange = { buffer, query, reply in
-            support.ask("textDocument/rangeFormatting", buffer, reply, [member("range", support.json(query.range, in: buffer)), member("options", object([member("tabSize", integer(support.tabSize)), member("insertSpaces", boolean(support.insertSpaces))]))], otherwise: []) { answer, document in
+            support.ask("textDocument/rangeFormatting", buffer, reply, [Member("range", support.json(query.range, in: buffer)), Member("options", .Object(members: [Member("tabSize", .integer(support.tabSize)), Member("insertSpaces", .Bool(value: support.insertSpaces))]))], otherwise: []) { answer, document in
                 support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
             }
         }
@@ -93,7 +93,7 @@ extension LanguageSupport {
         services.completionTriggerCharacters = LanguageSupport.wordCharacters
         services.completion = { buffer, query, reply in
             support.places(at: query.position, in: buffer) { places, postfix in
-                if reply.isCancelled {
+                if reply.isCanceled {
                     return
                 }
 
@@ -102,9 +102,6 @@ extension LanguageSupport {
                 support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, _ in
                     var list = support.completions(in: answer)
                     list.items.append(contentsOf: more)
-                    // Asked again at each letter, to know a name typed whole
-                    // (SableLang/Anbu#2997; workaround, SableLang/Den#250).
-                    list.isIncomplete = list.isIncomplete || !postfix.isEmpty
                     return list
                 }
             }
@@ -126,12 +123,12 @@ extension LanguageSupport {
         running.request("sable/placeKind", whereIs(position, in: document)) { answer in
             let said = answer ?? .Null
             let places = LanguageSupport.places(said)
-            guard let receiver = field(said, "receiver"), let make = support.postfixCompletions else {
+            guard let receiver = said["receiver"], let make = support.postfixCompletions else {
                 then(places, [])
                 return
             }
 
-            let span = support.range(.read(field(receiver, "range")), in: buffer)
+            let span = support.range(.read(receiver["range"]), in: buffer)
             let lines = buffer.lines.map { "\($0)" }
             guard let place = PostfixPlace.of(lines, from: (span.start.line, span.start.column), to: (span.end.line, span.end.column), caret: (position.line, position.column), width: support.tabSize) else {
                 then(places, [])
@@ -175,21 +172,21 @@ extension LanguageSupport {
     // Asks the server about a file, as it is now, for the editor.
     fn ask<T: Sendable>(_ method: String, _ buffer: CodeBuffer, _ reply: CodeReply<T>, _ more: Member[], otherwise empty: T, _ read: @escaping (JsonValue, OpenDocument) -> T) {
         guard let document = document(of: buffer), let running = server else {
-            reply.answer(empty)
+            reply.succeed(empty)
             return
         }
 
         tell(document)
-        var parameters = [member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))]
+        var parameters = [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))]))]
         parameters.append(contentsOf: more)
-        let id = running.request(method, object(parameters)) { answer in
-            reply.answer(answer.map { read($0, document) } ?? empty)
+        let id = running.request(method, .Object(members: parameters)) { answer in
+            reply.succeed(answer.map { read($0, document) } ?? empty)
         }
 
-        questions.append(ServerQuestion { id: id, isOver: { reply.isCancelled || reply.hasAnswered } })
+        questions.append(ServerQuestion { id: id, isOver: { reply.isCanceled || reply.hasAnswered } })
     }
 
-    static fn hoverText(_ answer: JsonValue) -> String => field(answer, "contents").flatMap { field($0, "value") }.flatMap { asText($0) } ?? ""
+    static fn hoverText(_ answer: JsonValue) -> String => answer["contents"]?["value"]?.string ?? ""
 
     // What the name at a place is, for its page in the documentation; none
     // where there is no name, or the server says nothing of it.
@@ -206,7 +203,7 @@ extension LanguageSupport {
         }
     }
 
-    fn at(_ position: TextPosition, _ buffer: CodeBuffer) -> Member => member("position", place(position, in: buffer).json)
+    fn at(_ position: TextPosition, _ buffer: CodeBuffer) -> Member => Member("position", place(position, in: buffer).json)
 
     fn edits(_ said: ServerEdit[], in document: OpenDocument) -> CodeTextEdit[] {
         return said.map { CodeTextEdit(range: self.range($0.range, in: document.buffer), text: $0.text) }
@@ -217,9 +214,9 @@ extension LanguageSupport {
     // What the names of a file are, as scopes the theme colours: the types
     // and what is called. The rest keeps the grammar's colour.
     fn tokens(in answer: JsonValue, for buffer: CodeBuffer) -> CodeSemanticToken[] {
-        let legend = server?.capabilities.flatMap { field($0, "semanticTokensProvider") }.flatMap { field($0, "legend") }.flatMap { field($0, "tokenTypes") } ?? .Null
-        let scopes = itemsOf(legend).map { LanguageSupport.scope(of: asText($0) ?? "") }
-        let numbers = itemsOf(field(answer, "data") ?? .Null).map { asInteger($0, as: Int.self) ?? 0 }
+        let legend = server?.capabilities?["semanticTokensProvider"]?["legend"]?["tokenTypes"] ?? .Null
+        let scopes = (legend.items ?? []).map { LanguageSupport.scope(of: $0.string ?? "") }
+        let numbers = (answer["data"]?.items ?? []).map { $0.int ?? 0 }
         var made: CodeSemanticToken[] = []
         var line = 0
         var unit = 0
@@ -315,26 +312,26 @@ extension LanguageSupport {
     }
 
     fn completions(in answer: JsonValue) -> CompletionList {
-        let list = kindOf(answer) == "array" ? answer : field(answer, "items") ?? .Null
+        let list = answer.items != none ? answer : answer["items"] ?? .Null
         var items: CompletionItem[] = []
         offered = [:]
-        for each in itemsOf(list) {
+        for each in list.items ?? [] {
             let item = completion(each)
             offered[item.sortKey] = each
             items.append(item)
         }
 
-        return CompletionList(items, isIncomplete: field(answer, "isIncomplete").flatMap { asBool($0) } ?? false)
+        return CompletionList(items, isIncomplete: answer["isIncomplete"]?.bool ?? false)
     }
 
     // As Xcode has one: the argument labels beside the name, which is all
     // that is typed, and the declaration over the documentation.
     fn completion(_ said: JsonValue) -> CompletionItem {
-        let edit = field(said, "textEdit").flatMap { field($0, "newText") }.flatMap { asText($0) }
+        let edit = said["textEdit"]?["newText"]?.string
         let label = BuildMessage.text(of: said, "label")
         let shown = CompletionText(of: label, declared: BuildMessage.text(of: said, "detail"))
         let typed = edit ?? BuildMessage.text(of: said, "insertText")
-        let isSnippet = field(said, "insertTextFormat").flatMap { asInteger($0, as: Int.self) } == 2
+        let isSnippet = said["insertTextFormat"]?.int == 2
         // A call comes in whole, its arguments placeholders to Tab between,
         // as Xcode puts it in: from the declaration, with the types, where
         // there is one, else from the server's snippet. The editor keeps
@@ -348,7 +345,7 @@ extension LanguageSupport {
 
         return CompletionItem(
             label,
-            kind: LanguageSupport.kind(field(said, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1),
+            kind: LanguageSupport.kind(said["kind"]?.int ?? 1),
             labelDetail: shown.parameters,
             documentation: described(said, shown),
             sortText: BuildMessage.text(of: said, "sortText"),
@@ -384,7 +381,7 @@ extension LanguageSupport {
         }
 
         guard let sent = offered[item.sortKey], let running = server else {
-            reply.answer(item)
+            reply.succeed(item)
             return
         }
 
@@ -393,15 +390,15 @@ extension LanguageSupport {
             var filled = item
             if let said = answer {
                 filled.documentation = support.completion(said).documentation
-                if let edits = field(said, "additionalTextEdits"), let document = support.document(of: buffer) {
+                if let edits = said["additionalTextEdits"], let document = support.document(of: buffer) {
                     filled.additionalEdits = support.edits(ServerEdit.all(in: edits, path: document.path), in: document)
                 }
             }
 
-            reply.answer(filled)
+            reply.succeed(filled)
         }
 
-        questions.append(ServerQuestion { id: id, isOver: { reply.isCancelled || reply.hasAnswered } })
+        questions.append(ServerQuestion { id: id, isOver: { reply.isCanceled || reply.hasAnswered } })
     }
 
     // The kind a number of the protocol's is.
@@ -440,9 +437,9 @@ extension LanguageSupport {
     // What the call being typed takes, with the parameter the caret is at.
     fn signature(in answer: JsonValue) -> CodeSignatureHelp? {
         var all: CodeSignature[] = []
-        for each in itemsOf(field(answer, "signatures") ?? .Null) {
+        for each in answer["signatures"]?.items ?? [] {
             let label = BuildMessage.text(of: each, "label")
-            let parameters = itemsOf(field(each, "parameters") ?? .Null).map { CodeSignatureParameter(LanguageSupport.part(field($0, "label") ?? .Null, of: label)) }
+            let parameters = (each["parameters"]?.items ?? []).map { CodeSignatureParameter(LanguageSupport.part($0["label"] ?? .Null, of: label)) }
             all.append(CodeSignature(label, documentation: documentation(of: each), parameters: parameters))
         }
 
@@ -450,23 +447,23 @@ extension LanguageSupport {
             return none
         }
 
-        let active = field(answer, "activeSignature").flatMap { asInteger($0, as: Int.self) } ?? 0
-        let parameter = field(answer, "activeParameter").flatMap { asInteger($0, as: Int.self) } ?? 0
+        let active = answer["activeSignature"]?.int ?? 0
+        let parameter = answer["activeParameter"]?.int ?? 0
         return CodeSignatureHelp(all, active: active < all.count ? active : 0, activeParameter: parameter)
     }
 
     // A parameter's name: as text, or as where it is in its signature.
     static fn part(_ said: JsonValue, of label: String) -> String {
-        if let name = asText(said) {
+        if let name = said.string {
             return name
         }
 
-        let ends = itemsOf(said).map { asInteger($0, as: Int.self) ?? 0 }
+        let ends = (said.items ?? []).map { $0.int ?? 0 }
         return ends.count == 2 ? label.slice(from: Utf16Column.characters(to: ends[0], in: label), to: Utf16Column.characters(to: ends[1], in: label)) : ""
     }
 
     fn documentation(of said: JsonValue) -> CodeMarkup {
-        let written = field(said, "documentation").flatMap { asText($0) ?? field($0, "value").flatMap { asText($0) } } ?? ""
+        let written = said["documentation"].flatMap { $0.string ?? $0["value"]?.string } ?? ""
         return CodeMarkup(markdown: HoverText.brief("---\n\(written)"))
     }
 
@@ -479,20 +476,20 @@ extension LanguageSupport {
         let asked = wantsActions
         wantsActions = false
         guard let document = document(of: buffer) else {
-            reply.answer([])
+            reply.succeed([])
             return
         }
 
         var wrong: JsonValue[] = []
-        for each in itemsOf(found[document.path] ?? .Null) {
-            let place = ServerRange.read(field(each, "range"))
+        for each in found[document.path]?.items ?? [] {
+            let place = ServerRange.read(each["range"])
             if place.start.line <= query.range.end.line && place.end.line >= query.range.start.line {
                 wrong.append(each)
             }
         }
 
         if !asked && wrong.isEmpty {
-            reply.answer([])
+            reply.succeed([])
             return
         }
 
@@ -500,21 +497,21 @@ extension LanguageSupport {
         // caret is.
         var about = json(query.range, in: buffer)
         if query.range.isEmpty && !wrong.isEmpty {
-            about = field(wrong[0], "range") ?? about
+            about = wrong[0]["range"] ?? about
         }
 
-        let context = member("context", object([member("diagnostics", array(wrong))]))
+        let context = Member("context", .Object(members: [Member("diagnostics", .Array(items: wrong))]))
         let support = self
         tell(document)
-        server?.request("textDocument/codeAction", object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
-            member("range", about),
+        server?.request("textDocument/codeAction", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
+            Member("range", about),
             context,
         ])) { answer in
             // Those the server asks for by a name of its own are the Refactor
             // menu's: each costs it a look at all the project.
             let mine = Refactoring.all(in: answer ?? .Null).filter { $0.id.isEmpty && $0.canDo }.map { $0.action }.toArray()
-            support.resolve(mine, [], document, cancelled: { reply.isCancelled }) { reply.answer($0) }
+            support.resolve(mine, [], document, cancelled: { reply.isCanceled }) { reply.succeed($0) }
         }
     }
 
@@ -522,8 +519,8 @@ extension LanguageSupport {
     // the badge of its issues lists them; none where there is no server.
     fn fixes(of document: OpenDocument, line: Int, _ then: @escaping (CodeAction[]) -> Void) {
         var wrong: JsonValue[] = []
-        for each in itemsOf(found[document.path] ?? .Null) {
-            let place = ServerRange.read(field(each, "range"))
+        for each in found[document.path]?.items ?? [] {
+            let place = ServerRange.read(each["range"])
             if place.start.line <= line && place.end.line >= line {
                 wrong.append(each)
             }
@@ -536,10 +533,10 @@ extension LanguageSupport {
 
         let support = self
         tell(document)
-        running.request("textDocument/codeAction", object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
-            member("range", field(wrong[0], "range") ?? .Null),
-            member("context", object([member("diagnostics", array(wrong))])),
+        running.request("textDocument/codeAction", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
+            Member("range", wrong[0]["range"] ?? .Null),
+            Member("context", .Object(members: [Member("diagnostics", .Array(items: wrong))])),
         ])) { answer in
             let mine = Refactoring.all(in: answer ?? .Null).filter { $0.id.isEmpty && $0.canDo }.map { $0.action }.toArray()
             support.resolve(mine, [], document, cancelled: { false }, then)
@@ -559,12 +556,12 @@ extension LanguageSupport {
         let version = document.buffer.version
         let support = self
         tell(document)
-        running.request("textDocument/codeAction", object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
-            member("range", json(TextRange(start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 0)), in: document.buffer)),
-            member("context", object([member("diagnostics", array([])), member("only", array([text(kind)]))])),
+        running.request("textDocument/codeAction", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
+            Member("range", json(TextRange(start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 0)), in: document.buffer)),
+            Member("context", .Object(members: [Member("diagnostics", .Array(items: [])), Member("only", .Array(items: [.Text(value: kind)]))])),
         ])) { answer in
-            let offered = itemsOf(answer ?? .Null).filter { BuildMessage.text(of: $0, "kind") == kind || BuildMessage.text(of: $0, "kind").hasPrefix("\(kind).") }
+            let offered = (answer?.items ?? []).filter { BuildMessage.text(of: $0, "kind") == kind || BuildMessage.text(of: $0, "kind").hasPrefix("\(kind).") }
             support.resolve(offered, [], document, cancelled: { document.buffer.version != version }) { actions in
                 guard let chosen = actions.first, document.buffer.version == version else {
                     then(false)
@@ -595,7 +592,7 @@ extension LanguageSupport {
 
         var rest = left
         let next = rest.remove(at: 0)
-        if field(next, "edit") == none {
+        if next["edit"] == none {
             let support = self
             server?.request("codeAction/resolve", next) { answer in
                 var made = done
@@ -616,7 +613,7 @@ extension LanguageSupport {
 
     // An action, or none where it has no edits or not all of them here.
     fn action(_ said: JsonValue, _ document: OpenDocument) -> CodeAction[] {
-        let changes = ServerEdit.all(inWorkspaceEdit: field(said, "edit") ?? .Null)
+        let changes = ServerEdit.all(inWorkspaceEdit: said["edit"] ?? .Null)
         if changes.isEmpty || changes.contains(where: { $0.path != document.path }) {
             return []
         }
@@ -625,7 +622,7 @@ extension LanguageSupport {
             title: BuildMessage.text(of: said, "title"),
             kind: BuildMessage.text(of: said, "kind"),
             edits: edits(changes, in: document),
-            isPreferred: field(said, "isPreferred").flatMap { asBool($0) } ?? false
+            isPreferred: said["isPreferred"]?.bool ?? false
         )]
     }
 }

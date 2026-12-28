@@ -45,9 +45,6 @@ final class FileActions: ProjectPart {
     var held: String[] = []
     var heldIsCut: Bool = false
 
-    // Gives files to the system's clipboard, where Platform cannot.
-    let commands: Commands = Commands()
-
     // What is being copied, under the tree until it is there (CopyNotice);
     // empty while nothing is, and for as long as it is nearly at once.
     let copying: Signal<String> = Signal("")
@@ -416,23 +413,7 @@ final class FileActions: ProjectPart {
             return
         }
 
-        #if os(macos)
-        if files.count > 1 {
-            // Workaround: https://github.com/SableLang/Platform/issues/1120
-            // (https://github.com/SableLang/Den/issues/253).
-            clipboard?()?.write(text)
-            commands.stop()
-            commands.run(ClipboardFiles.command(files), in: "\(project.root)", then: [weak self] { isDone, lines in
-                if !isDone {
-                    self?.log?("The files copied could not be given to Finder: \(lines.joined(separator: " "))", "warning")
-                }
-            })
-
-            return
-        }
-        #endif
-
-        system.clipboard.setContents(ClipboardContents(text: text, data: [ClipboardFiles.type: ClipboardFiles.list(files).utf8Bytes()]))
+        system.clipboard.setContents(ClipboardContents(text: text, files: files.map { FilePath($0) }))
     }
 
     // What there is to paste, and whether it was cut: what was copied or cut
@@ -444,8 +425,8 @@ final class FileActions: ProjectPart {
             return (held.filter { FileWork.exists($0) }, heldIsCut)
         }
 
-        if let system = platform, system.has(.Clipboard), let list = system.clipboard.data(format: ClipboardFiles.type) {
-            let files = ClipboardFiles.paths(.fromUtf8Lossy(list)).filter { FileWork.exists($0) }
+        if let system = platform, system.has(.Clipboard) {
+            let files = system.clipboard.files().map { "\($0)" }.filter { FileWork.exists($0) }.toArray()
             if !files.isEmpty {
                 return (files, false)
             }
@@ -611,10 +592,9 @@ final class FileActions: ProjectPart {
 
     // ---- Once a frame ------------------------------------------------------------
 
-    // What was copied, gone on with; what is typed in a rename's field, said of; a new row whose field was
-    // closed with Escape, taken away.
+    // What was copied, gone on with; what is typed in a rename's field, said
+    // of; a new row whose field was closed with Escape, taken away.
     fn poll() {
-        commands.poll()
         work.poll()
         sayCopying()
         followNaming()
@@ -627,7 +607,6 @@ final class FileActions: ProjectPart {
     }
 
     fn close() {
-        commands.stop()
         work.close()
         sayCopying()
     }

@@ -46,14 +46,14 @@ public struct DocPackage: Sendable {
     }
 
     public static fn read(_ written: String, name: String, version: String) -> DocPackage? {
-        guard let said = try? parse(written), let listed = field(said, "symbols") else {
+        guard let said = try? JsonValue.parse(written), let listed = said["symbols"] else {
             return none
         }
 
         var made = DocPackage(name: name, version: version)
         var owners: [String: String] = [:]
         var conforms: [String: String[]] = [:]
-        for each in itemsOf(field(said, "relationships") ?? .Null) {
+        for each in said["relationships"]?.items ?? [] {
             let source = PackageTree.word(each, "source")
             let target = PackageTree.word(each, "target")
             if PackageTree.word(each, "kind") == "conformsTo" {
@@ -63,14 +63,14 @@ public struct DocPackage: Sendable {
             }
         }
 
-        for each in itemsOf(field(said, "modules") ?? .Null) {
+        for each in said["modules"]?.items ?? [] {
             let moduleName = PackageTree.word(each, "name")
             made.modules.append(moduleName)
             made.add(DocSymbol(moduleName: moduleName, text: PackageTree.word(each, "doc")))
         }
 
         made.modules.sort()
-        for each in itemsOf(listed) {
+        for each in listed.items ?? [] {
             let id = PackageTree.word(each, "id")
             let moduleName = PackageTree.word(each, "module")
             var symbol = DocSymbol(

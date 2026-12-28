@@ -55,23 +55,23 @@ public struct RequestHistory: Sendable {
 
     /// Read from what `json` wrote; nothing where it cannot be read.
     public init(json written: String) {
-        guard let value = try? parse(written) else {
+        guard let value = try? JsonValue.parse(written) else {
             return
         }
 
         let word: (JsonValue, String) -> String = { from, key in
-            field(from, key).flatMap { asText($0) } ?? ""
+            from[key]?.string ?? ""
         }
 
         let count: (JsonValue, String) -> Int = { from, key in
-            field(from, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+            from[key]?.int ?? 0
         }
 
-        for pair in itemsOf(field(value, "environments") ?? .Null) {
+        for pair in value["environments"]?.items ?? [] {
             chosen.append(RequestVariable(word(pair, "project"), word(pair, "name")))
         }
 
-        for one in itemsOf(field(value, "answers") ?? .Null) {
+        for one in value["answers"]?.items ?? [] {
             var answer = RequestAnswer()
             answer.status = count(one, "status")
             answer.reason = word(one, "reason")
@@ -79,12 +79,12 @@ public struct RequestHistory: Sendable {
             answer.failure = word(one, "failure")
             answer.note = word(one, "note")
             answer.body = word(one, "body").utf8Bytes()
-            answer.isCut = field(one, "cut").flatMap { asBool($0) } ?? false
-            for step in itemsOf(field(one, "timing") ?? .Null) {
+            answer.isCut = one["cut"]?.bool ?? false
+            for step in one["timing"]?.items ?? [] {
                 answer.timing.append(RequestTiming(word(step, "name"), count(step, "microseconds")))
             }
 
-            for pair in itemsOf(field(one, "fields") ?? .Null) {
+            for pair in one["fields"]?.items ?? [] {
                 answer.fields.append(RequestVariable(word(pair, "name"), word(pair, "value")))
             }
 
@@ -96,28 +96,28 @@ public struct RequestHistory: Sendable {
         get {
             var made: JsonValue[] = []
             for each in records {
-                let fields = each.answer.fields.map { object([member("name", text($0.name)), member("value", text($0.value))]) }
-                let timing = each.answer.timing.map { object([member("name", text($0.name)), member("microseconds", integer($0.microseconds))]) }
-                made.append(object([
-                    member("file", text(each.file)),
-                    member("title", text(each.title)),
-                    member("request", text(each.written)),
-                    member("environment", text(each.environment)),
-                    member("at", integer(each.at)),
-                    member("status", integer(each.answer.status)),
-                    member("reason", text(each.answer.reason)),
-                    member("milliseconds", integer(each.answer.milliseconds)),
-                    member("timing", array(timing)),
-                    member("failure", text(each.answer.failure)),
-                    member("note", text(each.answer.note)),
-                    member("fields", array(fields)),
-                    member("cut", boolean(each.answer.isCut)),
-                    member("body", text(each.answer.text)),
+                let fields = each.answer.fields.map { JsonValue.Object(members: [Member("name", .Text(value: $0.name)), Member("value", .Text(value: $0.value))]) }
+                let timing = each.answer.timing.map { JsonValue.Object(members: [Member("name", .Text(value: $0.name)), Member("microseconds", .integer($0.microseconds))]) }
+                made.append(.Object(members: [
+                    Member("file", .Text(value: each.file)),
+                    Member("title", .Text(value: each.title)),
+                    Member("request", .Text(value: each.written)),
+                    Member("environment", .Text(value: each.environment)),
+                    Member("at", .integer(each.at)),
+                    Member("status", .integer(each.answer.status)),
+                    Member("reason", .Text(value: each.answer.reason)),
+                    Member("milliseconds", .integer(each.answer.milliseconds)),
+                    Member("timing", .Array(items: timing)),
+                    Member("failure", .Text(value: each.answer.failure)),
+                    Member("note", .Text(value: each.answer.note)),
+                    Member("fields", .Array(items: fields)),
+                    Member("cut", .Bool(value: each.answer.isCut)),
+                    Member("body", .Text(value: each.answer.text)),
                 ]))
             }
 
-            let environments = chosen.map { object([member("project", text($0.name)), member("name", text($0.value))]) }
-            return render(object([member("environments", array(environments)), member("answers", array(made))]))
+            let environments = chosen.map { JsonValue.Object(members: [Member("project", .Text(value: $0.name)), Member("name", .Text(value: $0.value))]) }
+            return JsonValue.Object(members: [Member("environments", .Array(items: environments)), Member("answers", .Array(items: made))]).text()
         }
     }
 

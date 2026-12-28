@@ -56,7 +56,7 @@ final class Notebooks: ProjectPart {
     var document: OpenDocument? = none
     var editing: NotebookCellEdit[] = []
     var written: String = ""
-    var watching: Int = 0
+    var watching: Subscription? = none
     var focused: Int = 0
 
     // Changes as cells are added, removed, moved or read again.
@@ -157,9 +157,7 @@ final class Notebooks: ProjectPart {
             return
         }
 
-        if let before = document {
-            before.buffer.stopObserving(watching)
-        }
+        watching?.cancel()
 
         document = shown
         guard let now = shown else {

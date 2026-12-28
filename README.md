@@ -15,7 +15,7 @@ Windows build but are less tried.
 
 You need:
 
-- **Sable 0.26.0**, from the installer (`~/.sable/bin/sable`). A project that
+- **Sable 0.27.0**, from the installer (`~/.sable/bin/sable`). A project that
   pins another version offers to install it.
 - **git**, for Source Control.
 - **lldb-dap**, for debugging: it comes with Xcode's command line tools on a
@@ -97,9 +97,7 @@ setting, or any `sable …` you type.
   The button under the tree adds the standard library's functions.
 - **Types:** Type Hierarchy (⌃⌘T) shows what a type is a kind of, what is a
   kind of it, and the members of each. A protocol or a class of a dependency
-  shows the types of your project that are one directly. In a workspace, ask
-  where a type is used to find those of the other members: asked where it is
-  declared, the list has its own member's alone.
+  shows the types of your project that are one directly.
 - These three are in the Relations navigator, which says when a file it lists
   has changed since; Ask Again brings it up to date.
 - **The jump bar** ends with the type and the member the caret is in. Press a
@@ -289,8 +287,9 @@ In an `.axml` or `.acss` file, with nothing to install:
   Copy, Paste and Duplicate**, and **drag** files onto a folder (with ⌥ held they are copied). ⌘Z in the
   navigator undoes the last of these, and puts back a file that was replaced.
   Open tabs and breakpoints follow a rename or a move.
-  **With Finder:** drop files from it on a folder in the navigator to copy them
-  in, copy there and paste here, or the other way round. Dropped anywhere else
+  **With Finder** (or Explorer): drop files from it on a folder in the
+  navigator to copy them in, copy there and paste here, or the other way
+  round. Dropped anywhere else
   on the window they open. While a big folder is being copied you can go on
   working: how far it is shows under the tree, with Stop.
   **Select several** with ⇧ or ⌘ and a click, with ⇧ and the arrows, or all
@@ -838,8 +837,6 @@ Each has an issue with what it will take.
   write them.
 - **Snippets:** dragging one into the editor
   ([#156](https://github.com/SableLang/Den/issues/156)).
-- **Files:** copying them to Windows' Explorer and back
-  ([Platform#1120](https://github.com/SableLang/Platform/issues/1120)).
 - **More of the terminal** ([#13](https://github.com/SableLang/Den/issues/13)):
   several at once and side by side, ⌘-click on a file's path, Open in
   Terminal, its settings, and Windows, which has none yet

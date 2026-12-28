@@ -108,53 +108,53 @@ public struct ProjectSettings: Sendable {
                 }
             }
 
-            return renderWith(object([
-                member("breakpoints", array(listed)),
-                member("breakpointsActive", boolean(areActive)),
-                member("watches", array(watches.map { text($0) })),
-                member("schemes", array(schemes.filter { !$0.isShared }.map { SchemeFile.json($0) })),
-                member("chosen", text(chosen)),
-                member("destination", text(destination)),
-                member("swaps", array(swaps.map { object([member("manifest", text($0.manifest)), member("name", text($0.name)), member("kind", text($0.kind)), member("was", text($0.was)), member("now", text($0.now))]) })),
-                member("bookmarks", array(bookmarks.map { object([member("path", text($0.path)), member("line", integer($0.line)), member("text", text($0.text)), member("name", text($0.name))]) })),
-            ]), pretty(2))
+            return JsonValue.Object(members: [
+                Member("breakpoints", .Array(items: listed)),
+                Member("breakpointsActive", .Bool(value: areActive)),
+                Member("watches", .Array(items: watches.map { JsonValue.Text(value: $0) })),
+                Member("schemes", .Array(items: schemes.filter { !$0.isShared }.map { SchemeFile.json($0) })),
+                Member("chosen", .Text(value: chosen)),
+                Member("destination", .Text(value: destination)),
+                Member("swaps", .Array(items: swaps.map { JsonValue.Object(members: [Member("manifest", .Text(value: $0.manifest)), Member("name", .Text(value: $0.name)), Member("kind", .Text(value: $0.kind)), Member("was", .Text(value: $0.was)), Member("now", .Text(value: $0.now))]) })),
+                Member("bookmarks", .Array(items: bookmarks.map { JsonValue.Object(members: [Member("path", .Text(value: $0.path)), Member("line", .integer($0.line)), Member("text", .Text(value: $0.text)), Member("name", .Text(value: $0.name))]) })),
+            ]).text(options: pretty(2))
         }
     }
 
     static fn json(_ one: Breakpoint) -> JsonValue {
-        var members = [member("enabled", boolean(one.isEnabled))]
+        var members = [Member("enabled", .Bool(value: one.isEnabled))]
         if one.line > 0 {
-            members.append(member("line", integer(one.line)))
+            members.append(Member("line", .integer(one.line)))
         }
 
         for (key, value) in [("path", one.path), ("function", one.function), ("condition", one.condition), ("hitCount", one.hitCount), ("message", one.message), ("after", one.after), ("thread", one.thread), ("group", one.group)] {
             if !value.isEmpty {
-                members.append(member(key, text(value)))
+                members.append(Member(key, .Text(value: value)))
             }
         }
 
         if let type = one.error {
-            members.append(member("error", text(type)))
+            members.append(Member("error", .Text(value: type)))
         }
 
         if one.isOnce {
-            members.append(member("once", boolean(true)))
+            members.append(Member("once", .Bool(value: true)))
         }
 
-        return object(members)
+        return .Object(members: members)
     }
 
     /// Them as they were written; none of it for what is no such thing.
     public static fn read(_ written: String) -> ProjectSettings {
         var made = ProjectSettings()
-        guard let said = try? parse(written) else {
+        guard let said = try? JsonValue.parse(written) else {
             return made
         }
 
-        let list = itemsOf(field(said, "breakpoints") ?? .Null)
+        let list = said["breakpoints"]?.items ?? []
         var id = 1
         for each in list {
-            var one = Breakpoint(id, path: word(each, "path"), line: field(each, "line").flatMap { asInteger($0, as: Int.self) } ?? 0)
+            var one = Breakpoint(id, path: word(each, "path"), line: each["line"]?.int ?? 0)
             one.function = word(each, "function")
             one.isEnabled = flag(each, "enabled", otherwise: true)
             one.condition = word(each, "condition")
@@ -164,7 +164,7 @@ public struct ProjectSettings: Sendable {
             one.thread = word(each, "thread")
             one.group = word(each, "group")
             one.isOnce = flag(each, "once", otherwise: false)
-            one.error = field(each, "error").flatMap { asText($0) }
+            one.error = each["error"]?.string
             if one.error != none || !one.function.isEmpty || (!one.path.isEmpty && one.line > 0) {
                 made.breakpoints.append(one)
                 id += 1
@@ -172,16 +172,16 @@ public struct ProjectSettings: Sendable {
         }
 
         made.areActive = flag(said, "breakpointsActive", otherwise: true)
-        made.watches = itemsOf(field(said, "watches") ?? .Null).map { asText($0) ?? "" }.filter { !$0.isEmpty }
-        made.schemes = itemsOf(field(said, "schemes") ?? .Null).map { SchemeFile.read($0) }
+        made.watches = (said["watches"]?.items ?? []).map { $0.string ?? "" }.filter { !$0.isEmpty }
+        made.schemes = (said["schemes"]?.items ?? []).map { SchemeFile.read($0) }
         made.chosen = word(said, "chosen")
         made.destination = word(said, "destination")
-        made.swaps = itemsOf(field(said, "swaps") ?? .Null).map { SwappedDependency(manifest: word($0, "manifest"), name: word($0, "name"), kind: word($0, "kind"), was: word($0, "was"), now: word($0, "now")) }
-        made.bookmarks = itemsOf(field(said, "bookmarks") ?? .Null).map { Bookmark(path: word($0, "path"), line: field($0, "line").flatMap { asInteger($0, as: Int.self) } ?? 0, text: word($0, "text"), name: word($0, "name")) }.filter { !$0.path.isEmpty && $0.line > 0 }
+        made.swaps = (said["swaps"]?.items ?? []).map { SwappedDependency(manifest: word($0, "manifest"), name: word($0, "name"), kind: word($0, "kind"), was: word($0, "was"), now: word($0, "now")) }
+        made.bookmarks = (said["bookmarks"]?.items ?? []).map { Bookmark(path: word($0, "path"), line: $0["line"]?.int ?? 0, text: word($0, "text"), name: word($0, "name")) }.filter { !$0.path.isEmpty && $0.line > 0 }
         return made
     }
 
-    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    static fn word(_ value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 
-    static fn flag(_ value: JsonValue, _ key: String, otherwise: Bool) -> Bool => field(value, key).flatMap { asBool($0) } ?? otherwise
+    static fn flag(_ value: JsonValue, _ key: String, otherwise: Bool) -> Bool => value[key]?.bool ?? otherwise
 }

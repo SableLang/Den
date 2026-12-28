@@ -30,7 +30,7 @@ public struct HeapRetainer: Sendable {
 
     public static fn read(_ said: DiagAnswer) -> HeapRetainer[] {
         return said.objects("retainer").map { one in
-            let steps = (field(one, "path").map { itemsOf($0) } ?? []).map { RetainerStep(type: DiagAnswer.text($0, "typeName") ?? "", field: DiagAnswer.text($0, "field") ?? "") }
+            let steps = (one["path"]?.items ?? []).map { RetainerStep(type: DiagAnswer.text($0, "typeName") ?? "", field: DiagAnswer.text($0, "field") ?? "") }
             return HeapRetainer(retained: DiagAnswer.number(one, "retained"), own: DiagAnswer.number(one, "own"), steps: steps)
         }
     }

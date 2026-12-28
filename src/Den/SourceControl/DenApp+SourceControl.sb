@@ -194,12 +194,12 @@ extension DenApp {
         git.run(["show", ":\(inside)"], quietly: true) { result in
             let index = result.succeeded ? result.output : ""
             let changes = CodeDiff(original: index, modified: text, ignoreTrimWhitespace: false).changes
-            guard let change = changes.first(where: { line >= $0.modifiedStart && line < ($0.modifiedEnd == $0.modifiedStart ? $0.modifiedStart + 1 : $0.modifiedEnd) }) else {
+            guard let change = changes.first(where: { line >= $0.modified.lowerBound && line < ($0.isDeletion ? $0.modified.lowerBound + 1 : $0.modified.upperBound) }) else {
                 app.console.write("\(given == none ? "The caret's line" : "The change") is not changed from what is staged", kind: "warning")
                 return
             }
 
-            let patch = GitPatch.of(path: inside, before: GitPatch.lines(index), after: GitPatch.lines(text), start: change.originalStart, end: change.originalEnd, newStart: change.modifiedStart, newEnd: change.modifiedEnd, isEnded: GitPatch.ends(index), isNewEnded: GitPatch.ends(text))
+            let patch = GitPatch.of(path: inside, before: GitPatch.lines(index), after: GitPatch.lines(text), start: change.original.lowerBound, end: change.original.upperBound, newStart: change.modified.lowerBound, newEnd: change.modified.upperBound, isEnded: GitPatch.ends(index), isNewEnded: GitPatch.ends(text))
             app.repository.run(["apply", "--cached", "--unidiff-zero", "-"], input: patch)
         }
     }
@@ -214,23 +214,23 @@ extension DenApp {
 
         let old = GitPatch.lines(head)
         var put = ""
-        for at in change.originalStart..<change.originalEnd {
+        for at in change.original {
             if at < old.count {
                 put += "\(old[at])\n"
             }
         }
 
         let lines = view.buffer.lineCount
-        let start = TextPosition(line: change.modifiedStart, column: 0)
-        let end = change.modifiedEnd < lines ? TextPosition(line: change.modifiedEnd, column: 0) : TextPosition(line: lines - 1, column: view.buffer.lines[lines - 1].count)
-        if change.modifiedEnd >= lines && put.hasSuffix("\n") {
+        let start = TextPosition(line: change.modified.lowerBound, column: 0)
+        let end = change.modified.upperBound < lines ? TextPosition(line: change.modified.upperBound, column: 0) : TextPosition(line: lines - 1, column: view.buffer.lines[lines - 1].count)
+        if change.modified.upperBound >= lines && put.hasSuffix("\n") {
             put = String(put.dropLast(1))
-            if change.modifiedStart >= lines {
+            if change.modified.lowerBound >= lines {
                 put = "\n\(put)"
             }
         }
 
-        view.move(to: change.modifiedStart >= lines ? end : start)
+        view.move(to: change.modified.lowerBound >= lines ? end : start)
         view.move(to: end, extending: true)
         view.insert(put)
     }

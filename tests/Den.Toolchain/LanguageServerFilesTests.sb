@@ -20,8 +20,8 @@ async fn wait(_ server: LanguageServer, until done: () -> Bool) {
 }
 
 fn at(_ path: String, _ line: Int, _ unit: Int) -> Member[] => [
-    member("textDocument", object([member("uri", .Text(value: FileUri.of(path)))])),
-    member("position", ServerPlace(line: line, unit: unit).json),
+    Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(path)))])),
+    Member("position", ServerPlace(line: line, unit: unit).json),
 ]
 
 @test(timeout: .seconds(240))
@@ -40,28 +40,28 @@ fn whatItNamesIsTheFileAsDenHasIt() async {
     var wrong: String[] = []
     server.ended = { ended = $0 }
     server.told = { method, said in
-        if method == "textDocument/publishDiagnostics", !itemsOf(field(said, "diagnostics") ?? .Null).isEmpty {
-            wrong.append(FileUri.path(field(said, "uri").flatMap { asText($0) } ?? "") ?? "")
+        if method == "textDocument/publishDiagnostics", !(said["diagnostics"]?.items ?? []).isEmpty {
+            wrong.append(FileUri.path(said["uri"]?.string ?? "") ?? "")
         }
     }
 
-    server.notify("textDocument/didOpen", object([member("textDocument", object([member("uri", .Text(value: FileUri.of(path))), member("languageId", .Text(value: "sable")), member("version", integer(1)), member("text", .Text(value: text))]))]))
+    server.notify("textDocument/didOpen", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(path))), Member("languageId", .Text(value: "sable")), Member("version", .integer(1)), Member("text", .Text(value: text))]))]))
     await wait(server, until: { !wrong.isEmpty })
     expect(wrong.first == path, "\(wrong) \(ended)")
 
     var answer: JsonValue? = none
-    server.request("textDocument/definition", object(at(path, 4, 27))) { answer = $0 ?? .Null }
+    server.request("textDocument/definition", .Object(members: at(path, 4, 27))) { answer = $0 ?? .Null }
     await wait(server, until: { answer != none })
     let places = ServerLocation.all(in: answer ?? .Null)
     expect(places.map { $0.path } == [path], "\(places) \(ended)")
 
     // As the file is once the error is mended.
-    server.notify("textDocument/didChange", object([member("textDocument", object([member("uri", .Text(value: FileUri.of(path))), member("version", integer(2))])), member("contentChanges", array([object([member("text", .Text(value: text.replacing("wrong", with: "1")))])]))]))
+    server.notify("textDocument/didChange", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(path))), Member("version", .integer(2))])), Member("contentChanges", .Array(items: [.Object(members: [Member("text", .Text(value: text.replacing("wrong", with: "1")))])]))]))
     var renamed: JsonValue? = none
     var refusal = ""
     var asked = at(path, 2, 10)
-    asked.append(member("newName", .Text(value: "uno")))
-    server.request("textDocument/rename", object(asked), refused: {
+    asked.append(Member("newName", .Text(value: "uno")))
+    server.request("textDocument/rename", .Object(members: asked), refused: {
         refusal = $0
         renamed = .Null
     }) { renamed = $0 ?? .Null }

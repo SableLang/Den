@@ -6,7 +6,7 @@ import Sable.Serialize.Json
 
 // The subtypes and the callers of what is declared outside the package,
 // which the server leaves out of its hierarchies: made of the implementations
-// and the uses it does find. A workaround: Rikarin/Sable#3133,
+// and the uses it does find. A workaround: Rikarin/Sable#6522,
 // SableLang/Den#256.
 extension LanguageSupport {
     // What conforms to or derives from the type at a place.
@@ -72,7 +72,7 @@ extension LanguageSupport {
         var made: (ServerLocation, ServerLocation)[] = []
         var left = paths.count
         for path in paths {
-            running.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(path)))]))])) { answer in
+            running.request("textDocument/documentSymbol", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(path)))]))])) { answer in
                 let symbols = FileSymbol.all(in: answer ?? .Null)
                 for use in uses where use.path == path {
                     if let around = FileSymbol.chain(at: use.range.start.line, in: symbols).last {
@@ -98,9 +98,9 @@ extension LanguageSupport {
         var made: HierarchyItem?[] = places.map { _ in none }
         var left = places.count
         for (at, place) in places.enumerated() {
-            running.request(method, object([
-                member("textDocument", object([member("uri", text(FileUri.of(place.path)))])),
-                member("position", place.range.start.json),
+            running.request(method, .Object(members: [
+                Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(place.path)))])),
+                Member("position", place.range.start.json),
             ])) { answer in
                 made[at] = HierarchyItem.all(in: answer ?? .Null).first
                 left -= 1

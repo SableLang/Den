@@ -8,7 +8,7 @@ import Sable.Serialize.Json
 /// `imports`, or empty for code.
 ///
 /// ```sable
-/// let said = try! parse("[{\"startLine\":3,\"endLine\":5},{\"startLine\":0,\"endLine\":1,\"kind\":\"comment\"}]")
+/// let said = try! JsonValue.parse("[{\"startLine\":3,\"endLine\":5},{\"startLine\":0,\"endLine\":1,\"kind\":\"comment\"}]")
 /// let ranges = FoldRange.all(in: said)
 /// assert(ranges.map { $0.start } == [0, 3] && ranges[0].isComment)
 ///
@@ -34,11 +34,11 @@ public struct FoldRange: Sendable {
     /// Those of an answer, in the order of their first lines.
     public static fn all(in value: JsonValue) -> FoldRange[] {
         var made: FoldRange[] = []
-        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
-            let start = field(each, "startLine").flatMap { asInteger($0, as: Int.self) } ?? 0
-            let end = field(each, "endLine").flatMap { asInteger($0, as: Int.self) } ?? 0
+        for each in value.items ?? [] {
+            let start = each["startLine"]?.int ?? 0
+            let end = each["endLine"]?.int ?? 0
             if end > start {
-                made.append(FoldRange(start: start, end: end, kind: field(each, "kind").flatMap { asText($0) } ?? ""))
+                made.append(FoldRange(start: start, end: end, kind: each["kind"]?.string ?? ""))
             }
         }
 

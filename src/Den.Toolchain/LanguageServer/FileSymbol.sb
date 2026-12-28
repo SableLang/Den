@@ -7,7 +7,7 @@ import Sable.Serialize.Json
 ///
 /// ```sable
 /// let line = { (n: Int) in "{\"start\":{\"line\":\(n),\"character\":0},\"end\":{\"line\":\(n + 4),\"character\":1}}" }
-/// let said = try! parse("[{\"name\":\"Box\",\"kind\":5,\"range\":\(line(2)),\"selectionRange\":\(line(2)),\"children\":[{\"name\":\"take\",\"detail\":\"fn()\",\"kind\":6,\"range\":\(line(3)),\"selectionRange\":\(line(3))}]}]")
+/// let said = try! JsonValue.parse("[{\"name\":\"Box\",\"kind\":5,\"range\":\(line(2)),\"selectionRange\":\(line(2)),\"children\":[{\"name\":\"take\",\"detail\":\"fn()\",\"kind\":6,\"range\":\(line(3)),\"selectionRange\":\(line(3))}]}]")
 /// let all = FileSymbol.all(in: said)
 /// assert(all[0].name == "Box" && all[0].children[0].name == "take")
 /// assert(FileSymbol.chain(at: 4, in: all).map { $0.name } == ["Box", "take"])
@@ -28,18 +28,18 @@ public struct FileSymbol: Sendable {
 
     public static fn all(in value: JsonValue) -> FileSymbol[] {
         var made: FileSymbol[] = []
-        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
-            guard let name = field(each, "name").flatMap({ asText($0) }) else {
+        for each in value.items ?? [] {
+            guard let name = each["name"]?.string else {
                 continue
             }
 
             made.append(FileSymbol(
                 name: name,
-                detail: field(each, "detail").flatMap { asText($0) } ?? "",
-                kind: field(each, "kind").flatMap { asInteger($0, as: Int.self) } ?? 0,
-                range: .read(field(each, "range")),
-                named: .read(field(each, "selectionRange") ?? field(each, "range")),
-                children: all(in: field(each, "children") ?? .Null)
+                detail: each["detail"]?.string ?? "",
+                kind: each["kind"]?.int ?? 0,
+                range: .read(each["range"]),
+                named: .read(each["selectionRange"] ?? each["range"]),
+                children: all(in: each["children"] ?? .Null)
             ))
         }
 

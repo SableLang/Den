@@ -21,13 +21,13 @@ public struct SableAnswer {
         var made: (String, JsonValue)[] = []
         var said: String[] = []
         for line in lines {
-            guard line.hasPrefix("{\"type\""), let one = try? parse(line), let kind = field(one, "type").flatMap({ asText($0) }) else {
+            guard line.hasPrefix("{\"type\""), let one = try? JsonValue.parse(line), let kind = one["type"]?.string else {
                 said.append(line)
                 continue
             }
 
             made.append((kind, one))
-            if let words = (field(one, "rendered") ?? field(one, "text")).flatMap({ asText($0) }) {
+            if let words = (one["rendered"] ?? one["text"])?.string {
                 said.append(words)
             }
         }
@@ -100,5 +100,5 @@ public struct SableAnswer {
         return at.flatMap { said[$0].contains(": git ") && said[$0].hasSuffix(" failed:") ? $0 : none }
     }
 
-    static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    static fn text(_ value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 }

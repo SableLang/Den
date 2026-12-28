@@ -9,7 +9,7 @@ import Sable.Serialize.Json
 // Going from a name to where it is declared or used, in whatever file that
 // is.
 extension LanguageSupport {
-    static var declared: Member => member("context", object([member("includeDeclaration", boolean(true))]))
+    static var declared: Member => Member("context", .Object(members: [Member("includeDeclaration", .Bool(value: true))]))
 
     // Where the name at a place is declared. Each is named by its path, in
     // this file too, so that `DenApp` goes there and Back comes back. At the
@@ -68,8 +68,8 @@ extension LanguageSupport {
         }
 
         tell(document)
-        server?.request("textDocument/references", object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+        server?.request("textDocument/references", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
             at(position, document.buffer),
             LanguageSupport.declared,
         ])) { answer in
@@ -84,9 +84,9 @@ extension LanguageSupport {
             return
         }
 
-        running.request("workspace/symbol", object([member("query", text("extension \(name)"))])) { answer in
-            let named = itemsOf(answer ?? .Null).filter { field($0, "name").flatMap { asText($0) } == "extension \(name)" }
-            then(named.flatMap { ServerLocation.all(in: field($0, "location") ?? .Null) }.toArray())
+        running.request("workspace/symbol", .Object(members: [Member("query", .Text(value: "extension \(name)"))])) { answer in
+            let named = (answer?.items ?? []).filter { $0["name"]?.string == "extension \(name)" }
+            then(named.flatMap { ServerLocation.all(in: $0["location"] ?? .Null) }.toArray())
         }
     }
 
@@ -101,15 +101,15 @@ extension LanguageSupport {
         var paths: String[] = []
         for each in found where !paths.contains(each.path) && each.path.hasSuffix(".sb") {
             paths.append(each.path)
-            running.request("textDocument/documentHighlight", object([
-                member("textDocument", object([member("uri", text(FileUri.of(each.path)))])),
-                member("position", each.range.start.json),
+            running.request("textDocument/documentHighlight", .Object(members: [
+                Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(each.path)))])),
+                Member("position", each.range.start.json),
             ])) { answer in
                 var how: [String: String] = [:]
                 let buffer = support.buffer(of: each.path)
-                for mark in itemsOf(answer ?? .Null) {
-                    let level = field(mark, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1
-                    let place = support.range(.read(field(mark, "range")), in: buffer)
+                for mark in answer?.items ?? [] {
+                    let level = mark["kind"]?.int ?? 1
+                    let place = support.range(.read(mark["range"]), in: buffer)
                     let start = place.start
                     let line = buffer.line(start.line)
                     // Rikarin/Sable#4489, SableLang/Den#257.
@@ -171,14 +171,14 @@ extension LanguageSupport {
     // Finds what the project declares by a name.
     fn symbols(named query: String, _ then: @escaping (PaletteItem[]) -> Void) {
         let support = self
-        server?.request("workspace/symbol", object([member("query", text(query))])) { answer in
+        server?.request("workspace/symbol", .Object(members: [Member("query", .Text(value: query))])) { answer in
             var items: PaletteItem[] = []
-            for each in itemsOf(answer ?? .Null) {
+            for each in answer?.items ?? [] {
                 if items.count == LanguageSupport.symbolsAtMost {
                     break
                 }
 
-                if let target = field(each, "location").flatMap({ ServerLocation.all(in: $0).first }) {
+                if let target = each["location"].flatMap({ ServerLocation.all(in: $0).first }) {
                     items.append(support.item(each, detail: support.project.shortened(target.path), target))
                 }
             }
@@ -191,9 +191,9 @@ extension LanguageSupport {
     fn symbols(of document: OpenDocument, _ then: @escaping (PaletteItem[]) -> Void) {
         let support = self
         tell(document)
-        server?.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])) { answer in
+        server?.request("textDocument/documentSymbol", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))]))])) { answer in
             var items: PaletteItem[] = []
-            support.collect(itemsOf(answer ?? .Null), "", document.path, &items)
+            support.collect(answer?.items ?? [], "", document.path, &items)
             then(items)
         }
     }
@@ -202,14 +202,14 @@ extension LanguageSupport {
         for each in symbols {
             let name = BuildMessage.text(of: each, "name")
             let detail = BuildMessage.text(of: each, "detail")
-            items.append(item(each, detail: owner.isEmpty ? detail : (detail.isEmpty ? owner : "\(detail) — \(owner)"), ServerLocation(path: path, range: .read(field(each, "selectionRange")))))
-            collect(itemsOf(field(each, "children") ?? .Null), owner.isEmpty ? name : "\(owner).\(name)", path, &items)
+            items.append(item(each, detail: owner.isEmpty ? detail : (detail.isEmpty ? owner : "\(detail) — \(owner)"), ServerLocation(path: path, range: .read(each["selectionRange"]))))
+            collect(each["children"]?.items ?? [], owner.isEmpty ? name : "\(owner).\(name)", path, &items)
         }
     }
 
     fn item(_ symbol: JsonValue, detail: String, _ target: ServerLocation) -> PaletteItem {
         let support = self
-        let kind = field(symbol, "kind").flatMap { asInteger($0, as: Int.self) } ?? 0
+        let kind = symbol["kind"]?.int ?? 0
         return PaletteItem { title: BuildMessage.text(of: symbol, "name"), detail: detail, icon: SymbolIcon.of(kind), run: { support.go(to: target) }, line: target.range.start.line }
     }
 }

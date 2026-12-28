@@ -28,7 +28,7 @@ extension DenApp {
         command("showBase", "Show What Both Were Made From", menu, when: merging) {
             if let merge = app.merging {
                 merge.showsBase.value = !merge.showsBase.peek()
-                merge.view.baseShown = merge.showsBase.peek()
+                merge.view.showsBase = merge.showsBase.peek()
             }
         }
 
@@ -238,8 +238,8 @@ extension DenApp {
         }
 
         let app = self
-        let isRemoved = merge.isRemoved
-        if !isRemoved && !write(merge.view.mergedText, to: merge.path) {
+        let text = merge.view.mergedText
+        if let kept = text, !write(kept, to: merge.path) {
             return
         }
 
@@ -250,7 +250,7 @@ extension DenApp {
             return
         }
 
-        git.run([isRemoved ? "rm" : "add", "--", merge.relative]) { result in
+        git.run([text == none ? "rm" : "add", "--", merge.relative]) { result in
             if result.succeeded {
                 tab.dirty.value = false
                 app.documents?.remove(tab)

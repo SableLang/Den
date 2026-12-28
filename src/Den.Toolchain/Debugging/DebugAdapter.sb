@@ -82,7 +82,7 @@ public final class DebugAdapter: DebugWire {
 
         asked += 1
         pending[asked] = answer
-        send([member("seq", integer(asked)), member("type", text("request")), member("command", text(command)), member("arguments", arguments)])
+        send([Member("seq", .integer(asked)), Member("type", .Text(value: "request")), Member("command", .Text(value: command)), Member("arguments", arguments)])
     }
 
     /// Hears what it has said since the last time.
@@ -90,7 +90,7 @@ public final class DebugAdapter: DebugWire {
         while let event = events.dequeue() {
             match event {
                 case .Sent(let said) => {
-                    if let message = try? parse(said) {
+                    if let message = try? JsonValue.parse(said) {
                         hear(message)
                     }
                 }
@@ -119,7 +119,7 @@ public final class DebugAdapter: DebugWire {
     fn hear(_ message: JsonValue) {
         match BuildMessage.text(of: message, "type") {
             case "response" => {
-                let id = field(message, "request_seq").flatMap { asInteger($0, as: Int.self) } ?? 0
+                let id = message["request_seq"]?.int ?? 0
                 if let answer = pending[id] {
                     pending[id] = none
                     answer(.read(message))
@@ -127,7 +127,7 @@ public final class DebugAdapter: DebugWire {
             }
             case "event" => {
                 if let tell = told {
-                    tell(BuildMessage.text(of: message, "event"), field(message, "body") ?? .Null)
+                    tell(BuildMessage.text(of: message, "event"), message["body"] ?? .Null)
                 }
             }
             case _ => {
@@ -136,18 +136,18 @@ public final class DebugAdapter: DebugWire {
                 // terminal through lldb (`DebugLaunch.terminal`).
                 asked += 1
                 send([
-                    member("seq", integer(asked)),
-                    member("type", text("response")),
-                    member("request_seq", field(message, "seq") ?? .Null),
-                    member("command", field(message, "command") ?? .Null),
-                    member("success", boolean(false)),
-                    member("message", text("not supported")),
+                    Member("seq", .integer(asked)),
+                    Member("type", .Text(value: "response")),
+                    Member("request_seq", message["seq"] ?? .Null),
+                    Member("command", message["command"] ?? .Null),
+                    Member("success", .Bool(value: false)),
+                    Member("message", .Text(value: "not supported")),
                 ])
             }
         }
     }
 
     fn send(_ members: Member[]) {
-        outgoing.trySend(ServerFrames.framed(render(object(members))))
+        outgoing.trySend(ServerFrames.framed(JsonValue.Object(members: members).text()))
     }
 }

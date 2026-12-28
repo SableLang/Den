@@ -43,81 +43,81 @@ public struct Recents: Sendable {
 
     /// Read from what `json` wrote; nothing where it cannot be read.
     public init(json written: String) {
-        guard let value = try? parse(written) else {
+        guard let value = try? JsonValue.parse(written) else {
             return
         }
 
-        for each in itemsOf(field(value, "projects") ?? .Null) {
-            let path = field(each, "path").flatMap { asText($0) } ?? ""
+        for each in value["projects"]?.items ?? [] {
+            let path = each["path"]?.string ?? ""
             if path.isEmpty {
                 continue
             }
 
             var project = RecentProject(path: path)
             project.files = Recents.texts(each, "files")
-            project.shown = field(each, "shown").flatMap { asText($0) } ?? ""
+            project.shown = each["shown"]?.string ?? ""
             project.folders = Recents.texts(each, "folders")
             project.openedAt = Recents.whole(each, "openedAt")
-            project.isPinned = field(each, "pinned").flatMap { asBool($0) } ?? false
-            if let left = field(each, "window") {
+            project.isPinned = each["pinned"]?.bool ?? false
+            if let left = each["window"] {
                 project.window = RecentWindow(
                     x: Recents.whole(left, "x"),
                     y: Recents.whole(left, "y"),
                     width: Recents.whole(left, "width"),
                     height: Recents.whole(left, "height"),
                     parts: Recents.texts(left, "parts"),
-                    navigator: field(left, "navigator").flatMap { asText($0) } ?? "",
-                    inspector: field(left, "inspector").flatMap { asText($0) } ?? "",
+                    navigator: left["navigator"]?.string ?? "",
+                    inspector: left["inspector"]?.string ?? "",
                 )
             }
 
-            for one in itemsOf(field(each, "folds") ?? .Null) {
-                let folds = itemsOf(field(one, "lines") ?? .Null).map { KeptFold(line: Recents.whole($0, "line"), text: field($0, "text").flatMap { asText($0) } ?? "") }
-                project.folds.append(FoldedFile(path: field(one, "path").flatMap { asText($0) } ?? "", folds: folds.toArray()))
+            for one in each["folds"]?.items ?? [] {
+                let folds = (one["lines"]?.items ?? []).map { KeptFold(line: Recents.whole($0, "line"), text: $0["text"]?.string ?? "") }
+                project.folds.append(FoldedFile(path: one["path"]?.string ?? "", folds: folds.toArray()))
             }
 
             projects.append(project)
         }
     }
 
-    static fn texts(_ value: JsonValue, _ name: String) -> String[] => itemsOf(field(value, name) ?? .Null).compactMap { asText($0) }
+    static fn texts(_ value: JsonValue, _ name: String) -> String[] => (value[name]?.items ?? []).compactMap { $0.string }
 
-    static fn whole(_ value: JsonValue, _ name: String) -> Int => field(value, name).flatMap { asInteger($0, as: Int.self) } ?? 0
+    static fn whole(_ value: JsonValue, _ name: String) -> Int => value[name]?.int ?? 0
 
     public var json: String {
         get {
             var all: JsonValue[] = []
             for each in projects {
                 var members = [
-                    member("path", text(each.path)),
-                    member("files", array(each.files.map { text($0) })),
-                    member("shown", text(each.shown)),
-                    member("folders", array(each.folders.map { text($0) })),
-                    member("openedAt", integer(each.openedAt)),
-                    member("pinned", boolean(each.isPinned)),
+                    Member("path", .Text(value: each.path)),
+                    Member("files", .Array(items: each.files.map { JsonValue.Text(value: $0) })),
+                    Member("shown", .Text(value: each.shown)),
+                    Member("folders", .Array(items: each.folders.map { JsonValue.Text(value: $0) })),
+                    Member("openedAt", .integer(each.openedAt)),
+                    Member("pinned", .Bool(value: each.isPinned)),
                 ]
                 if let left = each.window {
-                    members.append(member("window", object([
-                        member("x", integer(left.x)),
-                        member("y", integer(left.y)),
-                        member("width", integer(left.width)),
-                        member("height", integer(left.height)),
-                        member("parts", array(left.parts.map { text($0) })),
-                        member("navigator", text(left.navigator)),
-                        member("inspector", text(left.inspector)),
+                    members.append(Member("window", .Object(members: [
+                        Member("x", .integer(left.x)),
+                        Member("y", .integer(left.y)),
+                        Member("width", .integer(left.width)),
+                        Member("height", .integer(left.height)),
+                        Member("parts", .Array(items: left.parts.map { JsonValue.Text(value: $0) })),
+                        Member("navigator", .Text(value: left.navigator)),
+                        Member("inspector", .Text(value: left.inspector)),
                     ])))
                 }
 
                 if !each.folds.isEmpty {
-                    members.append(member("folds", array(each.folds.map { file in
-                        object([member("path", text(file.path)), member("lines", array(file.folds.map { object([member("line", integer($0.line)), member("text", text($0.text))]) }))])
+                    members.append(Member("folds", .Array(items: each.folds.map { file in
+                        JsonValue.Object(members: [Member("path", .Text(value: file.path)), Member("lines", .Array(items: file.folds.map { JsonValue.Object(members: [Member("line", .integer($0.line)), Member("text", .Text(value: $0.text))]) }))])
                     })))
                 }
 
-                all.append(object(members))
+                all.append(.Object(members: members))
             }
 
-            return render(object([member("projects", array(all))]))
+            return JsonValue.Object(members: [Member("projects", .Array(items: all))]).text()
         }
     }
 

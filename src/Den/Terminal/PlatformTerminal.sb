@@ -8,10 +8,6 @@ import Sable.IO
 import Sable.Process
 import Sable.Time
 
-#if !os(windows)
-import Sable.Interop
-#endif
-
 // A shell in a pseudoterminal of the system's. Tasks of its own read it,
 // write to it and wait for its end; the frame loop only takes what they
 // left. What was read and not taken yet is limited: past that the shell
@@ -34,21 +30,8 @@ final class PlatformTerminal: TerminalConnection {
             made = made.environment(name, String(each.dropFirst(name.count + 1)))
         }
 
-        child = try PlatformTerminal.spawn(made, in: opened)
+        child = try opened.spawn(made)
         follow()
-    }
-
-    // Starts it in the terminal. Platform gives no handle for that, only the
-    // device's name (https://github.com/SableLang/Platform/issues/115), so
-    // the device is opened here; to undo:
-    // https://github.com/SableLang/Den/issues/247.
-    static fn spawn(_ command: Command, in terminal: Pseudoterminal) throws -> Child {
-        #if os(windows)
-        throw IoError.Unsupported("a pseudoterminal")
-        #else
-        let end = try File.open(terminal.device ?? "", options: OpenOptions { read: true, write: true }).takeDescriptor()
-        return try command.terminal(Int(end.descriptor)).spawn()
-        #endif
     }
 
     fn follow() {

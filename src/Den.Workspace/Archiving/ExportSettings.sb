@@ -156,13 +156,13 @@ public struct ExportSettings: Sendable {
     }
 
     /// Them as JSON, without what is empty.
-    public var json: JsonValue => object(members)
+    public var json: JsonValue => .Object(members: members)
 
     var members: Member[] {
         get {
-            var made = [("name", name), ("identifier", identifier), ("icon", icon), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { member($0.0, text($0.1)) }.toArray()
+            var made = [("name", name), ("identifier", identifier), ("icon", icon), ("identity", identity), ("notaryProfile", notaryProfile)].filter { !$0.1.isEmpty }.map { Member($0.0, .Text(value: $0.1)) }.toArray()
             for (key, paths) in [("resources", resources), ("libraries", libraries)] where !paths.isEmpty {
-                made.append(member(key, array(paths.map { text($0) })))
+                made.append(Member(key, .Array(items: paths.map { JsonValue.Text(value: $0) })))
             }
 
             return made

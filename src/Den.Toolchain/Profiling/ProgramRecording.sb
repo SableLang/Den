@@ -72,9 +72,9 @@ public struct ProgramRecording: Sendable {
 
     /// Writes what it is of into its folder.
     public fn keep() throws {
-        var members = [("program", program), ("project", project), ("date", date), ("stamp", stamp)].map { member($0.0, text($0.1)) }
-        members.append(member("seconds", integer(seconds)))
-        try File.write(FilePath(folder).appending(ProgramRecording.fileName), "\(render(object(members)))\n")
+        var members = [("program", program), ("project", project), ("date", date), ("stamp", stamp)].map { Member($0.0, .Text(value: $0.1)) }
+        members.append(Member("seconds", .integer(seconds)))
+        try File.write(FilePath(folder).appending(ProgramRecording.fileName), "\(JsonValue.Object(members: members).text())\n")
     }
 
     /// Those kept in a folder, the newest first.
@@ -82,7 +82,7 @@ public struct ProgramRecording: Sendable {
         var found: ProgramRecording[] = []
         for name in (try? Directory.list(folder)) ?? [] {
             let place = folder.appending(name)
-            guard let said = try? File.read(place.appending(fileName)), let one = try? parse(said) else {
+            guard let said = try? File.read(place.appending(fileName)), let one = try? JsonValue.parse(said) else {
                 continue
             }
 

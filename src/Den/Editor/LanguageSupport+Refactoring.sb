@@ -12,22 +12,22 @@ extension LanguageSupport {
     fn refactorings(at range: TextRange, in document: OpenDocument, withFixes: Bool, _ then: @escaping (Refactoring[]) -> Void) {
         var wrong: JsonValue[] = []
         if withFixes {
-            wrong = itemsOf(found[document.path] ?? .Null).filter { each in
-                let place = ServerRange.read(field(each, "range"))
+            wrong = (found[document.path]?.items ?? []).filter { each in
+                let place = ServerRange.read(each["range"])
                 return place.start.line <= range.end.line && place.end.line >= range.start.line
             }.toArray()
         }
 
-        var context = [member("diagnostics", array(wrong))]
+        var context = [Member("diagnostics", .Array(items: wrong))]
         if !withFixes {
-            context.append(member("only", array([text("refactor"), text("source.organizeImports")])))
+            context.append(Member("only", .Array(items: [.Text(value: "refactor"), .Text(value: "source.organizeImports")])))
         }
 
         tell(document)
-        server?.request("textDocument/codeAction", object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
-            member("range", json(range, in: document.buffer)),
-            member("context", object(context)),
+        server?.request("textDocument/codeAction", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
+            Member("range", json(range, in: document.buffer)),
+            Member("context", .Object(members: context)),
         ])) { answer in then(Refactoring.all(in: answer ?? .Null)) }
     }
 
@@ -39,7 +39,7 @@ extension LanguageSupport {
         }
 
         return server?.request("codeAction/resolve", refactoring.action, refused: refused) { answer in
-            then(answer.flatMap { field($0, "edit") } ?? .Null)
+            then(answer?["edit"] ?? .Null)
         }
     }
 }

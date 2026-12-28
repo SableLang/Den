@@ -19,42 +19,42 @@ public enum SchemeFile {
     /// Where the shared ones are, in a project.
     public static let path: String = ".den/schemes.json"
 
-    public static fn written(_ schemes: Scheme[]) -> String => "\(renderWith(object([member("schemes", array(schemes.map { json($0) }))]), pretty(2)))\n"
+    public static fn written(_ schemes: Scheme[]) -> String => "\(JsonValue.Object(members: [Member("schemes", .Array(items: schemes.map { json($0) }))]).text(options: pretty(2)))\n"
 
     /// Those in a file; none where it is no such file, one with a merge's
     /// conflicts in it for one.
     public static fn read(_ written: String) -> Scheme[]? {
-        guard let said = try? parse(written), let list = field(said, "schemes") else {
+        guard let said = try? JsonValue.parse(written), let list = said["schemes"] else {
             return none
         }
 
-        return itemsOf(list).map { read($0) }
+        return (list.items ?? []).map { read($0) }
     }
 
     // What is as a new scheme has it is not written, but for its program.
     static fn json(_ scheme: Scheme) -> JsonValue {
-        var members = [member("name", text(scheme.name)), member("program", text(scheme.program))]
+        var members = [Member("name", .Text(value: scheme.name)), Member("program", .Text(value: scheme.program))]
         for (key, value) in [("member", scheme.member), ("profile", scheme.profile), ("features", scheme.features), ("arguments", scheme.arguments), ("environment", scheme.environment), ("environmentFile", scheme.environmentFile), ("folder", scheme.folder)] {
             if !value.isEmpty {
-                members.append(member(key, text(value)))
+                members.append(Member(key, .Text(value: value)))
             }
         }
 
         for (key, steps) in [("before", scheme.before), ("after", scheme.after)] {
             if !steps.isEmpty {
-                members.append(member(key, array(steps.map { object([member($0.kind.word, text($0.text)), member("stopsOnFailure", boolean($0.stopsOnFailure))]) })))
+                members.append(Member(key, .Array(items: steps.map { JsonValue.Object(members: [Member($0.kind.word, .Text(value: $0.text)), Member("stopsOnFailure", .Bool(value: $0.stopsOnFailure))]) })))
             }
         }
 
         if !scheme.together.isEmpty {
-            members.append(member("together", array(scheme.together.map { text($0) })))
+            members.append(Member("together", .Array(items: scheme.together.map { JsonValue.Text(value: $0) })))
         }
 
         if scheme.export != ExportSettings() {
-            members.append(member("export", scheme.export.json))
+            members.append(Member("export", scheme.export.json))
         }
 
-        return object(members)
+        return .Object(members: members)
     }
 
     static fn read(_ each: JsonValue) -> Scheme {
@@ -72,23 +72,23 @@ public enum SchemeFile {
         scheme.folder = word(each, "folder")
         scheme.before = steps(each, "before")
         scheme.after = steps(each, "after")
-        scheme.together = itemsOf(field(each, "together") ?? .Null).map { asText($0) ?? "" }.filter { !$0.isEmpty }
-        scheme.export = .read(field(each, "export") ?? .Null)
+        scheme.together = (each["together"]?.items ?? []).map { $0.string ?? "" }.filter { !$0.isEmpty }
+        scheme.export = .read(each["export"] ?? .Null)
         return scheme
     }
 
     static fn steps(_ scheme: JsonValue, _ key: String) -> SchemeStep[] {
         var made: SchemeStep[] = []
-        for each in itemsOf(field(scheme, key) ?? .Null) {
-            let kind: SchemeStepKind = field(each, "scheme") == none ? .Shell : .Scheme
+        for each in scheme[key]?.items ?? [] {
+            let kind: SchemeStepKind = each["scheme"] == none ? .Shell : .Scheme
             let said = word(each, kind.word)
             if !said.isEmpty {
-                made.append(SchemeStep(kind: kind, said, stopsOnFailure: field(each, "stopsOnFailure").flatMap { asBool($0) } ?? true))
+                made.append(SchemeStep(kind: kind, said, stopsOnFailure: each["stopsOnFailure"]?.bool ?? true))
             }
         }
 
         return made
     }
 
-    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    static fn word(_ value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 }

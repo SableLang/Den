@@ -55,8 +55,8 @@ public struct ApiDescription: Sendable {
             return
         }
 
-        let isSwagger = field(first, "swagger") != none
-        if !isSwagger && field(first, "openapi") == none {
+        let isSwagger = first["swagger"] != none
+        if !isSwagger && first["openapi"] == none {
             problem = "This is no OpenAPI description"
             return
         }
@@ -64,11 +64,11 @@ public struct ApiDescription: Sendable {
         let documents = ApiDocuments(first, at: path, load)
         let document = documents.whole
         unread = documents.unread
-        server = isSwagger ? ApiDescription.swaggerServer(document) : field(document, "servers").flatMap { itemsOf($0).first }.flatMap { field($0, "url") }.flatMap { asText($0) } ?? ""
-        for path in membersOf(field(document, "paths") ?? null()) {
+        server = isSwagger ? ApiDescription.swaggerServer(document) : document["servers"]?.items?.first?["url"]?.string ?? ""
+        for path in document["paths"]?.members ?? [] {
             let item = ApiDescription.followed(path.value, in: document)
             for method in ApiDescription.methods {
-                if let operation = field(item, method) {
+                if let operation = item[method] {
                     endpoints.append(ApiDescription.endpoint(method.uppercased(), path.key, operation, of: item, in: document))
                 }
             }
@@ -86,7 +86,7 @@ public struct ApiDescription: Sendable {
             return path
         }
 
-        let schemes = itemsOf(field(document, "schemes") ?? null()).compactMap { asText($0) }
+        let schemes = (document["schemes"]?.items ?? []).compactMap { $0.string }
         return "\(schemes.contains("https") ? "https" : (schemes.first(where: { $0 == "http" }) ?? "http"))://\(host)\(path)"
     }
 
@@ -130,7 +130,7 @@ public struct ApiDescription: Sendable {
         // The path's own parameters, but for those the operation has again.
         var parameters: JsonValue[] = []
         for from in [operation, item] {
-            for each in itemsOf(field(from, "parameters") ?? null()) {
+            for each in from["parameters"]?.items ?? [] {
                 let parameter = followed(each, in: document)
                 if !parameters.contains(where: { said($0, "name") == said(parameter, "name") && said($0, "in") == said(parameter, "in") }) {
                     parameters.append(parameter)
@@ -140,7 +140,7 @@ public struct ApiDescription: Sendable {
 
         for parameter in parameters {
             // What need not be there is left out: a request shows what must.
-            guard let name = said(parameter, "name"), field(parameter, "required").flatMap({ asBool($0) }) ?? false else {
+            guard let name = said(parameter, "name"), parameter["required"]?.bool ?? false else {
                 continue
             }
 
@@ -152,25 +152,25 @@ public struct ApiDescription: Sendable {
             }
         }
 
-        authorize(field(operation, "security") ?? field(document, "security"), &entry, &query, in: document)
+        authorize(operation["security"] ?? document["security"], &entry, &query, in: document)
         if !query.isEmpty {
             entry.url += "?" + query.joined(separator: "&")
         }
 
-        if let body = field(operation, "requestBody") {
-            let kinds = membersOf(field(followed(body, in: document), "content") ?? null())
+        if let body = operation["requestBody"] {
+            let kinds = followed(body, in: document)["content"]?.members ?? []
             if let kind = kinds.first(where: { $0.key.lowercased().contains("json") }) ?? kinds.first {
-                let schema = followed(field(kind.value, "schema") ?? null(), in: document)
+                let schema = followed(kind.value["schema"] ?? .Null, in: document)
                 let sample = example(of: kind.value, in: document)
                 write(sample, as: kind.key, files: fileNames(schema, in: document), in: &entry)
             }
         }
 
         // Swagger 2 has a body among the parameters.
-        let consumed = itemsOf(field(operation, "consumes") ?? field(document, "consumes") ?? null()).compactMap { asText($0) }
+        let consumed = ((operation["consumes"] ?? document["consumes"])?.items ?? []).compactMap { $0.string }
         if let body = parameters.first(where: { said($0, "in") == "body" }) {
             var left = 500
-            let sample = field(body, "schema").map { sample($0, in: document, depth: 0, &left) }
+            let sample = body["schema"].map { sample($0, in: document, depth: 0, &left) }
             write(sample, as: consumed.first(where: { $0.lowercased().contains("json") }) ?? consumed.first ?? "application/json", files: [], in: &entry)
         }
 
@@ -178,9 +178,9 @@ public struct ApiDescription: Sendable {
         if !forms.isEmpty {
             let files = forms.filter { said($0, "type") == "file" }.compactMap { said($0, "name") }
             let isMultipart = !files.isEmpty || consumed.contains(where: { MultipartForm.isOne($0) })
-            let sample = object(forms.map { each in
+            let sample = JsonValue.Object(members: forms.map { each in
                 var left = 500
-                return member(said(each, "name") ?? "", sample(each, in: document, depth: 0, &left))
+                return Member(said(each, "name") ?? "", sample(each, in: document, depth: 0, &left))
             })
 
             write(sample, as: isMultipart ? "multipart/form-data" : "application/x-www-form-urlencoded", files: files, in: &entry)
@@ -194,13 +194,13 @@ public struct ApiDescription: Sendable {
         let lower = kind.lowercased()
         if lower.hasPrefix("multipart/form-data") {
             var form = MultipartForm()
-            for each in membersOf(sample ?? null()) {
+            for each in sample?.members ?? [] {
                 let name = one(each.key)
                 if files.contains(each.key) {
                     form.parts.append(FormPart(name: name, path: "./\(variable(name))", fileName: variable(name), type: "application/octet-stream"))
                 } else {
                     // Nothing of a description's names a file to be sent.
-                    let value = one(scalar(each.value) ?? render(each.value))
+                    let value = one(scalar(each.value) ?? each.value.text())
                     form.parts.append(FormPart(name: name, text: RequestPiece.isIn(value) || value.hasPrefix("--") || value.hasPrefix("###") || value.hasPrefix(">") ? "" : value))
                 }
             }
@@ -212,31 +212,31 @@ public struct ApiDescription: Sendable {
 
         entry.fields.append(RequestVariable("Content-Type", one(kind)))
         if lower.contains("json") {
-            entry.body = plain(renderWith(sample ?? object([]), pretty(2)))
+            entry.body = plain((sample ?? .Object(members: [])).text(options: pretty(2)))
         } else if lower.hasPrefix("application/x-www-form-urlencoded"), let made = sample {
-            entry.body = membersOf(made).map { "\(PercentEncoding.encode($0.key, .Component))=\(PercentEncoding.encode(scalar($0.value) ?? "", .Component))" }.joined(separator: "&")
+            entry.body = (made.members ?? []).map { "\(PercentEncoding.encode($0.key, .Component))=\(PercentEncoding.encode(scalar($0.value) ?? "", .Component))" }.joined(separator: "&")
         }
     }
 
     // The properties of a form's schema that are files.
     static fn fileNames(_ schema: JsonValue, in document: JsonValue) -> String[] {
-        return membersOf(field(schema, "properties") ?? null()).filter { each in
+        return (schema["properties"]?.members ?? []).filter { each in
             let one = followed(each.value, in: document)
             let isFile: (JsonValue) -> Bool = { said($0, "format") == "binary" || said($0, "contentMediaType") != none }
-            return isFile(one) || isFile(followed(field(one, "items") ?? null(), in: document))
+            return isFile(one) || isFile(followed(one["items"] ?? .Null, in: document))
         }.map { $0.key }
     }
 
     // What the first of the ways to be let in needs, as names to give
     // values: never a value of the description's.
     static fn authorize(_ needs: JsonValue?, _ entry: inout RequestEntry, _ query: inout String[], in document: JsonValue) {
-        guard let first = needs.flatMap({ itemsOf($0).first }) else {
+        guard let first = needs?.items?.first else {
             return
         }
 
-        let schemes = field(document, "components").flatMap { field($0, "securitySchemes") } ?? field(document, "securityDefinitions") ?? null()
-        for need in membersOf(first) {
-            guard let named = field(schemes, need.key) else {
+        let schemes = document["components"]?["securitySchemes"] ?? document["securityDefinitions"] ?? .Null
+        for need in first.members ?? [] {
+            guard let named = schemes[need.key] else {
                 continue
             }
 
@@ -280,17 +280,17 @@ public struct ApiDescription: Sendable {
 
     // An example the description has, or one made of the schema.
     static fn example(of thing: JsonValue, in document: JsonValue) -> JsonValue? {
-        if let given = field(thing, "example") {
+        if let given = thing["example"] {
             return given
         }
 
-        if let first = field(thing, "examples").flatMap({ membersOf($0).first }), let value = field(followed(first.value, in: document), "value") {
+        if let first = thing["examples"]?.members?.first, let value = followed(first.value, in: document)["value"] {
             return value
         }
 
         // Swagger 2 has no schema of a parameter's: it is one itself.
-        let isParameter = field(thing, "in") != none
-        guard let schema = field(thing, "schema") ?? (isParameter ? thing : none) else {
+        let isParameter = thing["in"] != none
+        guard let schema = thing["schema"] ?? (isParameter ? thing : none) else {
             return none
         }
 
@@ -298,7 +298,7 @@ public struct ApiDescription: Sendable {
         // would be sent for one that is to be given.
         if isParameter {
             let read = followed(schema, in: document)
-            return field(read, "example") ?? field(read, "default")
+            return read["example"] ?? read["default"]
         }
 
         var left = 500
@@ -310,56 +310,56 @@ public struct ApiDescription: Sendable {
     static fn sample(_ given: JsonValue, in document: JsonValue, depth: Int, _ left: inout Int) -> JsonValue {
         left -= 1
         let schema = followed(given, in: document)
-        if let value = field(schema, "example") ?? field(schema, "default") ?? field(schema, "const") {
+        if let value = schema["example"] ?? schema["default"] ?? schema["const"] {
             return value
         }
 
         for key in ["examples", "enum"] {
-            if let value = field(schema, key).flatMap({ itemsOf($0).first }) {
+            if let value = schema[key]?.items?.first {
                 return value
             }
         }
 
         if depth > 5 || left < 0 {
-            return null()
+            return .Null
         }
 
         for key in ["oneOf", "anyOf"] {
-            let choices = itemsOf(field(schema, key) ?? null())
+            let choices = schema[key]?.items ?? []
             if let choice = choices.first(where: { said($0, "type") != "null" }) {
                 return sample(choice, in: document, depth: depth + 1, &left)
             }
         }
 
         var members: Member[] = []
-        for part in itemsOf(field(schema, "allOf") ?? null()) {
-            for each in membersOf(sample(part, in: document, depth: depth + 1, &left)) {
+        for part in schema["allOf"]?.items ?? [] {
+            for each in sample(part, in: document, depth: depth + 1, &left).members ?? [] {
                 members.append(each)
             }
         }
 
-        for property in membersOf(field(schema, "properties") ?? null()) {
-            let isReadOnly = field(property.value, "readOnly").flatMap { asBool($0) } ?? false
+        for property in schema["properties"]?.members ?? [] {
+            let isReadOnly = property.value["readOnly"]?.bool ?? false
             if !isReadOnly && left > 0 {
-                members.append(member(property.key, sample(property.value, in: document, depth: depth + 1, &left)))
+                members.append(Member(property.key, sample(property.value, in: document, depth: depth + 1, &left)))
             }
         }
 
         // 3.1 has a list where more than one type is taken.
-        let kind = said(schema, "type") ?? itemsOf(field(schema, "type") ?? null()).compactMap { asText($0) }.first(where: { $0 != "null" }) ?? ""
+        let kind = said(schema, "type") ?? (schema["type"]?.items ?? []).compactMap { $0.string }.first(where: { $0 != "null" }) ?? ""
         match kind {
-            case "string"            => return text(said(schema, "format") == "date" ? "2026-01-31" : (said(schema, "format") == "date-time" ? "2026-01-31T12:00:00Z" : (said(schema, "format") == "uuid" ? "00000000-0000-0000-0000-000000000000" : "")))
-            case "integer", "number" => return integer(0)
-            case "boolean"           => return boolean(false)
+            case "string"            => return .Text(value: said(schema, "format") == "date" ? "2026-01-31" : (said(schema, "format") == "date-time" ? "2026-01-31T12:00:00Z" : (said(schema, "format") == "uuid" ? "00000000-0000-0000-0000-000000000000" : "")))
+            case "integer", "number" => return .integer(0)
+            case "boolean"           => return .Bool(value: false)
             case "array" => {
-                guard let items = field(schema, "items") else {
-                    return array([])
+                guard let items = schema["items"] else {
+                    return .Array(items: [])
                 }
 
-                return array([sample(items, in: document, depth: depth + 1, &left)])
+                return .Array(items: [sample(items, in: document, depth: depth + 1, &left)])
             }
-            case "object" => return object(members)
-            case _        => return members.isEmpty ? null() : object(members)
+            case "object" => return .Object(members: members)
+            case _        => return members.isEmpty ? .Null : .Object(members: members)
         }
     }
 
@@ -375,8 +375,8 @@ public struct ApiDescription: Sendable {
             var found = document
             for step in String(place.dropFirst(2)).split("/") {
                 let key = String(step).replacing("~1", with: "/").replacing("~0", with: "~")
-                guard let next = field(found, key) else {
-                    return null()
+                guard let next = found[key] else {
+                    return .Null
                 }
 
                 found = next
@@ -385,42 +385,42 @@ public struct ApiDescription: Sendable {
             at = found
         }
 
-        return null()
+        return .Null
     }
 
     static fn json(_ given: YamlNode) -> JsonValue {
         let node = given.resolved
         match node.kind {
-            case .Sequence => return array(node.items.map { ApiDescription.json($0) })
-            case .Mapping  => return object(node.entries.map { member($0.key.resolved.text ?? "", ApiDescription.json($0.value)) })
+            case .Sequence => return .Array(items: node.items.map { ApiDescription.json($0) })
+            case .Mapping  => return .Object(members: node.entries.map { Member($0.key.resolved.text ?? "", ApiDescription.json($0.value)) })
             case _ => {
                 if node.isNull {
-                    return null()
+                    return .Null
                 }
 
                 if let value = node.bool {
-                    return boolean(value)
+                    return .Bool(value: value)
                 }
 
                 if let value = node.int {
-                    return integer(value)
+                    return .integer(value)
                 }
 
                 if let value = node.float {
-                    return number(value)
+                    return .Number(value: value)
                 }
 
-                return text(node.text ?? "")
+                return .Text(value: node.text ?? "")
             }
         }
     }
 
-    static fn said(_ value: JsonValue, _ key: String) -> String? => field(value, key).flatMap { asText($0) }
+    static fn said(_ value: JsonValue, _ key: String) -> String? => value[key]?.string
 
     static fn scalar(_ value: JsonValue) -> String? {
         return match value {
             case .Text(let said)      => plain(said)
-            case .Number(_)           => render(value)
+            case .Number(_)           => value.text()
             case .BigNumber(let said) => said
             case .Bool(let said)      => said ? "true" : "false"
             case _                    => none

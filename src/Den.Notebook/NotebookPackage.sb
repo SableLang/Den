@@ -25,15 +25,15 @@ public enum NotebookPackage {
     public static fn manifest(tree: String, member folder: String, imports: String[]) -> String {
         var lines: String[] = []
         var names: String[] = []
-        if let said = try? parse(tree) {
-            let members = itemsOf(field(said, "members") ?? .Null)
+        if let said = try? JsonValue.parse(tree) {
+            let members = said["members"]?.items ?? []
             if let member = members.first(where: { text($0, "directory") == folder }) ?? (members.count == 1 ? members.first : none) {
                 var packages: [String: JsonValue] = [:]
-                for each in itemsOf(field(said, "packages") ?? .Null) {
+                for each in said["packages"]?.items ?? [] {
                     packages[text(each, "name")] = each
                 }
 
-                for dependency in itemsOf(field(member, "dependencies") ?? .Null) {
+                for dependency in member["dependencies"]?.items ?? [] {
                     let name = text(dependency, "name")
                     let source = packages[name] ?? dependency
                     names.append(name)
@@ -44,8 +44,8 @@ public enum NotebookPackage {
                     }
                 }
 
-                let modules = itemsOf(field(member, "modules") ?? .Null).compactMap { asText($0) }
-                let isLibrary = itemsOf(field(member, "targets") ?? .Null).contains(where: { text($0, "kind") == "library" })
+                let modules = (member["modules"]?.items ?? []).compactMap { $0.string }
+                let isLibrary = (member["targets"]?.items ?? []).contains(where: { text($0, "kind") == "library" })
                 if isLibrary && imports.contains(where: { modules.contains($0) }) {
                     lines.append(".path(\(quoted(text(member, "name"))), \(quoted(text(member, "directory"))))")
                 }
@@ -64,7 +64,7 @@ public enum NotebookPackage {
         return "import Sable.Build\n\n// Written by Den for a notebook's program; written again on every run.\n\nlet manifest = Package {\n    name: \"notebook-program\",\n    version: \"0.1.0\",\n    edition: 2027,\n    targets: [.executable(\"notebook\", path: \"main.sb\")],\n    dependencies: [\n\(dependencies)    ],\n}\n"
     }
 
-    static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    static fn text(_ value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 
-    static fn quoted(_ value: String) -> String => render(Sable.Serialize.Json.text(value))
+    static fn quoted(_ value: String) -> String => JsonValue.Text(value: value).text()
 }

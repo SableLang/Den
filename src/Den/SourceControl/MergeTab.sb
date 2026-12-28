@@ -87,14 +87,14 @@ final class MergeTab {
         let buffer = view.result.buffer
         var edits: CodeTextEdit[] = []
         for change in CodeDiff(original: buffer.text, modified: lines.joined(separator: "\n"), ignoreTrimWhitespace: false).changes {
-            let put = lines[change.modifiedStart..<change.modifiedEnd].toArray()
+            let put = lines[change.modified].toArray()
             let count = buffer.lineCount
-            if change.originalEnd < count {
-                let range = TextRange(start: TextPosition(line: change.originalStart, column: 0), end: TextPosition(line: change.originalEnd, column: 0))
+            if change.original.upperBound < count {
+                let range = TextRange(start: TextPosition(line: change.original.lowerBound, column: 0), end: TextPosition(line: change.original.upperBound, column: 0))
                 edits.append(CodeTextEdit(range: range, text: put.map { "\($0)\n" }.joined(separator: "")))
-            } else if change.originalStart > 0 {
+            } else if change.original.lowerBound > 0 {
                 // The last lines, with what ends the line before them.
-                let before = change.originalStart - 1
+                let before = change.original.lowerBound - 1
                 let range = TextRange(start: TextPosition(line: before, column: buffer.lines[before].count), end: TextPosition(line: count - 1, column: buffer.lines[count - 1].count))
                 edits.append(CodeTextEdit(range: range, text: put.map { "\n\($0)" }.joined(separator: "")))
             } else {
@@ -109,10 +109,6 @@ final class MergeTab {
         }
     }
 
-    // Whether what it came to is that there is no such file, as the side
-    // that deleted it has it.
-    var isRemoved: Bool => (view.merge.isOursMissing || view.merge.isTheirsMissing) && view.mergedText.isEmpty
-
     // The result, each conflict still left between git's markers.
     var text: String {
         get {
@@ -120,14 +116,14 @@ final class MergeTab {
             var parts: ConflictPart[] = []
             for index in 0..<merge.regions.count {
                 if view.isUnresolved(at: index) {
-                    let (start, end) = view.resultLines(at: index)
+                    let lines = view.resultLines(at: index)
                     let changed = merge.regions[index]
-                    parts.append(ConflictPart(start: start, end: end, ours: merge.oursLines(changed), base: merge.baseLines(changed), theirs: merge.theirsLines(changed)))
+                    parts.append(ConflictPart(start: lines.lowerBound, end: lines.upperBound, ours: merge.oursLines(changed), base: merge.baseLines(changed), theirs: merge.theirsLines(changed)))
                 }
             }
 
             if parts.isEmpty {
-                return view.mergedText
+                return view.mergedText ?? ""
             }
 
             return ConflictText.marked(view.result.buffer.lines.map { "\($0)" }, parts).joined(separator: merge.lineEnding)

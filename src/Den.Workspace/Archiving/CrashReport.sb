@@ -57,7 +57,7 @@ public struct CrashReport: Sendable {
     }
 
     public static fn read(_ written: String, file: String) -> CrashReport? {
-        guard let end = written.firstIndex(of: "\n"), let head = try? parse(String(written[..<end])), let body = try? parse(String(written[end...])) else {
+        guard let end = written.firstIndex(of: "\n"), let head = try? JsonValue.parse(String(written[..<end])), let body = try? JsonValue.parse(String(written[end...])) else {
             return none
         }
 
@@ -70,18 +70,18 @@ public struct CrashReport: Sendable {
         made.version = SchemeFile.word(head, "app_version")
         made.system = SchemeFile.word(head, "os_version")
         made.date = String(SchemeFile.word(body, "captureTime").prefix(19))
-        made.signal = field(body, "exception").map { SchemeFile.word($0, "signal") } ?? ""
-        let images = itemsOf(field(body, "usedImages") ?? .Null)
+        made.signal = body["exception"].map { SchemeFile.word($0, "signal") } ?? ""
+        let images = body["usedImages"]?.items ?? []
         let own = images.firstIndex(where: { SchemeFile.word($0, "name") == program }) ?? 0
         if own < images.count {
             made.uuid = SchemeFile.word(images[own], "uuid").lowercased()
             made.machine = SchemeFile.word(images[own], "arch")
         }
 
-        let threads = itemsOf(field(body, "threads") ?? .Null)
+        let threads = body["threads"]?.items ?? []
         let faulting = number(body, "faultingThread")
         if faulting < threads.count {
-            for frame in itemsOf(field(threads[faulting], "frames") ?? .Null) {
+            for frame in threads[faulting]["frames"]?.items ?? [] {
                 let at = number(frame, "imageIndex")
                 var one = CrashFrame(SchemeFile.word(frame, "symbol"), in: at < images.count ? SchemeFile.word(images[at], "name") : "", offset: number(frame, "imageOffset"), isProgram: at == own)
                 one.isCall = !made.frames.isEmpty
@@ -92,7 +92,7 @@ public struct CrashReport: Sendable {
         return made
     }
 
-    static fn number(_ value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+    static fn number(_ value: JsonValue, _ key: String) -> Int => value[key]?.int ?? 0
 
     // The last of Sable's own calls that stop a program, from the innermost.
     var trap: Int? => frames.lastIndex(where: { $0.isProgram && ["sable_trap_at", "sable_trap", "trap_report", "stop_with", "stop_trapped"].contains($0.function) })

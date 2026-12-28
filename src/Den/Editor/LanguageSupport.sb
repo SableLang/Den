@@ -143,8 +143,8 @@ final class LanguageSupport {
             } else if method == "window/showMessage" {
                 // What it says once: that a rename left the files a
                 // generator reads, for one.
-                let said = field(parameters, "message").flatMap { asText($0) } ?? ""
-                let kind = field(parameters, "type").flatMap { asInteger($0, as: Int.self) } ?? 4
+                let said = parameters["message"]?.string ?? ""
+                let kind = parameters["type"]?.int ?? 4
                 if !said.isEmpty {
                     support.console.write(said, kind: kind == 1 ? "error" : (kind == 2 ? "warning" : "info"))
                 }
@@ -236,9 +236,9 @@ final class LanguageSupport {
         if document.toldAs == document.path {
             if document.toldVersion != version {
                 document.toldVersion = version
-                running.notify("textDocument/didChange", object([
-                    member("textDocument", object([member("uri", text(FileUri.of(document.path))), member("version", integer(version))])),
-                    member("contentChanges", array([object([member("text", text(document.buffer.text))])])),
+                running.notify("textDocument/didChange", .Object(members: [
+                    Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path))), Member("version", .integer(version))])),
+                    Member("contentChanges", .Array(items: [.Object(members: [Member("text", .Text(value: document.buffer.text))])])),
                 ]))
             }
 
@@ -254,11 +254,11 @@ final class LanguageSupport {
         // One checked before it was opened, and the same since, is not
         // reported on again.
         document.checkedVersion = found[document.path] != none && !document.dirty.peek() ? version : -1
-        running.notify("textDocument/didOpen", object([member("textDocument", object([
-            member("uri", text(FileUri.of(document.path))),
-            member("languageId", text(kind.language(of: document.path) ?? kind.name)),
-            member("version", integer(version)),
-            member("text", text(document.buffer.text)),
+        running.notify("textDocument/didOpen", .Object(members: [Member("textDocument", .Object(members: [
+            Member("uri", .Text(value: FileUri.of(document.path))),
+            Member("languageId", .Text(value: kind.language(of: document.path) ?? kind.name)),
+            Member("version", .integer(version)),
+            Member("text", .Text(value: document.buffer.text)),
         ]))]))
     }
 
@@ -302,7 +302,7 @@ final class LanguageSupport {
         }
 
         if !told.isEmpty {
-            running.notify("workspace/didChangeWatchedFiles", object([member("changes", array(told))]))
+            running.notify("workspace/didChangeWatchedFiles", .Object(members: [Member("changes", .Array(items: told))]))
         }
 
         if changes.contains(where: { $0.isListed }) {
@@ -311,7 +311,7 @@ final class LanguageSupport {
     }
 
     fn event(_ path: String, _ kind: FileEventKind) -> JsonValue {
-        return object([member("uri", text(FileUri.of(path))), member("type", integer(kind == .Created ? 1 : (kind == .Removed ? 3 : 2)))])
+        return .Object(members: [Member("uri", .Text(value: FileUri.of(path))), Member("type", .integer(kind == .Created ? 1 : (kind == .Removed ? 3 : 2)))])
     }
 
     fn readSources() {
@@ -321,7 +321,7 @@ final class LanguageSupport {
     // A file was closed, or saved under another name.
     fn forget(_ document: OpenDocument) {
         if !document.toldAs.isEmpty {
-            server?.notify("textDocument/didClose", object([member("textDocument", object([member("uri", text(FileUri.of(document.toldAs)))]))]))
+            server?.notify("textDocument/didClose", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.toldAs)))]))]))
             document.toldAs = ""
         }
 
@@ -344,15 +344,15 @@ final class LanguageSupport {
     // ---- What is wrong ------------------------------------------------------
 
     fn take(_ parameters: JsonValue) {
-        guard let path = FileUri.path(field(parameters, "uri").flatMap { asText($0) } ?? "") else {
+        guard let path = FileUri.path(parameters["uri"]?.string ?? "") else {
             return
         }
 
-        let said = field(parameters, "diagnostics") ?? .Null
+        let said = parameters["diagnostics"] ?? .Null
         found[path] = said
         for document in documents.items {
             if document.path == path {
-                let version = field(parameters, "version").flatMap { asInteger($0, as: Int.self) }
+                let version = parameters["version"]?.int
                 document.checkedVersion = version ?? document.toldVersion
             }
         }
@@ -368,14 +368,14 @@ final class LanguageSupport {
         let file = project.shortened(path)
         var listed: Issue[] = []
         for each in problems(of: path) {
-            let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
+            let level = each["severity"]?.int ?? 1
             // A hint is for the text it is under, not for a list.
             if level < 4 {
-                let start = ServerRange.read(field(each, "range")).start
+                let start = ServerRange.read(each["range"]).start
                 listed.append(Issue(
                     level == 1 ? .Error : (level == 2 ? .Warning : .Note),
-                    code: field(each, "code").flatMap { asText($0) } ?? "",
-                    message: field(each, "message").flatMap { asText($0) } ?? "",
+                    code: each["code"]?.string ?? "",
+                    message: each["message"]?.string ?? "",
                     file: file,
                     line: start.line + 1,
                     column: start.unit + 1
@@ -404,11 +404,11 @@ final class LanguageSupport {
 
         var made: CodeDiagnostic[] = []
         for each in problems(of: document.path) {
-            let level = field(each, "severity").flatMap { asInteger($0, as: Int.self) } ?? 1
-            let code = field(each, "code").flatMap { asText($0) } ?? ""
-            let message = field(each, "message").flatMap { asText($0) } ?? ""
+            let level = each["severity"]?.int ?? 1
+            let code = each["code"]?.string ?? ""
+            let message = each["message"]?.string ?? ""
             made.append(CodeDiagnostic(
-                range: range(.read(field(each, "range")), in: document.buffer),
+                range: range(.read(each["range"]), in: document.buffer),
                 severity: level == 1 ? .Error : (level == 2 ? .Warning : .Hint),
                 message: code.isEmpty ? message : "\(code): \(message)"
             ))

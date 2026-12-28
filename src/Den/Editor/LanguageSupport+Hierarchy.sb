@@ -21,8 +21,8 @@ extension LanguageSupport {
     }
 
     fn whereIs(_ position: TextPosition, in document: OpenDocument) -> JsonValue {
-        return object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+        return .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
             at(position, document.buffer),
         ])
     }
@@ -86,7 +86,7 @@ extension LanguageSupport {
             return
         }
 
-        running.request(incoming ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls", object([member("item", item.json)])) { answer in
+        running.request(incoming ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls", .Object(members: [Member("item", item.json)])) { answer in
             let said = answer ?? .Null
             then(incoming ? HierarchyCall.incoming(in: said) : HierarchyCall.outgoing(in: said, from: item.place.path))
         }
@@ -99,7 +99,7 @@ extension LanguageSupport {
             return
         }
 
-        running.request(up ? "typeHierarchy/supertypes" : "typeHierarchy/subtypes", object([member("item", item.json)])) { answer in
+        running.request(up ? "typeHierarchy/supertypes" : "typeHierarchy/subtypes", .Object(members: [Member("item", item.json)])) { answer in
             then(HierarchyItem.all(in: answer ?? .Null))
         }
     }
@@ -111,7 +111,7 @@ extension LanguageSupport {
             return
         }
 
-        running.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(item.place.path)))]))])) { answer in
+        running.request("textDocument/documentSymbol", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(item.place.path)))]))])) { answer in
             let line = item.place.range.start.line
             then(FileSymbol.chain(at: line, in: FileSymbol.all(in: answer ?? .Null)).last(where: { $0.name == item.name })?.children ?? [])
         }
@@ -120,7 +120,7 @@ extension LanguageSupport {
     // What a file declares; the question's number, to cancel it.
     fn declared(in document: OpenDocument, then: @escaping (FileSymbol[]) -> Void) -> Int? {
         tell(document)
-        return server?.request("textDocument/documentSymbol", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])) { answer in
+        return server?.request("textDocument/documentSymbol", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))]))])) { answer in
             then(FileSymbol.all(in: answer ?? .Null))
         }
     }
@@ -135,7 +135,7 @@ extension LanguageSupport {
 
         tell(document)
         running.request("textDocument/prepareTypeHierarchy", whereIs(position, in: document)) { prepared in
-            then(itemsOf(prepared ?? .Null).first)
+            then(prepared?.items?.first)
         }
     }
 
@@ -146,9 +146,9 @@ extension LanguageSupport {
             return
         }
 
-        running.request("typeHierarchy/supertypes", object([member("item", item)])) { supers in
-            running.request("typeHierarchy/subtypes", object([member("item", item)])) { subs in
-                then(itemsOf(supers ?? .Null), itemsOf(subs ?? .Null))
+        running.request("typeHierarchy/supertypes", .Object(members: [Member("item", item)])) { supers in
+            running.request("typeHierarchy/subtypes", .Object(members: [Member("item", item)])) { subs in
+                then(supers?.items ?? [], subs?.items ?? [])
             }
         }
     }
@@ -157,9 +157,9 @@ extension LanguageSupport {
     fn highlight(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeHighlight[]>) {
         let support = self
         ask("textDocument/documentHighlight", buffer, reply, [at(query.position, buffer)], otherwise: []) { answer, document in
-            itemsOf(answer).map { each in
-                let level = field(each, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1
-                return CodeHighlight(range: support.range(.read(field(each, "range")), in: document.buffer), kind: level == 3 ? .Write : (level == 2 ? .Read : .Text))
+            (answer.items ?? []).map { each in
+                let level = each["kind"]?.int ?? 1
+                return CodeHighlight(range: support.range(.read(each["range"]), in: document.buffer), kind: level == 3 ? .Write : (level == 2 ? .Read : .Text))
             }
         }
     }
@@ -168,7 +168,7 @@ extension LanguageSupport {
     fn surround(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<TextRange[][]>) {
         let support = self
         let places = query.positions.map { support.place($0, in: buffer).json }
-        ask("textDocument/selectionRange", buffer, reply, [member("positions", array(places))], otherwise: []) { answer, document in
+        ask("textDocument/selectionRange", buffer, reply, [Member("positions", .Array(items: places))], otherwise: []) { answer, document in
             ServerRange.chains(in: answer).map { chain in
                 chain.map { support.range($0, in: document.buffer) }
             }

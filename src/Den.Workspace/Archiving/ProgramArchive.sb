@@ -109,21 +109,21 @@ public struct ProgramArchive: Sendable {
 
     var written: String {
         get {
-            var members = [member("program", text(program)), member("version", text(version)), member("date", text(date))]
+            var members = [Member("program", .Text(value: program)), Member("version", .Text(value: version)), Member("date", .Text(value: date))]
             for (key, value) in [("project", project), ("scheme", scheme), ("commit", commit), ("tag", tag), ("triple", triple), ("profile", profile), ("uuid", uuid), ("file", file), ("debugFile", debugFile), ("notes", notes)] {
                 if !value.isEmpty {
-                    members.append(member(key, text(value)))
+                    members.append(Member(key, .Text(value: value)))
                 }
             }
 
-            members.append(member("hasChanges", boolean(hasChanges)))
-            members.append(member("export", settings.json))
-            return renderWith(object(members), pretty(2))
+            members.append(Member("hasChanges", .Bool(value: hasChanges)))
+            members.append(Member("export", settings.json))
+            return JsonValue.Object(members: members).text(options: pretty(2))
         }
     }
 
     static fn read(_ written: String, in folder: String) -> ProgramArchive? {
-        guard let said = try? parse(written), !SchemeFile.word(said, "program").isEmpty else {
+        guard let said = try? JsonValue.parse(written), !SchemeFile.word(said, "program").isEmpty else {
             return none
         }
 
@@ -139,8 +139,8 @@ public struct ProgramArchive: Sendable {
         made.file = SchemeFile.word(said, "file")
         made.debugFile = SchemeFile.word(said, "debugFile")
         made.notes = SchemeFile.word(said, "notes")
-        made.hasChanges = field(said, "hasChanges").flatMap { asBool($0) } ?? false
-        made.settings = .read(field(said, "export") ?? .Null)
+        made.hasChanges = said["hasChanges"]?.bool ?? false
+        made.settings = .read(said["export"] ?? .Null)
         return made
     }
 }

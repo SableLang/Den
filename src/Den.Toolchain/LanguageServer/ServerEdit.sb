@@ -6,11 +6,11 @@ import Sable.Serialize.Json
 /// a fix has it.
 ///
 /// ```sable
-/// let said = try! parse("{\"changes\":{\"file:///a.sb\":[{\"range\":{},\"newText\":\"x\"}]}}")
+/// let said = try! JsonValue.parse("{\"changes\":{\"file:///a.sb\":[{\"range\":{},\"newText\":\"x\"}]}}")
 /// let edits = ServerEdit.all(inWorkspaceEdit: said)
 /// assert(edits.count == 1 && edits[0].path == "/a.sb" && edits[0].text == "x")
 ///
-/// let annotated = try! parse("{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///a.sb\"},\"edits\":[{\"range\":{},\"newText\":\"y\",\"annotationId\":\"prose\"}]}]}")
+/// let annotated = try! JsonValue.parse("{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///a.sb\"},\"edits\":[{\"range\":{},\"newText\":\"y\",\"annotationId\":\"prose\"}]}]}")
 /// assert(ServerEdit.all(inWorkspaceEdit: annotated)[0].annotation == "prose")
 /// ```
 @derive(Equatable, Debug)
@@ -33,9 +33,9 @@ public struct ServerEdit: Sendable {
     /// The edits of a list of `TextEdit`s, all in one file.
     public static fn all(in value: JsonValue, path: String) -> ServerEdit[] {
         var made: ServerEdit[] = []
-        for each in itemsOf(value) {
-            let annotation = field(each, "annotationId").flatMap { asText($0) } ?? ""
-            made.append(ServerEdit(path: path, range: .read(field(each, "range")), text: field(each, "newText").flatMap { asText($0) } ?? "", annotation: annotation))
+        for each in value.items ?? [] {
+            let annotation = each["annotationId"]?.string ?? ""
+            made.append(ServerEdit(path: path, range: .read(each["range"]), text: each["newText"]?.string ?? "", annotation: annotation))
         }
 
         return made
@@ -44,18 +44,18 @@ public struct ServerEdit: Sendable {
     /// The edits of a `WorkspaceEdit`, file by file, in either form it has.
     public static fn all(inWorkspaceEdit value: JsonValue) -> ServerEdit[] {
         var made: ServerEdit[] = []
-        if let changes = field(value, "changes") {
-            for each in membersOf(changes) {
+        if let changes = value["changes"] {
+            for each in changes.members ?? [] {
                 if let path = FileUri.path(each.key) {
                     made.append(contentsOf: all(in: each.value, path: path))
                 }
             }
         }
 
-        if let changes = field(value, "documentChanges") {
-            for each in itemsOf(changes) {
-                let uri = field(each, "textDocument").flatMap { field($0, "uri") }.flatMap { asText($0) } ?? ""
-                if let path = FileUri.path(uri), let edits = field(each, "edits") {
+        if let changes = value["documentChanges"] {
+            for each in changes.items ?? [] {
+                let uri = each["textDocument"]?["uri"]?.string ?? ""
+                if let path = FileUri.path(uri), let edits = each["edits"] {
                     made.append(contentsOf: all(in: edits, path: path))
                 }
             }

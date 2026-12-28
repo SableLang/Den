@@ -158,14 +158,14 @@ final class ChangeMarks {
         var made: CodeDecoration[] = []
         let count = buffer.lineCount
         for change in showsChanges ? changes : [] {
-            if change.modifiedStart == change.modifiedEnd {
-                let line = change.modifiedStart < count ? change.modifiedStart : count - 1
+            if change.isDeletion {
+                let line = change.modified.lowerBound < count ? change.modified.lowerBound : count - 1
                 made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineNumberClass: "change-removed", overviewClass: "change-removed"))
                 continue
             }
 
-            let kind = change.originalStart == change.originalEnd ? "change-added" : "change-modified"
-            for line in change.modifiedStart..<change.modifiedEnd {
+            let kind = change.isInsertion ? "change-added" : "change-modified"
+            for line in change.modified {
                 if line < count {
                     made.append(CodeDecoration(range: TextRange(at: TextPosition(line: line, column: 0)), lineNumberClass: kind, overviewClass: kind))
                 }
@@ -195,8 +195,8 @@ final class ChangeMarks {
     // The change the line is in, or just after, from 0.
     fn change(at line: Int) -> CodeLineChange? {
         for change in changes {
-            let end = change.modifiedEnd == change.modifiedStart ? change.modifiedStart + 1 : change.modifiedEnd
-            if line >= change.modifiedStart && line < end {
+            let end = change.isDeletion ? change.modified.lowerBound + 1 : change.modified.upperBound
+            if line >= change.modified.lowerBound && line < end {
                 return change
             }
         }

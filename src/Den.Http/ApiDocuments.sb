@@ -13,9 +13,9 @@ import Sable.Text
 /// let files = ["/p/order.yaml": "Order:\n  properties:\n    of: {$ref: 'common/id.json#/Id'}\n", "/p/common/id.json": "{\"Id\": {\"example\": 7}}"]
 /// let (first, _) = ApiDocuments.read("{\"a\": {\"$ref\": \"order.yaml#/Order\"}, \"b\": {\"$ref\": \"no.yaml\"}, \"c\": {\"$ref\": \"http://h/c.json\"}}")
 /// let all = ApiDocuments(first!, at: "/p/openapi.json") { files[$0] }
-/// let order = ApiDescription.followed(field(all.whole, "a")!, in: all.whole)
-/// let id = field(field(order, "properties")!, "of")!
-/// assert(field(ApiDescription.followed(id, in: all.whole), "example").flatMap { asInteger($0, as: Int.self) } == 7)
+/// let order = ApiDescription.followed(all.whole["a"]!, in: all.whole)
+/// let id = order["properties"]!["of"]!
+/// assert(ApiDescription.followed(id, in: all.whole)["example"]?.int == 7)
 /// assert(all.unread == ["no.yaml", "http://h/c.json"])
 /// ```
 public struct ApiDocuments {
@@ -42,13 +42,13 @@ public struct ApiDocuments {
         var files: Member[] = []
         while let next = waiting.last {
             waiting.removeLast()
-            files.append(member(next, pointed(read[next] ?? null(), from: next, load)))
+            files.append(Member(next, pointed(read[next] ?? .Null, from: next, load)))
         }
 
         if !files.isEmpty {
-            var all = membersOf(whole)
-            all.append(member(ApiDocuments.key, object(files)))
-            whole = object(all)
+            var all = whole.members ?? []
+            all.append(Member(ApiDocuments.key, .Object(members: files)))
+            whole = .Object(members: all)
         }
     }
 
@@ -67,7 +67,7 @@ public struct ApiDocuments {
         let bare = text.replacing("\u{FEFF}", with: "").trimmed()
         if bare.hasPrefix("{") {
             do {
-                return (try parse(bare), "")
+                return (try .parse(bare), "")
             } catch {
                 return (none, "This is no JSON that can be read: \(error.description())")
             }
@@ -89,19 +89,19 @@ public struct ApiDocuments {
                     made.append(pointed(each, from: file, load))
                 }
 
-                return array(made)
+                return .Array(items: made)
             }
             case .Object(let members) => {
                 var made: Member[] = []
                 for each in members {
-                    if each.key == "$ref", let place = asText(each.value) {
-                        made.append(member("$ref", text(self.place(place, from: file, load))))
+                    if each.key == "$ref", let place = each.value.string {
+                        made.append(Member("$ref", .Text(value: self.place(place, from: file, load))))
                     } else {
-                        made.append(member(each.key, pointed(each.value, from: file, load)))
+                        made.append(Member(each.key, pointed(each.value, from: file, load)))
                     }
                 }
 
-                return object(made)
+                return .Object(members: made)
             }
             case _ => return value
         }

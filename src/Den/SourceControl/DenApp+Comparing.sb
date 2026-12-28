@@ -117,7 +117,7 @@ extension DenApp {
             }
 
             let index = result.output
-            let changes = CodeDiff(original: index, modified: text, ignoreTrimWhitespace: false).changes.map { GitLineChange(start: $0.originalStart, end: $0.originalEnd, newStart: $0.modifiedStart, newEnd: $0.modifiedEnd) }.toArray()
+            let changes = CodeDiff(original: index, modified: text, ignoreTrimWhitespace: false).changes.map { GitLineChange(start: $0.original.lowerBound, end: $0.original.upperBound, newStart: $0.modified.lowerBound, newEnd: $0.modified.upperBound) }.toArray()
             guard let patch = GitLines.patch(path: inside, from: index, to: GitLines.taking(changes, of: text, onto: index, first: first, last: last)) else {
                 app.console.write("\(first == last ? "The caret's line is" : "The lines selected are") not changed from what is staged", kind: "warning")
                 return

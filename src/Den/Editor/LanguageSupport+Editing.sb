@@ -26,7 +26,7 @@ extension LanguageSupport {
 
         tell(document)
         server?.request("textDocument/documentHighlight", whereIs(position, in: document)) { answer in
-            then(itemsOf(answer ?? .Null).map { support.range(.read(field($0, "range")), in: document.buffer) }.toArray())
+            then((answer?.items ?? []).map { support.range(.read($0["range"]), in: document.buffer) }.toArray())
         }
     }
 
@@ -35,10 +35,10 @@ extension LanguageSupport {
     fn formatted(_ document: OpenDocument, _ then: @escaping (String[]?) -> Void) {
         tell(document)
         let support = self
-        let options = object([member("tabSize", integer(tabSize)), member("insertSpaces", boolean(insertSpaces))])
-        let asked = object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))])), member("options", options)])
+        let options = JsonValue.Object(members: [Member("tabSize", .integer(tabSize)), Member("insertSpaces", .Bool(value: insertSpaces))])
+        let asked = JsonValue.Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])), Member("options", options)])
         server?.request("textDocument/formatting", asked) { answer in
-            guard let said = answer, kindOf(said) == "array" else {
+            guard let said = answer, said.items != none else {
                 then(none)
                 return
             }
@@ -52,5 +52,5 @@ extension LanguageSupport {
         }
     }
 
-    fn about(_ document: OpenDocument) -> JsonValue => object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))])
+    fn about(_ document: OpenDocument) -> JsonValue => .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))]))])
 }

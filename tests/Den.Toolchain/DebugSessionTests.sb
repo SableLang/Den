@@ -37,7 +37,7 @@ final class Asked: DebugWire {
             return
         }
 
-        answers[at](DebugAnswer(try! parse(body)))
+        answers[at](DebugAnswer(try! JsonValue.parse(body)))
     }
 }
 
@@ -64,7 +64,7 @@ fn theBreakpointsAreGivenBeforeTheProgramRuns() {
     expect(wire.commands == ["initialize", "launch", "setBreakpoints", "setFunctionBreakpoints", "configurationDone"])
     expect(session.state == .Running && session.can("supportsSetVariable"))
     // The trap's is there whatever else is.
-    expect(render(wire.arguments[3]).contains(DebugSession.trap))
+    expect(wire.arguments[3].text().contains(DebugSession.trap))
 }
 
 @test
@@ -73,7 +73,7 @@ fn aBreakpointIsKnownByItsOwnersId() {
     let (session, wire) = launched([DebugBreakpoint(4, path: "/p/src/main.sb", line: 16)])
     session.placed = { id, placement in placed.append((id, placement)) }
     wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":false,\"line\":16}]}")
-    session.hear("breakpoint", try! parse("{\"breakpoint\":{\"id\":9,\"verified\":true,\"line\":17}}"))
+    session.hear("breakpoint", try! JsonValue.parse("{\"breakpoint\":{\"id\":9,\"verified\":true,\"line\":17}}"))
     expect(placed.count == 2 && placed[0].0 == 4 && !placed[0].1.isPlaced)
     expect(placed[1].0 == 4 && placed[1].1 == DebugPlacement(isPlaced: true, line: 17))
 }
@@ -84,7 +84,7 @@ fn stoppedItHasAStackAndTheVariablesOfAFrame() {
     var why: DebugStop? = none
     session.stopped = { stop in why = stop }
     wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
-    session.hear("stopped", try! parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[9],\"description\":\"breakpoint 1.1\"}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[9],\"description\":\"breakpoint 1.1\"}"))
     expect(session.state == .Stopped && why == none)
     wire.answer("threads", "{\"threads\":[{\"id\":7,\"name\":\"Thread 1\"}]}")
     wire.answer("stackTrace", frames)
@@ -98,7 +98,7 @@ fn stoppedItHasAStackAndTheVariablesOfAFrame() {
 @test
 fn anAnswerThatComesAfterTheProgramWentOnIsDropped() {
     let (session, wire) = launched()
-    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"step\",\"threadId\":7}"))
     session.resume()
     expect(session.state == .Running)
     wire.answer("stackTrace", frames)
@@ -109,7 +109,7 @@ fn anAnswerThatComesAfterTheProgramWentOnIsDropped() {
 fn whatAFrameHadIsGoneAsTheProgramGoesOnOrSteps() {
     for steps in [false, true] {
         let (session, wire) = launched()
-        session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+        session.hear("stopped", try! JsonValue.parse("{\"reason\":\"step\",\"threadId\":7}"))
         wire.answer("stackTrace", frames)
         wire.answer("scopes", "{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":1}]}")
         expect(session.scopes.count == 1 && session.frame != none)
@@ -128,7 +128,7 @@ fn aTrapStopsAtTheProgramsOwnLine() {
     let (session, wire) = launched()
     var why: DebugStop? = none
     session.stopped = { stop in why = stop }
-    session.hear("stopped", try! parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[1]}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[1]}"))
     wire.answer("stackTrace", """
         {"stackFrames":[
             {"id":1,"name":"sable_trap_at","line":1,"source":{"path":"/p/target/dev/p`sable_trap_at"}},
@@ -148,7 +148,7 @@ fn onlyTheFilesWhoseBreakpointsChangedAreSentAgain() {
     let before = wire.commands.count
     session.set([one])
     expect(wire.commands.count == before + 1)
-    expect(render(wire.arguments[before]).contains("/p/b.sb") && render(wire.arguments[before]).contains("\"breakpoints\":[]"))
+    expect(wire.arguments[before].text().contains("/p/b.sb") && wire.arguments[before].text().contains("\"breakpoints\":[]"))
 }
 
 @test
@@ -161,7 +161,7 @@ fn itEndsWithTheProgramsExitCode() {
         ends += 1
     }
 
-    session.hear("exited", try! parse("{\"exitCode\":3}"))
+    session.hear("exited", try! JsonValue.parse("{\"exitCode\":3}"))
     session.hear("terminated", .Null)
     session.lost("gone")
     expect(session.state == .Ended && code == 3 && ends == 1)
@@ -187,7 +187,7 @@ fn aProgramAttachedToIsLeftRunning() {
     wire.answer("initialize")
     expect(wire.commands[1] == "attach")
     session.end()
-    expect(render(wire.arguments[wire.last("disconnect")]).contains("\"terminateDebuggee\":false"))
+    expect(wire.arguments[wire.last("disconnect")].text().contains("\"terminateDebuggee\":false"))
 }
 
 @test
@@ -197,7 +197,7 @@ fn aBreakpointForOneThreadIsToldToLldbOnceItIsPlaced() {
     let (session, wire) = launched([one])
     expect(wire.last("evaluate") < 0)
     wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
-    expect(render(wire.arguments[wire.last("evaluate")]).contains("`breakpoint modify -T '' -x 2 9"))
+    expect(wire.arguments[wire.last("evaluate")].text().contains("`breakpoint modify -T '' -x 2 9"))
 
     // The same again is not said again; every thread again is.
     let asked = wire.commands.count
@@ -206,7 +206,7 @@ fn aBreakpointForOneThreadIsToldToLldbOnceItIsPlaced() {
     one.thread = ""
     session.set([one])
     wire.answer("setBreakpoints", "{\"breakpoints\":[{\"id\":9,\"verified\":true,\"line\":16}]}")
-    expect(render(wire.arguments[wire.last("evaluate")]).contains("`breakpoint modify -x 4294967295 -T '' 9"))
+    expect(wire.arguments[wire.last("evaluate")].text().contains("`breakpoint modify -x 4294967295 -T '' 9"))
 }
 
 @test
@@ -221,13 +221,13 @@ fn memoryIsReadAndWrittenAtAnAddress() {
     let (session, wire) = launched()
     var read: DebugMemory? = none
     session.readMemory("0x10", offset: 16, count: 3) { found in read = found }
-    expect(render(wire.arguments[wire.last("readMemory")]) == "{\"memoryReference\":\"0x10\",\"offset\":16,\"count\":3}")
+    expect(wire.arguments[wire.last("readMemory")].text() == "{\"memoryReference\":\"0x10\",\"offset\":16,\"count\":3}")
     wire.answer("readMemory", "{\"address\":\"0x20\",\"data\":\"AQID\"}")
     expect(read == DebugMemory(address: 0x20, bytes: [1, 2, 3]))
 
     var written = false
     session.writeMemory("0x20", [0xff], { done, _ in written = done })
-    expect(render(wire.arguments[wire.last("writeMemory")]).contains("\"data\":\"/w==\""))
+    expect(wire.arguments[wire.last("writeMemory")].text().contains("\"data\":\"/w==\""))
     wire.answer("writeMemory")
     expect(written)
 }
@@ -237,7 +237,7 @@ fn instructionBreakpointsAreSetByAddress() {
     let (session, wire) = launched()
     var placed: String[] = []
     session.setInstructionBreakpoints(["0x10", "0x20"]) { found in placed = found }
-    expect(render(wire.arguments[wire.last("setInstructionBreakpoints")]).contains("{\"instructionReference\":\"0x20\"}"))
+    expect(wire.arguments[wire.last("setInstructionBreakpoints")].text().contains("{\"instructionReference\":\"0x20\"}"))
     wire.answer("setInstructionBreakpoints", "{\"breakpoints\":[{\"verified\":true},{\"verified\":false}]}")
     expect(placed == ["0x10"])
 }
@@ -245,17 +245,17 @@ fn instructionBreakpointsAreSetByAddress() {
 let resumed: String = "{\"stackFrames\":[{\"id\":1,\"name\":\"P.work$resume\",\"line\":9,\"column\":5,\"source\":{\"path\":\"/p/src/main.sb\"}}]}"
 let waiting: String = "{\"tasks\":[{\"task\":0,\"relation\":\"running\",\"calls\":[]},{\"task\":-1,\"relation\":\"awaiting\",\"calls\":[{\"call\":3,\"function\":\"P.outer\",\"file\":\"/p/src/main.sb\",\"line\":16,\"column\":2,\"variables\":[{\"name\":\"count\",\"expression\":\"count\",\"type\":\"Int\",\"value\":\"5\",\"count\":0}]}]}]}"
 
-fn said(_ text: String) -> String => "{\"result\":\(render(.Text(text)))}"
+fn said(_ text: String) -> String => "{\"result\":\(JsonValue.Text(text).text())}"
 
 @test
 fn whoAwaitsATaskIsUnderItsStackAndCanBeChosen() {
     let (session, wire) = launched()
-    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"step\",\"threadId\":7}"))
     wire.answer("stackTrace", resumed)
     // The plugin looks at the thread lldb chose, which it does for the scopes.
     expect(wire.last("evaluate") < 0)
     wire.answer("scopes")
-    expect(render(wire.arguments[wire.last("evaluate")]).contains("sable-async --json"))
+    expect(wire.arguments[wire.last("evaluate")].text().contains("sable-async --json"))
     wire.answer("evaluate", said(waiting))
     expect(session.callers.count == 1 && session.frame?.title == "P.work" && session.caller == none)
     let scopes = wire.commands.count
@@ -267,7 +267,7 @@ fn whoAwaitsATaskIsUnderItsStackAndCanBeChosen() {
     expect(parts.map { $0.name } == ["count"])
     var sum: DebugValue? = none
     session.evaluate("count + 1") { found, _ in sum = found }
-    expect(render(wire.arguments[wire.last("evaluate")]).contains("sable-eval --call 3 --start 0"))
+    expect(wire.arguments[wire.last("evaluate")].text().contains("sable-eval --call 3 --start 0"))
     wire.answer("evaluate", said("{\"expression\":\"count + 1\",\"type\":\"Int\",\"value\":\"6\",\"count\":0,\"children\":[]}"))
     expect(sum?.name == "count + 1" && sum?.shown == "6")
     session.resume()
@@ -277,7 +277,7 @@ fn whoAwaitsATaskIsUnderItsStackAndCanBeChosen() {
 @test
 fn callersThatComeAfterTheProgramWentOnAreDropped() {
     let (session, wire) = launched()
-    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"step\",\"threadId\":7}"))
     wire.answer("stackTrace", resumed)
     wire.answer("scopes")
     session.resume()
@@ -288,7 +288,7 @@ fn callersThatComeAfterTheProgramWentOnAreDropped() {
 @test
 fn nothingIsAskedOfAStackWithNoAsyncFunction() {
     let (session, wire) = launched()
-    session.hear("stopped", try! parse("{\"reason\":\"step\",\"threadId\":7}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"step\",\"threadId\":7}"))
     wire.answer("stackTrace", frames)
     wire.answer("scopes")
     expect(wire.last("evaluate") < 0 && session.callers.isEmpty)
@@ -300,7 +300,7 @@ let thrown: String = "{\"stackFrames\":[{\"id\":1,\"name\":\"sable_will_throw\",
 fn throwing(_ type: String) -> (DebugSession, Asked) {
     let (session, wire) = launched([DebugBreakpoint(4, error: type)])
     wire.answer("setFunctionBreakpoints", "{\"breakpoints\":[{\"id\":1,\"verified\":true},{\"id\":2,\"verified\":true}]}")
-    session.hear("stopped", try! parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[2]}"))
+    session.hear("stopped", try! JsonValue.parse("{\"reason\":\"breakpoint\",\"threadId\":7,\"hitBreakpointIds\":[2]}"))
     wire.answer("stackTrace", thrown)
     wire.answer("evaluate", "{\"result\":\"0x10 \\\"P.Missing\\\"\"}")
     wire.answer("evaluate", said("{\"expression\":\"error\",\"type\":\"P.Missing\",\"value\":\"(name: 1)\",\"count\":0,\"children\":[]}"))
@@ -329,10 +329,10 @@ fn everyErrorBreakpointIsAtOnePlace() {
     var placed: Int[] = []
     let (session, wire) = launched([DebugBreakpoint(4, error: "A"), DebugBreakpoint(5, error: "B"), DebugBreakpoint(6, function: "P.f")])
     session.placed = { id, _ in placed.append(id) }
-    let asked = render(wire.arguments[wire.last("setFunctionBreakpoints")])
+    let asked = wire.arguments[wire.last("setFunctionBreakpoints")].text()
     expect(asked.split(ThrownError.place).count == 2 && asked.contains("P.f"))
     wire.answer("setFunctionBreakpoints", "{\"breakpoints\":[{\"id\":1,\"verified\":true},{\"id\":2,\"verified\":true},{\"id\":3,\"verified\":true}]}")
     expect(placed == [4, 5, 6])
     session.set([DebugBreakpoint(6, function: "P.f")])
-    expect(!render(wire.arguments[wire.last("setFunctionBreakpoints")]).contains(ThrownError.place))
+    expect(!wire.arguments[wire.last("setFunctionBreakpoints")].text().contains(ThrownError.place))
 }

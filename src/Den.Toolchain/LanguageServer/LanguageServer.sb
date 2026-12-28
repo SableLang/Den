@@ -77,7 +77,7 @@ public final class LanguageServer {
     public fn request(_ method: String, _ parameters: JsonValue, _ answer: @escaping (JsonValue?) -> Void) -> Int {
         asked += 1
         pending[asked] = answer
-        send([member("id", integer(asked)), member("method", text(method)), member("params", parameters)])
+        send([Member("id", .integer(asked)), Member("method", .Text(value: method)), Member("params", parameters)])
         return asked
     }
 
@@ -92,7 +92,7 @@ public final class LanguageServer {
 
     /// Tells it something.
     public fn notify(_ method: String, _ parameters: JsonValue) {
-        send([member("method", text(method)), member("params", parameters)])
+        send([Member("method", .Text(value: method)), Member("params", parameters)])
     }
 
     /// Takes a question back: nobody hears its answer.
@@ -100,7 +100,7 @@ public final class LanguageServer {
         if pending[id] != none {
             pending[id] = none
             refusals[id] = none
-            notify("$/cancelRequest", object([member("id", integer(id))]))
+            notify("$/cancelRequest", .Object(members: [Member("id", .integer(id))]))
         }
     }
 
@@ -109,7 +109,7 @@ public final class LanguageServer {
         while let event = events.dequeue() {
             match event {
                 case .Sent(let said) => {
-                    if let message = try? parse(said) {
+                    if let message = try? JsonValue.parse(said) {
                         hear(message)
                     }
                 }
@@ -162,52 +162,52 @@ public final class LanguageServer {
     // ---- Inside -------------------------------------------------------------
 
     fn greet(_ folder: String, scratches: String) {
-        let uri = text(FileUri.of(folder))
+        let uri = JsonValue.Text(value: FileUri.of(folder))
         // Den asks the user what a refactoring has to be told.
-        var options = [member("prompts", boolean(true))]
+        var options = [Member("prompts", .Bool(value: true))]
         if !scratches.isEmpty {
-            options.append(member("scratches", object([member(FileUri.of(scratches), uri)])))
+            options.append(Member("scratches", .Object(members: [Member(FileUri.of(scratches), uri)])))
         }
 
-        let plain = array([text("plaintext"), text("markdown")])
-        let documents = object([
-            member("publishDiagnostics", object([member("versionSupport", boolean(true))])),
-            member("hover", object([member("contentFormat", plain)])),
-            member("completion", object([member("completionItem", object([member("snippetSupport", boolean(true)), member("documentationFormat", plain)]))])),
-            member("documentSymbol", object([member("hierarchicalDocumentSymbolSupport", boolean(true))])),
-            member("codeAction", object([member("codeActionLiteralSupport", object([member("codeActionKind", object([member("valueSet", array([text("quickfix"), text("refactor"), text("source")]))]))])),
+        let plain = JsonValue.Array(items: [.Text(value: "plaintext"), .Text(value: "markdown")])
+        let documents = JsonValue.Object(members: [
+            Member("publishDiagnostics", .Object(members: [Member("versionSupport", .Bool(value: true))])),
+            Member("hover", .Object(members: [Member("contentFormat", plain)])),
+            Member("completion", .Object(members: [Member("completionItem", .Object(members: [Member("snippetSupport", .Bool(value: true)), Member("documentationFormat", plain)]))])),
+            Member("documentSymbol", .Object(members: [Member("hierarchicalDocumentSymbolSupport", .Bool(value: true))])),
+            Member("codeAction", .Object(members: [Member("codeActionLiteralSupport", .Object(members: [Member("codeActionKind", .Object(members: [Member("valueSet", .Array(items: [.Text(value: "quickfix"), .Text(value: "refactor"), .Text(value: "source")]))]))])),
                 // An action comes without its edits, and one that cannot be
                 // done here with why.
-                member("disabledSupport", boolean(true)),
-                member("dataSupport", boolean(true)),
-                member("resolveSupport", object([member("properties", array([text("edit")]))])),
+                Member("disabledSupport", .Bool(value: true)),
+                Member("dataSupport", .Bool(value: true)),
+                Member("resolveSupport", .Object(members: [Member("properties", .Array(items: [.Text(value: "edit")]))])),
             ])),
         ])
         asked += 1
         greeting = asked
         pending[asked] = [weak self] (answer) => { self?.begin(answer) }
-        queue(object([
-            member("jsonrpc", text("2.0")),
-            member("id", integer(asked)),
-            member("method", text("initialize")),
-            member("params", object([
-                member("processId", .Null),
-                member("rootUri", uri),
-                member("workspaceFolders", array([object([member("uri", uri), member("name", text(folder))])])),
+        queue(.Object(members: [
+            Member("jsonrpc", .Text(value: "2.0")),
+            Member("id", .integer(asked)),
+            Member("method", .Text(value: "initialize")),
+            Member("params", .Object(members: [
+                Member("processId", .Null),
+                Member("rootUri", uri),
+                Member("workspaceFolders", .Array(items: [.Object(members: [Member("uri", uri), Member("name", .Text(value: folder))])])),
                 // A rename's names in documentation come apart, to be
                 // confirmed in the preview, as what a file moved makes public.
-                member("capabilities", object([
-                    member("textDocument", documents),
-                    member("workspace", object([member("workspaceEdit", object([member("documentChanges", boolean(true)), member("resourceOperations", array([text("create"), text("rename")])), member("changeAnnotationSupport", object([]))])), member("fileOperations", object([member("willRename", boolean(true))]))])),
+                Member("capabilities", .Object(members: [
+                    Member("textDocument", documents),
+                    Member("workspace", .Object(members: [Member("workspaceEdit", .Object(members: [Member("documentChanges", .Bool(value: true)), Member("resourceOperations", .Array(items: [.Text(value: "create"), .Text(value: "rename")])), Member("changeAnnotationSupport", .Object(members: []))])), Member("fileOperations", .Object(members: [Member("willRename", .Bool(value: true))]))])),
                 ])),
-                member("initializationOptions", object(options)),
+                Member("initializationOptions", .Object(members: options)),
             ])),
         ]))
     }
 
     fn begin(_ answer: JsonValue?) {
-        capabilities = answer.flatMap { field($0, "capabilities") } ?? .Null
-        notify("initialized", object([]))
+        capabilities = answer?["capabilities"] ?? .Null
+        notify("initialized", .Object(members: []))
         let held = waiting
         waiting = []
         for message in held {
@@ -224,32 +224,32 @@ public final class LanguageServer {
             return
         }
 
-        var all = [member("jsonrpc", text("2.0"))]
+        var all = [Member("jsonrpc", .Text(value: "2.0"))]
         all.append(contentsOf: members)
         if capabilities == none {
-            waiting.append(ServerFrames.framed(render(object(all))))
+            waiting.append(ServerFrames.framed(JsonValue.Object(members: all).text()))
         } else {
-            queue(object(all))
+            queue(.Object(members: all))
         }
     }
 
     fn queue(_ message: JsonValue) {
-        outgoing.trySend(ServerFrames.framed(render(message)))
+        outgoing.trySend(ServerFrames.framed(message.text()))
     }
 
     fn hear(_ message: JsonValue) {
-        let method = field(message, "method").flatMap { asText($0) }
-        let id = field(message, "id")
+        let method = message["method"]?.string
+        let id = message["id"]
         guard let name = method else {
-            if let number = id.flatMap({ asInteger($0, as: Int.self) }) {
+            if let number = id?.int {
                 let refused = refusals[number]
                 refusals[number] = none
                 if let answer = pending[number] {
                     pending[number] = none
-                    if let error = field(message, "error"), let tell = refused {
-                        tell(field(error, "message").flatMap { asText($0) } ?? "it was refused")
+                    if let error = message["error"], let tell = refused {
+                        tell(error["message"]?.string ?? "it was refused")
                     } else {
-                        answer(field(message, "result"))
+                        answer(message["result"])
                     }
                 }
             }
@@ -260,12 +260,12 @@ public final class LanguageServer {
         // A question of its own (to register a watcher, for its settings):
         // nothing is done about it, and it is told so.
         if let asking = id {
-            queue(object([member("jsonrpc", text("2.0")), member("id", asking), member("result", .Null)]))
+            queue(.Object(members: [Member("jsonrpc", .Text(value: "2.0")), Member("id", asking), Member("result", .Null)]))
             return
         }
 
         if let tell = told {
-            tell(name, field(message, "params") ?? .Null)
+            tell(name, message["params"] ?? .Null)
         }
     }
 

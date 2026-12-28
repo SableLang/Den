@@ -57,13 +57,13 @@ public struct BuildTiming: Sendable {
 
     static fn megabytes(_ value: JsonValue) -> String => "\(BuildMessage.count(of: value, "peakBytes") / 1_048_576) MB"
 
-    static fn time(_ value: JsonValue, _ key: String) -> F64 => field(value, key).flatMap { asNumber($0) } ?? 0
+    static fn time(_ value: JsonValue, _ key: String) -> F64 => value[key]?.float ?? 0
 
     /// What a `timings` message has: its phases, its units, its counts and
     /// the peak memory.
     static fn read(_ said: JsonValue) -> BuildTiming[] {
         var found: BuildTiming[] = []
-        for each in itemsOf(field(said, "phases") ?? .Null) {
+        for each in said["phases"]?.items ?? [] {
             var made = BuildTiming(name: BuildMessage.text(of: each, "name"), kind: .Phase)
             made.wall = time(each, "milliseconds")
             made.cpu = time(each, "processorMilliseconds")
@@ -71,16 +71,16 @@ public struct BuildTiming: Sendable {
             found.append(made)
         }
 
-        for each in itemsOf(field(said, "units") ?? .Null) {
+        for each in said["units"]?.items ?? [] {
             let package = BuildMessage.text(of: each, "package")
             let unit = BuildMessage.text(of: each, "unit")
             var made = BuildTiming(name: unit.isEmpty ? package : "\(package): \(unit)", kind: .Unit)
             made.wall = time(each, "milliseconds")
-            made.steps = membersOf(field(each, "steps") ?? .Null).map { "\($0.key) \(duration(asNumber($0.value) ?? 0))" }.joined(separator: ", ")
+            made.steps = (each["steps"]?.members ?? []).map { "\($0.key) \(duration($0.value.float ?? 0))" }.joined(separator: ", ")
             found.append(made)
         }
 
-        for each in itemsOf(field(said, "counts") ?? .Null) {
+        for each in said["counts"]?.items ?? [] {
             var made = BuildTiming(name: BuildMessage.text(of: each, "name"), kind: .Count)
             made.count = BuildMessage.count(of: each, "count")
             found.append(made)

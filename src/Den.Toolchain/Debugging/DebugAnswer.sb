@@ -28,12 +28,12 @@ public struct DebugAnswer: Sendable {
     /// The answer a response message is. Its reason is in `message`, or in
     /// the error it carries for the user.
     public static fn read(_ message: JsonValue) -> DebugAnswer {
-        let body = field(message, "body") ?? .Null
-        if field(message, "success").flatMap({ asBool($0) }) ?? false {
+        let body = message["body"] ?? .Null
+        if message["success"]?.bool ?? false {
             return DebugAnswer(body)
         }
 
-        let told = field(body, "error").map { BuildMessage.text(of: $0, "format") } ?? ""
+        let told = body["error"].map { BuildMessage.text(of: $0, "format") } ?? ""
         return DebugAnswer(refused: told.isEmpty ? BuildMessage.text(of: message, "message") : told)
     }
 }

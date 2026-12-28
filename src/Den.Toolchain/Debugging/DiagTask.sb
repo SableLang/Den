@@ -41,17 +41,17 @@ public struct DiagTask: Sendable {
         var depths: [Int: Int] = [:]
         return said.objects("task").map { one in
             let number = DiagAnswer.number(one, "number")
-            let above = field(one, "parent").flatMap { asInteger($0, as: Int.self) }.flatMap { depths[$0] }
+            let above = one["parent"]?.int.flatMap { depths[$0] }
             let depth = above.map { $0 + 1 } ?? 0
             depths[number] = depth
-            let waits = field(one, "waitsFor").flatMap { value in
-                asText(value) ?? asInteger(value, as: Int.self).map { "task \($0)" }
+            let waits = one["waitsFor"].flatMap { value in
+                value.string ?? value.int.map { "task \($0)" }
             }
 
             let state = DiagAnswer.text(one, "state") ?? ""
             var made = DiagTask(name: number < 0 ? "main" : "task \(number)", state: waits.map { "\(state) for \($0)" } ?? state, depth: depth)
-            made.isCanceled = field(one, "canceled").flatMap { asBool($0) } ?? false
-            made.calls = (field(one, "calls").map { itemsOf($0) } ?? []).map { "\(DiagAnswer.text($0, "function") ?? ""), at await \(DiagAnswer.number($0, "await"))" }
+            made.isCanceled = one["canceled"]?.bool ?? false
+            made.calls = (one["calls"]?.items ?? []).map { "\(DiagAnswer.text($0, "function") ?? ""), at await \(DiagAnswer.number($0, "await"))" }
             return made
         }
     }

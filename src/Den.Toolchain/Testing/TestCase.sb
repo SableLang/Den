@@ -36,15 +36,15 @@ public struct TestCase: Sendable {
     /// Its line of the list; none for the list's last, which says how many
     /// were left out.
     public static fn read(_ line: String) -> TestCase? {
-        guard let said = try? parse(line), let named = field(said, "name").flatMap({ asText($0) }) else {
+        guard let said = try? JsonValue.parse(line), let named = said["name"]?.string else {
             return none
         }
 
         var made = TestCase(name: named)
         made.file = BuildMessage.text(of: said, "file")
-        made.line = field(said, "line").flatMap { asInteger($0, as: Int.self) } ?? 0
+        made.line = said["line"]?.int ?? 0
         made.suite = BuildMessage.text(of: said, "suite")
-        made.tags = itemsOf(field(said, "tags") ?? .Null).map { asText($0) ?? "" }
+        made.tags = (said["tags"]?.items ?? []).map { $0.string ?? "" }
         made.skip = BuildMessage.text(of: said, "skip")
         return made
     }

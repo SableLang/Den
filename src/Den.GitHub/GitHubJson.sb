@@ -7,7 +7,7 @@ import Sable.Serialize.Json
 ///
 /// ```sable
 /// import Sable.Serialize.Json
-/// let value = try! parse("{\"a\": \"x\", \"n\": 3, \"b\": true, \"o\": {\"c\": \"y\"}}")
+/// let value = try! JsonValue.parse("{\"a\": \"x\", \"n\": 3, \"b\": true, \"o\": {\"c\": \"y\"}}")
 /// assert(GitHubJson.text(value, "a") == "x" && GitHubJson.int(value, "n") == 3 && GitHubJson.bool(value, "b"))
 /// assert(GitHubJson.text(value, "o", "c") == "y" && GitHubJson.text(value, "missing") == "")
 /// assert(GitHubJson.quoted("say \"hi\"\n") == "\"say \\\"hi\\\"\\n\"")
@@ -17,23 +17,23 @@ public enum GitHubJson {
     public static fn at(_ value: JsonValue, _ keys: String[:]) -> JsonValue? {
         var here = value
         for key in keys {
-            guard let next = field(here, key) else {
+            guard let next = here[key] else {
                 return none
             }
 
             here = next
         }
 
-        return isNull(here) ? none : here
+        return here.isNull ? none : here
     }
 
-    public static fn text(_ value: JsonValue, _ keys: String...) -> String => at(value, keys).flatMap { asText($0) } ?? ""
+    public static fn text(_ value: JsonValue, _ keys: String...) -> String => at(value, keys)?.string ?? ""
 
-    public static fn int(_ value: JsonValue, _ keys: String...) -> Int => at(value, keys).flatMap { asNumber($0) }.map { Int($0) } ?? 0
+    public static fn int(_ value: JsonValue, _ keys: String...) -> Int => at(value, keys)?.float.map { Int($0) } ?? 0
 
-    public static fn bool(_ value: JsonValue, _ keys: String...) -> Bool => at(value, keys).flatMap { asBool($0) } ?? false
+    public static fn bool(_ value: JsonValue, _ keys: String...) -> Bool => at(value, keys)?.bool ?? false
 
-    public static fn items(_ value: JsonValue, _ keys: String...) -> JsonValue[] => at(value, keys).map { itemsOf($0) } ?? []
+    public static fn items(_ value: JsonValue, _ keys: String...) -> JsonValue[] => at(value, keys)?.items ?? []
 
     /// The text as a JSON string, quoted.
     public static fn quoted(_ text: String) -> String {
@@ -70,7 +70,7 @@ public enum GitHubJson {
     /// assert(GitHubJson.message("not json") == "")
     /// ```
     public static fn message(_ answer: String) -> String {
-        guard let value = try? parse(answer) else {
+        guard let value = try? JsonValue.parse(answer) else {
             return ""
         }
 

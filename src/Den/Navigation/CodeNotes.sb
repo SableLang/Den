@@ -106,10 +106,10 @@ final class CodeNotes {
         let mine = number
         let codeNotes = self
         let buffer = document.buffer
-        let file = member("textDocument", object([member("uri", text(FileUri.of(document.path)))]))
+        let file = Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))]))
         support.tell(document)
         if wantsHints, let running = support.server {
-            questions.append(running.request("textDocument/inlayHint", object([file, member("range", support.json(TextRange(start: .start, end: buffer.end), in: buffer))])) { answer in
+            questions.append(running.request("textDocument/inlayHint", .Object(members: [file, Member("range", support.json(TextRange(start: .start, end: buffer.end), in: buffer))])) { answer in
                 if codeNotes.number == mine {
                     codeNotes.take(ServerHint.all(in: answer ?? .Null), support, buffer)
                 }
@@ -119,9 +119,9 @@ final class CodeNotes {
         }
 
         if uses, let running = support.server {
-            questions.append(running.request("textDocument/codeLens", object([file])) { answer in
+            questions.append(running.request("textDocument/codeLens", .Object(members: [file])) { answer in
                 if codeNotes.number == mine {
-                    codeNotes.takeLenses(itemsOf(answer ?? .Null), support, buffer, tests)
+                    codeNotes.takeLenses(answer?.items ?? [], support, buffer, tests)
                 }
             })
         } else {
@@ -156,7 +156,7 @@ final class CodeNotes {
         }
 
         for each in found {
-            let range = support.range(.read(field(each, "range")), in: buffer)
+            let range = support.range(.read(each["range"]), in: buffer)
             // A test is used by the harness alone.
             if tests.contains(where: { $0.line == range.start.line + 1 || $0.line == range.start.line }) {
                 continue
@@ -196,16 +196,16 @@ final class CodeNotes {
         let kind = FileSymbol.chain(at: place.line, in: symbols)
         // Asked as Find Uses asks: the server's own count leaves out the
         // tests, the documents and the workspace's other members.
-        questions.append(running.request("textDocument/references", object([
-            member("textDocument", object([member("uri", text(FileUri.of(document.path)))])),
+        questions.append(running.request("textDocument/references", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),
             support.at(place, document.buffer),
-            member("context", object([member("includeDeclaration", boolean(false))])),
+            Member("context", .Object(members: [Member("includeDeclaration", .Bool(value: false))])),
         ])) { answer in
             if codeNotes.number != mine {
                 return
             }
 
-            codeNotes.notes[next].title = CodeNotes.uses(itemsOf(answer ?? .Null).count)
+            codeNotes.notes[next].title = CodeNotes.uses((answer?.items ?? []).count)
             // What a protocol's name, or one of its requirements, is met by.
             if kind.contains(where: { $0.kind == 11 }) {
                 codeNotes.countImplementations(at: next, support, document)

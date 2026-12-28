@@ -40,7 +40,7 @@ public final class GitRun {
                 }
 
                 let errors = Task.spawn { await GitRun.read(started.stderr, telling: watched ? steps : none) }
-                let output = (try? await started.stdout?.readAll()) ?? []
+                let output = (try? await started.stdout?.readToEnd()) ?? []
                 let said = String.fromUtf8Lossy(await errors.value)
                 let errorsSaid = GitRun.isMissing(said) ? GitRun.missing : GitRun.withoutHints(watched ? GitProgress.without(said) : said)
                 let status = try? await started.wait()

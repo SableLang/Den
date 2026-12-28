@@ -23,7 +23,7 @@ public struct MemberProblem: Sendable {
     static fn read(_ error: JsonValue, in folder: String) -> MemberProblem {
         let message = PackageTree.word(error, "message")
         var made = MemberProblem(folder: folder, reason: message)
-        let line = field(error, "line").flatMap { asInteger($0, as: Int.self) } ?? 0
+        let line = error["line"]?.int ?? 0
         // One that is not there is said of the workspace's file.
         if line > 0 && WholePath.name(PackageTree.word(error, "file")) == "package.sb" {
             made.line = line

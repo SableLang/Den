@@ -17,7 +17,7 @@ import Sable.Serialize.Json
 /// var next = [all[1], all[0]]
 /// next[0].names = "called title"
 /// next.append(SignatureParameter(names: "by k", type: "Int", value: "2"))
-/// assert(render(SignatureParameter.options(next)) == "{\"parameters\":\"called title: String = \\\"a, b\\\", _ a: Int = 3, by k: Int\",\"renames\":{\"title\":\"name\"},\"values\":{\"k\":\"2\"}}")
+/// assert(SignatureParameter.options(next).text() == "{\"parameters\":\"called title: String = \\\"a, b\\\", _ a: Int = 3, by k: Int\",\"renames\":{\"title\":\"name\"},\"values\":{\"k\":\"2\"}}")
 /// ```
 @derive(Equatable, Debug)
 public struct SignatureParameter: Sendable {
@@ -62,14 +62,14 @@ public struct SignatureParameter: Sendable {
         for each in all {
             if let old = each.was {
                 if old != each.name {
-                    renames.append(member(each.name, .Text(value: old)))
+                    renames.append(Member(each.name, .Text(value: old)))
                 }
             } else if !each.value.trimmed().isEmpty {
-                values.append(member(each.name, .Text(value: each.value.trimmed())))
+                values.append(Member(each.name, .Text(value: each.value.trimmed())))
             }
         }
 
-        return object([member("parameters", .Text(value: list(of: all))), member("renames", object(renames)), member("values", object(values))])
+        return .Object(members: [Member("parameters", .Text(value: list(of: all))), Member("renames", .Object(members: renames)), Member("values", .Object(members: values))])
     }
 
     // A text apart at each of a mark that is in no brackets and no string:

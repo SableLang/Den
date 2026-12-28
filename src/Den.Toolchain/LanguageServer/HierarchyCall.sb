@@ -7,12 +7,12 @@ import Sable.Serialize.Json
 ///
 /// ```sable
 /// let range = "{\"start\":{\"line\":4,\"character\":2},\"end\":{\"line\":4,\"character\":3}}"
-/// let incoming = try! parse("[{\"from\":{\"name\":\"f\",\"uri\":\"file:///c.sb\"},\"fromRanges\":[\(range)]}]")
+/// let incoming = try! JsonValue.parse("[{\"from\":{\"name\":\"f\",\"uri\":\"file:///c.sb\"},\"fromRanges\":[\(range)]}]")
 /// let caller = HierarchyCall.incoming(in: incoming)[0]
 /// assert(caller.item.name == "f" && caller.sites[0].path == "/c.sb" && caller.sites[0].range.start.line == 4)
 ///
 /// // What a function calls is called in the function's own file.
-/// let outgoing = try! parse("[{\"to\":{\"name\":\"g\",\"uri\":\"file:///d.sb\"},\"fromRanges\":[\(range)]}]")
+/// let outgoing = try! JsonValue.parse("[{\"to\":{\"name\":\"g\",\"uri\":\"file:///d.sb\"},\"fromRanges\":[\(range)]}]")
 /// let callee = HierarchyCall.outgoing(in: outgoing, from: "/c.sb")[0]
 /// assert(callee.item.place.path == "/d.sb" && callee.sites[0].path == "/c.sb")
 /// ```
@@ -29,13 +29,13 @@ public struct HierarchyCall: Sendable {
 
     static fn all(in value: JsonValue, _ key: String, path: String?) -> HierarchyCall[] {
         var made: HierarchyCall[] = []
-        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
-            guard let item = field(each, key).flatMap({ HierarchyItem.read($0) }) else {
+        for each in value.items ?? [] {
+            guard let item = each[key].flatMap({ HierarchyItem.read($0) }) else {
                 continue
             }
 
             let file = path ?? item.place.path
-            let ranges = field(each, "fromRanges").map { itemsOf($0) } ?? []
+            let ranges = each["fromRanges"]?.items ?? []
             made.append(HierarchyCall(item: item, sites: ranges.map { ServerLocation(path: file, range: .read($0)) }))
         }
 

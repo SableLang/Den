@@ -52,7 +52,7 @@ public union BuildMessage: Sendable {
             return .Output(text: line)
         }
 
-        guard let value = try? parse(line) else {
+        guard let value = try? JsonValue.parse(line) else {
             return .Output(text: line)
         }
 
@@ -103,16 +103,16 @@ public union BuildMessage: Sendable {
     }
 
     /// A member's text; empty for one that is not there or no text.
-    public static fn text(of value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    public static fn text(of value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 
     /// A member that is true or false; false for one that is not there.
-    public static fn flag(of value: JsonValue, _ key: String) -> Bool => field(value, key).flatMap { asBool($0) } ?? false
+    public static fn flag(of value: JsonValue, _ key: String) -> Bool => value[key]?.bool ?? false
 
     /// The objects of a type among the lines of `--message-format json`.
     static fn objects(_ lines: String[], of type: String) -> JsonValue[] {
         var found: JsonValue[] = []
         for line in lines where line.hasPrefix("{") {
-            if let value = try? parse(line), text(of: value, "type") == type {
+            if let value = try? JsonValue.parse(line), text(of: value, "type") == type {
                 found.append(value)
             }
         }
@@ -120,7 +120,7 @@ public union BuildMessage: Sendable {
         return found
     }
 
-    static fn count(of value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+    static fn count(of value: JsonValue, _ key: String) -> Int => value[key]?.int ?? 0
 
-    static fn number(of value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 1
+    static fn number(of value: JsonValue, _ key: String) -> Int => value[key]?.int ?? 1
 }

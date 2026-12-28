@@ -44,24 +44,24 @@ public union TestEvent: Sendable {
             return none
         }
 
-        guard let said = try? parse(line), let kind = field(said, "event").flatMap({ asText($0) }) else {
+        guard let said = try? JsonValue.parse(line), let kind = said["event"]?.string else {
             return none
         }
 
-        let count = (key: String) => field(said, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+        let count = (key: String) => said[key]?.int ?? 0
         return match kind {
             case "run"     => .Run(count: count("count"))
             case "started" => .Started(name: BuildMessage.text(of: said, "name"))
             case "ended"   => .Ended(passed: count("passed"), failed: count("failed"), skipped: count("skipped"))
             case "finished" => {
                 var result = TestResult(name: BuildMessage.text(of: said, "name"), outcome: BuildMessage.text(of: said, "outcome"))
-                result.seconds = field(said, "duration").flatMap { asNumber($0) } ?? 0
+                result.seconds = said["duration"]?.float ?? 0
                 result.location = BuildMessage.text(of: said, "location")
                 result.reason = BuildMessage.text(of: said, "reason")
                 result.message = BuildMessage.text(of: said, "message")
                 result.errors = BuildMessage.text(of: said, "errors")
                 result.output = BuildMessage.text(of: said, "output")
-                result.attachments = itemsOf(field(said, "attachments") ?? .Null).map { asText($0) ?? "" }
+                result.attachments = (said["attachments"]?.items ?? []).map { $0.string ?? "" }
                 return .Finished(result: result)
             }
             case _ => none

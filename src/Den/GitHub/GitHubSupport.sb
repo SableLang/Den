@@ -263,7 +263,7 @@ final class GitHubSupport {
         if given != none {
             let github = self
             client.get("\(remote.api)user") { answer in
-                if answer.isSuccess, let value = try? parse(answer.text) {
+                if answer.isSuccess, let value = try? JsonValue.parse(answer.text) {
                     github.login = GitHubJson.text(value, "login")
                     github.account.value = "\(github.login) on \(remote.host)\(from == "gh" ? ", through gh" : "")"
                 } else {
@@ -594,7 +594,7 @@ final class GitHubSupport {
         isCreating.value = true
         let github = self
         client.get("\(to.api)repos/\(to.slug)") { answer in
-            let named = (try? parse(answer.text)).map { GitHubJson.text($0, "default_branch") } ?? ""
+            let named = (try? JsonValue.parse(answer.text)).map { GitHubJson.text($0, "default_branch") } ?? ""
             github.defaultBranch = named.isEmpty ? "main" : named
             github.prBase.value = github.defaultBranch
             let against = "\(to.remote)/\(github.defaultBranch)"
@@ -667,7 +667,7 @@ final class GitHubSupport {
         prNote.value = "Creating the pull request…"
         let github = self
         client.post("\(to.api)\(to.path("pulls"))", body: draft.json(head: headName, base: baseName)) { answer in
-            guard answer.isSuccess, let value = try? parse(answer.text) else {
+            guard answer.isSuccess, let value = try? JsonValue.parse(answer.text) else {
                 github.prNote.value = ""
                 github.prProblem.value = answer.said
                 return

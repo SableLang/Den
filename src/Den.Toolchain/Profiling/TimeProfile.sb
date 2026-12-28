@@ -31,17 +31,17 @@ public struct TimeProfile: Sendable {
     }
 
     public static fn read(_ said: String) -> TimeProfile? {
-        guard let whole = try? parse(said), let shared = field(whole, "shared"), let named = field(shared, "frames"), let profiles = field(whole, "profiles") else {
+        guard let whole = try? JsonValue.parse(said), let shared = whole["shared"], let named = shared["frames"], let profiles = whole["profiles"] else {
             return none
         }
 
-        let frames = itemsOf(named).map { StackFrame(field($0, "name").flatMap { asText($0) } ?? "") }
+        let frames = (named.items ?? []).map { StackFrame($0["name"]?.string ?? "") }
         var samples: StackSample[] = []
-        for profile in itemsOf(profiles) {
-            let weights = field(profile, "weights").map { itemsOf($0) } ?? []
-            for (at, stack) in (field(profile, "samples").map { itemsOf($0) } ?? []).enumerated() {
-                let numbers = itemsOf(stack).compactMap { asInteger($0, as: Int.self) }.filter { $0 >= 0 && $0 < frames.count }
-                let weight = at < weights.count ? asNumber(weights[at]).map { $0 unchecked as Int } ?? 0 : 0
+        for profile in profiles.items ?? [] {
+            let weights = profile["weights"]?.items ?? []
+            for (at, stack) in (profile["samples"]?.items ?? []).enumerated() {
+                let numbers = (stack.items ?? []).compactMap { $0.int }.filter { $0 >= 0 && $0 < frames.count }
+                let weight = at < weights.count ? weights[at].float.map { $0 unchecked as Int } ?? 0 : 0
                 if let kept = cleaned(numbers, frames) {
                     samples.append(StackSample(kept, microseconds: weight))
                 }

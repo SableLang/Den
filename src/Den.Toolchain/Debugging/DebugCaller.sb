@@ -10,7 +10,7 @@ import Sable.Text
 ///
 /// ```sable
 /// let said = "{\"tasks\":[{\"task\":3,\"relation\":\"running\",\"calls\":[{\"call\":0,\"function\":\"P.work\"}]},{\"task\":-1,\"relation\":\"awaiting\",\"calls\":[{\"call\":1,\"function\":\"$task.run\"},{\"call\":2,\"function\":\"P.outer$closure0\",\"file\":\"/p/a.sb\",\"line\":7,\"column\":3,\"variables\":[{\"name\":\"n\",\"type\":\"Int\",\"value\":\"5\",\"count\":0}]}]}]}"
-/// let all = DebugCaller.read(try! parse(said), over: 9, sources: "")
+/// let all = DebugCaller.read(try! JsonValue.parse(said), over: 9, sources: "")
 /// // Those of the task that runs are on the stack; the runtime's are left out.
 /// assert(all.count == 1 && all[0].frame.title == "closure in P.outer" && all[0].frame.call == 2 && all[0].frame.id == 9)
 /// assert(all[0].heading == "Awaited by the program's own task" && all[0].values[0].shown == "5")
@@ -36,13 +36,13 @@ public struct DebugCaller: Sendable {
     /// files are in `sources`.
     static fn read(_ said: JsonValue, over id: Int, sources: String) -> DebugCaller[] {
         var made: DebugCaller[] = []
-        for each in itemsOf(field(said, "tasks") ?? .Null) {
+        for each in said["tasks"]?.items ?? [] {
             let relation = BuildMessage.text(of: each, "relation")
             if relation == "running" {
                 continue
             }
 
-            for call in itemsOf(field(each, "calls") ?? .Null) {
+            for call in each["calls"]?.items ?? [] {
                 let name = BuildMessage.text(of: call, "function")
                 if name.hasPrefix("$") {
                     continue
@@ -57,7 +57,7 @@ public struct DebugCaller: Sendable {
                     frame: frame,
                     task: ServerRange.number(each, "task"),
                     isAwaiting: relation == "awaiting",
-                    values: itemsOf(field(call, "variables") ?? .Null).map { DebugValue.read($0) }
+                    values: (call["variables"]?.items ?? []).map { DebugValue.read($0) }
                 ))
             }
         }

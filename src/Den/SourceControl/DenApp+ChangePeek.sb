@@ -42,7 +42,7 @@ extension DenApp {
 
         let before = GitPatch.lines(head)
         var lines: String[] = []
-        for at in change.originalStart..<change.originalEnd {
+        for at in change.original {
             if at < before.count {
                 lines.append(before[at])
             }
@@ -55,7 +55,7 @@ extension DenApp {
         scope.set("den", self)
         files?.mount("change-peek.axml", in: element, scope: scope)
         let last = view.buffer.lineCount - 1
-        let after = change.modifiedEnd - 1
+        let after = change.modified.upperBound - 1
         let zone = CodeViewZone(afterLine: after > last ? last : after, rows: peek.rows, element: element)
         view.addZone(zone)
         peek.zone = zone

@@ -22,7 +22,7 @@ extension LanguageSupport {
         let support = self
         services.hover = { buffer, query, reply in
             if !support.showsHelp {
-                reply.answer(CodeMarkup(""))
+                reply.succeed(CodeMarkup(""))
                 return
             }
 
@@ -30,7 +30,7 @@ extension LanguageSupport {
             // would cover what a press there opens.
             if let name = support.token(at: query.position, in: buffer) {
                 let isSwatch = support.nameRange(at: query.position, in: buffer)?.start == query.position
-                reply.answer(isSwatch || (support.isPicking?() ?? false) ? CodeMarkup("") : CodeMarkup(markdown: support.said(of: name)))
+                reply.succeed(isSwatch || (support.isPicking?() ?? false) ? CodeMarkup("") : CodeMarkup(markdown: support.said(of: name)))
                 return
             }
 
@@ -49,55 +49,55 @@ extension LanguageSupport {
                 // At a declaration: its uses are listed when it is opened.
                 let place = CodeLocation(support.range(mine.range, in: buffer), in: mine.path)
                 support.declaredAt = (place, document, query.position)
-                reply.answer([place])
+                reply.succeed([place])
             } else {
-                reply.answer(found.map { CodeLocation(support.range($0.range, in: support.buffer(of: $0.path)), in: $0.path) })
+                reply.succeed(found.map { CodeLocation(support.range($0.range, in: support.buffer(of: $0.path)), in: $0.path) })
             }
         }
 
         services.references = { buffer, query, reply in
             guard let document = support.document(of: buffer) else {
-                reply.answer([])
+                reply.succeed([])
                 return
             }
 
             support.references(at: query.position, in: document) { found in
-                reply.answer(found.map { support.location($0, from: document) })
+                reply.succeed(found.map { support.location($0, from: document) })
             }
         }
 
         services.documentHighlights = { buffer, query, reply in
             guard support.marksUses, let document = support.document(of: buffer) else {
-                reply.answer([])
+                reply.succeed([])
                 return
             }
 
             support.references(at: query.position, in: document) { found in
-                reply.answer(found.filter { $0.path == document.path }.map { CodeHighlight(range: support.range($0.range, in: buffer), kind: .Text) })
+                reply.succeed(found.filter { $0.path == document.path }.map { CodeHighlight(range: support.range($0.range, in: buffer), kind: .Text) })
             }
         }
 
-        services.prepareRename = { buffer, query, reply in reply.answer(support.nameRange(at: query.position, in: buffer)) }
+        services.prepareRename = { buffer, query, reply in reply.succeed(support.nameRange(at: query.position, in: buffer)) }
         services.rename = { buffer, query, reply in
             if let take = support.renames {
                 take(buffer, query, reply)
             } else {
-                reply.answer([])
+                reply.succeed([])
             }
         }
 
         services.formatDocument = { buffer, query, reply in
-            support.ask("textDocument/formatting", buffer, reply, [member("options", object([]))], otherwise: []) { answer, document in
+            support.ask("textDocument/formatting", buffer, reply, [Member("options", .Object(members: []))], otherwise: []) { answer, document in
                 support.edits(ServerEdit.all(in: answer, path: document.path), in: document)
             }
         }
 
-        services.colors = { buffer, query, reply in reply.answer(support.colours(in: buffer)) }
+        services.colors = { buffer, query, reply in reply.succeed(support.colours(in: buffer)) }
         services.completionTriggerCharacters = LanguageSupport.markupTriggers
         services.completion = { buffer, query, reply in
             let more = support.moreCompletions?(buffer, query.position, SnippetPlace.all) ?? []
             support.ask("textDocument/completion", buffer, reply, [support.at(query.position, buffer)], otherwise: CompletionList(more)) { answer, document in
-                let items = itemsOf(field(answer, "items") ?? .Null).map { support.markupItem($0, in: document) }.toArray()
+                let items = (answer["items"]?.items ?? []).map { support.markupItem($0, in: document) }.toArray()
                 // The snippets where a word stands alone, or an `@` begins it.
                 let name = support.nameRange(at: query.position, in: buffer)?.start.column ?? query.position.column
                 let line = buffer.line(query.position.line)
@@ -118,28 +118,28 @@ extension LanguageSupport {
     fn defineInMarkup(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeLocation[]>) {
         let name = word(at: query.position, in: buffer)
         guard let document = document(of: buffer), let running = server else {
-            reply.answer([])
+            reply.succeed([])
             return
         }
 
         tell(document)
-        running.request("textDocument/definition", object([member("textDocument", object([member("uri", text(FileUri.of(document.path)))])), at(query.position, buffer)])) { said in
+        running.request("textDocument/definition", .Object(members: [Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])), at(query.position, buffer)])) { said in
             let found = ServerLocation.all(in: said ?? .Null).map { CodeLocation(self.range($0.range, in: self.buffer(of: $0.path)), in: $0.path) }.toArray()
             if self.declares(ServerLocation.all(in: said ?? .Null), at: query.position, in: document) {
                 self.declaredAt = (found[0], document, query.position)
-                reply.answer([found[0]])
+                reply.succeed([found[0]])
                 return
             }
 
             guard found.isEmpty, TypeFile.isName(name), let other = self.sable, other.isRunning else {
-                reply.answer(found)
+                reply.succeed(found)
                 return
             }
 
-            other.server?.request("workspace/symbol", object([member("query", text(name))])) { answer in
-                let named = itemsOf(answer ?? .Null).filter { field($0, "name").flatMap { asText($0) } == name }
-                let places = named.flatMap { ServerLocation.all(in: field($0, "location") ?? .Null) }
-                reply.answer(places.map { CodeLocation(self.range($0.range, in: self.buffer(of: $0.path)), in: $0.path) }.toArray())
+            other.server?.request("workspace/symbol", .Object(members: [Member("query", .Text(value: name))])) { answer in
+                let named = (answer?.items ?? []).filter { $0["name"]?.string == name }
+                let places = named.flatMap { ServerLocation.all(in: $0["location"] ?? .Null) }
+                reply.succeed(places.map { CodeLocation(self.range($0.range, in: self.buffer(of: $0.path)), in: $0.path) }.toArray())
             }
         }
     }
@@ -153,14 +153,14 @@ extension LanguageSupport {
     // As the server says it, over what it says it is written over: a name
     // with dashes in it is no one word to the editor.
     fn markupItem(_ said: JsonValue, in document: OpenDocument) -> CompletionItem {
-        let edit = field(said, "textEdit") ?? .Null
+        let edit = said["textEdit"] ?? .Null
         var item = CompletionItem(
             BuildMessage.text(of: said, "label"),
-            kind: LanguageSupport.kind(field(said, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1),
+            kind: LanguageSupport.kind(said["kind"]?.int ?? 1),
             detail: BuildMessage.text(of: said, "detail"),
             insertText: BuildMessage.text(of: edit, "newText")
         )
-        if let written = field(edit, "range") {
+        if let written = edit["range"] {
             item.insertRange = range(.read(written), in: document.buffer)
         }
 
@@ -238,14 +238,14 @@ extension LanguageSupport {
     // knows no more than Anbu's own names. A workaround: https://github.com/SableLang/Anbu/issues/4080,
     // https://github.com/SableLang/Den/issues/260.
     fn problems(of path: String) -> JsonValue[] {
-        let all = itemsOf(found[path] ?? .Null)
+        let all = found[path]?.items ?? []
         guard let store = tokens else {
             return all
         }
 
         let names = store.registered
         return all.filter { each in
-            !MarkupNames.isMistaken(field(each, "code").flatMap { asText($0) } ?? "", field(each, "message").flatMap { asText($0) } ?? "", registered: names)
+            !MarkupNames.isMistaken(each["code"]?.string ?? "", each["message"]?.string ?? "", registered: names)
         }.toArray()
     }
 

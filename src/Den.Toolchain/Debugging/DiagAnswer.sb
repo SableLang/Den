@@ -16,7 +16,7 @@ public struct DiagAnswer {
     public init(_ lines: String[]) {
         var made: (String, JsonValue)[] = []
         for line in lines where line.trimmed().hasPrefix("{") {
-            if let one = try? parse(line), let kind = DiagAnswer.text(one, "type") {
+            if let one = try? JsonValue.parse(line), let kind = DiagAnswer.text(one, "type") {
                 made.append((kind, one))
             }
         }
@@ -37,7 +37,7 @@ public struct DiagAnswer {
         }
     }
 
-    static fn text(_ value: JsonValue, _ key: String) -> String? => field(value, key).flatMap { asText($0) }
+    static fn text(_ value: JsonValue, _ key: String) -> String? => value[key]?.string
 
-    static fn number(_ value: JsonValue, _ key: String) -> Int => field(value, key).flatMap { asInteger($0, as: Int.self) } ?? 0
+    static fn number(_ value: JsonValue, _ key: String) -> Int => value[key]?.int ?? 0
 }

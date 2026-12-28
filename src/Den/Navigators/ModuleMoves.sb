@@ -46,8 +46,8 @@ final class ModuleMoves: ProjectPart {
 
         then = go
         since = .now()
-        let files = asked.map { object([member("oldUri", .Text(value: FileUri.of($0.0))), member("newUri", .Text(value: FileUri.of($0.1)))]) }
-        question = running.request("workspace/willRenameFiles", object([member("files", array(files))]), [weak self] (answer) => {
+        let files = asked.map { JsonValue.Object(members: [Member("oldUri", .Text(value: FileUri.of($0.0))), Member("newUri", .Text(value: FileUri.of($0.1)))]) }
+        question = running.request("workspace/willRenameFiles", .Object(members: [Member("files", .Array(items: files))]), [weak self] (answer) => {
             self?.edits = ServerEdit.all(inWorkspaceEdit: answer ?? .Null)
             self?.go()
         })

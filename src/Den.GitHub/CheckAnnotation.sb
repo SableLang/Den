@@ -29,12 +29,12 @@ public struct CheckAnnotation: Sendable {
     public init() { }
 
     public static fn read(_ answer: String) -> CheckAnnotation[] {
-        guard let value = try? parse(answer) else {
+        guard let value = try? JsonValue.parse(answer) else {
             return []
         }
 
         var found: CheckAnnotation[] = []
-        for each in itemsOf(value) {
+        for each in value.items ?? [] {
             var said = CheckAnnotation()
             said.path = GitHubJson.text(each, "path")
             said.line = GitHubJson.int(each, "start_line") < 1 ? 1 : GitHubJson.int(each, "start_line")

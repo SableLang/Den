@@ -49,7 +49,7 @@ extension DenApp {
         let oldName = support.word(at: query.position, in: buffer)
         let newName = query.text.trimmed()
         if newName == oldName {
-            reply.answer([])
+            reply.succeed([])
             return
         }
 
@@ -72,7 +72,7 @@ extension DenApp {
         ask(running, document.path, support.place(query.position, in: buffer), from: oldName, to: newName, previewing: previewing, accepted: { () in
             // Closed before the text is edited: an answer about a text since
             // edited is dropped, and would leave the field open.
-            reply.answer([])
+            reply.succeed([])
             EffectScheduler.shared.flush()
         }) { why in app.refuse(why, reply) }
 
@@ -90,7 +90,7 @@ extension DenApp {
         let app = self
         let edits = support.tokenPlaces(oldName, declared: false).map { ServerEdit(path: $0.path, range: $0.range, text: newName) }.toArray()
         answered(edits, from: oldName, to: newName, moving: none, versions: [:], previewing: previewing, accepted: { () in
-            reply.answer([])
+            reply.succeed([])
             EffectScheduler.shared.flush()
         }) { why in app.refuse(why, reply) }
     }
@@ -144,10 +144,10 @@ extension DenApp {
         renaming.called = "The rename"
         builder.say("Renaming \(oldName) to \(newName)…", "Esc stops it", "working")
         let app = self
-        renaming.question = running.request("textDocument/rename", object([
-            member("textDocument", object([member("uri", .Text(value: FileUri.of(path)))])),
-            member("position", place.json),
-            member("newName", .Text(value: newName)),
+        renaming.question = running.request("textDocument/rename", .Object(members: [
+            Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(path)))])),
+            Member("position", place.json),
+            Member("newName", .Text(value: newName)),
         ]), refused: { why in
             app.renaming.question = none
             app.builder.say("Ready", "", "idle")
@@ -271,7 +271,7 @@ extension DenApp {
     // asked it, and the rename last made, undone in one of its files by the
     // editor's Undo, is undone in all of them.
     fn watchRename() {
-        if let reply = renaming.reply, reply.isCancelled || reply.hasAnswered {
+        if let reply = renaming.reply, reply.isCanceled || reply.hasAnswered {
             renaming.reply = none
             if !reply.hasAnswered {
                 _ = stopRenaming()

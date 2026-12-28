@@ -30,12 +30,12 @@ public struct ShellRequest: Sendable {
     /// Read from what `json` wrote; none where it is something else.
     public static fn read(_ written: String) -> ShellRequest? {
         let action: ShellAction
-        guard let value = try? parse(written) else {
+        guard let value = try? JsonValue.parse(written) else {
             return none
         }
 
         let kind = ShellRequest.said(value, "action")
-        let files = itemsOf(field(value, "files") ?? .Null)
+        let files = value["files"]?.items ?? []
         let paths = files.map { ShellRequest.said($0, "path") }
         match kind {
             case "open" => {
@@ -43,8 +43,8 @@ public struct ShellRequest: Sendable {
                 for each in files {
                     var place = OpenPlace("")
                     place.path = ShellRequest.said(each, "path")
-                    place.line = field(each, "line").flatMap { asInteger($0, as: Int.self) }
-                    place.column = field(each, "column").flatMap { asInteger($0, as: Int.self) }
+                    place.line = each["line"]?.int
+                    place.column = each["column"]?.int
                     places.append(place)
                 }
 
@@ -68,49 +68,49 @@ public struct ShellRequest: Sendable {
             case _ => return none
         }
 
-        return ShellRequest(root: said(value, "root"), action: action, waits: field(value, "waits").flatMap { asBool($0) } ?? false)
+        return ShellRequest(root: said(value, "root"), action: action, waits: value["waits"]?.bool ?? false)
     }
 
-    static fn said(_ value: JsonValue, _ name: String) -> String => field(value, name).flatMap { asText($0) } ?? ""
+    static fn said(_ value: JsonValue, _ name: String) -> String => value[name]?.string ?? ""
 
     static fn file(_ place: OpenPlace) -> JsonValue {
-        var members = [member("path", text(place.path))]
+        var members = [Member("path", .Text(value: place.path))]
         if let line = place.line {
-            members.append(member("line", integer(line)))
+            members.append(Member("line", .integer(line)))
         }
 
         if let column = place.column {
-            members.append(member("column", integer(column)))
+            members.append(Member("column", .integer(column)))
         }
 
-        return object(members)
+        return .Object(members: members)
     }
 
-    static fn files(_ paths: String[]) -> JsonValue => array(paths.map { object([member("path", text($0))]) })
+    static fn files(_ paths: String[]) -> JsonValue => .Array(items: paths.map { JsonValue.Object(members: [Member("path", .Text(value: $0))]) })
 
     public var json: String {
         get {
-            var members = [member("root", text(root)), member("waits", boolean(waits))]
+            var members = [Member("root", .Text(value: root)), Member("waits", .Bool(value: waits))]
             match action {
                 case .Open(let places) => {
-                    members.append(member("action", text("open")))
-                    members.append(member("files", array(places.map { ShellRequest.file($0) })))
+                    members.append(Member("action", .Text(value: "open")))
+                    members.append(Member("files", .Array(items: places.map { ShellRequest.file($0) })))
                 }
                 case .Text(let written) => {
-                    members.append(member("action", text("text")))
-                    members.append(member("text", text(written)))
+                    members.append(Member("action", .Text(value: "text")))
+                    members.append(Member("text", .Text(value: written)))
                 }
                 case .Compare(let original, let modified) => {
-                    members.append(member("action", text("compare")))
-                    members.append(member("files", ShellRequest.files([original, modified])))
+                    members.append(Member("action", .Text(value: "compare")))
+                    members.append(Member("files", ShellRequest.files([original, modified])))
                 }
                 case .Merge(let base, let ours, let theirs, let into) => {
-                    members.append(member("action", text("merge")))
-                    members.append(member("files", ShellRequest.files([base, ours, theirs, into])))
+                    members.append(Member("action", .Text(value: "merge")))
+                    members.append(Member("files", ShellRequest.files([base, ours, theirs, into])))
                 }
             }
 
-            return render(object(members))
+            return JsonValue.Object(members: members).text()
         }
     }
 }

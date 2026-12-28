@@ -26,14 +26,14 @@ public struct RunningDen: Sendable {
     }
 
     static fn read(_ written: String, folder: String) -> RunningDen? {
-        guard let value = try? parse(written) else {
+        guard let value = try? JsonValue.parse(written) else {
             return none
         }
 
-        return RunningDen(folder: folder, root: ShellRequest.said(value, "root"), real: ShellRequest.said(value, "real"), usedAt: field(value, "usedAt").flatMap { asInteger($0, as: Int.self) } ?? 0)
+        return RunningDen(folder: folder, root: ShellRequest.said(value, "root"), real: ShellRequest.said(value, "real"), usedAt: value["usedAt"]?.int ?? 0)
     }
 
-    var json: String => render(object([member("root", text(root)), member("real", text(real)), member("usedAt", integer(usedAt))]))
+    var json: String => JsonValue.Object(members: [Member("root", .Text(value: root)), Member("real", .Text(value: real)), Member("usedAt", .integer(usedAt))]).text()
 
     /// A path as this Den names it, so that a file has one tab however it
     /// was come to.

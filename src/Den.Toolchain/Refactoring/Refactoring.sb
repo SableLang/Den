@@ -6,7 +6,7 @@ import Sable.Serialize.Json
 /// action, as it said it, and why it cannot where it applies and is refused.
 ///
 /// ```sable
-/// let said = try! parse("[{\"title\":\"Extract to a local\",\"kind\":\"refactor.extract.variable\",\"data\":{\"uri\":\"u\"}},{\"title\":\"Extract to a constant\",\"kind\":\"refactor.extract.constant\",\"disabled\":{\"reason\":\"it reads 'b'\"},\"data\":{\"id\":\"extract-constant\"}},{\"title\":\"Change the signature of 'f'\",\"command\":{\"command\":\"sable.changeSignature\",\"arguments\":[{\"id\":\"change-signature\",\"parameters\":\"_ a: Int\"}]}}]")
+/// let said = try! JsonValue.parse("[{\"title\":\"Extract to a local\",\"kind\":\"refactor.extract.variable\",\"data\":{\"uri\":\"u\"}},{\"title\":\"Extract to a constant\",\"kind\":\"refactor.extract.constant\",\"disabled\":{\"reason\":\"it reads 'b'\"},\"data\":{\"id\":\"extract-constant\"}},{\"title\":\"Change the signature of 'f'\",\"command\":{\"command\":\"sable.changeSignature\",\"arguments\":[{\"id\":\"change-signature\",\"parameters\":\"_ a: Int\"}]}}]")
 /// let all = Refactoring.all(in: said)
 /// assert(all.count == 3 && all[0].id.isEmpty && all[0].canDo && all[0].isOf(["refactor.extract"]))
 /// assert(!all[1].canDo && all[1].refused == "it reads 'b'" && all[1].id == "extract-constant")
@@ -35,9 +35,9 @@ public struct Refactoring: Sendable {
     init(_ action: JsonValue) {
         self.action = action
         title = textOf(action, "title")
-        refused = field(action, "disabled").map { textOf($0, "reason") } ?? ""
-        let told = field(action, "command").flatMap { field($0, "arguments") }.flatMap { itemsOf($0).first }
-        asked = field(action, "data") ?? told ?? .Null
+        refused = action["disabled"].map { textOf($0, "reason") } ?? ""
+        let told = action["command"]?["arguments"]?.items?.first
+        asked = action["data"] ?? told ?? .Null
         id = textOf(asked, "id")
         parameters = textOf(asked, "parameters")
 
@@ -46,7 +46,7 @@ public struct Refactoring: Sendable {
         kind = !said.isEmpty ? said : (id == "change-signature" ? "refactor.rewrite.signature" : (id == "move" ? "refactor.move.declaration" : ""))
     }
 
-    public static fn all(in value: JsonValue) -> Refactoring[] => itemsOf(value).map { Refactoring($0) }.toArray()
+    public static fn all(in value: JsonValue) -> Refactoring[] => (value.items ?? []).map { Refactoring($0) }.toArray()
 
     public var canDo: Bool => refused.isEmpty
 
@@ -58,12 +58,12 @@ public struct Refactoring: Sendable {
 
     /// What the server is asked for its edits with, by its name, given what
     /// it has to be told (`sable/refactor`).
-    public fn request(_ options: JsonValue = .Null) -> JsonValue => object([
-        member("uri", field(asked, "uri") ?? .Null),
-        member("range", field(asked, "range") ?? .Null),
-        member("id", text(id)),
-        member("options", options),
+    public fn request(_ options: JsonValue = .Null) -> JsonValue => .Object(members: [
+        Member("uri", asked["uri"] ?? .Null),
+        Member("range", asked["range"] ?? .Null),
+        Member("id", .Text(value: id)),
+        Member("options", options),
     ])
 }
 
-fn textOf(_ value: JsonValue, _ name: String) -> String => field(value, name).flatMap { asText($0) } ?? ""
+fn textOf(_ value: JsonValue, _ name: String) -> String => value[name]?.string ?? ""

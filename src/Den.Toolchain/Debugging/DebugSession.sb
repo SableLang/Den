@@ -89,13 +89,13 @@ public final class DebugSession {
         self.breakpoints = breakpoints
         // Xcode's adapter refuses one without `pathFormat`, which the
         // protocol lets be left out.
-        let client = object([
-            member("clientID", text("den")),
-            member("clientName", text("Den")),
-            member("adapterID", text("lldb-dap")),
-            member("pathFormat", text("path")),
-            member("linesStartAt1", boolean(true)),
-            member("columnsStartAt1", boolean(true)),
+        let client = JsonValue.Object(members: [
+            Member("clientID", .Text(value: "den")),
+            Member("clientName", .Text(value: "Den")),
+            Member("adapterID", .Text(value: "lldb-dap")),
+            Member("pathFormat", .Text(value: "path")),
+            Member("linesStartAt1", .Bool(value: true)),
+            Member("columnsStartAt1", .Bool(value: true)),
         ])
         wire.request("initialize", client, [weak self] (answer) => {
             guard let session = self else {
@@ -119,7 +119,7 @@ public final class DebugSession {
     }
 
     /// Whether the adapter says it can do something, by the protocol's name.
-    public fn can(_ what: String) -> Bool => field(capabilities, what).flatMap { asBool($0) } ?? false
+    public fn can(_ what: String) -> Bool => capabilities[what]?.bool ?? false
 
     /// The frame chosen, while it is stopped; a caller's where it is one.
     public var frame: DebugFrame? => state != .Stopped ? none : (chosen < frames.count ? frames[chosen] : caller?.frame)
@@ -141,15 +141,15 @@ public final class DebugSession {
             case "continued"   => go()
             case "process"     => process = ServerRange.number(body, "systemProcessId")
             case "breakpoint" => {
-                if let said = field(body, "breakpoint"), let owner = owners[ServerRange.number(said, "id")] {
+                if let said = body["breakpoint"], let owner = owners[ServerRange.number(said, "id")] {
                     placed?(owner, .read(said))
                 }
             }
             case "capabilities" => {
-                if let more = field(body, "capabilities") {
-                    var members = membersOf(capabilities)
-                    members.append(contentsOf: membersOf(more))
-                    capabilities = object(members)
+                if let more = body["capabilities"] {
+                    var members = capabilities.members ?? []
+                    members.append(contentsOf: (more.members ?? []))
+                    capabilities = .Object(members: members)
                     changed?()
                 }
             }
@@ -173,7 +173,7 @@ public final class DebugSession {
     fn configure() {
         isConfigured = true
         sendBreakpoints()
-        wire.request("configurationDone", object([])) { _ in }
+        wire.request("configurationDone", .Object(members: [])) { _ in }
         go()
     }
 
@@ -208,7 +208,7 @@ public final class DebugSession {
     // Stopped: the thread it is, its frames, and then whoever listens.
     fn halt(_ body: JsonValue) {
         // Others of its threads stopped with the first.
-        if state == .Stopped && (field(body, "preserveFocusHint").flatMap { asBool($0) } ?? false) {
+        if state == .Stopped && (body["preserveFocusHint"]?.bool ?? false) {
             return
         }
 
@@ -218,9 +218,9 @@ public final class DebugSession {
         thread = ServerRange.number(body, "threadId")
         var hit: Int[] = []
         var isThrow = false
-        for id in itemsOf(field(body, "hitBreakpointIds") ?? .Null) {
-            isThrow = isThrow || (throwing > 0 && asInteger(id, as: Int.self) == throwing)
-            if let owner = owners[asInteger(id, as: Int.self) ?? 0] {
+        for id in body["hitBreakpointIds"]?.items ?? [] {
+            isThrow = isThrow || (throwing > 0 && id.int == throwing)
+            if let owner = owners[id.int ?? 0] {
                 hit.append(owner)
             }
         }
@@ -274,7 +274,7 @@ public final class DebugSession {
         let looked = thread
         let id = frames[0].id
         command("sable-async --json", in: id, [weak self] (written) => {
-            guard let session = self, session.stops == asked && session.thread == looked, let line = written.trimmed().lines().last, let said = try? parse(line) else {
+            guard let session = self, session.stops == asked && session.thread == looked, let line = written.trimmed().lines().last, let said = try? JsonValue.parse(line) else {
                 return
             }
 
@@ -289,12 +289,12 @@ public final class DebugSession {
     // among them: lldb-dap's first answer after a stop can be from before the
     // others were started.
     fn askThreads(again: Int = 2) {
-        ask("threads", object([]), [weak self] (answer) => {
+        ask("threads", .Object(members: []), [weak self] (answer) => {
             guard let session = self else {
                 return
             }
 
-            session.threads = itemsOf(field(answer, "threads") ?? .Null).map { DebugThread(id: ServerRange.number($0, "id"), name: BuildMessage.text(of: $0, "name")) }
+            session.threads = (answer["threads"]?.items ?? []).map { DebugThread(id: ServerRange.number($0, "id"), name: BuildMessage.text(of: $0, "name")) }
             if again > 0 && !session.threads.contains(where: { $0.id == session.thread }) {
                 session.askThreads(again: again - 1)
             }
@@ -387,9 +387,9 @@ public final class DebugSession {
 
         scopes = []
         changed?()
-        ask("scopes", object([member("frameId", integer(frames[index].id))]), [weak self] (answer) => {
+        ask("scopes", .Object(members: [Member("frameId", .integer(frames[index].id))]), [weak self] (answer) => {
             if self?.chosen == index {
-                self?.scopes = itemsOf(field(answer, "scopes") ?? .Null).map { DebugScope(name: BuildMessage.text(of: $0, "name"), reference: ServerRange.number($0, "variablesReference")) }
+                self?.scopes = (answer["scopes"]?.items ?? []).map { DebugScope(name: BuildMessage.text(of: $0, "name"), reference: ServerRange.number($0, "variablesReference")) }
                 self?.changed?()
             }
 
@@ -421,8 +421,8 @@ public final class DebugSession {
     }
 
     fn stack(of thread: Int, _ then: @escaping (DebugFrame[]) -> Void) {
-        ask("stackTrace", object([member("threadId", integer(thread)), member("startFrame", integer(0)), member("levels", integer(DebugSession.framesAtMost))])) { answer in
-            then(itemsOf(field(answer, "stackFrames") ?? .Null).map { DebugFrame.read($0) })
+        ask("stackTrace", .Object(members: [Member("threadId", .integer(thread)), Member("startFrame", .integer(0)), Member("levels", .integer(DebugSession.framesAtMost))])) { answer in
+            then((answer["stackFrames"]?.items ?? []).map { DebugFrame.read($0) })
         }
     }
 
@@ -443,8 +443,8 @@ public final class DebugSession {
             return
         }
 
-        ask("variables", object([member("variablesReference", integer(value.reference)), member("start", integer(first)), member("count", integer(count))])) { answer in
-            then(itemsOf(field(answer, "variables") ?? .Null).map { DebugValue.read($0) })
+        ask("variables", .Object(members: [Member("variablesReference", .integer(value.reference)), Member("start", .integer(first)), Member("count", .integer(count))])) { answer in
+            then((answer["variables"]?.items ?? []).map { DebugValue.read($0) })
         }
     }
 
@@ -452,7 +452,7 @@ public final class DebugSession {
     /// debugger says it holds is what the stack held.
     public fn line(declaring value: DebugValue, _ then: @escaping (Int) -> Void) {
         if value.declaration != 0 {
-            ask("locations", object([member("locationReference", integer(value.declaration))])) { answer in then(ServerRange.number(answer, "line")) }
+            ask("locations", .Object(members: [Member("locationReference", .integer(value.declaration))])) { answer in then(ServerRange.number(answer, "line")) }
         }
     }
 
@@ -498,7 +498,7 @@ public final class DebugSession {
             }
 
             // What lldb has to say comes before it.
-            guard let line = written.trimmed().lines().last, let said = try? parse(line), field(said, "expression") != none else {
+            guard let line = written.trimmed().lines().last, let said = try? JsonValue.parse(line), said["expression"] != none else {
                 then(none, [], DebugSession.brief(written))
                 return
             }
@@ -506,7 +506,7 @@ public final class DebugSession {
             let why = BuildMessage.text(of: said, "error")
             var value = why.isEmpty ? DebugValue.read(said) : none
             value?.name = expression
-            then(value, itemsOf(field(said, "children") ?? .Null).map { DebugValue.read($0) }, why)
+            then(value, (said["children"]?.items ?? []).map { DebugValue.read($0) }, why)
         })
     }
 
@@ -518,7 +518,7 @@ public final class DebugSession {
 
     fn evaluate(_ expression: String, in frame: Int, context: String, _ then: @escaping (DebugValue?) -> Void) {
         let asked = stops
-        wire.request("evaluate", object([member("expression", text(expression)), member("frameId", integer(frame)), member("context", text(context))]), [weak self] (answer) => {
+        wire.request("evaluate", .Object(members: [Member("expression", .Text(value: expression)), Member("frameId", .integer(frame)), Member("context", .Text(value: context))]), [weak self] (answer) => {
             if self?.stops == asked {
                 var read = answer.succeeded ? DebugValue.read(answer.body) : none
                 read?.name = expression
@@ -531,12 +531,12 @@ public final class DebugSession {
     /// Runs a command of lldb's, in a frame where one is given; `then` takes
     /// what it wrote.
     public fn command(_ line: String, in frame: Int? = none, _ then: @escaping (String) -> Void) {
-        var members = [member("expression", text("`\(line)")), member("context", text("repl"))]
+        var members = [Member("expression", .Text(value: "`\(line)")), Member("context", .Text(value: "repl"))]
         if let id = frame {
-            members.append(member("frameId", integer(id)))
+            members.append(Member("frameId", .integer(id)))
         }
 
-        wire.request("evaluate", object(members)) { answer in
+        wire.request("evaluate", .Object(members: members)) { answer in
             then(answer.succeeded ? BuildMessage.text(of: answer.body, "result") : "error: \(answer.reason)")
         }
     }
@@ -545,7 +545,7 @@ public final class DebugSession {
     /// part of; `then` takes what it is now, or why it is not.
     public fn set(_ value: DebugValue, in container: Int, to written: String, _ then: @escaping (DebugValue?, String) -> Void) {
         let asked = stops
-        wire.request("setVariable", object([member("variablesReference", integer(container)), member("name", text(value.name)), member("value", text(written))]), [weak self] (answer) => {
+        wire.request("setVariable", .Object(members: [Member("variablesReference", .integer(container)), Member("name", .Text(value: value.name)), Member("value", .Text(value: written))]), [weak self] (answer) => {
             if self?.stops != asked {
                 return
             }
@@ -566,8 +566,8 @@ public final class DebugSession {
     /// The instructions around an address, a line each: the address, the
     /// instruction, and the source's line where one starts there.
     public fn disassemble(_ address: String, _ then: @escaping ((String, String, Int)[]) -> Void) {
-        ask("disassemble", object([member("memoryReference", text(address)), member("instructionOffset", integer(-40)), member("instructionCount", integer(160))])) { answer in
-            then(itemsOf(field(answer, "instructions") ?? .Null).map { (BuildMessage.text(of: $0, "address"), BuildMessage.text(of: $0, "instruction").trimmed(), ServerRange.number($0, "line")) })
+        ask("disassemble", .Object(members: [Member("memoryReference", .Text(value: address)), Member("instructionOffset", .integer(-40)), Member("instructionCount", .integer(160))])) { answer in
+            then((answer["instructions"]?.items ?? []).map { (BuildMessage.text(of: $0, "address"), BuildMessage.text(of: $0, "instruction").trimmed(), ServerRange.number($0, "line")) })
         }
     }
 
@@ -576,7 +576,7 @@ public final class DebugSession {
     /// where nothing could be read. Dropped once the program has gone on.
     public fn readMemory(_ reference: String, offset: Int = 0, count: Int, _ then: @escaping (DebugMemory?) -> Void) {
         let asked = stops
-        wire.request("readMemory", object([member("memoryReference", text(reference)), member("offset", integer(offset)), member("count", integer(count))]), [weak self] (answer) => {
+        wire.request("readMemory", .Object(members: [Member("memoryReference", .Text(value: reference)), Member("offset", .integer(offset)), Member("count", .integer(count))]), [weak self] (answer) => {
             if self?.stops == asked {
                 then(answer.succeeded ? DebugMemory.read(answer.body) : none)
             }
@@ -586,7 +586,7 @@ public final class DebugSession {
     /// Writes bytes over memory at an address and `offset` bytes on; `then`
     /// takes whether they were, and why not.
     public fn writeMemory(_ reference: String, offset: Int = 0, _ bytes: U8[], _ then: @escaping (Bool, String) -> Void) {
-        let arguments = object([member("memoryReference", text(reference)), member("offset", integer(offset)), member("data", text(Base64.encode(bytes)))])
+        let arguments = JsonValue.Object(members: [Member("memoryReference", .Text(value: reference)), Member("offset", .integer(offset)), Member("data", .Text(value: Base64.encode(bytes)))])
         wire.request("writeMemory", arguments) { answer in
             then(answer.succeeded, answer.reason)
         }
@@ -595,13 +595,13 @@ public final class DebugSession {
     /// The instructions to stop at, by address, in place of those there
     /// were; `then` takes those the debugger could place.
     public fn setInstructionBreakpoints(_ addresses: String[], _ then: @escaping (String[]) -> Void) {
-        let written = addresses.map { object([member("instructionReference", text($0))]) }
-        wire.request("setInstructionBreakpoints", object([member("breakpoints", array(written))])) { answer in
-            let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
+        let written = addresses.map { JsonValue.Object(members: [Member("instructionReference", .Text(value: $0))]) }
+        wire.request("setInstructionBreakpoints", .Object(members: [Member("breakpoints", .Array(items: written))])) { answer in
+            let said = answer.body["breakpoints"]?.items ?? []
             var placed: String[] = []
             var at = 0
             while at < said.count && at < addresses.count {
-                let verified = field(said[at], "verified").flatMap { asBool($0) }
+                let verified = said[at]["verified"]?.bool
                 if verified ?? false {
                     placed.append(addresses[at])
                 }
@@ -634,7 +634,7 @@ public final class DebugSession {
     /// Goes on to the next stop a step is; by an instruction rather than a
     /// line where told.
     public fn step(_ step: DebugStep, byInstruction: Bool = false) {
-        move(step.command, byInstruction ? [member("granularity", text("instruction"))] : [])
+        move(step.command, byInstruction ? [Member("granularity", .Text(value: "instruction"))] : [])
     }
 
     fn move(_ command: String, _ more: Member[]) {
@@ -642,10 +642,10 @@ public final class DebugSession {
             return
         }
 
-        var members = [member("threadId", integer(thread))]
+        var members = [Member("threadId", .integer(thread))]
         members.append(contentsOf: more)
         go()
-        wire.request(command, object(members), [weak self] (answer) => {
+        wire.request(command, .Object(members: members), [weak self] (answer) => {
             if !answer.succeeded {
                 self?.printed?("\(answer.reason)\n", true, true)
             }
@@ -682,7 +682,7 @@ public final class DebugSession {
     public fn pause() {
         if state == .Running {
             isPausing = true
-            wire.request("pause", object([member("threadId", integer(thread))])) { _ in }
+            wire.request("pause", .Object(members: [Member("threadId", .integer(thread))])) { _ in }
         }
     }
 
@@ -690,7 +690,7 @@ public final class DebugSession {
     public fn restart() {
         if state.isLive {
             go()
-            wire.request("restart", object([]), [weak self] (answer) => {
+            wire.request("restart", .Object(members: []), [weak self] (answer) => {
                 if !answer.succeeded {
                     self?.printed?("\(answer.reason)\n", true, true)
                 }
@@ -706,7 +706,7 @@ public final class DebugSession {
         }
 
         isEnding = true
-        wire.request("disconnect", object([member("terminateDebuggee", boolean(!detaching && !launch.isAttached))]), [weak self] (_) => { self?.finish("") })
+        wire.request("disconnect", .Object(members: [Member("terminateDebuggee", .Bool(value: !detaching && !launch.isAttached))]), [weak self] (_) => { self?.finish("") })
     }
 
     // ---- Breakpoints ----------------------------------------------------------
@@ -743,7 +743,7 @@ public final class DebugSession {
         for (path, wanted) in files {
             if (sent[path] ?? []) != wanted {
                 sent[path] = wanted
-                send("setBreakpoints", [member("source", object([member("path", text(path))]))], wanted, after: 0)
+                send("setBreakpoints", [Member("source", .Object(members: [Member("path", .Text(value: path))]))], wanted, after: 0)
             }
         }
 
@@ -758,17 +758,17 @@ public final class DebugSession {
     fn send(_ command: String, _ about: Member[], _ wanted: DebugBreakpoint[], after first: Int) {
         var written = wanted.map { $0.json }
         if first > 1 {
-            written.insert(object([member("name", text(ThrownError.place))]), at: 0)
+            written.insert(.Object(members: [Member("name", .Text(value: ThrownError.place))]), at: 0)
         }
 
         if first > 0 {
-            written.insert(object([member("name", text(DebugSession.trap))]), at: 0)
+            written.insert(.Object(members: [Member("name", .Text(value: DebugSession.trap))]), at: 0)
         }
 
         var members = about
-        members.append(member("breakpoints", array(written)))
-        wire.request(command, object(members), [weak self] (answer) => {
-            let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
+        members.append(Member("breakpoints", .Array(items: written)))
+        wire.request(command, .Object(members: members), [weak self] (answer) => {
+            let said = answer.body["breakpoints"]?.items ?? []
             if first > 0 {
                 self?.throwing = first > 1 && said.count > 1 ? ServerRange.number(said[1], "id") : 0
                 for each in self?.errors ?? [] where first > 1 && said.count > 1 {
@@ -800,7 +800,7 @@ public final class DebugSession {
     /// Stops where a variable is written: `then` takes what it is known by,
     /// or why it cannot be. They are all set together (`watch`).
     public fn watchable(_ value: DebugValue, in container: Int, _ then: @escaping (String, String) -> Void) {
-        ask("dataBreakpointInfo", object([member("variablesReference", integer(container)), member("name", text(value.name))])) { answer in
+        ask("dataBreakpointInfo", .Object(members: [Member("variablesReference", .integer(container)), Member("name", .Text(value: value.name))])) { answer in
             let id = BuildMessage.text(of: answer, "dataId")
             then(id, id.isEmpty ? BuildMessage.text(of: answer, "description") : "")
         }
@@ -809,10 +809,10 @@ public final class DebugSession {
     /// The watchpoints there are to be, by what each is known by; `then` is
     /// told whether all of them could be set: a processor has few.
     public fn watch(_ ids: String[], _ then: @escaping (Bool) -> Void) {
-        let wanted = ids.map { object([member("dataId", text($0)), member("accessType", text("write"))]) }
-        wire.request("setDataBreakpoints", object([member("breakpoints", array(wanted))])) { answer in
-            let said = itemsOf(field(answer.body, "breakpoints") ?? .Null)
-            then(answer.succeeded && !said.contains(where: { !(field($0, "verified").flatMap { asBool($0) } ?? false) }))
+        let wanted = ids.map { JsonValue.Object(members: [Member("dataId", .Text(value: $0)), Member("accessType", .Text(value: "write"))]) }
+        wire.request("setDataBreakpoints", .Object(members: [Member("breakpoints", .Array(items: wanted))])) { answer in
+            let said = answer.body["breakpoints"]?.items ?? []
+            then(answer.succeeded && !said.contains(where: { !($0["verified"]?.bool ?? false) }))
         }
     }
 }

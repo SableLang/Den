@@ -69,12 +69,12 @@ public struct BenchResult: Sendable {
 
     /// The results in what `--json` wrote; none where it is no such thing.
     public static fn read(_ written: String) -> BenchResult[]? {
-        guard let said = try? parse(written), let listed = field(said, "benchmarks") else {
+        guard let said = try? JsonValue.parse(written), let listed = said["benchmarks"] else {
             return none
         }
 
         var found: BenchResult[] = []
-        for each in itemsOf(listed) {
+        for each in listed.items ?? [] {
             var result = BenchResult(name: text(each, "name"))
             result.job = text(each, "job")
             let location = text(each, "location")
@@ -91,7 +91,7 @@ public struct BenchResult: Sendable {
             result.minimum = number(each, "minimum") ?? 0
             result.maximum = number(each, "maximum") ?? 0
             result.outliers = Int(number(each, "outliers") ?? 0)
-            result.samples = itemsOf(field(each, "wall") ?? .Null).map { asNumber($0) ?? 0 }
+            result.samples = (each["wall"]?.items ?? []).map { $0.float ?? 0 }
             result.allocations = number(each, "allocations") ?? 0
             result.allocatedBytes = number(each, "allocatedBytes") ?? 0
             result.retains = number(each, "retains") ?? 0
@@ -105,9 +105,9 @@ public struct BenchResult: Sendable {
         return found
     }
 
-    static fn text(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    static fn text(_ value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 
-    static fn number(_ value: JsonValue, _ key: String) -> F64? => field(value, key).flatMap { asNumber($0) }
+    static fn number(_ value: JsonValue, _ key: String) -> F64? => value[key]?.float
 
     /// The benchmark declared at a line or the nearest above it, as a
     /// filter names it (`Module.function`); none where there is none.

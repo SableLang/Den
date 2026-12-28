@@ -22,32 +22,32 @@ public struct TraceTimeline: Sendable {
     public init() { }
 
     public static fn read(_ said: String) -> TraceTimeline? {
-        guard let whole = try? parse(said), let list = field(whole, "traceEvents") else {
+        guard let whole = try? JsonValue.parse(said), let list = whole["traceEvents"] else {
             return none
         }
 
-        let all = itemsOf(list)
+        let all = list.items ?? []
         let time = { (one: JsonValue) in
-            field(one, "ts").flatMap { asNumber($0) }.map { $0 unchecked as Int }
+            one["ts"]?.float.map { $0 unchecked as Int }
         }
 
         let first = all.compactMap(time).min() ?? 0
         var made = TraceTimeline()
         for one in all {
-            guard let at = time(one), let kind = field(one, "ph").flatMap({ asText($0) }), let name = field(one, "name").flatMap({ asText($0) }) else {
+            guard let at = time(one), let kind = one["ph"]?.string, let name = one["name"]?.string else {
                 continue
             }
 
             let now = at - first
             made.length = now > made.length ? now : made.length
-            let args = field(one, "args")
+            let args = one["args"]
             if kind == "C" {
                 if made.readings.last?.time != now {
                     made.readings.append(CounterReading(time: now))
                 }
 
                 let value = { (key: String) in
-                    args.flatMap { field($0, key) }.flatMap { asInteger($0, as: Int.self) } ?? 0
+                    args?[key]?.int ?? 0
                 }
 
                 let last = made.readings.count - 1
@@ -58,8 +58,8 @@ public struct TraceTimeline: Sendable {
                     made.readings[last].tasksAlive = value("alive")
                 }
             } else {
-                let words = (args.map { membersOf($0) } ?? []).map { "\($0.key)=\(asText($0.value) ?? render($0.value))" }
-                made.events.append(TraceEvent(time: now, source: field(one, "cat").flatMap { asText($0) } ?? "", name: name, detail: words.joined(separator: " ")))
+                let words = (args?.members ?? []).map { "\($0.key)=\($0.value.string ?? $0.value.text())" }
+                made.events.append(TraceEvent(time: now, source: one["cat"]?.string ?? "", name: name, detail: words.joined(separator: " ")))
             }
         }
 

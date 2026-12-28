@@ -6,12 +6,12 @@ import Sable.Serialize.Json
 /// or a parameter's name before its argument.
 ///
 /// ```sable
-/// let said = try! parse("[{\"position\":{\"line\":40,\"character\":23},\"label\":\": FileWatcher\",\"kind\":1},{\"position\":{\"line\":40,\"character\":48},\"label\":\"path:\",\"kind\":2,\"paddingRight\":true}]")
+/// let said = try! JsonValue.parse("[{\"position\":{\"line\":40,\"character\":23},\"label\":\": FileWatcher\",\"kind\":1},{\"position\":{\"line\":40,\"character\":48},\"label\":\"path:\",\"kind\":2,\"paddingRight\":true}]")
 /// let hints = ServerHint.all(in: said)
 /// assert(hints[0].text == ": FileWatcher" && hints[0].isType && hints[0].place.unit == 23)
 /// assert(hints[1].text == "path: " && !hints[1].isType)
 ///
-/// let parts = try! parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\": \"},{\"value\":\"Int\"}],\"kind\":1}]")
+/// let parts = try! JsonValue.parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\": \"},{\"value\":\"Int\"}],\"kind\":1}]")
 /// assert(ServerHint.all(in: parts)[0].text == ": Int")
 /// ```
 @derive(Equatable, Debug)
@@ -26,20 +26,20 @@ public struct ServerHint: Sendable {
 
     public static fn all(in value: JsonValue) -> ServerHint[] {
         var made: ServerHint[] = []
-        for each in kindOf(value) == "array" ? itemsOf(value) : [] {
-            guard let label = field(each, "label") else {
+        for each in value.items ?? [] {
+            guard let label = each["label"] else {
                 continue
             }
 
-            let said = asText(label) ?? itemsOf(label).map { field($0, "value").flatMap { asText($0) } ?? "" }.joined(separator: "")
+            let said = label.string ?? (label.items ?? []).map { $0["value"]?.string ?? "" }.joined(separator: "")
             if said.isEmpty {
                 continue
             }
 
-            let before = field(each, "paddingLeft").flatMap { asBool($0) } ?? false ? " " : ""
-            let after = field(each, "paddingRight").flatMap { asBool($0) } ?? false ? " " : ""
-            let kind = field(each, "kind").flatMap { asInteger($0, as: Int.self) } ?? 1
-            made.append(ServerHint(place: .read(field(each, "position")), text: "\(before)\(said)\(after)", isType: kind == 1))
+            let before = each["paddingLeft"]?.bool ?? false ? " " : ""
+            let after = each["paddingRight"]?.bool ?? false ? " " : ""
+            let kind = each["kind"]?.int ?? 1
+            made.append(ServerHint(place: .read(each["position"]), text: "\(before)\(said)\(after)", isType: kind == 1))
         }
 
         return made

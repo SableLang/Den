@@ -84,14 +84,14 @@ public struct PackageTree: Sendable {
     /// assert(member.modules == ["A", "B"] && member.imports == ["A": [], "B": ["A"]])
     /// ```
     public static fn read(_ written: String) -> PackageTree? {
-        guard let said = try? parse(written), let listed = field(said, "members") else {
+        guard let said = try? JsonValue.parse(written), let listed = said["members"] else {
             return none
         }
 
         var tree = PackageTree()
         tree.root = word(said, "root")
-        for each in itemsOf(listed) {
-            if let error = field(each, "error"), field(error, "message") != none {
+        for each in listed.items ?? [] {
+            if let error = each["error"], error["message"] != none {
                 tree.problems.append(.read(error, in: word(each, "directory")))
                 continue
             }
@@ -101,13 +101,13 @@ public struct PackageTree: Sendable {
             member.directory = word(each, "directory")
             member.manifest = word(each, "manifest")
             // A module is its name, or since Sable 0.25 its name and imports.
-            for listing in itemsOf(field(each, "modules") ?? .Null) {
-                let name = asText(listing) ?? word(listing, "name")
+            for listing in each["modules"]?.items ?? [] {
+                let name = listing.string ?? word(listing, "name")
                 member.modules.append(name)
                 member.imports[name] = words(listing, "imports")
             }
 
-            for target in itemsOf(field(each, "targets") ?? .Null) {
+            for target in each["targets"]?.items ?? [] {
                 member.targets.append(PackageTarget(kind: word(target, "kind"), name: word(target, "name"), path: word(target, "path")))
                 // A program's own listing, which is none of the library's.
                 let own = word(target, "module")
@@ -117,7 +117,7 @@ public struct PackageTree: Sendable {
                 }
             }
 
-            for needed in itemsOf(field(each, "dependencies") ?? .Null) {
+            for needed in each["dependencies"]?.items ?? [] {
                 var dependency = PackageDependency(name: word(needed, "name"))
                 dependency.kind = word(needed, "kind").isEmpty ? "normal" : word(needed, "kind")
                 dependency.requirement = word(needed, "requirement")
@@ -130,13 +130,13 @@ public struct PackageTree: Sendable {
             tree.members.append(member)
         }
 
-        for each in itemsOf(field(said, "packages") ?? .Null) {
+        for each in said["packages"]?.items ?? [] {
             var package = ResolvedPackage(name: word(each, "name"), version: word(each, "version"), directory: word(each, "directory"))
             package.source = word(each, "source")
             package.commit = word(each, "commit")
             tree.resolved.append(package)
-            for listing in itemsOf(field(each, "modules") ?? .Null) {
-                tree.packages[asText(listing) ?? word(listing, "name")] = word(each, "name")
+            for listing in each["modules"]?.items ?? [] {
+                tree.packages[listing.string ?? word(listing, "name")] = word(each, "name")
             }
         }
 
@@ -178,7 +178,7 @@ public struct PackageTree: Sendable {
         return found
     }
 
-    static fn words(_ value: JsonValue, _ key: String) -> String[] => itemsOf(field(value, key) ?? .Null).compactMap { asText($0) }
+    static fn words(_ value: JsonValue, _ key: String) -> String[] => (value[key]?.items ?? []).compactMap { $0.string }
 
-    static fn word(_ value: JsonValue, _ key: String) -> String => field(value, key).flatMap { asText($0) } ?? ""
+    static fn word(_ value: JsonValue, _ key: String) -> String => value[key]?.string ?? ""
 }

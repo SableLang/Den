@@ -11,7 +11,7 @@ import Sable.Serialize.Json
 /// ```sable
 /// var one = DebugBreakpoint(1, path: "/p/a.sb", line: 4)
 /// one.condition = "box.items.count > 2"
-/// assert(render(one.json).contains("1 // sable: box.items.count > 2"))
+/// assert(one.json.text().contains("1 // sable: box.items.count > 2"))
 /// ```
 @derive(Equatable, Debug)
 public struct DebugBreakpoint: Sendable {
@@ -63,14 +63,14 @@ public struct DebugBreakpoint: Sendable {
     /// As the protocol writes it.
     public var json: JsonValue {
         get {
-            var members = [function.isEmpty ? member("line", integer(line)) : member("name", text(function))]
+            var members = [function.isEmpty ? Member("line", .integer(line)) : Member("name", .Text(value: function))]
             for (key, value) in [("condition", condition.isEmpty ? "" : "1 // sable: \(condition)"), ("hitCondition", hitCount), ("logMessage", message)] {
                 if !value.isEmpty && (key != "logMessage" || function.isEmpty) {
-                    members.append(member(key, text(value)))
+                    members.append(Member(key, .Text(value: value)))
                 }
             }
 
-            return object(members)
+            return .Object(members: members)
         }
     }
 }

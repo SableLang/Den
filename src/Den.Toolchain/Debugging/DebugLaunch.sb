@@ -38,7 +38,7 @@ public struct DebugLaunch: Sendable {
     ///
     /// var launch = DebugLaunch(program: "/p/target/dev/p")
     /// launch.terminal = "/dev/ttys004"
-    /// assert(render(launch.json).contains("settings set target.input-path /dev/ttys004"))
+    /// assert(launch.json.text().contains("settings set target.input-path /dev/ttys004"))
     /// ```
     public var terminal: String = ""
 
@@ -73,35 +73,35 @@ public struct DebugLaunch: Sendable {
     /// a Mac has them too.
     public var json: JsonValue {
         get {
-            var before = [text("settings set target.load-script-from-symbol-file false")]
+            var before = [JsonValue.Text(value: "settings set target.load-script-from-symbol-file false")]
             if !formatters.isEmpty {
-                before.append(text("command script import \"\(formatters)\""))
+                before.append(.Text(value: "command script import \"\(formatters)\""))
             }
 
             if command == "launch" && !terminal.isEmpty {
                 for each in ["input", "output", "error"] {
-                    before.append(text("settings set target.\(each)-path \(terminal)"))
+                    before.append(.Text(value: "settings set target.\(each)-path \(terminal)"))
                 }
             }
 
-            var members = [member("initCommands", array(before))]
+            var members = [Member("initCommands", .Array(items: before))]
             if !program.isEmpty {
-                members.append(member("program", text(program)))
+                members.append(Member("program", .Text(value: program)))
             }
 
             if let id = process {
-                members.append(member("pid", integer(id)))
+                members.append(Member("pid", .integer(id)))
             } else if !core.isEmpty {
-                members.append(member("coreFile", text(core)))
+                members.append(Member("coreFile", .Text(value: core)))
             } else {
-                members.append(member("args", array(arguments.map { text($0) })))
-                members.append(member("env", array(environment.map { text($0) })))
+                members.append(Member("args", .Array(items: arguments.map { JsonValue.Text(value: $0) })))
+                members.append(Member("env", .Array(items: environment.map { JsonValue.Text(value: $0) })))
                 if !workingDirectory.isEmpty {
-                    members.append(member("cwd", text(workingDirectory)))
+                    members.append(Member("cwd", .Text(value: workingDirectory)))
                 }
             }
 
-            return object(members)
+            return .Object(members: members)
         }
     }
 }

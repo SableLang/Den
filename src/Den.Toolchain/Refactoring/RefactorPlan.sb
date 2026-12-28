@@ -8,7 +8,7 @@ import Sable.Serialize.Json
 /// be edited.
 ///
 /// ```sable
-/// let said = try! parse("{\"documentChanges\":[{\"kind\":\"create\",\"uri\":\"file:///p/Cat.sb\"},{\"textDocument\":{\"uri\":\"file:///p/Cat.sb\"},\"edits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"struct Cat { }\\n\"}]},{\"textDocument\":{\"uri\":\"file:///p/a.sb\"},\"edits\":[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":2,\"character\":0}},\"newText\":\"\"}]}]}")
+/// let said = try! JsonValue.parse("{\"documentChanges\":[{\"kind\":\"create\",\"uri\":\"file:///p/Cat.sb\"},{\"textDocument\":{\"uri\":\"file:///p/Cat.sb\"},\"edits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"struct Cat { }\\n\"}]},{\"textDocument\":{\"uri\":\"file:///p/a.sb\"},\"edits\":[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":2,\"character\":0}},\"newText\":\"\"}]}]}")
 /// var plan = RefactorPlan.make("Move 'Cat' to Cat.sb", said, read: { $0 == "/p/a.sb" ? "a\nstruct Cat { }\n" : none }, isReadOnly: { _ in false })
 /// assert(plan.problems.isEmpty && plan.files.map { $0.isNew }.toArray() == [true, false])
 /// assert(plan.changes.map { $0.1 }.toArray() == ["struct Cat { }\n", "a\n"] && plan.created == ["/p/Cat.sb"])
@@ -19,7 +19,7 @@ import Sable.Serialize.Json
 /// // A file that is there is not made over, and one read-only not touched.
 /// let stopped = RefactorPlan.make("Move", said, read: { _ in "a\nstruct Cat { }\n" }, isReadOnly: { $0 == "/p/a.sb" })
 /// assert(stopped.problems == ["there is a Cat.sb already", "a.sb is read-only"])
-/// let other = try! parse("{\"documentChanges\":[{\"kind\":\"delete\",\"uri\":\"file:///p/a.sb\"}]}")
+/// let other = try! JsonValue.parse("{\"documentChanges\":[{\"kind\":\"delete\",\"uri\":\"file:///p/a.sb\"}]}")
 /// assert(RefactorPlan.make("Move", other, read: { _ in "" }, isReadOnly: { _ in false }).problems == ["it would delete a.sb, which Den does not do yet"])
 /// ```
 @derive(Equatable, Debug)
@@ -37,7 +37,7 @@ public struct RefactorPlan: Sendable {
     public static fn make(_ title: String, _ edit: JsonValue, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RefactorPlan {
         var plan = RefactorPlan(title)
         var made: String[] = []
-        for each in itemsOf(field(edit, "documentChanges") ?? .Null) {
+        for each in edit["documentChanges"]?.items ?? [] {
             let kind = textOf(each, "kind")
             if kind.isEmpty {
                 continue

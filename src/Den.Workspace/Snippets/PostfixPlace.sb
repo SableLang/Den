@@ -6,7 +6,7 @@ module Den.Workspace
 ///
 /// ```sable
 /// let one = PostfixPlace.of(["    try await load().le"], from: (0, 14), to: (0, 20), caret: (0, 23))!
-/// assert(one.expression == "try await load()" && one.start.1 == 4 && one.receiver == "load()" && one.receiverStart.1 == 14 && one.typed == "le" && one.isLast)
+/// assert(one.expression == "try await load()" && one.start.1 == 4 && one.receiver == "load()" && one.receiverStart.1 == 14 && one.isLast)
 /// let two = PostfixPlace.of(["  all", "      .map { $0 }.for + 1"], from: (0, 2), to: (1, 17), caret: (1, 21))!
 /// assert(two.expression == "all\n\t.map { \\$0 \\}" && !two.isLast)
 /// assert(PostfixPlace.of(["name?.if"], from: (0, 0), to: (0, 4), caret: (0, 8)) == none)
@@ -19,9 +19,6 @@ public struct PostfixPlace: Sendable {
     /// It without those.
     public let receiverStart: (Int, Int)
     public let receiver: String
-
-    /// What is typed of a template's name, up to the caret.
-    public let typed: String
 
     /// Whether the name typed is the last of its line, but for what closes
     /// a block it is in.
@@ -66,7 +63,6 @@ public struct PostfixPlace: Sendable {
             expression: Snippet.text(ofSelection: indent + text(lines, start, to), width: width),
             receiverStart: from,
             receiver: Snippet.text(ofSelection: indent + text(lines, from, to), width: width),
-            typed: String(typed.dropFirst(1)),
             isLast: after.allSatisfy { $0 == ' ' || $0 == '\t' || $0 == '}' }
         )
     }

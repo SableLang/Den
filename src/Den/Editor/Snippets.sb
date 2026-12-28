@@ -61,7 +61,7 @@ final class Snippets {
         userTemplates = HomeFolder.path.map { SnippetFolder(FilePath($0).appending(".den/templates"), source: .User) }
         let snippets = self
         services.completionTriggerCharacters = "\(LanguageSupport.wordCharacters)@"
-        services.completion = { buffer, query, reply in reply.answer(CompletionList(snippets.offered(in: buffer, at: query.position, SnippetPlace.all))) }
+        services.completion = { buffer, query, reply in reply.succeed(CompletionList(snippets.offered(in: buffer, at: query.position, SnippetPlace.all))) }
         read()
     }
 
@@ -160,20 +160,17 @@ final class Snippets {
             return []
         }
 
-        var made = PostfixTemplate.offered(for: subject, of: place.expression, asStatement: asStatement).map { Snippets.item($0, in: buffer, at: position, from: place.start, typed: place.typed) }
+        var made = PostfixTemplate.offered(for: subject, of: place.expression, asStatement: asStatement).map { Snippets.item($0, in: buffer, at: position, from: place.start) }
         if let negated = PostfixTemplate.negated(subject, of: place.receiver) {
-            made.append(Snippets.item(negated, in: buffer, at: position, from: place.receiverStart, typed: place.typed))
+            made.append(Snippets.item(negated, in: buffer, at: position, from: place.receiverStart))
         }
 
         return made
     }
 
-    static fn item(_ template: PostfixTemplate, in buffer: CodeBuffer, at position: TextPosition, from start: (Int, Int), typed: String) -> CompletionItem {
-        // Over the longer names that begin with it, which the editor finds
-        // as good (SableLang/Anbu#2997; workaround, SableLang/Den#250).
-        let sorted = typed == template.name ? " \(typed)" : "~\(template.name)"
+    static fn item(_ template: PostfixTemplate, in buffer: CodeBuffer, at position: TextPosition, from start: (Int, Int)) -> CompletionItem {
         let shown = Snippet(name: template.name, shortcut: template.name, body: template.body).plain
-        var item = CompletionItem(template.name, kind: .Snippet, labelDetail: " template", detail: "Postfix template", documentation: CodeMarkup(markdown: "```sable\n\(shown)\n```"), sortText: sorted, insertText: template.body, isSnippet: true)
+        var item = CompletionItem(template.name, kind: .Snippet, labelDetail: " template", detail: "Postfix template", documentation: CodeMarkup(markdown: "```sable\n\(shown)\n```"), sortText: "~\(template.name)", insertText: template.body, isSnippet: true)
         let begin = TextPosition(line: start.0, column: start.1)
         if begin.line == position.line {
             let line = "\(buffer.lines[position.line])".toArray().map { String([$0]) }
