@@ -1,0 +1,122 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.Serialize.Json
+
+// The Refactor menu, and renaming: what the language server answers, shown
+// first where it changes what is not on screen, made and taken back as one.
+struct RefactoringTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("refactoring.each-command") { den in
+            // A command, and the kind of what it asks for.
+            let kinds = [
+                ("extractVariable", "refactor.extract.variable"),
+                ("extractFunction", "refactor.extract.function"),
+                ("extractConstant", "refactor.extract.constant"),
+                ("extractParameter", "refactor.extract.parameter"),
+                ("extractType", "refactor.extract.protocol"),
+                ("inline", "refactor.inline"),
+                ("encapsulate", "refactor.rewrite.encapsulate"),
+                ("convert", "refactor.rewrite.guard"),
+                ("generate", "refactor.rewrite.initializer"),
+                ("explicitType", "refactor.rewrite"),
+                ("organizeImports", "source.organizeImports"),
+            ]
+            let main = try LanguageTests.open(den) { main in
+                den.home.server("textDocument/codeAction", says: .Array(items: kinds.map { (command, kind) in
+                    ServerSays.action("Do \(command)", kind, main.changes(main.edit("module App", to: "module \(command)")))
+                }.toArray()))
+            }
+
+            for (command, _) in kinds {
+                try den.run(command)
+                try den.wait("\(command) is made") { den.editorText == main.text.replacing("module App", with: "module \(command)") }
+                try den.run("undo")
+                try den.wait("it is taken back") { den.editorText == main.text }
+            }
+        },
+        EndToEndTest("refactoring.what-can-be-done-here") { den in
+            let main = try LanguageTests.open(den)
+            den.home.server("textDocument/codeAction", says: ServerSays.all(
+                ServerSays.action("Inline it", "refactor.inline", refused: "it is used elsewhere"),
+                ServerSays.action("Extract it", "refactor.extract.variable", main.changes(main.edit("module App", to: "module Out")))
+            ))
+            try den.run("refactorThis")
+            try den.expect(.row("palette-choice", "it is used elsewhere"))
+            try den.pick("Extract it")
+            try den.wait("it is made") { den.editorText.hasPrefix("module Out") }
+            try den.run("inline")
+            try den.expect(.text("Inline it: it is used elsewhere"))
+        },
+        EndToEndTest("refactoring.a-signature-changed") { den in
+            let main = try LanguageTests.open(den)
+            den.home.server("textDocument/codeAction", says: ServerSays.all(ServerSays.action("Change Signature", "refactor.rewrite.signature", id: "change-signature")))
+            den.home.server("sable/refactor", says: main.changes(main.edit("fn area(_ shape: Shape)", to: "fn area(of shape: Shape)")))
+            try LanguageTests.toArea(den)
+            try den.run("changeSignature")
+            try den.expect(.css("signature-heads"))
+            try den.click(.button("Change"))
+            try den.wait("it is changed") { den.editorText.contains("fn area(of shape: Shape)") }
+            try den.expectNone(.css("signature-heads"))
+        },
+        EndToEndTest("refactoring.moved-to-another-file") { den in
+            let (main, other) = try RefactoringTests.two(den)
+            let whole = "fn main() {\n    print(area(Shape(side: 2)))\n}\n"
+            den.home.server("textDocument/codeAction", says: ServerSays.all(ServerSays.action("Move", "refactor.move.declaration", id: "move")))
+            den.home.server("sable/refactor", says: ServerSays.changes([(main, [main.edit(whole, to: "")]), (other, [other.edit("module App\n", to: "module App\n\n\(whole)")])]))
+            try den.goTo(line: 11)
+            try den.run("moveDeclaration")
+            try den.pick("other")
+            try den.expect(.css("refactor-files"))
+            try den.click(.button("Apply"))
+            try den.wait("it is gone from its file") { !den.editorText.contains("fn main()") }
+            try den.wait("and in the other") { den.home.text(of: other.path).contains(whole) }
+            try den.run("undo")
+            try den.wait("one Undo takes it back in both") { den.editorText == main.text && den.home.text(of: other.path) == other.text }
+        },
+        EndToEndTest("refactoring.a-type-to-its-own-file") { den in
+            let main = try LanguageTests.open(den)
+            let shape = ServerSays(path: EditorTests.beside(main.path, "src/Shape.sb"), text: "")
+            let whole = "struct Shape {\n    let side: Int\n}\n"
+            let edited = { (file: ServerSays, edit: JsonValue) in
+                JsonValue.Object(members: [Member("textDocument", .Object(members: [Member("uri", file.uri), Member("version", .Null)])), Member("edits", ServerSays.all(edit))])
+            }
+
+            den.home.server("textDocument/codeAction", says: ServerSays.all(ServerSays.action("Move Shape", "refactor.move.file", .Object(members: [Member("documentChanges", ServerSays.all(
+                .Object(members: [Member("kind", .Text(value: "create")), Member("uri", shape.uri)]),
+                edited(shape, shape.edit("", to: whole)),
+                edited(main, main.edit(whole, to: ""))
+            ))]))))
+            try den.goTo(line: 3)
+            try den.run("moveType")
+            try den.click(.button("Apply"))
+            try den.wait("the type has its file") { den.home.text(of: shape.path) == whole }
+            try den.wait("and is gone from this one") { !den.editorText.contains("struct Shape") }
+        },
+        EndToEndTest("refactoring.renamed-in-two-files") { den in
+            let (main, other) = try RefactoringTests.two(den)
+            den.home.server("textDocument/prepareRename", says: .Object(members: [Member("range", main.range("area")), Member("placeholder", .Text(value: "area"))]))
+            den.home.server("textDocument/rename", says: ServerSays.changes([(main, [main.edit("area", 1, to: "size"), main.edit("area", 2, to: "size")]), (other, [other.edit("area", to: "size")])]))
+            try LanguageTests.toArea(den)
+            try den.run("rename")
+            try den.wait("the name is asked for") { den.home.serverAsked.contains(where: { $0.hasPrefix("textDocument/prepareRename") }) }
+            try den.expect(.css("code-rename"))
+            try den.press("Ctrl+A")
+            den.type("size")
+            try den.press("Enter")
+            try den.expect(.css("rename-files"))
+            try den.click(.button("Rename"))
+            try den.wait("it is renamed here") { den.editorText == main.text.replacing("area", with: "size") }
+            try den.wait("and in the other file") { den.home.text(of: other.path) == other.text.replacing("area", with: "size") }
+            try den.run("undo")
+            try den.wait("one Undo takes it back in both") { den.editorText == main.text && den.home.text(of: other.path) == other.text }
+        },
+    ]
+
+    // The program in the editor, and a file of it that is not open.
+    static fn two(_ den: DenDriver) throws(TestFailure) -> (ServerSays, ServerSays) {
+        let other = ServerSays(path: WholePath.joined("\(den.home.projects.appending("app"))", "src/other.sb"), text: "module App\n\nlet much = area(Shape(side: 9))\n")
+        den.home.write(other.text, to: other.path)
+        return (try LanguageTests.open(den), other)
+    }
+}

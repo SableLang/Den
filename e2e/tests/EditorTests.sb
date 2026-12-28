@@ -112,11 +112,14 @@ struct EditorTests {
         },
     ]
 
+    // Another file of the program whose `src/main.sb` is given.
+    static fn beside(_ main: String, _ path: String) -> String => WholePath.joined(String(main.dropLast("/src/main.sb".count)), path)
+
     // A program's file in the editor, the caret at its start.
-    static fn open(_ den: DenDriver) throws(TestFailure) -> String {
-        let folder = den.home.program("app")
+    static fn open(_ den: DenDriver, _ text: String = "module App\n\nfn main() {\n    print(\"Hello\")\n}\n") throws(TestFailure) -> String {
+        let folder = den.home.program("app", main: text)
         try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
-        try den.wait("the file is in the editor") { den.editorText.contains("fn main()") }
+        try den.wait("the file is in the editor") { den.editorText == text }
         try den.click(.css("code-editor.code"))
         try den.press("Ctrl+Home")
         return WholePath.joined(folder, "src/main.sb")

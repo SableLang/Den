@@ -2,6 +2,7 @@ module DenEndToEnd
 
 import Den.Workspace
 import Sable.IO
+import Sable.Serialize.Json
 
 // The folder a test has for a person's home and all they have: Den's own
 // files, git's settings, the trash and the projects. Made for it and
@@ -69,6 +70,19 @@ final class TestHome {
         write(lines, to: "\(sable.appending("\(command).out"))")
         write("\(exit)", to: "\(sable.appending("\(command).exit"))")
     }
+
+    // It answers as it does by itself again.
+    fn forget(_ command: String) {
+        _ = try? File.remove(sable.appending("\(command).out"))
+    }
+
+    // What the language server is to answer to a question from now on
+    // ("textDocument/definition"), and what it was asked, a line each.
+    fn server(_ method: String, says answer: JsonValue) {
+        write(answer.text(), to: "\(sable.appending(StandInSable.file(of: method)))")
+    }
+
+    var serverAsked: String[] => text(of: "\(sable.appending("server-asked"))").split("\n").map { String($0) }.filter { !$0.isEmpty }
 
     // The commands `sable` was run with, a line each.
     var asked: String[] => text(of: "\(sable.appending("asked"))").split("\n").map { String($0) }.filter { !$0.isEmpty }

@@ -63,8 +63,9 @@ struct StandInSable {
         }
     }
 
-    // The language server's protocol, with nothing in it: every question is
-    // answered with null.
+    // The language server's protocol: a question is answered with what the
+    // test wrote for it (`TestHome.server`), or with null. What is wrong with
+    // a file is told whenever one is opened or typed in.
     fn serve() {
         while let length = header(), length > 0 {
             guard let bytes = read(length), let message = try? JsonValue.parse(.fromUtf8Lossy(bytes)) else {
@@ -76,12 +77,38 @@ struct StandInSable {
                 return
             }
 
+            let parameters = message["params"] ?? .Null
+            _ = try? File.append(folder.appending("server-asked"), "\(method) \(parameters.text())\n")
             if let id = message["id"] {
-                let result: JsonValue = method == "initialize" ? .Object(members: [Member("capabilities", .Object(members: []))]) : .Null
-                let reply = JsonValue.Object(members: [Member("jsonrpc", .Text(value: "2.0")), Member("id", id), Member("result", result)]).text()
-                _ = try? Console.standardOutput.write("Content-Length: \(reply.utf8Bytes().count)\r\n\r\n\(reply)".utf8Bytes())
+                send([Member("id", id), Member("result", said(method) ?? StandInSable.unasked(method, parameters))])
+            } else if method == "textDocument/didOpen" || method == "textDocument/didChange", let wrong = said("textDocument/publishDiagnostics") {
+                send([Member("method", .Text(value: "textDocument/publishDiagnostics")), Member("params", wrong)])
             }
         }
+    }
+
+    fn said(_ method: String) -> JsonValue? {
+        return (try? File.read(folder.appending(StandInSable.file(of: method)))).flatMap { try? JsonValue.parse($0) }
+    }
+
+    // The answer where the test wrote none: an action to be filled in is
+    // whole as it was sent.
+    static fn unasked(_ method: String, _ parameters: JsonValue) -> JsonValue {
+        match method {
+            case "initialize"         => return .Object(members: [Member("capabilities", .Object(members: []))])
+            case "codeAction/resolve" => return parameters
+            case _                    => return .Null
+        }
+    }
+
+    // The file a question's answer is in.
+    static fn file(of method: String) -> String => "server-\(method.replacing("/", with: "-")).json"
+
+    fn send(_ members: Member[]) {
+        var all = [Member("jsonrpc", .Text(value: "2.0"))]
+        all.append(contentsOf: members)
+        let message = JsonValue.Object(members: all).text()
+        _ = try? Console.standardOutput.write("Content-Length: \(message.utf8Bytes().count)\r\n\r\n\(message)".utf8Bytes())
     }
 
     // How long the next message is; none at the end.

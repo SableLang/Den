@@ -1,0 +1,82 @@
+module DenEndToEnd
+
+import Den.Toolchain
+import Sable.Serialize.Json
+
+// What the stand-in for the language server is to say, as its protocol
+// writes it, of pieces of a file's text: a piece is found by its words, the
+// first of them unless said.
+struct ServerSays {
+    let path: String
+    let text: String
+
+    var uri: JsonValue => .Text(value: FileUri.of(path))
+
+    // Where a piece is; of none, the file's start.
+    fn range(_ piece: String, _ number: Int = 1) -> JsonValue {
+        let before = piece.isEmpty ? "" : text.split(piece).map { String($0) }.toArray().prefix(number).joined(separator: piece)
+        return .Object(members: [Member("start", ServerSays.end(of: before)), Member("end", ServerSays.end(of: before + piece))])
+    }
+
+    static fn end(of text: String) -> JsonValue {
+        let lines = text.split("\n").map { String($0) }.toArray()
+        return .Object(members: [Member("line", .integer(lines.count - 1)), Member("character", .integer(lines.last?.count ?? 0))])
+    }
+
+    static fn all(_ items: JsonValue...) -> JsonValue => .Array(items: items.toArray())
+
+    // A place, as a definition or a use is answered.
+    fn place(_ piece: String, _ number: Int = 1) -> JsonValue => .Object(members: [Member("uri", uri), Member("range", range(piece, number))])
+
+    // A use in the file, marked: 2 is read, 3 written.
+    fn mark(_ piece: String, _ number: Int = 1, _ kind: Int = 2) -> JsonValue => .Object(members: [Member("range", range(piece, number)), Member("kind", .integer(kind))])
+
+    // Something declared, over the whole of `body`: for the file's symbols
+    // and the hierarchies. 5 is a class, 12 a function, 23 a struct.
+    fn symbol(_ name: String, _ kind: Int, body: String, _ children: JsonValue...) -> JsonValue => .Object(members: [
+        Member("name", .Text(value: name)),
+        Member("kind", .integer(kind)),
+        Member("uri", uri),
+        Member("range", range(body)),
+        Member("selectionRange", range(name)),
+        Member("children", .Array(items: children.toArray())),
+    ])
+
+    // A piece written anew.
+    fn edit(_ piece: String, _ number: Int = 1, to new: String) -> JsonValue => .Object(members: [Member("range", range(piece, number)), Member("newText", .Text(value: new))])
+
+    // Edits of this file alone, as a rename and a fix have them.
+    fn changes(_ edits: JsonValue...) -> JsonValue => ServerSays.changes([(self, edits.toArray())])
+
+    // And of several.
+    static fn changes(_ files: (ServerSays, JsonValue[])[]) -> JsonValue => .Object(members: [
+        Member("changes", .Object(members: files.map { (file, edits) in Member(FileUri.of(file.path), .Array(items: edits)) }.toArray())),
+    ])
+
+    // What can be done at the caret; `id` where it is asked for by a name of
+    // the server's own.
+    static fn action(_ title: String, _ kind: String, _ edit: JsonValue? = none, id: String = "", refused: String = "") -> JsonValue {
+        var members = [Member("title", .Text(value: title)), Member("kind", .Text(value: kind))]
+        if let made = edit {
+            members.append(Member("edit", made))
+        }
+
+        if !id.isEmpty {
+            members.append(Member("data", .Object(members: [Member("id", .Text(value: id)), Member("parameters", .Text(value: ""))])))
+        }
+
+        if !refused.isEmpty {
+            members.append(Member("disabled", .Object(members: [Member("reason", .Text(value: refused))])))
+        }
+
+        return .Object(members: members)
+    }
+
+    // What is wrong with the file: 1 is an error, 2 a warning.
+    fn problems(_ all: (String, Int, String)...) -> JsonValue => .Object(members: [
+        Member("uri", uri),
+        Member("diagnostics", .Array(items: all.map { (piece, level, message) in
+            JsonValue.Object(members: [Member("range", range(piece)), Member("severity", .integer(level)), Member("code", .Text(value: "S0001")), Member("message", .Text(value: message))])
+        }.toArray())),
+    ])
+}

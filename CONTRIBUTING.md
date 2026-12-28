@@ -120,7 +120,8 @@ settings are the test's. The clipboard, file dialogs, the browser, the file
 manager and the keychain are stand-ins, watched too, and the trash is a folder of
 the test's. `sable` is one as well
 (`StandInSable`): it answers with what the test told it to
-(`den.home.sable("build", says: …)`). Git is the real one.
+(`den.home.sable("build", says: …)`), as a language server too. Git is the real
+one.
 
 **To write one,** add an `EndToEndTest` to its area's file:
 
@@ -141,6 +142,9 @@ EndToEndTest("welcome.open") { den in
   Never wait for a length of time.
 - A test of git starts from `TestRepository`: its `run` and `pick` go on once
   git has answered all that Den asked it, and its `expect` asks git itself.
+- What the language server answers is written with `ServerSays`, by the words of
+  the file it is about: `den.home.server("textDocument/definition", says: …)`.
+  A question with no answer given is answered with nothing.
 - After a run of every test that passed, each of Den's commands has to have been
   run by one or be in `e2e/commands-not-run.txt`, with why; and one that is run
   now has to be taken out of it.

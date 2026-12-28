@@ -1,0 +1,246 @@
+module DenEndToEnd
+
+import Anbu.Controls.Advanced
+import Den.Workspace
+import Sable.IO
+
+// The Edit, Find and Editor menus' commands that ask nobody: files, finding,
+// several carets, folds, macros, pasting, tabs and bookmarks.
+struct EditingTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("editing.a-new-file-saved-as") { den in
+            let file = try EditorTests.open(den)
+            let made = EditorTests.beside(file, "src/made.sb")
+            try den.run("newFile")
+            try den.wait("an empty file is shown") { den.editorText.isEmpty }
+            den.type("module Made")
+            den.answerDialog(made)
+            try den.run("saveAs")
+            try den.wait("it is on the disk") { den.home.text(of: made).hasPrefix("module Made") }
+            try den.expect(.row("tab-item", "made"))
+        },
+        EndToEndTest("editing.a-file-opened-by-the-dialog") { den in
+            let file = try EditorTests.open(den)
+            den.answerDialog(EditorTests.beside(file, "package.sb"))
+            try den.run("openFile")
+            try den.wait("it is in the editor") { den.editorText.contains("let manifest") }
+        },
+        EndToEndTest("editing.undo-and-redo") { den in
+            _ = try EditorTests.open(den, "one\n")
+            den.type("x")
+            try den.wait("it is typed") { den.editorText == "xone\n" }
+            try den.run("undo")
+            try den.wait("it is undone") { den.editorText == "one\n" }
+            try den.run("redo")
+            try den.wait("it is done again") { den.editorText == "xone\n" }
+        },
+        EndToEndTest("editing.lines-changed-by-commands") { den in
+            let cases: (String, String[], String, String)[] = [
+                ("one two\n", ["Shift+End"], "blockComment", "/* one two */\n"),
+                ("    one\n", [], "shiftLeft", "one\n"),
+                ("one  \n  two \n", [], "trimWhitespace", "one\n  two\n"),
+                ("one\n", ["Shift+End"], "duplicateSelection", "oneone\n"),
+            ]
+            _ = try EditorTests.open(den, "start\n")
+            for (text, keys, command, wanted) in cases {
+                try den.run("selectAll")
+                try den.run("cut")
+                // Typed, a line would be indented as the one above it.
+                den.copy(text)
+                try den.run("pastePlain")
+                try den.wait("the text is there") { den.editorText == text }
+                try den.press("Ctrl+Home")
+                for key in keys {
+                    try den.press(key)
+                }
+
+                try den.run(command)
+                try den.wait("\(command) has changed the text") { den.editorText == wanted }
+            }
+        },
+        EndToEndTest("editing.found-and-replaced") { den in
+            _ = try EditorTests.open(den, "one two one\none\n")
+            // On no word, so that the bar opens empty: what is typed over a
+            // word it opened on may be added to it (SableLang/Anbu#4094).
+            try den.goTo(line: 3)
+            try den.run("find")
+            try den.wait("the find bar is open") { den.editor?.isFindOpen ?? false }
+            den.type("one")
+            try den.expect(.css("code-find"))
+            try den.wait("each is counted") { den.editor?.findWidget?.countPart.text.contains("3") ?? false }
+            try den.run("allMatches")
+            try den.wait("each is selected") { den.selected == ["one", "one", "one"] }
+            try den.run("replace")
+            try den.expect(.css("code-find-row.replace"))
+            try den.wait("the text is still as it was") { den.editorText == "one two one\none\n" }
+        },
+        EndToEndTest("editing.found-by-structure") { den in
+            _ = try EditorTests.open(den)
+            try den.run("findStructure")
+            try den.expect(.text("By Structure"))
+        },
+        EndToEndTest("editing.closed-with-unsaved-text") { den in
+            let file = try EditorTests.open(den, "one\n")
+            den.type("x")
+            try den.run("closeEditor")
+            try den.click(.button("Cancel"))
+            try den.wait("it is still there") { den.editorText == "xone\n" }
+            try den.run("closeEditor")
+            try den.click(.button("Don't Save"))
+            try den.expect(.text("No Editor"))
+            try den.wait("the file is as it was") { den.home.text(of: file) == "one\n" }
+        },
+        EndToEndTest("editing.vims-keys") { den in
+            let file = try EditorTests.open(den, "one\ntwo\nthree\n")
+            try den.run("vimKeys")
+            den.type("dd")
+            try den.wait("a line is deleted") { den.editorText == "two\nthree\n" }
+            den.type("ix")
+            try den.press("Escape")
+            try den.wait("x is put in") { den.editorText == "xtwo\nthree\n" }
+            den.type(":w\n")
+            try den.wait("it is saved") { den.home.text(of: file) == "xtwo\nthree\n" }
+            try den.press("Ctrl+Z")
+            try den.wait("Undo is still Den's") { den.editorText == "two\nthree\n" }
+            den.type(":q!\n")
+            try den.expect(.text("No Editor"))
+        },
+        EndToEndTest("editing.several-carets") { den in
+            _ = try EditorTests.open(den, "one two\none (two) one\nend\n")
+            try den.run("caretBelow")
+            den.type("x")
+            try den.wait("both lines are typed in") { den.editorText.hasPrefix("xone two\nxone (two)") }
+            try den.run("undo")
+            try den.run("oneCaret")
+            try den.wait("one is left") { den.editor?.selections.count == 1 }
+            try den.goTo(line: 3)
+            try den.run("caretAbove")
+            try den.wait("there are two") { den.editor?.selections.count == 2 }
+            try den.run("oneCaret")
+            try den.press("Ctrl+Home")
+            try den.run("nextOccurrence")
+            try den.wait("the word is selected") { den.selected == ["one"] }
+            try den.run("nextOccurrence")
+            try den.wait("and the next") { den.selected == ["one", "one"] }
+            try den.run("allOccurrences")
+            try den.wait("and all") { den.selected == ["one", "one", "one"] }
+            try den.run("oneCaret")
+            try den.goTo(line: 2)
+            for _ in 1...4 {
+                try den.press("Right")
+            }
+
+            try den.run("goToBracket")
+            try den.wait("the caret is at the other bracket") { den.caret == "2:9" || den.caret == "2:10" }
+        },
+        EndToEndTest("editing.a-macro") { den in
+            _ = try EditorTests.open(den, "a\nb\nc\nd\ne\n")
+            try den.run("recordMacro")
+            den.type("-")
+            try den.press("Down")
+            try den.press("Home")
+            try den.run("recordMacro")
+            try den.wait("it was typed once") { den.editorText == "-a\nb\nc\nd\ne\n" }
+            try den.run("playMacro")
+            try den.wait("and once by the macro") { den.editorText == "-a\n-b\nc\nd\ne\n" }
+            try den.run("playMacroTimes")
+            try den.pick("Play Macro 2 Times")
+            try den.wait("and twice more") { den.editorText == "-a\n-b\n-c\n-d\ne\n" }
+        },
+        EndToEndTest("editing.pasted-from-history") { den in
+            _ = try EditorTests.open(den, "one\ntwo\n")
+            try den.press("Shift+End")
+            try den.run("copy")
+            try den.goTo(line: 2)
+            try den.press("Shift+End")
+            try den.run("copy")
+            try den.press("End")
+            try den.run("pasteHistory")
+            try den.pick("one")
+            try den.wait("what was copied before is pasted") { den.editorText == "one\ntwoone\n" }
+        },
+        EndToEndTest("editing.folded-all") { den in
+            _ = try EditorTests.open(den, "fn one() {\n    let a = 1\n}\n\nfn two() {\n    let b = 2\n}\n")
+            try den.run("foldAll")
+            try den.wait("both are folded") { EditingTests.folded(den) == [1, 5] }
+            try den.run("unfoldAll")
+            try den.wait("neither is") { EditingTests.folded(den).isEmpty }
+        },
+        EndToEndTest("editing.from-tab-to-tab") { den in
+            let file = try EditorTests.open(den, "one\ntwo\nthree\n")
+            let manifest = EditorTests.beside(file, "package.sb")
+            try den.goTo(line: 3)
+            den.answerDialog(manifest)
+            try den.run("openFile")
+            let isManifest = { () in den.editorText.contains("let manifest") }
+            let isMain = { () in den.editorText.hasPrefix("one") }
+            try den.wait("the second is shown", isManifest)
+            try den.run("nextEditor")
+            try den.wait("the first is shown again", isMain)
+            try den.run("previousEditor")
+            try den.wait("the second is", isManifest)
+            try den.run("back")
+            try den.wait("Back goes to where it was left") { isMain() && den.caret == "3:1" }
+            try den.run("forward")
+            try den.wait("Forward goes on", isManifest)
+            try den.run("recentFiles")
+            try den.pick("main")
+            try den.wait("the first is shown", isMain)
+            try den.run("recentPlaces")
+            try den.expect(.css("palette-choice"))
+            try den.press("Escape")
+        },
+        EndToEndTest("editing.bookmarks") { den in
+            _ = try EditorTests.open(den, "one\ntwo\nthree\nfour\n")
+            try den.goTo(line: 2)
+            try den.run("toggleBookmark")
+            try den.goTo(line: 4)
+            try den.run("toggleBookmark")
+            try den.run("bookmarksNavigator")
+            try den.expect(.row("nav-row", "two"))
+            try den.expect(.row("nav-row", "four"))
+            try den.run("nextBookmark")
+            try den.wait("round to the first") { den.caret == "2:1" }
+            try den.run("nextBookmark")
+            try den.wait("on to the next") { den.caret == "4:1" }
+            try den.run("previousBookmark")
+            try den.wait("and back") { den.caret == "2:1" }
+            try den.run("removeBookmarks")
+            try den.expectNone(.row("nav-row", "two"))
+            try den.expectNone(.row("nav-row", "four"))
+        },
+        EndToEndTest("editing.markup") { den in
+            let page = "<Row>\n    <Label text=\"Hi\"/>\n</Row>\n"
+            let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", "module App\n"), ("ui/page.axml", page), ("ui/look.acss", "button { color: #3366ff; }\n")])
+            try den.start([folder, "--open", WholePath.joined(folder, "ui/look.acss")])
+            try den.wait("the sheet is in the editor") { den.editorText.contains("#3366ff") }
+            try den.goTo(line: 1)
+            for _ in 1...18 {
+                try den.press("Right")
+            }
+
+            try den.run("editColor")
+            try den.expect(.css("color-editor"))
+            try den.press("Escape")
+            den.answerDialog(WholePath.joined(folder, "ui/page.axml"))
+            try den.run("openFile")
+            try den.wait("the document is in the editor") { den.editorText == page }
+            try den.goTo(line: 2)
+            try den.press("Shift+End")
+            try den.run("extractComponent")
+            try den.pick("Extract “Greeting”", typing: "Greeting")
+            let made = WholePath.joined(folder, "ui/components/greeting.axml")
+            try den.wait("the component has the element") { den.home.text(of: made).contains("<Label text=\"Hi\"/>") }
+            try den.wait("it is shown") { den.editorText.contains("<Label") && !den.editorText.contains("<Row>") }
+        },
+    ]
+
+    // The lines that are folded, from 1.
+    static fn folded(_ den: DenDriver) -> Int[] {
+        guard let view = den.editor else {
+            return []
+        }
+
+        return (0..<view.buffer.lineCount).filter { view.isCollapsed($0) }.map { $0 + 1 }.toArray()
+    }
+}

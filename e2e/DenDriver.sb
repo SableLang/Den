@@ -114,13 +114,13 @@ final class DenDriver {
         let application = try den.begin(on: on, clock: { Instant.origin + .seconds(clock.seconds) }, tokens: tokens, graphics: graphics)
         self.den = den
         self.application = application
+        // Den's own, over the platform's, which the test reads: it keeps
+        // what was copied.
+        let board = application.document.clipboard
         let ui = TestDocument(adopting: application.document, clock: clock)
         // The trees it would keep of each step are a large document's.
         ui.trace.isOn = false
-        // Den copies and pastes by the platform's, which the test reads.
-        if let board = application.clipboard {
-            application.document.clipboard = board
-        }
+        application.document.clipboard = board ?? application.clipboard
 
         ui.reportFailure = [weak self] (said, _, _) => { self?.wrong.append(said) }
         application.document.load(Pacer.sheet)
@@ -430,8 +430,30 @@ final class DenDriver {
     var title: String => application?.window.title ?? ""
     var clipboardText: String => system?.clipboard.text() ?? ""
 
+    // What another program copied.
+    fn copy(_ text: String) {
+        say("\"\(text)\" is copied in another program")
+        system?.clipboard.setText(text)
+    }
+
     // The text of the file in the editor.
-    var editorText: String => (ui.query("code-editor").elements.last(where: { $0.isShown }) as? CodeEditor)?.buffer.text ?? ""
+    var editorText: String => editor?.buffer.text ?? ""
+
+    var editor: CodeEditor? => ui.query("code-editor").elements.last(where: { $0.isShown }) as? CodeEditor
+
+    // Where its caret is, "line:column" from 1, as the bar under it says.
+    var caret: String => editor.map { "\($0.caret.line + 1):\($0.caret.column + 1)" } ?? ""
+
+    // What is selected, by each caret, in the text's order.
+    var selected: String[] {
+        get {
+            guard let view = editor else {
+                return []
+            }
+
+            return view.selections.sorted(by: { a, b in a.range.start < b.range.start }).map { view.buffer.slice(from: $0.range.start, to: $0.range.end) }.toArray()
+        }
+    }
 
     // What there is to know of a failure: the tree and a picture, in a
     // folder.

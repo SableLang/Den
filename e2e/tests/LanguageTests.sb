@@ -1,0 +1,223 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.Serialize.Json
+
+// What is asked of the language server: places gone to and listed, what is
+// wrong, help, formatting; and the server itself ending.
+struct LanguageTests {
+    static let text: String = "module App\n\nstruct Shape {\n    let side: Int\n}\n\nfn area(_ shape: Shape) -> Int {\n    return shape.side\n}\n\nfn main() {\n    print(area(Shape(side: 2)))\n}\n"
+
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("language.gone-to") { den in
+            let main = try LanguageTests.open(den)
+            let other = ServerSays(path: EditorTests.beside(main.path, "src/other.sb"), text: "module App\n\nfn far() {\n}\n")
+            den.home.write(other.text, to: other.path)
+            for (command, method) in [("jumpToDefinition", "definition"), ("jumpToImplementation", "implementation"), ("jumpToType", "typeDefinition")] {
+                den.home.server("textDocument/\(method)", says: ServerSays.all(other.place("far")))
+                try den.goTo(line: 7)
+                try den.press("Right")
+                try den.run(command)
+                try den.wait("\(command) shows the other file, at the name") { den.editorText == other.text && den.caret == "3:4" }
+                try den.run("back")
+                try den.wait("Back is where it was left") { den.editorText == main.text && den.caret == "7:2" }
+            }
+        },
+        EndToEndTest("language.symbols-of-the-file") { den in
+            _ = try LanguageTests.open(den)
+            try den.run("goToSymbol")
+            try den.pick("area")
+            try den.wait("the caret is at it") { den.caret == "7:4" }
+            try den.run("structure")
+            try den.expect(.row("nav-row", "Shape"))
+            try den.click(.row("nav-row", "side"))
+            try den.wait("the caret is at the member") { den.caret == "4:9" }
+        },
+        EndToEndTest("language.uses") { den in
+            let main = try LanguageTests.open(den)
+            den.home.server("textDocument/references", says: ServerSays.all(main.place("area", 1), main.place("area", 2)))
+            den.home.server("textDocument/documentHighlight", says: ServerSays.all(main.mark("area", 1, 3), main.mark("area", 2)))
+            try LanguageTests.toArea(den)
+            try den.run("findUses")
+            try den.expect(.css("use-row, match-row"))
+            try den.expect(.text("print(area(Shape(side: 2)))"))
+            try LanguageTests.toArea(den)
+            try den.wait("they are marked") { den.editor?.canExecute("editor.next-highlight") ?? false }
+            try den.run("nextUse")
+            try den.wait("the caret is at the call") { den.caret.hasPrefix("12:") }
+            try den.run("previousUse")
+            try den.wait("and back at the declaration") { den.caret.hasPrefix("7:") }
+            try den.run("peekUses")
+            try den.expect(.css("code-peek"))
+            try den.press("Escape")
+        },
+        EndToEndTest("language.peeked-at") { den in
+            let main = try LanguageTests.open(den)
+            den.home.server("textDocument/definition", says: ServerSays.all(main.place("Shape", 1)))
+            try LanguageTests.toArea(den)
+            try den.run("peekDefinition")
+            try den.expect(.css("code-peek"))
+            try den.press("Escape")
+            try den.expectNone(.css("code-peek"))
+        },
+        EndToEndTest("language.callers-and-types") { den in
+            let main = try LanguageTests.open(den)
+            let area = main.symbol("area", 12, body: "fn area(_ shape: Shape) -> Int {\n    return shape.side\n}")
+            let caller = main.symbol("main", 12, body: "fn main() {\n    print(area(Shape(side: 2)))\n}")
+            den.home.server("textDocument/prepareCallHierarchy", says: ServerSays.all(area))
+            den.home.server("callHierarchy/incomingCalls", says: ServerSays.all(.Object(members: [Member("from", caller), Member("fromRanges", ServerSays.all(main.range("area", 2)))])))
+            den.home.server("callHierarchy/outgoingCalls", says: ServerSays.all(.Object(members: [Member("to", main.symbol("Shape", 23, body: "struct Shape {\n    let side: Int\n}")), Member("fromRanges", ServerSays.all(main.range("shape.side")))])))
+            try LanguageTests.toArea(den)
+            try den.run("findCallers")
+            try den.expect(.row("nav-row.relation", "main"))
+            try LanguageTests.toArea(den)
+            try den.run("findCallees")
+            try den.expect(.row("nav-row.relation", "Shape"))
+            den.home.server("textDocument/prepareTypeHierarchy", says: ServerSays.all(main.symbol("Shape", 23, body: "struct Shape {\n    let side: Int\n}")))
+            den.home.server("typeHierarchy/supertypes", says: ServerSays.all(main.symbol("Int", 11, body: "Int")))
+            try den.goTo(line: 3)
+            try den.run("typeHierarchy")
+            try den.expect(.row("nav-row.relation", "Int"))
+        },
+        EndToEndTest("language.related") { den in
+            let main = try LanguageTests.open(den)
+            let test = ServerSays(path: EditorTests.beside(main.path, "tests/ShapeTests.sb"), text: "let one = Shape(side: 1)\n")
+            den.home.write(test.text, to: test.path)
+            den.home.server("textDocument/references", says: ServerSays.all(main.place("Shape", 1), test.place("Shape")))
+            try den.goTo(line: 3)
+            try den.wait("the structure is known") { den.home.serverAsked.contains(where: { $0.hasPrefix("textDocument/documentSymbol") }) }
+            try den.run("relatedItems")
+            try den.pick("ShapeTests")
+            try den.wait("the test is shown") { den.editorText == test.text }
+        },
+        EndToEndTest("language.problems") { den in
+            let main = try LanguageTests.open(den) { main in
+                den.home.server("textDocument/publishDiagnostics", says: main.problems(("side: 2", 2, "two is few"), ("shape.side", 1, "no such side")))
+                den.home.server("textDocument/codeAction", says: ServerSays.all(ServerSays.action("Write width", "quickfix", main.changes(main.edit("shape.side", to: "shape.width")))))
+            }
+
+            try den.wait("they are in the editor") { den.editor?.diagnostics.count == 2 }
+            try den.run("nextIssue")
+            try den.wait("the caret is at the first") { den.caret.hasPrefix("8:") }
+            try den.run("quickFix")
+            try den.click(.menuItem("Write width"))
+            try den.wait("it is fixed") { den.editorText == main.text.replacing("shape.side", with: "shape.width") }
+            try den.run("issuesNavigator")
+            try den.expect(.text("no such side"))
+            try den.expect(.text("two is few"))
+        },
+        EndToEndTest("language.help") { den in
+            _ = try LanguageTests.open(den)
+            den.home.server("textDocument/hover", says: .Object(members: [Member("contents", .Object(members: [Member("kind", .Text(value: "markdown")), Member("value", .Text(value: "How much room a shape takes"))]))]))
+            try LanguageTests.toArea(den)
+            try den.run("showHover")
+            try den.expect(.text("How much room a shape takes"))
+        },
+        EndToEndTest("language.completed") { den in
+            _ = try LanguageTests.open(den)
+            let item = JsonValue.Object(members: [Member("label", .Text(value: "answerAll")), Member("kind", .integer(3))])
+            den.home.server("textDocument/completion", says: ServerSays.all(item))
+            try den.goTo(line: 2)
+            den.type("ans")
+            try den.expect(.css(".code-completion-list"))
+            try den.press("Enter")
+            try den.wait("the word is put in") { den.editorText.hasPrefix("module App\nanswerAll\n") }
+        },
+        EndToEndTest("language.selection-grown") { den in
+            let main = try LanguageTests.open(den)
+            let outer = JsonValue.Object(members: [Member("range", main.range("area(Shape(side: 2))"))])
+            den.home.server("textDocument/selectionRange", says: ServerSays.all(.Object(members: [Member("range", main.range("area", 2)), Member("parent", outer)])))
+            try den.goTo(line: 12)
+            for _ in 1...11 {
+                try den.press("Right")
+            }
+
+            try den.run("expandSelection")
+            try den.wait("the name is selected") { den.selected == ["area"] }
+            try den.run("expandSelection")
+            try den.wait("the call is") { den.selected == ["area(Shape(side: 2))"] }
+            try den.run("shrinkSelection")
+            try den.wait("the name is again") { den.selected == ["area"] }
+        },
+        EndToEndTest("language.edited-in-scope") { den in
+            let main = try LanguageTests.open(den)
+            den.home.server("textDocument/documentHighlight", says: ServerSays.all(main.mark("area", 1, 3), main.mark("area", 2)))
+            try LanguageTests.toArea(den)
+            try den.run("editInScope")
+            try den.wait("each use is selected") { den.selected == ["area", "area"] }
+            den.type("size")
+            try den.wait("each is typed anew") { den.editorText == main.text.replacing("area", with: "size") }
+        },
+        EndToEndTest("language.functions-and-comments-folded") { den in
+            let text = "module App\n\n// One\n// and two.\nfn one() {\n    print(1)\n}\n"
+            let main = try LanguageTests.open(den, text) { main in
+                den.home.server("textDocument/documentSymbol", says: ServerSays.all(main.symbol("one", 12, body: "fn one() {\n    print(1)\n}")))
+                den.home.server("textDocument/foldingRange", says: ServerSays.all(LanguageTests.fold(3, 4, "comment"), LanguageTests.fold(5, 7, "")))
+            }
+
+            try den.run("foldMethods")
+            try den.wait("the function is folded") { EditingTests.folded(den) == [5] }
+            try den.run("foldComments")
+            try den.wait("the comment is too") { EditingTests.folded(den) == [3, 5] }
+            try den.run("unfoldMethods")
+            try den.wait("the function is not") { EditingTests.folded(den) == [3] }
+            try den.run("unfoldComments")
+            try den.wait("nor the comment") { EditingTests.folded(den).isEmpty }
+            try den.wait("the text is as it was") { den.editorText == main.text }
+        },
+        EndToEndTest("language.formatted") { den in
+            let text = "module App\n\nfn one() {\nprint( 1 )\n}\n"
+            let main = try LanguageTests.open(den, text)
+            den.home.server("textDocument/formatting", says: ServerSays.all(main.edit("print( 1 )", to: "    print(1)")))
+            den.home.server("textDocument/rangeFormatting", says: ServerSays.all(main.edit("print( 1 )", to: "print(1)")))
+            try den.goTo(line: 4)
+            try den.run("reindent")
+            try den.wait("the line is indented, and no more") { den.editorText == text.replacing("print", with: "    print") }
+            try den.run("undo")
+            try den.wait("it is as it was") { den.editorText == text }
+            try den.press("Shift+End")
+            try den.run("formatSelection")
+            try den.wait("what is selected is formatted") { den.editorText == text.replacing("( 1 )", with: "(1)") }
+            try den.run("undo")
+            try den.wait("it is as it was") { den.editorText == text }
+            try den.run("format")
+            try den.wait("the file is formatted") { den.editorText == text.replacing("print( 1 )", with: "    print(1)") }
+        },
+        EndToEndTest("language.the-server-ended") { den in
+            den.home.sable("lsp", says: "")
+            _ = try LanguageTests.open(den)
+            try den.expect(.text("No language server"))
+            den.home.forget("lsp")
+            try den.run("restartLanguageServer")
+            try den.expectNone(.text("No language server"))
+            try den.wait("it is asked again") { den.home.serverAsked.contains(where: { $0.hasPrefix("textDocument/didOpen") }) }
+        },
+    ]
+
+    // A program in the editor, whose symbols the server knows; `prepare`d
+    // with what else it is to say from its start.
+    static fn open(_ den: DenDriver, _ text: String = LanguageTests.text, _ prepare: (ServerSays) -> Void = { _ in }) throws(TestFailure) -> ServerSays {
+        let main = ServerSays(path: WholePath.joined("\(den.home.projects.appending("app"))", "src/main.sb"), text: text)
+        if text == LanguageTests.text {
+            den.home.server("textDocument/documentSymbol", says: ServerSays.all(
+                main.symbol("Shape", 23, body: "struct Shape {\n    let side: Int\n}", main.symbol("side", 8, body: "let side: Int")),
+                main.symbol("area", 12, body: "fn area(_ shape: Shape) -> Int {\n    return shape.side\n}"),
+                main.symbol("main", 12, body: "fn main() {\n    print(area(Shape(side: 2)))\n}")
+            ))
+        }
+
+        prepare(main)
+        _ = try EditorTests.open(den, text)
+        return main
+    }
+
+    // The caret in the name of the function `area`.
+    static fn toArea(_ den: DenDriver) throws(TestFailure) {
+        try den.goTo(line: 7)
+        for _ in 1...4 {
+            try den.press("Right")
+        }
+    }
+
+    static fn fold(_ from: Int, _ to: Int, _ kind: String) -> JsonValue => .Object(members: [Member("startLine", .integer(from - 1)), Member("endLine", .integer(to - 1)), Member("kind", .Text(value: kind))])
+}
