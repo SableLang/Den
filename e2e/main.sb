@@ -1,0 +1,22 @@
+// Den's end-to-end tests: Den itself, driven as a person drives it, with no
+// window or watched in one. CONTRIBUTING.md has how to run and write them.
+module DenEndToEnd
+
+import Sable.IO
+
+fn main() -> Int {
+    let given = Environment.arguments()
+
+    // Run by a test's Den in the place of `sable`.
+    if let folder = Environment.variable(StandInSable.variable), given.first != TestChild.option {
+        return StandInSable(folder: FilePath(folder)).answer(given)
+    }
+
+    // One test, in a process of its own: what is a process's alone in Den
+    // (its home folder, its keepers) is then the test's alone.
+    if given.first == TestChild.option {
+        return TestChild(given).run()
+    }
+
+    return TestRunner(RunOptions(given)).run()
+}

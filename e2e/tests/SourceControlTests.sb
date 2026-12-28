@@ -1,0 +1,55 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.IO
+import Sable.Process
+
+// Git, the real one, on a repository of the test's own.
+struct SourceControlTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("git.commit") { den in
+            let folder = den.home.program("app")
+            try SourceControlTests.git(den, folder, ["init"])
+            try SourceControlTests.git(den, folder, ["add", "-A"])
+            try SourceControlTests.git(den, folder, ["commit", "-m", "The first"])
+            den.home.write("module App\n\nfn main() { }\n", to: WholePath.joined(folder, "src/main.sb"))
+            try den.start([folder, "--navigator", "source"])
+            try den.expect(.css("change-item nav-row.file"))
+            try den.hover(.css("change-item nav-row.file"))
+            try den.click(.css("change-item nav-row.file change-button:last-child"))
+            try den.expect(.css("change-item nav-row.staged"))
+            try den.fill(.field("A subject, then what changed and why"), "The second")
+            try den.click(.button("Commit"))
+            try den.wait("it is committed") { (try? SourceControlTests.git(den, folder, ["log", "--format=%s"])) == "The second\nThe first" }
+            try den.expectNone(.css("change-item nav-row.file"))
+        },
+        EndToEndTest("git.stage-and-unstage-all") { den in
+            let folder = den.home.program("app")
+            try SourceControlTests.git(den, folder, ["init"])
+            try den.start([folder, "--navigator", "source"])
+            try den.expect(.css("change-item nav-row.file"))
+            try den.run("stageAll")
+            try den.wait("both files are staged") { (try? SourceControlTests.git(den, folder, ["diff", "--cached", "--name-only"])) == "package.sb\nsrc/main.sb" }
+            try den.expect(.css("change-item nav-row.staged"))
+            try den.run("unstageAll")
+            try den.wait("none is staged") { (try? SourceControlTests.git(den, folder, ["diff", "--cached", "--name-only"])) == "" }
+        },
+    ]
+
+    // What git says to a command, as the test sees the repository.
+    @discardable
+    static fn git(_ den: DenDriver, _ folder: String, _ arguments: String[]) throws(TestFailure) -> String {
+        var said = ""
+        try den.trying {
+            var words = ["-C", folder] as String[]
+            words.append(contentsOf: arguments)
+            let ended = try Process.run("git", words)
+            said = ended.output.trimmed()
+            if !ended.succeeded {
+                throw TestFailure(said: "git \(arguments[0]) failed: \(ended.errors)", file: #file, line: #line)
+            }
+        }
+
+        return said
+    }
+}

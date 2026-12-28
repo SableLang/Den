@@ -1,0 +1,19 @@
+module DenEndToEnd
+
+import Den.GitHub
+import Sable.Crypto
+
+// GitHub's tokens, forgotten with the test: never the person's keychain.
+final class MemoryTokens: TokenKeeper {
+    var kept: [String: String] = [:]
+
+    fn token(for host: String) -> String? => kept[host]
+
+    fn keep(_ token: String, for host: String) throws(CryptoError) {
+        kept[host] = token
+    }
+
+    fn forget(_ host: String) throws(CryptoError) {
+        kept.remove(host)
+    }
+}

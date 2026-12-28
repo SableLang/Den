@@ -1,0 +1,37 @@
+module DenEndToEnd
+
+// What is shown in Den's window, and how.
+struct WindowTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("window.each-navigator") { den in
+            try den.start([den.home.program("app")])
+            for name in ["source", "bookmarks", "find", "issues", "todos", "tests", "debug", "breakpoints", "reports", "relations", "project"] {
+                try den.run("\(name)Navigator")
+                try den.expect(.css("shell.nav-\(name).navigator"))
+            }
+        },
+        EndToEndTest("window.panels-shown-and-hidden") { den in
+            try den.start([den.home.program("app")])
+            for (command, side) in [("toggleNavigator", "navigator"), ("toggleInspectors", "inspectors"), ("toggleDebugArea", "debug-area")] {
+                let wasShown = !Target.css("shell.\(side)").find(den.ui).isEmpty
+                try den.run(command)
+                try den.wait("\(side) is the other way") { Target.css("shell.\(side)").find(den.ui).isEmpty == wasShown }
+                try den.run(command)
+                try den.wait("\(side) is as it was") { Target.css("shell.\(side)").find(den.ui).isEmpty != wasShown }
+            }
+        },
+        EndToEndTest("window.themes") { den in
+            try den.start([den.home.program("app")])
+            try den.run("themeLight")
+            try den.expect(.css("root.theme-light"))
+            try den.run("themeDark")
+            try den.expect(.css("root.theme-dark"))
+            try den.run("themeLight")
+            try den.expect(.css("root.theme-light"))
+            // The test's desktop is a dark one, and its look needs no class.
+            try den.run("themeSystem")
+            try den.expectNone(.css("root.theme-light"))
+            try den.wait("the settings say so") { SettingsTests.saved(den).contains("system") }
+        },
+    ]
+}

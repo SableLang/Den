@@ -1,0 +1,124 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+
+// `sable`, as a test wants it: each command answered from a file the test
+// wrote (`TestHome.sable`), or as one that did what it was asked and said
+// nothing. Making a project makes one, and the language server knows of
+// nothing.
+struct StandInSable {
+    static let variable: String = "DEN_E2E_SABLE"
+    let folder: FilePath
+
+    fn answer(_ given: String[]) -> Int {
+        note(given)
+        let command = given.first ?? ""
+        let answer = folder.appending("\(command).out")
+        if File.exists(answer) {
+            Console.write((try? File.read(answer)) ?? "")
+            return (try? Int.parse((try? File.read(folder.appending("\(command).exit"))) ?? "0")) ?? 0
+        }
+
+        match command {
+            case "--version" => print("sable 0.0.0 (a test's)")
+            case "lsp"       => serve()
+            case "new"       => return make(given)
+            case "workspace" => {
+                _ = try? File.write(FilePath("workspace.sb"), "import Sable.Build\n\nlet workspace = Workspace {\n    members: [],\n}\n")
+            }
+            // What is formatted already.
+            case "fmt" => {
+                if given.contains("-") {
+                    Console.write(((try? Console.readLines()) ?? []).map { "\($0)\n" }.joined())
+                }
+            }
+            case _ => { }
+        }
+
+        return 0
+    }
+
+    fn note(_ given: String[]) {
+        _ = try? File.append(folder.appending("asked"), "\(given.joined(separator: " "))\n")
+    }
+
+    fn make(_ given: String[]) -> Int {
+        guard given.count > 1 else {
+            return 2
+        }
+
+        let isLibrary = given.contains("--lib")
+        let made = FilePath(given[1])
+        do {
+            try Directory.create(made.appending("src"), recursive: true)
+            try File.write(made.appending("package.sb"), TestHome.manifest(given[1]))
+            try File.write(made.appending(isLibrary ? "src/lib.sb" : "src/main.sb"), isLibrary ? "module Lib\n" : "module App\n\nfn main() {\n    print(\"Hello\")\n}\n")
+            return 0
+        } catch {
+            Console.writeErrorLine("error: \(error)")
+            return 1
+        }
+    }
+
+    // The language server's protocol, with nothing in it: every question is
+    // answered with null.
+    fn serve() {
+        while let length = header(), length > 0 {
+            guard let bytes = read(length), let message = try? JsonValue.parse(.fromUtf8Lossy(bytes)) else {
+                return
+            }
+
+            let method = message["method"]?.string ?? ""
+            if method == "exit" {
+                return
+            }
+
+            if let id = message["id"] {
+                let result: JsonValue = method == "initialize" ? .Object(members: [Member("capabilities", .Object(members: []))]) : .Null
+                let reply = JsonValue.Object(members: [Member("jsonrpc", .Text(value: "2.0")), Member("id", id), Member("result", result)]).text()
+                _ = try? Console.standardOutput.write("Content-Length: \(reply.utf8Bytes().count)\r\n\r\n\(reply)".utf8Bytes())
+            }
+        }
+    }
+
+    // How long the next message is; none at the end.
+    fn header() -> Int? {
+        var length = 0
+        var line: U8[] = []
+        while let byte = read(1) {
+            if byte[0] != 10 {
+                line.append(byte[0])
+                continue
+            }
+
+            let text = String.fromUtf8Lossy(line).trimmed()
+            line = []
+            if text.isEmpty {
+                return length
+            }
+
+            if text.hasPrefix("Content-Length:") {
+                length = (try? Int.parse(text.dropFirst(15).trimmed())) ?? 0
+            }
+        }
+
+        return none
+    }
+
+    // So many bytes, all of them.
+    fn read(_ count: Int) -> U8[]? {
+        var all: U8[] = []
+        while all.count < count {
+            guard let more = try? Console.standardInput.read(upTo: count - all.count), !more.isEmpty else {
+                return none
+            }
+
+            all.append(contentsOf: more)
+        }
+
+        return all
+    }
+}

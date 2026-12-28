@@ -1,0 +1,159 @@
+module DenEndToEnd
+
+import Den.Toolchain
+import Den.Workspace
+import Sable.IO
+
+// Starting Den, and the welcome window.
+struct WelcomeTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("welcome.nothing-opened-before") { den in
+            try den.start()
+            try den.expect(.role(.CheckBox, "Show this window when Den starts"))
+            for name in ["New Project…", "Open…", "Clone Repository…", "New Scratch File"] {
+                try den.expect(.button(name))
+            }
+
+            try den.expect(.text("No projects yet"))
+            try den.wait("the version of sable is shown") { !den.ui.containing(text: "sable 0.0.0").isEmpty }
+        },
+        EndToEndTest("welcome.nothing-of-the-persons") { den in
+            try den.start()
+            try den.wait("Den keeps its files in the test's home") { HomeFolder.path == "\(den.home.path)" }
+            try den.wait("the clipboard is the test's own") { den.clipboardText.isEmpty }
+            let folder = den.home.program("one")
+            den.type(folder)
+            try den.press("Escape")
+            try den.drop(folder, on: .button("Open…"))
+            try den.wait("what was opened is in the test's home") { den.home.recents.projects.map { $0.path } == [folder] }
+        },
+        EndToEndTest("welcome.recent-projects") { den in
+            let one = den.home.program("first-one")
+            let two = den.home.program("second-one")
+            var recents = Recents()
+            recents.opened(one, at: 1)
+            recents.opened(two, at: 2)
+            den.home.recents = recents
+            den.home.write("general.startWith = welcome\n", to: "\(den.home.path.appending(".den/settings"))")
+            try den.start()
+            try den.expect(.role(.Button, containing: "first-one"))
+            try den.expect(.role(.Button, containing: "second-one"))
+            // The filter has the focus.
+            den.type("first")
+            try den.expectNone(.role(.Button, containing: "second-one"))
+            try den.press("Escape")
+            try den.expect(.role(.Button, containing: "second-one"))
+            // The last opened is the first; the arrows go from it.
+            try den.press("Down")
+            try den.press("Enter")
+            try den.wait("first-one is open") { den.hasOpen("first-one") }
+        },
+        EndToEndTest("welcome.a-double-click-opens") { den in
+            try WelcomeTests.withOne(den)
+            try den.doubleClick(.role(.Button, containing: "only-one"))
+            try den.wait("it is open") { den.hasOpen("only-one") }
+        },
+        EndToEndTest("welcome.a-projects-menu") { den in
+            let folder = try WelcomeTests.withOne(den)
+            let row = Target.role(.Button, containing: "only-one")
+            try den.choose("Copy Path", from: row)
+            try den.wait("its path is on the clipboard") { den.clipboardText == folder }
+            try den.choose("Show in Finder", from: row)
+            try den.wait("the file manager shows it") { den.system!.shownInFileManager.map { $0.map { "\($0)" } } == [[folder]] }
+            try den.choose("Pin to Top", from: row)
+            try den.wait("it is pinned") { den.home.recents.projects.first?.isPinned == true }
+            try den.choose("Remove from List", from: row)
+            try den.expectNone(row)
+            try den.wait("its files are untouched") { File.exists(FilePath(WholePath.joined(folder, "package.sb"))) }
+        },
+        EndToEndTest("welcome.a-project-that-moved") { den in
+            let folder = try WelcomeTests.withOne(den, start: false)
+            let moved = "\(den.home.projects.appending("moved"))"
+            try den.trying { try File.rename(from: FilePath(folder), to: FilePath(moved)) }
+            try den.start()
+            try den.expect(.text("Locate…"))
+            den.answerDialog(moved)
+            try den.click(.text("Locate…"))
+            try den.wait("it is open where it is now") { den.hasOpen("moved") }
+            try den.wait("it is remembered there") { den.home.recents.projects.map { $0.path } == [moved] }
+        },
+        EndToEndTest("welcome.open") { den in
+            let folder = den.home.program("picked")
+            try den.start()
+            den.answerDialog()
+            try den.click(.button("Open…"))
+            try den.expect(.button("Open…"))
+            den.answerDialog(folder)
+            try den.click(.button("Open…"))
+            try den.wait("it is open") { den.hasOpen("picked") }
+        },
+        EndToEndTest("welcome.a-folder-dropped") { den in
+            let folder = den.home.program("dropped")
+            try den.start()
+            // Of a file, the folder it is in.
+            try den.drop(WholePath.joined(folder, "package.sb"), on: .button("Open…"))
+            try den.wait("it is open") { den.hasOpen("dropped") }
+        },
+        EndToEndTest("welcome.new-project") { den in
+            try den.start()
+            try den.click(.button("New Project…"))
+            try den.fill(.field("A folder"), "\(den.home.projects)")
+            try den.fill(.field("my-project"), "Bad Name")
+            try den.expect(.text("A name is lower-case"))
+            try den.expectDisabled(.button("Create"))
+            _ = den.home.program("taken")
+            try den.fill(.field("my-project"), "taken")
+            try den.expect(.text("named taken already"))
+            try den.fill(.field("my-project"), "made")
+            try den.click(.button("Create"))
+            try den.wait("it is open") { den.hasOpen("made") }
+            try den.wait("its first file is in the editor") { den.editorText.contains("fn main()") }
+            let folder = den.home.projects.appending("made")
+            try den.wait("it is a git repository") { Directory.exists(folder.appending(".git")) }
+        },
+        EndToEndTest("welcome.new-project-that-fails") { den in
+            den.home.sable("new", says: "error: there is no room\n", exit: 1)
+            try den.start()
+            try den.click(.button("New Project…"))
+            try den.fill(.field("A folder"), "\(den.home.projects)")
+            try den.fill(.field("my-project"), "made")
+            try den.click(.button("Create"))
+            try den.expect(.text("there is no room"))
+            try den.wait("nothing is left of it") { !Directory.exists(den.home.projects.appending("made")) }
+            try den.press("Escape")
+            try den.expect(.button("New Project…"))
+        },
+        EndToEndTest("welcome.no-sable") { den in
+            den.home.sable("--version", says: "", exit: 1)
+            try den.start()
+            try den.expectDisabled(.button("New Project…"))
+            try den.click(.button("Other Ways…"))
+            try den.wait("the browser is asked for a page") { den.system!.openedUrls.count == 1 }
+        },
+        EndToEndTest("welcome.over-a-project") { den in
+            let folder = den.home.program("under")
+            try den.start([folder])
+            try den.press("Ctrl+Shift+Number1")
+            try den.expect(.button("New Project…"))
+            try den.wait("the project is still open") { den.hasOpen("under") }
+            try den.expectFocused(.css("welcome-view search-box"))
+            try den.press("Escape")
+            try den.expectNone(.button("New Project…"))
+        },
+    ]
+
+    // One project opened before, and the welcome window shown.
+    @discardable
+    static fn withOne(_ den: DenDriver, start: Bool = true) throws(TestFailure) -> String {
+        let folder = den.home.program("only-one")
+        var recents = Recents()
+        recents.opened(folder, at: 1)
+        den.home.recents = recents
+        den.home.write("general.startWith = welcome\n", to: "\(den.home.path.appending(".den/settings"))")
+        if start {
+            try den.start()
+        }
+
+        return folder
+    }
+}

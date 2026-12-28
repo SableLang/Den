@@ -1,0 +1,94 @@
+module DenEndToEnd
+
+import Anbu
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+// Shows a watched test's steps at a pace a person can follow: what is about
+// to be used is outlined and the test's pointer drawn on it, for as long as
+// the pace says; paused, until told to go on. With no window it does neither.
+final class Pacer {
+    let isWatched: Bool
+    let pace: Duration
+    var isPaused: Bool
+
+    // Whether one step is to be done, the test paused.
+    var goesOne: Bool = false
+
+    // The marks, in the window what was used last is in.
+    var outline: Element? = none
+    var pointer: Element? = none
+
+    static let sheet: String = """
+    test-outline { display: flex; position: absolute; border: 2px solid #ff9f0a; border-radius: 6px; pointer-events: none; z-index: 100000; }
+    test-pointer { display: flex; position: absolute; width: 18px; height: 18px; border-radius: 9px; border: 2px solid #ffffff; background-color: rgba(255, 69, 58, 0.8); pointer-events: none; z-index: 100001; }
+    """
+
+    init(watched: Bool, pace: Int, paused: Bool) {
+        isWatched = watched
+        self.pace = .milliseconds(pace)
+        isPaused = paused
+    }
+
+    // Before a step: `turn` turns a frame, and `lets` says whether the
+    // person may use the window meanwhile. `isOver` is whether Den has ended.
+    fn before(_ element: Element?, turn: () -> Void, isOver: () -> Bool, lets: (Bool) -> Void) {
+        if !isWatched {
+            return
+        }
+
+        mark(element)
+        let began = Instant.now()
+        while Instant.now() - began < pace {
+            turn()
+        }
+
+        while isPaused && !goesOne {
+            lets(true)
+            turn()
+            // The person closed Den, or quit it: there is no going on.
+            if isOver() {
+                Process.exit(TestChild.stopped)
+            }
+        }
+
+        lets(false)
+        goesOne = false
+        unmark()
+    }
+
+    fn mark(_ element: Element?) {
+        guard let marked = element, let surface = marked.document?.surface(of: marked) else {
+            return
+        }
+
+        let box = marked.visibleBounds
+        let around = Element("test-outline")
+        place(around, box.x - 3, box.y - 3)
+        around.setStyle("width", "\(box.width + 6)px")
+        around.setStyle("height", "\(box.height + 6)px")
+        surface.root.append(around)
+        outline = around
+        let dot = Element("test-pointer")
+        place(dot, box.center.x - 9, box.center.y - 9)
+        surface.root.append(dot)
+        pointer = dot
+    }
+
+    fn unmark() {
+        for each in [outline, pointer] {
+            if let mark = each {
+                mark.parent?.remove(mark)
+            }
+        }
+
+        outline = none
+        pointer = none
+    }
+
+    fn place(_ element: Element, _ x: F32, _ y: F32) {
+        element.setStyle("left", "\(x)px")
+        element.setStyle("top", "\(y)px")
+    }
+}

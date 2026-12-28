@@ -10,10 +10,12 @@ import Anbu.Markup.Core
 import Anbu.Previews
 import Anbu.Reactive
 import Anbu.Text
+import Den.GitHub
 import Den.SourceControl
 import Den.Toolchain
 import Den.Workspace
 import Platform
+import Platform.Graphics
 import Platform.Ui
 import Platform.Ui.Desktop
 import Sable.Drawing
@@ -482,18 +484,62 @@ public final class DenApp {
 
     /// Opens the window and runs until it is closed; the exit code.
     public fn run() -> Int {
-        let app = self
-        options.started = { application in app.start(application) }
-        options.event = { application, event in app.heard(event) }
-        options.frame = { application, frame in app.frame() }
+        hearLoop()
         // The red button closes the project, not Den: SDL's Quit after the
         // last window's close would otherwise follow it, and the welcome
         // window it leaves would take that for a quit.
         var desktop = DesktopUiApplication.platformOptions(options)
         desktop.quitsWithLastWindow = false
         let code = DesktopUiApplication.run(options, desktop: desktop)
-        // However it ended, by `quit` or not: a program waits for the tasks
-        // that read what it started.
+        finish()
+        return code
+    }
+
+    /// Den begun on a platform somebody else made, by a clock and with a
+    /// keeper of GitHub's tokens they give, who turns its frames
+    /// (`UiApplication.turnFrame`) and then calls `end`: for the
+    /// end-to-end tests (`e2e/`). `graphics` is what draws its windows, software
+    /// where there is none.
+    package fn begin(on platform: any Platform.Platform, clock: @escaping () -> Instant, tokens: any TokenKeeper, graphics: ((any Platform.Window) -> (any GraphicsDevice)?)? = none) throws(WindowUnavailable) -> UiApplication {
+        hearLoop()
+        github.tokens = tokens
+        options.clock = clock
+        options.graphics = graphics
+        var asked = WindowOptions()
+        asked.title = options.title
+        asked.titleBar = options.titleBar
+        asked.isVisible = false
+        asked.acceptsDrops = true
+        let units = platform.displays.primary?.contentScale ?? 1
+        asked.size = Int2(I32(F32(options.size.x) * units), I32(F32(options.size.y) * units))
+        let window = try platform.createWindow(asked)
+        let made = UiApplication(options, platform: platform, window: window)
+        made.begin()
+        return made
+    }
+
+    /// Ends what `begin` began; the exit code. The platform stays the
+    /// caller's.
+    package fn end() -> Int {
+        let code = application?.end() ?? 0
+        finish()
+        return code
+    }
+
+    /// The commands, for a test to know them all and which were run.
+    package var registeredCommands: CommandRegistry => commands
+
+    // Has the window's loop start it, tell it what it hears, and draw it.
+    fn hearLoop() {
+        let app = self
+        options.started = { application in app.start(application) }
+        options.event = { application, event in app.heard(event) }
+        options.frame = { application, frame in app.frame() }
+    }
+
+    // However it ended, by `quit` or not: a program waits for the tasks that
+    // read what it started.
+    fn finish() {
         closeInbox()
         closeParts()
         // A connection kept open has a task reading it.
@@ -505,8 +551,6 @@ public final class DenApp {
         for each in gitWatchers {
             each.stop()
         }
-
-        return code
     }
 
     // ---- Start -------------------------------------------------------------

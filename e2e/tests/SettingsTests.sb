@@ -1,0 +1,25 @@
+module DenEndToEnd
+
+// The settings: their window, and what changes them from outside it.
+struct SettingsTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("settings.each-page-and-setting") { den in
+            try den.start([den.home.program("app")])
+            for command in den.known.filter({ $0.hasPrefix("settingsPage.") || $0.hasPrefix("setting.") }) {
+                try den.run(command)
+                let title = den.den?.registeredCommands.command(command)?.title.replacing("Settings: ", with: "") ?? command
+                try den.wait("the window shows \(title)") { !den.ui.query("settings-view *").containing(text: title).isEmpty }
+            }
+        },
+        EndToEndTest("settings.changed-by-commands") { den in
+            _ = try EditorTests.open(den)
+            for command in ["minimap", "wordWrap", "stickyScroll", "hintTypes", "hintParameters", "lensUses", "lensTests", "toggleInline", "increaseFontSize", "decreaseFontSize", "largerInterface", "smallerInterface", "largerInterface", "resetInterface", "vimKeys"] {
+                let before = SettingsTests.saved(den)
+                try den.run(command)
+                try den.wait("the settings on the disk are others") { SettingsTests.saved(den) != before }
+            }
+        },
+    ]
+
+    static fn saved(_ den: DenDriver) -> String => den.home.text(of: "\(den.home.path.appending(".den/settings"))")
+}

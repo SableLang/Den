@@ -64,7 +64,12 @@ sable fmt --check
 - Look at what you changed: `target/release/den --ui-capture captures
   --ui-frames 4` writes `captures/frame.png`, and `--do`, `--navigator`,
   `--open` and `--theme` choose what it shows.
-- No test may depend on the clock or the network, or need a window.
+- No test may depend on the clock or the network, or need a window. The
+  end-to-end tests (`e2e/`, CONTRIBUTING.md) hold to it too: they turn Den's
+  frames themselves, wait for a state and never for a time, and are in a window
+  only for a person to watch (`--watch`).
+- A change to what a person does in Den, or a new command, gets an end-to-end
+  test, or the command a line with why not in `e2e/commands-not-run.txt`.
 
 ## Language habits
 

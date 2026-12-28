@@ -1,0 +1,56 @@
+module DenEndToEnd
+
+import Den.Workspace
+
+// Opening a project, leaving it and coming back to it.
+struct ProjectTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("project.a-file-at-a-line") { den in
+            let folder = den.home.program("app")
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb:4:5"), "--navigator", "find"])
+            try den.wait("the file is in the editor") { den.editorText.contains("print(\"Hello\")") }
+            try den.expect(.text("Line: 4  Col: 5"))
+        },
+        EndToEndTest("project.closed-with-unsaved-text") { den in
+            let folder = den.home.program("app")
+            let file = WholePath.joined(folder, "src/main.sb")
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+            try den.wait("the file is in the editor") { den.editorText.contains("fn main()") }
+            try den.click(.css("code-editor.code"))
+            try den.press("Ctrl+Home")
+            den.type("// mine ")
+            // Cancel leaves it as it was.
+            den.closeWindow()
+            try den.click(.button("Cancel"))
+            try den.wait("the project is open") { den.hasOpen("app") && den.editorText.contains("// mine") }
+            // Don't Save leaves the file as it was.
+            den.closeWindow()
+            try den.click(.button("Don't Save"))
+            try den.expect(.button("New Project…"))
+            try den.wait("the file is as it was") { !den.home.text(of: file).contains("// mine") }
+        },
+        EndToEndTest("project.saved-as-it-closes") { den in
+            let folder = den.home.program("app")
+            let file = WholePath.joined(folder, "src/main.sb")
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+            try den.wait("the file is in the editor") { den.editorText.contains("fn main()") }
+            try den.click(.css("code-editor.code"))
+            try den.press("Ctrl+Home")
+            den.type("// mine ")
+            try den.press("Ctrl+Shift+W")
+            try den.click(.button("Save"))
+            try den.expect(.button("New Project…"))
+            try den.wait("the file has what was typed") { den.home.text(of: file).contains("// mine") }
+        },
+        EndToEndTest("project.comes-back-with-its-files") { den in
+            let folder = den.home.program("app")
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+            try den.wait("the file is in the editor") { den.editorText.contains("fn main()") }
+            den.end()
+            // The last project, as Den starts with none named.
+            try den.start()
+            try den.wait("the project is open") { den.hasOpen("app") }
+            try den.wait("its file is open") { den.editorText.contains("fn main()") }
+        },
+    ]
+}

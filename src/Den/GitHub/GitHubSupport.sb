@@ -239,7 +239,7 @@ final class GitHubSupport {
             return
         }
 
-        if let saved = try? GitHubSupport.store.load(account: remote.host), let text = try? String.fromUtf8(saved) {
+        if let text = tokens.token(for: remote.host) {
             use(text, from: "keychain")
         } else {
             use(none, from: "")
@@ -249,7 +249,8 @@ final class GitHubSupport {
         }
     }
 
-    static let store: SecretStore = SecretStore(service: "Den GitHub")
+    // Where a token pasted in is kept.
+    var tokens: any TokenKeeper = KeychainTokens()
 
     fn use(_ given: String?, from: String) {
         session.use(token: given)
@@ -296,7 +297,7 @@ final class GitHubSupport {
         }
 
         do {
-            try GitHubSupport.store.save(given.utf8Bytes(), account: remote.host)
+            try tokens.keep(given, for: remote.host)
         } catch {
             console.write("The keychain would not keep the token (\(error.description())): it is used until Den quits", kind: "warning")
         }
@@ -307,7 +308,7 @@ final class GitHubSupport {
 
     fn signOut() {
         if let remote = base {
-            try? GitHubSupport.store.delete(account: remote.host)
+            try? tokens.forget(remote.host)
         }
 
         settings.set("github.useGh", "false")

@@ -1,0 +1,28 @@
+module Den.GitHub
+
+import Sable.Crypto
+import Sable.Text
+
+/// Tokens in the system's keychain, which only the person's own programs
+/// read.
+public struct KeychainTokens: TokenKeeper {
+    let store: SecretStore = SecretStore(service: "Den GitHub")
+
+    public init() { }
+
+    public fn token(for host: String) -> String? {
+        guard let kept = try? store.load(account: host) else {
+            return none
+        }
+
+        return .fromUtf8Lossy(kept)
+    }
+
+    public fn keep(_ token: String, for host: String) throws(CryptoError) {
+        try store.save(token.utf8Bytes(), account: host)
+    }
+
+    public fn forget(_ host: String) throws(CryptoError) {
+        try store.delete(account: host)
+    }
+}

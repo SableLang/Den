@@ -1,0 +1,75 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.IO
+
+// The folder a test has for a person's home and all they have: Den's own
+// files, git's settings, the trash and the projects. Made for it and
+// removed after.
+final class TestHome {
+    let path: FilePath
+
+    init(_ path: FilePath) {
+        self.path = path
+    }
+
+    // The folder projects are made in.
+    var projects: FilePath => path.appending("projects")
+
+    // What the stand-in for `sable` answers with, and what it was asked.
+    var sable: FilePath => path.appending("sable-answers")
+
+    fn prepare() throws {
+        for folder in [projects, sable, path.appending(".den")] {
+            try Directory.create(folder, recursive: true)
+        }
+
+        try File.write(path.appending(".gitconfig"), "[user]\n\tname = Den Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n")
+    }
+
+    // A project's folder with files in it, by path and text.
+    fn project(_ name: String, _ files: (String, String)[]) -> String {
+        let folder = projects.appending(name)
+        for (file, text) in files {
+            write(text, to: "\(folder.appending(file))")
+        }
+
+        return "\(folder)"
+    }
+
+    // A program of one file, as `sable new` makes it.
+    fn program(_ name: String, main: String = "module App\n\nfn main() {\n    print(\"Hello\")\n}\n") -> String {
+        return project(name, [("package.sb", TestHome.manifest(name)), ("src/main.sb", main)])
+    }
+
+    static fn manifest(_ name: String) -> String => "import Sable.Build\n\nlet manifest = Package {\n    name: \"\(name)\",\n    version: \"0.1.0\",\n    dependencies: [],\n}\n"
+
+    fn write(_ text: String, to path: String) {
+        let file = FilePath(path)
+        if let folder = file.parent {
+            _ = try? Directory.create(folder, recursive: true)
+        }
+
+        _ = try? File.write(file, text)
+    }
+
+    fn text(of path: String) -> String => (try? File.read(FilePath(path))) ?? ""
+
+    // The projects Den opened before, the last first.
+    var recents: Recents {
+        get => Recents(json: text(of: "\(path.appending(".den/recents.json"))"))
+        set {
+            write(newValue.json, to: "\(path.appending(".den/recents.json"))")
+        }
+    }
+
+    // What `sable` is to answer to a command, by its first words
+    // ("build", "tree"): what it prints, and how it ends.
+    fn sable(_ command: String, says lines: String, exit: Int = 0) {
+        write(lines, to: "\(sable.appending("\(command).out"))")
+        write("\(exit)", to: "\(sable.appending("\(command).exit"))")
+    }
+
+    // The commands `sable` was run with, a line each.
+    var asked: String[] => text(of: "\(sable.appending("asked"))").split("\n").map { String($0) }.filter { !$0.isEmpty }
+}

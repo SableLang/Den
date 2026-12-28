@@ -1,0 +1,214 @@
+module DenEndToEnd
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+// Runs the tests asked for, each in a process and a home folder of its own:
+// several at once with no window, one after another in one.
+struct TestRunner {
+    let options: RunOptions
+
+    // The commands no test runs, a line each with why.
+    static let listed: String = "e2e/commands-not-run.txt"
+
+    // How long a test may take with no window, in seconds.
+    static let longest: Int = 120
+
+    init(_ options: RunOptions) {
+        self.options = options
+    }
+
+    fn run() -> Int {
+        if options.isHelp {
+            print(RunOptions.help)
+            return 0
+        }
+
+        if !options.problem.isEmpty {
+            Console.writeErrorLine(options.problem)
+            return 2
+        }
+
+        let names = EndToEndTest.all().map { $0.name }.filter { options.wants($0) }
+        if options.lists {
+            print(names.joined(separator: "\n"))
+            return 0
+        }
+
+        if names.isEmpty {
+            Console.writeErrorLine("no test's name has \(options.wanted.joined(separator: " or ")) in it: den-e2e --list lists them")
+            return 2
+        }
+
+        var due: String[] = []
+        for _ in 0..<options.times {
+            due.append(contentsOf: names)
+        }
+
+        let began = Instant.now()
+        let results = options.watches ? watch(due) : runAll(due)
+        let failed = results.filter { $0.status != 0 }
+        print("\(results.count - failed.count) passed, \(failed.count) failed in \((Instant.now() - began).inSeconds.rounded()) s")
+        for each in failed {
+            print("  FAILED \(each.name)")
+        }
+
+        let isWhole = options.wanted.isEmpty && failed.isEmpty && results.count == due.count
+        return failed.isEmpty && (!isWhole || everyCommandIsKnown(results)) ? 0 : 1
+    }
+
+    // One after another, in a window; no more once a person stops one.
+    fn watch(_ names: String[]) -> TestResult[] {
+        var results: TestResult[] = []
+        for name in names {
+            print(name)
+            let result = TestRunner.run(name, options)
+            if result.status == TestChild.stopped {
+                print("stopped")
+                break
+            }
+
+            print(result.status == 0 ? "  passed" : "  FAILED")
+            results.append(result)
+        }
+
+        return results
+    }
+
+    fn runAll(_ names: String[]) -> TestResult[] {
+        let due: ConcurrentQueue<String> = ConcurrentQueue()
+        for name in names {
+            due.enqueue(name)
+        }
+
+        let done: ConcurrentQueue<TestResult> = ConcurrentQueue()
+        let options = self.options
+        var workers: JoinHandle<Void, Never>[] = []
+        for _ in 0..<(options.jobs < names.count ? options.jobs : names.count) {
+            workers.append(Thread.spawn {
+                while let name = due.dequeue() {
+                    let result = TestRunner.run(name, options)
+                    print("\(result.status == 0 ? "ok    " : "FAILED") \(name) (\((result.took.inSeconds * 10).rounded() / 10) s)\(result.status == 0 ? "" : "\n\(result.said)")")
+                    done.enqueue(result)
+                }
+            })
+        }
+
+        for worker in workers {
+            worker.join()
+        }
+
+        var results: TestResult[] = []
+        while let result = done.dequeue() {
+            results.append(result)
+        }
+
+        return results
+    }
+
+    static fn run(_ name: String, _ options: RunOptions) -> TestResult {
+        let began = Instant.now()
+        do {
+            let folder = try Temp.directory(startingWith: "den-e2e-")
+            defer {
+                try? folder.remove()
+            }
+
+            // Its whole path, as git and Den's children say it.
+            let home = TestHome(try folder.path.canonical())
+            try home.prepare()
+            let command = TestRunner.command(name, home, options)
+            var status = 0
+            var said = ""
+            if options.watches {
+                status = Thread.blockOn { try? await command.status() }?.code ?? 1
+            } else {
+                (status, said) = try TestRunner.await(command, home)
+            }
+
+            return TestResult(name: name, status: status, said: said, took: Instant.now() - began, ran: TestRunner.lines(home.path.appending("commands-ran")), known: TestRunner.lines(home.path.appending(TestChild.done)))
+        } catch {
+            return TestResult(name: name, status: 1, said: "it could not be started: \(error)", took: Instant.now() - began, ran: [], known: [])
+        }
+    }
+
+    // A test with no window, run to its end or for as long as one may take.
+    static fn await(_ command: Command, _ home: TestHome) throws -> (Int, String) {
+        let output = home.path.appending("output")
+        let errors = home.path.appending("errors")
+        let child = try command.stdin(.Null).stdout(.File(path: "\(output)")).stderr(.File(path: "\(errors)")).spawn()
+        let began = Instant.now()
+        while true {
+            if let ended = child.tryWait() {
+                return (ended.code ?? 1, "\(TestRunner.text(output))\(TestRunner.text(errors))\(ended.code == none ? ended.description() : "")")
+            }
+
+            if Instant.now() - began > .seconds(TestRunner.longest) {
+                child.kill(tree: true)
+                let isDone = File.exists(home.path.appending(TestChild.done))
+                return (1, "\(TestRunner.text(output))\(TestRunner.text(errors))\(isDone ? "the test was done, but something Den started was still running" : "it was not done") after \(TestRunner.longest) s")
+            }
+
+            Thread.sleep(.milliseconds(20))
+        }
+    }
+
+    static fn text(_ path: FilePath) -> String => (try? File.read(path)) ?? ""
+
+    // This program again, for one test, with nothing of the person's in its
+    // environment that Den or git would go by.
+    static fn command(_ name: String, _ home: TestHome, _ options: RunOptions) -> Command {
+        let program = Environment.executablePath.map { "\($0)" } ?? "den-e2e"
+        var arguments = [TestChild.option, name, "\(home.path)", "\(FilePath(Environment.currentDirectory.map { "\($0)" } ?? ".").appending("target/e2e").appending(name))"]
+        if options.watches {
+            arguments.append(contentsOf: ["--watch", "--pace", "\(options.pace)"])
+        }
+
+        if options.steps {
+            arguments.append("--step")
+        }
+
+        if options.pausesOnFailure {
+            arguments.append("--pause-on-failure")
+        }
+
+        var made = Command(program).arguments(arguments)
+        for variable in ["SABLE_HOME", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_GLOBAL", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+            made = made.removeEnvironment(variable)
+        }
+
+        for (variable, value) in [("HOME", "\(home.path)"), ("USERPROFILE", "\(home.path)"), ("SABLE", program), (StandInSable.variable, "\(home.sable)"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0")] {
+            made = made.environment(variable, value)
+        }
+
+        return made
+    }
+
+    static fn lines(_ path: FilePath) -> String[] => ((try? File.read(path)) ?? "").split("\n").map { String($0) }.filter { !$0.isEmpty }
+
+    // Whether each of Den's commands is run by a test, or is listed as one
+    // that is not: so that a new one is not forgotten, nor one that is
+    // tested left on the list.
+    fn everyCommandIsKnown(_ results: TestResult[]) -> Bool {
+        let known = results.first(where: { !$0.known.isEmpty })?.known ?? []
+        var ran: String[] = []
+        for each in results {
+            for command in each.ran where !ran.contains(command) {
+                ran.append(command)
+            }
+        }
+
+        let list = TestRunner.lines(FilePath(TestRunner.listed)).filter { !$0.hasPrefix("#") }.map { String($0.split(" ").first ?? "") }
+        let forgotten = known.filter { !ran.contains($0) && !list.contains($0) }
+        let done = list.filter { ran.contains($0) }
+        let gone = list.filter { !known.contains($0) }
+        print("\(known.filter { ran.contains($0) }.count) of \(known.count) commands are run by a test")
+        for (names, what) in [(forgotten, "no test runs, and are not in \(TestRunner.listed)"), (done, "a test runs now: take them out of \(TestRunner.listed)"), (gone, "are in \(TestRunner.listed) and are no commands")] where !names.isEmpty {
+            print("\(names.count) \(what): \(names.joined(separator: ", "))")
+        }
+
+        return forgotten.isEmpty && done.isEmpty && gone.isEmpty
+    }
+}

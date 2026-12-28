@@ -1,0 +1,40 @@
+module DenEndToEnd
+
+import Anbu
+import Anbu.Testing
+
+// What a test means on the screen, as a person would say it, looked for
+// anew each time it is needed: what is there now is not what was there
+// before the last frame.
+struct Target {
+    let words: String
+    let find: (TestDocument) -> TestSelection
+
+    init(_ words: String, _ find: @escaping (TestDocument) -> TestSelection) {
+        self.words = words
+        self.find = find
+    }
+
+    // By what a screen reader would read.
+    static fn role(_ role: AccessibleRole, _ name: String) -> Target => Target("the \(role) \"\(name)\"") { $0.role(role, named: name) }
+    static fn role(_ role: AccessibleRole, containing piece: String) -> Target => Target("the \(role) with \"\(piece)\" in its name") { $0.role(role, nameContaining: piece) }
+    static fn button(_ name: String) -> Target => role(.Button, name)
+    static fn menuItem(_ name: String) -> Target => role(.MenuItem, name)
+    static fn field(_ placeholder: String) -> Target => Target("the field \"\(placeholder)\"") { $0.placeholder(placeholder) }
+
+    // By the words on it.
+    static fn text(_ text: String) -> Target => Target("\"\(text)\"") { $0.containing(text: text) }
+
+    // By a selector, where it has no name: give it one instead, where a
+    // person would need it too.
+    static fn css(_ selector: String) -> Target => Target("'\(selector)'") { $0.query(selector).filter("shown") { $0.isShown && !$0.bounds.isEmpty } }
+
+    // Of several, the one at a place.
+    fn at(_ index: Int) -> Target {
+        let find = self.find
+        return Target("\(words), number \(index + 1)") { ui in
+            let all = find(ui)
+            return index < all.count ? all.nth(index) : TestSelection(ui, [], all.description)
+        }
+    }
+}

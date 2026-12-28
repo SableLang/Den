@@ -1,0 +1,52 @@
+module DenEndToEnd
+
+import Sable.IO
+
+// Building and running, `sable` answering as recorded.
+struct BuildTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("build.succeeds") { den in
+            try BuildTests.open(den, build: "{\"type\":\"message\",\"text\":\"    Finished `dev` profile\"}\n")
+            try den.press("Ctrl+B")
+            try den.expect(.text("Build Succeeded"))
+            try den.wait("sable was asked to build") { den.home.asked.contains(where: { $0.hasPrefix("build") }) }
+        },
+        EndToEndTest("build.fails-with-an-issue") { den in
+            try BuildTests.open(den, build: "{\"type\":\"diagnostic\",\"severity\":\"error\",\"code\":\"S0103\",\"message\":\"there is no name 'prnt'\",\"file\":\"src/main.sb\",\"line\":4,\"column\":5}\n", exit: 1)
+            try den.press("Ctrl+B")
+            try den.expect(.text("Build Failed"))
+            try den.click(Target.text("there is no name 'prnt'").at(0))
+            try den.wait("its file is in the editor") { den.editorText.contains("fn main()") }
+        },
+        EndToEndTest("build.what-sable-is-asked") { den in
+            try BuildTests.open(den, build: "")
+            for (command, asks, with) in [("clean", "clean", ""), ("formatProject", "fmt", ""), ("checkFormatting", "fmt", "--check"), ("buildWithTimings", "build", "--timings"), ("build", "build", ""), ("test", "test", "")] {
+                let before = BuildTests.times(den, asks, with)
+                try den.run(command)
+                try den.wait("sable was asked to \(asks) \(with)") { BuildTests.times(den, asks, with) > before }
+            }
+        },
+        EndToEndTest("build.runs-the-program") { den in
+            // The program built is this one, which answers as told.
+            let program = Environment.executablePath.map { "\($0)" } ?? ""
+            den.home.sable("", says: "Hello from the program\n")
+            try BuildTests.open(den, build: "{\"type\":\"artifact\",\"kind\":\"executable\",\"package\":\"app\",\"name\":\"app\",\"path\":\"\(program)\",\"profile\":\"dev\"}\n")
+            try den.press("Ctrl+R")
+            try den.expect(.text("Hello from the program"))
+        },
+    ]
+
+    // How often `sable` was asked to do something, with a word among the rest.
+    static fn times(_ den: DenDriver, _ asks: String, _ with: String) -> Int {
+        return den.home.asked.filter { $0.hasPrefix(asks) && (with.isEmpty || $0.contains(with)) }.count
+    }
+
+    static fn open(_ den: DenDriver, build: String, exit: Int = 0) throws(TestFailure) {
+        let folder = den.home.program("app")
+        den.home.sable("tree", says: "{\"root\": \"\(folder)\", \"members\": [{\"name\": \"app\", \"version\": \"0.1.0\", \"directory\": \"\(folder)\", \"targets\": [{\"kind\": \"binary\", \"name\": \"app\", \"path\": \"\(folder)/src/main.sb\"}], \"modules\": [\"App\"], \"dependencies\": []}], \"packages\": []}\n")
+        den.home.sable("build", says: build, exit: exit)
+        try den.start([folder])
+        try den.wait("the project is open") { den.hasOpen("app") }
+        try den.wait("the package is known") { den.home.asked.contains("tree --json") }
+    }
+}

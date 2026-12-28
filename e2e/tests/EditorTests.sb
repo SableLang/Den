@@ -1,0 +1,106 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.IO
+
+// Editing a file.
+struct EditorTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("editor.type-save-undo") { den in
+            let file = try EditorTests.open(den)
+            den.type("x")
+            try den.wait("it is typed") { den.editorText.hasPrefix("xmodule App") }
+            try den.press("Ctrl+S")
+            try den.wait("it is saved") { den.home.text(of: file).hasPrefix("xmodule App") }
+            try den.press("Ctrl+Z")
+            try den.wait("it is undone") { den.editorText.hasPrefix("module App") }
+            try den.press("Ctrl+Shift+Z")
+            try den.wait("it is done again") { den.editorText.hasPrefix("xmodule App") }
+        },
+        EndToEndTest("editor.changed-by-another-program") { den in
+            let file = try EditorTests.open(den)
+            den.home.write("module Changed\n", to: file)
+            try den.wait("what is on the disk is shown") { den.editorText == "module Changed\n" }
+        },
+        EndToEndTest("editor.open-quickly") { den in
+            _ = try EditorTests.open(den)
+            try den.press("Ctrl+Shift+O")
+            den.type("package")
+            try den.expect(.text("package.sb"))
+            try den.press("Enter")
+            try den.wait("it is in the editor") { den.editorText.contains("let manifest") }
+        },
+        EndToEndTest("editor.lines-changed-by-commands") { den in
+            let start = "beta Two\nalpha one\ncarrot\n"
+            let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", start)])
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+            try den.wait("the file is in the editor") { den.editorText == start }
+            try den.click(.css("code-editor.code"))
+            let all = ["Shift+Down", "Shift+Down", "Shift+End"]
+            let cases: (String[], String, String)[] = [
+                ([], "moveLineDown", "alpha one\nbeta Two\ncarrot\n"),
+                (["Down"], "moveLineUp", "alpha one\nbeta Two\ncarrot\n"),
+                ([], "copyLineDown", "beta Two\nbeta Two\nalpha one\ncarrot\n"),
+                ([], "copyLineUp", "beta Two\nbeta Two\nalpha one\ncarrot\n"),
+                ([], "deleteLine", "alpha one\ncarrot\n"),
+                ([], "insertLineBelow", "beta Two\n\nalpha one\ncarrot\n"),
+                ([], "insertLineAbove", "\nbeta Two\nalpha one\ncarrot\n"),
+                ([], "joinLines", "beta Two alpha one\ncarrot\n"),
+                ([], "lineComment", "// beta Two\nalpha one\ncarrot\n"),
+                ([], "shiftRight", "    beta Two\nalpha one\ncarrot\n"),
+                (["Right"], "transpose", "ebta Two\nalpha one\ncarrot\n"),
+                (all, "sortAscending", "alpha one\nbeta Two\ncarrot\n"),
+                (all, "sortDescending", "carrot\nbeta Two\nalpha one\n"),
+                (all, "uppercase", "BETA TWO\nALPHA ONE\nCARROT\n"),
+                (all, "lowercase", "beta two\nalpha one\ncarrot\n"),
+                (all, "capitalize", "Beta Two\nAlpha One\nCarrot\n"),
+            ]
+            for (keys, command, wanted) in cases {
+                try den.press("Ctrl+Home")
+                for key in keys {
+                    try den.press(key)
+                }
+
+                try den.run(command)
+                try den.wait("\(command) has changed the text") { den.editorText == wanted }
+                try den.run("undo")
+                try den.wait("it is as it was") { den.editorText == start }
+            }
+        },
+        EndToEndTest("editor.cut-copy-paste") { den in
+            _ = try EditorTests.open(den)
+            try den.press("Shift+End")
+            try den.run("copy")
+            try den.wait("the line is on the clipboard") { den.clipboardText == "module App" }
+            try den.run("cut")
+            try den.wait("it is gone from the text") { den.editorText.hasPrefix("\n\nfn main()") }
+            try den.run("paste")
+            try den.wait("it is back") { den.editorText.hasPrefix("module App\n") }
+            try den.run("selectAll")
+            try den.run("copy")
+            try den.wait("the whole text is on the clipboard") { den.clipboardText == den.editorText }
+        },
+        EndToEndTest("editor.save-all-and-paths") { den in
+            let file = try EditorTests.open(den)
+            den.type("x")
+            try den.run("saveAll")
+            try den.wait("it is saved") { den.home.text(of: file).hasPrefix("xmodule App") }
+            try den.run("copyPath")
+            try den.wait("the path is on the clipboard") { den.clipboardText == file }
+            try den.run("copyRelativePath")
+            try den.wait("the path in the project is on the clipboard") { den.clipboardText == "src/main.sb" }
+            try den.run("closeEditor")
+            try den.expect(.text("No Editor"))
+        },
+    ]
+
+    // A program's file in the editor, the caret at its start.
+    static fn open(_ den: DenDriver) throws(TestFailure) -> String {
+        let folder = den.home.program("app")
+        try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+        try den.wait("the file is in the editor") { den.editorText.contains("fn main()") }
+        try den.click(.css("code-editor.code"))
+        try den.press("Ctrl+Home")
+        return WholePath.joined(folder, "src/main.sb")
+    }
+}

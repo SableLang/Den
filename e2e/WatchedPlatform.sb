@@ -1,0 +1,108 @@
+module DenEndToEnd
+
+import Platform
+import Platform.Headless
+import Sable.IO
+import Sable.Time
+
+// The desktop, for a test that is watched: its windows are real, and what is
+// the person's is not touched. The clipboard, the trash, the browser, the
+// file manager and the system's dialogs are the stand-in's, the same a test
+// with no window has. The person's mouse and keys are kept from Den while the
+// test goes on, but for the keys that steer it (`steer`).
+final class WatchedPlatform: Platform.Platform {
+    let desktop: any Platform.Platform
+    let standIn: HeadlessPlatform
+
+    // Whether the person may use the window: the test is paused.
+    var isPersons: Bool = false
+
+    // Told each key pressed; whether it was for the test and not for Den.
+    var steer: (PlatformEvent) -> Bool = { _ in false }
+
+    // Told that the person closed the window.
+    var closed: () -> Void = { }
+
+    init(_ desktop: any Platform.Platform, _ standIn: HeadlessPlatform) {
+        self.desktop = desktop
+        self.standIn = standIn
+    }
+
+    fn pumpEvents() -> PlatformEvent[] {
+        return desktop.pumpEvents().filter { passes($0) }
+    }
+
+    fn passes(_ event: PlatformEvent) -> Bool {
+        match event.kind {
+            case .KeyDown => return !steer(event) && isPersons
+            // The program told to end (Ctrl-C in the terminal), or Quit.
+            case .Quit => {
+                closed()
+                return false
+            }
+            case .WindowCloseRequested => {
+                if !isPersons {
+                    closed()
+                }
+
+                return isPersons
+            }
+            case .KeyUp, .TextInput, .TextEditing, .MouseMoved, .MouseButtonDown, .MouseButtonUp, .MouseWheel, .WindowMouseEntered, .WindowMouseLeft, .MenuItemChosen, .DropFile, .DropText, .DropBegin, .DropMoved, .DropComplete, .DropCanceled => return isPersons
+            // The test goes on while the person looks at another window.
+            case .WindowFocusLost => return isPersons
+            case _                => return true
+        }
+    }
+
+    // ---- The stand-in's --------------------------------------------------------
+
+    var clipboard: any Clipboard => standIn.clipboard
+    var dialogs: any NativeDialogs => standIn.dialogs
+    var fileSystem: any FileSystemHost => standIn.fileSystem
+    var trash: (any Trash)? => standIn.trash
+
+    fn openUrl(_ url: String) -> Bool => standIn.openUrl(url)
+
+    fn showInFileManager(_ paths: FilePath[:]) -> Bool => standIn.showInFileManager(paths)
+
+    fn addRecent(_ path: FilePath) -> Bool => standIn.addRecent(path)
+
+    fn clearRecents() -> Bool => standIn.clearRecents()
+
+    // ---- The desktop's ---------------------------------------------------------
+
+    var name: String => desktop.name
+    var capabilities: PlatformCapabilities => desktop.capabilities
+    var windows: (any Window)[] => desktop.windows
+    var displays: any Displays => desktop.displays
+    var colorScheme: SystemColorScheme => desktop.colorScheme
+    var accessibility: SystemAccessibility => desktop.accessibility
+    var pointers: SystemPointers => desktop.pointers
+    var accent: SystemAccent => desktop.accent
+    var semanticColors: SystemSemanticColors => desktop.semanticColors
+    var lifecycle: any Lifecycle => desktop.lifecycle
+    var input: any InputSource => desktop.input
+    var textInput: any TextInput => desktop.textInput
+    var power: any PowerInfo => desktop.power
+    var droppedEventCount: Int => desktop.droppedEventCount
+    var waker: PlatformWaker => desktop.waker
+    var keepsDisplayAwake: Bool = false
+
+    fn createWindow(_ options: WindowOptions) throws(WindowUnavailable) -> any Window => try desktop.createWindow(options)
+
+    fn window(id: U32) -> (any Window)? => desktop.window(id: id)
+
+    fn drawWhileHeld(_ draw: (() -> ())?) {
+        desktop.drawWhileHeld(draw)
+    }
+
+    fn waitForEvents(timeout: Duration?) {
+        desktop.waitForEvents(timeout: timeout)
+    }
+
+    fn showMenuBar(_ bar: SystemMenuBar?) -> Bool => desktop.showMenuBar(bar)
+
+    fn dispose() {
+        desktop.dispose()
+    }
+}

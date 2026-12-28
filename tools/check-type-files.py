@@ -8,7 +8,7 @@ serves only the type of its file may stay in that file; the moment it is
 used elsewhere it gets its own file. This checks the second half: for every
 top-level type in src/ that is not the one its file is named after, it looks
 for the type's name in every other .sb file of the repository (src, tests,
-benches, examples, fuzz), comments left out, and lists each file that names
+benches, examples, fuzz, e2e), comments left out, and lists each file that names
 it. Exit status 1 when there is any, 0 when there is none.
 
 What it cannot see is a use that never names the type: another file passing
@@ -25,7 +25,7 @@ DECLARATION = re.compile(
     r"^(?:[a-z]+ )*(?:struct|class|enum|protocol|typealias|union|actor) ([A-Z][A-Za-z0-9_]*)"
 )
 
-SEARCHED = ["src", "tests", "benches", "examples", "fuzz"]
+SEARCHED = ["src", "tests", "benches", "examples", "fuzz", "e2e"]
 
 
 def code_of(path):

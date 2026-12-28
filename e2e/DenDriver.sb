@@ -1,0 +1,422 @@
+module DenEndToEnd
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Testing
+import Den
+import Platform
+import Platform.Graphics
+import Platform.Headless
+import Platform.Ui
+import Platform.Ui.Desktop
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+// Den in a test's hands: started on a platform that is the test's, used
+// through its window, and looked at there and on the disk.
+//
+// A step waits until it can be done, and an expectation until it holds, by
+// turning frames; neither waits for a length of time. What does not come
+// within `limit` fails the test, which says what it waited for.
+final class DenDriver {
+    let home: TestHome
+    let pacer: Pacer
+    let tokens: MemoryTokens = MemoryTokens()
+
+    // How long is waited for anything, in seconds: only what hangs takes it.
+    var limit: Int = 20
+
+    // The steps done, for a failure to say what came before it.
+    var steps: String[] = []
+
+    // The commands run, and all there are.
+    var ran: String[] = []
+    var known: String[] = []
+
+    // Den while it is started, and what it runs on.
+    var den: DenApp? = none
+    var application: UiApplication? = none
+    var platform: (any Platform.Platform)? = none
+    var watched: WatchedPlatform? = none
+    var system: HeadlessPlatform? = none
+    var files: HeadlessFileSystemHost? = none
+    var ui: TestDocument = TestDocument()
+
+    // The window that opened last, of those there are.
+    var newest: U32 = 0
+
+    // What the last try found wrong.
+    var wrong: String[] = []
+
+    // When the last frame was turned, for a watched test's clock.
+    var turnedAt: Instant = .now()
+
+    init(home: TestHome, pacer: Pacer) {
+        self.home = home
+        self.pacer = pacer
+    }
+
+    // ---- Starting and ending ---------------------------------------------------
+
+    // Den, as a command line starts it.
+    fn start(_ arguments: String[] = [], file: String = #file, line: Int = #line) throws(TestFailure) {
+        say("start den \(arguments.joined(separator: " "))")
+        do {
+            try open(arguments)
+        } catch {
+            throw TestFailure(said: "Den did not start: \(error)", file: file, line: line)
+        }
+
+        settle()
+    }
+
+    fn open(_ arguments: String[]) throws {
+        let files = try HeadlessFileSystemHost()
+        var options = HeadlessPlatformOptions()
+        options.fileSystem = files
+        options.clipboard = MemoryClipboard()
+        let system = try HeadlessPlatform(options)
+        system.opensUrls = true
+        system.hasFileManager = true
+        system.hasTrash = true
+        system.colorScheme = .Dark
+        self.files = files
+        self.system = system
+        var on: any Platform.Platform = system
+        let den = DenApp(arguments: arguments)
+        var graphics: ((any Platform.Window) -> (any GraphicsDevice)?)? = none
+        if pacer.isWatched {
+            var desktop = DesktopUiApplication.platformOptions(UiApplicationOptions(title: "Den"))
+            desktop.organization = "SableLang"
+            desktop.application = "Den"
+            desktop.quitsWithLastWindow = false
+            guard let real = DesktopUiApplication.platform(desktop) else {
+                throw TestFailure(said: "there is no desktop to open a window on", file: #file, line: #line)
+            }
+
+            let watched = WatchedPlatform(real, system)
+            let pacer = self.pacer
+            watched.steer = { event in DenDriver.steer(pacer, event) }
+            watched.closed = { Process.exit(TestChild.stopped) }
+            self.watched = watched
+            on = watched
+            graphics = { DesktopUiApplication.device($0) }
+        }
+
+        platform = on
+        let clock = Anbu.Testing.TestClock()
+        let application = try den.begin(on: on, clock: { Instant.origin + .seconds(clock.seconds) }, tokens: tokens, graphics: graphics)
+        self.den = den
+        self.application = application
+        let ui = TestDocument(adopting: application.document, clock: clock)
+        // The trees it would keep of each step are a large document's.
+        ui.trace.isOn = false
+        // Den copies and pastes by the platform's, which the test reads.
+        if let board = application.clipboard {
+            application.document.clipboard = board
+        }
+
+        ui.reportFailure = [weak self] (said, _, _) => { self?.wrong.append(said) }
+        application.document.load(Pacer.sheet)
+        self.ui = ui
+        known = den.registeredCommands.commands.map { $0.id }
+        let log = CommandLog()
+        den.registeredCommands.log = log
+        log.observe([weak self] entry => {
+            if entry.outcome == .Ran {
+                self?.ran.append(entry.id)
+            }
+        })
+
+        turnedAt = .now()
+        turn()
+        let window = application.window
+        window.show()
+        window.focus()
+    }
+
+    // The keys that steer a watched test, whether paused or not.
+    static fn steer(_ pacer: Pacer, _ event: PlatformEvent) -> Bool {
+        if !event.modifiers.hasAny(.Control) || !event.modifiers.hasAny(.Alt) {
+            return false
+        }
+
+        match event.key {
+            case .Space => pacer.isPaused = !pacer.isPaused
+            case .Right => {
+                pacer.isPaused = true
+                pacer.goesOne = true
+            }
+            case .Q => Process.exit(TestChild.stopped)
+            case _  => return false
+        }
+
+        return true
+    }
+
+    // Ends it as the loop does once it is stopped: nothing it started is
+    // left. A test may start it again after.
+    fn end() {
+        guard let den = self.den else {
+            return
+        }
+
+        say("end den")
+        _ = den.end()
+        platform?.dispose()
+        if pacer.isWatched {
+            system?.dispose()
+        }
+
+        try? files?.remove()
+        self.den = none
+        application = none
+        platform = none
+        watched = none
+    }
+
+    // Whether Den goes on: not once it was quit.
+    var isRunning: Bool => application?.isRunning ?? false
+
+    // ---- Frames ----------------------------------------------------------------
+
+    // One frame. With no window its clock moves on by a sixtieth of a
+    // second whatever the time is, so that what is animated is the same in
+    // every run; watched, by the time there was.
+    fn turn() {
+        guard let application = self.application else {
+            return
+        }
+
+        let now = Instant.now()
+        ui.clock.advance(by: pacer.isWatched ? (now - turnedAt).inSeconds : 1.0 / 60.0)
+        turnedAt = now
+        application.turnFrame()
+        giveKeyboard()
+        // What Den waits for runs beside it: a program, a task.
+        Thread.sleep(.milliseconds(pacer.isWatched ? 8 : 1))
+    }
+
+    // The keyboard goes to a window as it opens, and to the one before it as
+    // it closes: a window manager's work, which nothing does with no window.
+    fn giveKeyboard() {
+        guard !pacer.isWatched, let shown = system?.windows.filter({ $0.isVisible }), let last = shown.last else {
+            return
+        }
+
+        if last.id != newest || !shown.contains(where: { $0.isFocused }) {
+            newest = last.id
+            last.focus()
+        }
+    }
+
+    // A few frames, for what a step set off within Den to be drawn.
+    fn settle() {
+        for _ in 0..<4 {
+            turn()
+        }
+    }
+
+    // Tries until nothing is found wrong, a frame between the tries.
+    fn until(_ words: String, _ file: String, _ line: Int, _ attempt: () -> Void) throws(TestFailure) {
+        let began = Instant.now()
+        while true {
+            wrong = []
+            attempt()
+            if wrong.isEmpty {
+                return
+            }
+
+            if Instant.now() - began > .seconds(limit) {
+                throw TestFailure(said: "\(words): \(wrong[0]) (waited \(limit) s)", file: file, line: line)
+            }
+
+            turn()
+        }
+    }
+
+    fn say(_ step: String) {
+        steps.append(step)
+        if pacer.isWatched {
+            print("  · \(step)")
+            _ = try? Console.flush()
+        }
+    }
+
+    // A step on something: waited for, shown, and then done.
+    fn step(_ words: String, on target: Target, _ file: String, _ line: Int, _ act: (TestSelection) -> Void) throws(TestFailure) {
+        say(words)
+        try until(words, file, line) {
+            let found = target.find(ui)
+            if found.count != 1 {
+                wrong.append("there are \(found.count) of \(target.words)")
+            }
+        }
+
+        show(target.find(ui).first)
+        try until(words, file, line) {
+            act(target.find(ui))
+        }
+
+        settle()
+    }
+
+    fn show(_ element: Element?) {
+        pacer.before(element, turn: { turn() }, isOver: { !isRunning }, lets: { persons in watched?.isPersons = persons })
+    }
+
+    // ---- Doing -----------------------------------------------------------------
+
+    fn click(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try step("click \(target.words)", on: target, file, line) { $0.click() }
+    }
+
+    fn doubleClick(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try step("double-click \(target.words)", on: target, file, line) { $0.doubleClick() }
+    }
+
+    fn hover(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try step("point at \(target.words)", on: target, file, line) { $0.hover() }
+    }
+
+    // The context menu of something, its item chosen.
+    fn choose(_ item: String, from target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try step("right-click \(target.words)", on: target, file, line) { $0.click(.Secondary) }
+        try click(.menuItem(item), file: file, line: line)
+    }
+
+    fn drop(_ path: String, on target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try step("drop \(path) on \(target.words)", on: target, file, line) { $0.drop(files: [FilePath(path)]) }
+    }
+
+    // A field's text, all of it replaced.
+    fn fill(_ target: Target, _ text: String, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try step("fill \(target.words) with \"\(text)\"", on: target, file, line) { $0.fill(text) }
+    }
+
+    // Text typed where the focus is, a letter at a time, as a person's keys
+    // send it.
+    fn type(_ text: String) {
+        say("type \"\(text)\"")
+        show(application?.document.focused)
+        for each in text.toArray() {
+            if each == '\n' {
+                ui.pressKey(.Enter)
+            } else {
+                ui.type("\(each)")
+            }
+
+            turn()
+        }
+
+        settle()
+    }
+
+    // Keys as Den's shortcuts are written ("Ctrl+S" is ⌘S on a Mac).
+    fn press(_ chord: String, file: String = #file, line: Int = #line) throws(TestFailure) {
+        say("press \(chord)")
+        show(application?.document.focused)
+        guard let keys = KeyChord.parse(chord), let document = application?.document else {
+            throw TestFailure(said: "\"\(chord)\" is no key chord", file: file, line: line)
+        }
+
+        let presses = keys.isSequence ? [keys.first ?? keys, keys.last] : [keys]
+        for each in presses {
+            let pressed = each.forPlatform(document.editingKeymap)
+            ui.hold(pressed.modifiers)
+            ui.pressKey(pressed.key)
+            ui.hold(.None)
+            turn()
+        }
+
+        settle()
+    }
+
+    // A command by its id, as a menu runs it.
+    fn run(_ command: String, file: String = #file, line: Int = #line) throws(TestFailure) {
+        say("run the command \(command)")
+        show(none)
+        try until("run \(command)", file, line) {
+            if !(den?.registeredCommands.execute(command) ?? false) {
+                wrong.append("the command could not be run")
+            }
+        }
+
+        settle()
+    }
+
+    // The window's red button.
+    fn closeWindow() {
+        say("close the window")
+        show(none)
+        application?.quit(.WindowClosed)
+        settle()
+    }
+
+    // What the system's next file dialog is answered with; none chosen, with
+    // none.
+    fn answerDialog(_ paths: String...) {
+        say("the next file dialog is answered with \(paths.isEmpty ? "nothing" : paths.joined(separator: ", "))")
+        system?.simulatedDialogs.answerNext(files: paths.map { FilePath($0) })
+    }
+
+    // ---- Looking ---------------------------------------------------------------
+
+    fn expect(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try wait("\(target.words) is shown", file: file, line: line) { !target.find(ui).isEmpty }
+    }
+
+    fn expectNone(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try wait("\(target.words) is not shown", file: file, line: line) { target.find(ui).isEmpty }
+    }
+
+    fn expectDisabled(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try until("\(target.words) is off", file, line) { target.find(ui).expectState(.Disabled) }
+    }
+
+    fn wait(_ words: String, file: String = #file, line: Int = #line, _ holds: () -> Bool) throws(TestFailure) {
+        say("wait until \(words)")
+        try until(words, file, line) {
+            if !holds() {
+                wrong.append("it did not come")
+            }
+        }
+    }
+
+    // What a test does itself, beside Den.
+    fn trying(file: String = #file, line: Int = #line, _ act: () throws -> Void) throws(TestFailure) {
+        do {
+            try act()
+        } catch {
+            throw TestFailure(said: "the test could not do its part: \(error)", file: file, line: line)
+        }
+    }
+
+    // Whether a project is open: the window's title is its name, and the
+    // file's shown.
+    fn hasOpen(_ project: String) -> Bool => title == project || title.hasPrefix("\(project) — ")
+
+    fn expectFocused(_ target: Target, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try until("\(target.words) has the focus", file, line) { target.find(ui).expectFocused() }
+    }
+
+    // The window's title, and the text on the test's clipboard.
+    var title: String => application?.window.title ?? ""
+    var clipboardText: String => system?.clipboard.text() ?? ""
+
+    // The text of the file in the editor.
+    var editorText: String => (ui.query("code-editor").elements.last(where: { $0.isShown }) as? CodeEditor)?.buffer.text ?? ""
+
+    // What there is to know of a failure: the tree and a picture, in a
+    // folder.
+    fn keep(in folder: FilePath) {
+        _ = try? Directory.create(folder, recursive: true)
+        _ = try? File.write(folder.appending("tree.txt"), ui.tree())
+        _ = try? File.writeBytes(folder.appending("window.png"), Png.encode(ui.capture()))
+    }
+}

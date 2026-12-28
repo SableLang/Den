@@ -1,0 +1,90 @@
+module DenEndToEnd
+
+// What `den-e2e` was asked for.
+struct RunOptions {
+    var wanted: String[] = []
+    var lists: Bool = false
+    var watches: Bool = false
+    var steps: Bool = false
+    var pausesOnFailure: Bool = false
+
+    // How long each step is shown while watched, in milliseconds.
+    var pace: Int = 500
+
+    // How many tests run at once, with no window.
+    var jobs: Int = 4
+
+    // How many times each runs.
+    var times: Int = 1
+    var isHelp: Bool = false
+    var problem: String = ""
+
+    static let help: String = """
+    usage: den-e2e [options] [part of a test's name…]
+
+      --list              the tests' names
+      --watch             in a real window, one after another
+      --pace <500ms>      how long each step is shown while watched; 0 as fast as it goes
+      --step              wait before each step while watched
+      --pause-on-failure  leave the window open where a test failed, to be used
+      --jobs <4>          how many run at once, with no window
+      --times <1>         how many times each runs
+
+    While watching: Control-Option-Space pauses and goes on, Control-Option-Right does
+    one step, and Control-Option-Q stops. Paused, the window is yours to use.
+    """
+
+    init(_ given: String[]) {
+        var index = 0
+        while index < given.count {
+            let next = index + 1 < given.count ? given[index + 1] : ""
+            match given[index] {
+                case "--list"             => lists = true
+                case "--watch"            => watches = true
+                case "--step"             => steps = true
+                case "--pause-on-failure" => pausesOnFailure = true
+                case "--help", "-h"       => isHelp = true
+                case "--pace" => {
+                    pace = number(next.hasSuffix("ms") ? String(next.dropLast(2)) : next, for: "--pace")
+                    index += 1
+                }
+                case "--jobs" => {
+                    jobs = number(next, for: "--jobs")
+                    index += 1
+                }
+                case "--times" => {
+                    times = number(next, for: "--times")
+                    index += 1
+                }
+                case _ => {
+                    if given[index].hasPrefix("--") {
+                        problem = "\(given[index]) is no option: den-e2e --help lists them"
+                    } else {
+                        wanted.append(given[index])
+                    }
+                }
+            }
+
+            index += 1
+        }
+
+        if (steps || pausesOnFailure) && !watches {
+            problem = "--step and --pause-on-failure go with --watch"
+        }
+
+        if jobs < 1 || times < 1 {
+            problem = "--jobs and --times take 1 or more"
+        }
+    }
+
+    mutating fn number(_ text: String, for option: String) -> Int {
+        if let read = try? Int.parse(text), read >= 0 {
+            return read
+        }
+
+        problem = "\(option) takes a number, not \"\(text)\""
+        return 1
+    }
+
+    fn wants(_ name: String) -> Bool => wanted.isEmpty || wanted.contains(where: { name.contains($0) })
+}

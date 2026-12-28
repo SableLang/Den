@@ -1,0 +1,76 @@
+module DenEndToEnd
+
+import Sable.IO
+
+// One test, in the process `TestRunner` made for it: the home folder it has
+// is the test's (`TestHome`), as its environment says.
+struct TestChild {
+    static let option: String = "--run"
+
+    // What it ends with where a person stopped it.
+    static let stopped: Int = 3
+
+    // What it writes last: past it, only what Den left running keeps it.
+    static let done: String = "commands-known"
+
+    let name: String
+    let home: FilePath
+    let output: FilePath
+    let watches: Bool
+    let isPaused: Bool
+    let pausesOnFailure: Bool
+    let pace: Int
+
+    // `--run <name> <home> <where a failure is kept>`, and what of
+    // `RunOptions` it is to know.
+    init(_ given: String[]) {
+        name = given.count > 1 ? given[1] : ""
+        home = FilePath(given.count > 2 ? given[2] : ".")
+        output = FilePath(given.count > 3 ? given[3] : ".")
+        watches = given.contains("--watch")
+        isPaused = given.contains("--step")
+        pausesOnFailure = given.contains("--pause-on-failure")
+        let at = given.firstIndex(of: "--pace") ?? given.count
+        pace = at + 1 < given.count ? (try? Int.parse(given[at + 1])) ?? 0 : 0
+    }
+
+    fn run() -> Int {
+        guard let test = EndToEndTest.all().first(where: { $0.name == name }) else {
+            print("there is no test \(name)")
+            return 2
+        }
+
+        let driver = DenDriver(home: TestHome(home), pacer: Pacer(watched: watches, pace: pace, paused: isPaused))
+        var code = 0
+        do {
+            try test.body(driver)
+        } catch {
+            code = 1
+            print("\(error.said)")
+            print("  at \(error.file):\(error.line)")
+            for step in driver.steps.suffix(12) {
+                print("  after: \(step)")
+            }
+
+            if !driver.ran.isEmpty {
+                print("  commands run: \(driver.ran.joined(separator: ", "))")
+            }
+
+            driver.keep(in: output)
+            print("  kept: \(output)")
+            if pausesOnFailure {
+                print("  the window is yours; close it to go on")
+                driver.watched?.isPersons = true
+                while driver.isRunning {
+                    driver.turn()
+                }
+            }
+        }
+
+        driver.end()
+        // What `TestRunner` compares with what there is.
+        _ = try? File.write(home.appending("commands-ran"), driver.ran.joined(separator: "\n"))
+        _ = try? File.write(home.appending(TestChild.done), driver.known.joined(separator: "\n"))
+        return code
+    }
+}
