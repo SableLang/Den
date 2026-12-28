@@ -1,0 +1,117 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.Serialize.Json
+
+// The project's own tests: listed, run, failed and measured, `sable`
+// answering as recorded.
+struct TestingTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("tests.listed-and-filtered") { den in
+            try TestingTests.open(den)
+            try den.run("testsNavigator")
+            try den.expect(.row("test-item", "MathTests"))
+            try den.expect(.row("test-item", "adds"))
+            try den.expect(.row("test-item", "divides"))
+            try den.fill(.field("Filter by name or tag"), "slow")
+            try den.expectNone(.row("test-item", "adds"))
+            try den.expect(.row("test-item", "divides"))
+            try den.click(.row("test-item", "divides"))
+            try den.wait("it is in the editor") { den.caret.hasPrefix("9:") }
+        },
+        EndToEndTest("tests.run") { den in
+            try TestingTests.open(den)
+            den.home.sable("test", says: TestingTests.finished("adds", 5) + TestingTests.finished("divides", 9) + TestingTests.ended(passed: 2, failed: 0))
+            try den.run("testsNavigator")
+            try den.press("Ctrl+U")
+            try den.expect(.text("2 passed, 0 failed"))
+            try den.expect(.text("Test Succeeded"))
+            try TestingTests.edit(den, line: 6)
+            for (command, asks) in [("testFile", "--filter file:tests/MathTests.sb"), ("testCaret", "--exact MathTests.adds"), ("testChanged", "--affected HEAD")] {
+                try den.run(command)
+                try den.wait("sable was asked for \(asks)") { BuildTests.times(den, "test", asks) == 1 }
+            }
+        },
+        EndToEndTest("tests.a-failure") { den in
+            try TestingTests.open(den)
+            let errors = "assertion failed: the values differ (tests/MathTests.sb:6)\n   left: 13\n  right: 14\n'sable test --seed 42' runs it again\n"
+            den.home.sable("test", says: TestingTests.finished("adds", 5, errors: errors, output: "it was here\n") + TestingTests.finished("divides", 9) + TestingTests.ended(passed: 1, failed: 1), exit: 1)
+            try TestingTests.edit(den, line: 1)
+            try den.run("test")
+            try den.expect(.text("Test Failed"))
+            try den.expect(.css("test-failure"))
+            try den.expect(Target.css("compared-line").at(1))
+            try den.expect(.row("test-failure", "it was here"))
+            try den.click(.text("Run Again with --seed 42"))
+            try den.wait("sable was asked for that seed") { BuildTests.times(den, "test", "--exact MathTests.adds --seed 42") == 1 }
+            try den.run("testFailed")
+            try den.wait("only the one that failed is run") { den.home.asked.contains(where: { $0.hasSuffix("--exact MathTests.adds") }) }
+            try den.expect(.text("Test Failed"))
+            try den.run("testsNavigator")
+            try den.click(.css("tool-button.failed-only"))
+            try den.expect(.row("test-item", "adds"))
+            try den.expectNone(.row("test-item", "divides"))
+            try den.click(.css("failure-why tool-button"))
+            try den.expectNone(.css("test-failure"))
+        },
+        EndToEndTest("tests.a-snapshot") { den in
+            try TestingTests.open(den)
+            let errors = "expectation failed: the value is not that of its snapshot '__snapshots__/MathTests.adds.snap' (SABLE_UPDATE_SNAPSHOTS=1 makes it so); the text differs (-left +right) (tests/MathTests.sb:6)\n  one\n- two\n+ TWO\n"
+            den.home.sable("test", says: TestingTests.finished("adds", 5, errors: errors) + TestingTests.ended(passed: 0, failed: 1), exit: 1)
+            try TestingTests.edit(den, line: 1)
+            try den.run("test")
+            try den.click(.text("Compare with Snapshot"))
+            try den.expect(.text("the snapshot, and what the test gave"))
+            try den.run("updateSnapshots")
+            try den.wait("nothing is written before it is agreed to") { BuildTests.times(den, "test", "--bless") == 0 }
+            try den.click(.button("OK"))
+            try den.wait("sable was asked to write them") { BuildTests.times(den, "test", "--bless") == 1 }
+        },
+        EndToEndTest("tests.coverage") { den in
+            let folder = try TestingTests.open(den)
+            den.home.sable("test", says: TestingTests.finished("adds", 5) + TestingTests.ended(passed: 1, failed: 0))
+            den.home.write("SF:src/main.sb\nDA:3,1\nDA:4,0\nend_of_record\n", to: WholePath.joined(folder, "target/coverage/lcov.info"))
+            try den.run("testCoverage")
+            try den.wait("sable was asked to measure") { BuildTests.times(den, "test", "--coverage") == 1 }
+            try den.run("testsNavigator")
+            try den.expect(.text("50% of lines ran"))
+            try den.run("coverageReport")
+            try den.click(.row("coverage-item coverage-name", "main.sb"))
+            try den.wait("the file is in the editor") { den.editorText.contains("fn main()") }
+            try den.expectNone(.css("coverage-item"))
+            try den.run("showCoverage")
+            try den.expect(.text("Coverage is hidden in the editor"))
+        },
+    ]
+
+    static let source: String = "module MathTests\n\n// Sums.\n@test\nfn adds() {\n    assertEqual(6 + 7, 14)\n}\n\n@test\nfn divides() {\n    assertEqual(6 / 3, 2)\n}\n"
+
+    // The program `app` with two tests, known to Den: its folder.
+    @discardable
+    static fn open(_ den: DenDriver) throws(TestFailure) -> String {
+        let folder = den.home.program("app")
+        den.home.write(TestingTests.source, to: WholePath.joined(folder, "tests/MathTests.sb"))
+        den.home.sable("tree", says: BuildTests.tree(folder, [("app", folder, "")]))
+        den.home.sable("test --list", says: "{\"name\":\"MathTests.adds\",\"file\":\"tests/MathTests.sb\",\"line\":5,\"suite\":\"MathTests\",\"tags\":[]}\n{\"name\":\"MathTests.divides\",\"file\":\"tests/MathTests.sb\",\"line\":9,\"suite\":\"MathTests\",\"tags\":[\"slow\"]}\n")
+        try den.start([folder])
+        try den.wait("the tests are listed") { den.home.asked.contains("test --list --json -") }
+        return folder
+    }
+
+    // The tests' file in the editor, the caret on a line.
+    static fn edit(_ den: DenDriver, line: Int) throws(TestFailure) {
+        den.answerDialog("\(den.home.projects.appending("app/tests/MathTests.sb"))")
+        try den.run("openFile")
+        try den.wait("the tests are in the editor") { den.editorText.contains("module MathTests") }
+        try den.goTo(line: line)
+    }
+
+    // A line of `sable test --json -`: a test that ended, failed where it
+    // has errors.
+    static fn finished(_ name: String, _ line: Int, errors: String = "", output: String = "") -> String {
+        let said = [("event", "finished"), ("name", "MathTests.\(name)"), ("location", "tests/MathTests.sb:\(line)"), ("outcome", errors.isEmpty ? "passed" : "failed"), ("errors", errors), ("output", output)]
+        return JsonValue.Object(members: said.map { Member($0.0, .Text(value: $0.1)) }.toArray()).text() + "\n"
+    }
+
+    static fn ended(passed: Int, failed: Int) -> String => "{\"event\":\"ended\",\"passed\":\(passed),\"failed\":\(failed),\"skipped\":0}\n"
+}

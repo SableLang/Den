@@ -16,10 +16,16 @@ struct StandInSable {
     fn answer(_ given: String[]) -> Int {
         note(given)
         let command = given.first ?? ""
-        let answer = folder.appending("\(command).out")
-        if File.exists(answer) {
-            Console.write((try? File.read(answer)) ?? "")
-            return (try? Int.parse((try? File.read(folder.appending("\(command).exit"))) ?? "0")) ?? 0
+        leave(given)
+        // One told of the command with a word it is given, before the command's.
+        var ways = given.dropFirst(1).map { "\(command) \($0)" }.toArray()
+        ways.append(command)
+        for asked in ways {
+            let answer = folder.appending("\(asked).out")
+            if File.exists(answer) {
+                Console.write((try? File.read(answer)) ?? "")
+                return (try? Int.parse((try? File.read(folder.appending("\(asked).exit"))) ?? "0")) ?? 0
+            }
         }
 
         match command {
@@ -49,6 +55,16 @@ struct StandInSable {
 
     fn note(_ given: String[]) {
         _ = try? File.append(folder.appending("asked"), "\(given.joined(separator: " "))\n")
+    }
+
+    // Writes what the test has for a file that an option names (`-` is what
+    // it prints).
+    fn leave(_ given: String[]) {
+        for at in 0..<given.count where given[at].hasPrefix("-") && at + 1 < given.count && given[at + 1] != "-" {
+            if let text = try? File.read(folder.appending("\(given[at]).file")) {
+                _ = try? File.write(FilePath(given[at + 1]), text)
+            }
+        }
     }
 
     // A package in the folder it is run in.

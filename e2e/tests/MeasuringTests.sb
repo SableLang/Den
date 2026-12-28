@@ -1,0 +1,163 @@
+module DenEndToEnd
+
+import Den.Workspace
+
+// Benchmarks, fuzzing, the profiler and the memory window, `sable`
+// answering as recorded.
+struct MeasuringTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("benchmarks.run") { den in
+            try MeasuringTests.benches(den)
+            try den.press("Ctrl+Alt+B")
+            try den.expect(.row("bench-item", "SpeedBench.sums"))
+            try den.expect(.text("33.26 µs"))
+            try den.expect(.text("1 benchmark: 1 slower, 0 faster"))
+            try den.run("benchmarkQuick")
+            try den.wait("sable was asked to be quick") { BuildTests.times(den, "bench", "--quick") == 1 }
+            try den.click(.css("bench-item bench-open"))
+            try den.wait("the benchmark is in the editor") { den.caret.hasPrefix("4:") && den.editorText.contains("module SpeedBench") }
+            try den.expectNone(.css("bench-item"))
+            for (command, asks) in [("benchmarkFile", "--filter file:benches/SpeedBench.sb"), ("benchmarkCaret", " SpeedBench.sums")] {
+                try den.run(command)
+                try den.wait("sable was asked for \(asks)") { BuildTests.times(den, "bench", asks) == 1 }
+            }
+        },
+        EndToEndTest("benchmarks.compiled") { den in
+            try MeasuringTests.benches(den)
+            den.home.sable("bench --emit", says: "what it is compiled to\n")
+            for (command, kind) in [("benchmarkSil", "sil"), ("benchmarkAssembly", "asm")] {
+                try MeasuringTests.edit(den, "benches/SpeedBench.sb", line: 4)
+                try den.run(command)
+                try den.wait("what it shows is in the editor") { den.editorText.hasPrefix("what it is compiled to") }
+                try den.wait("sable was asked for it") { den.home.asked.contains("bench --emit \(kind) SpeedBench.sums") }
+            }
+        },
+        EndToEndTest("benchmarks.compared-and-kept") { den in
+            let folder = try MeasuringTests.benches(den)
+            den.home.write("kept\n", to: WholePath.joined(folder, "target/bench/fast.txt"))
+            try den.run("benchmarkCompare")
+            try den.pick("Compare with main", typing: "main")
+            try den.wait("sable was asked to compare") { BuildTests.times(den, "bench", "--compare main") == 1 }
+            try den.expect(.text("Compared with main"))
+            try den.click(.button("Keep as Baseline…"))
+            try den.pick("Keep as today", typing: "today")
+            try den.wait("sable was asked to keep them") { BuildTests.times(den, "bench", "--save-baseline today") == 1 }
+            try den.run("benchmarkResults")
+            try den.click(Target.css("baseline-item baseline-action").at(1))
+            try den.pick("Call it quick", typing: "quick")
+            try den.expect(.row("baseline-item", "quick"))
+            try den.wait("its file is renamed") { !den.home.text(of: WholePath.joined(folder, "target/bench/quick.txt")).isEmpty }
+            try den.click(Target.css("baseline-item baseline-action").at(2))
+            try den.click(.button("OK"))
+            try den.expectNone(.css("baseline-item"))
+        },
+        EndToEndTest("fuzzing.run-and-replayed") { den in
+            try MeasuringTests.fuzzes(den)
+            try den.run("fuzzResults")
+            try den.expect(.row("fuzz-target-item", "readsAHeader"))
+            try den.expect(.row("fuzz-failure-item", "fatal error: a header cannot be read"))
+            try den.click(Target.css("fuzz-failure-item button").at(2))
+            try den.wait("it is made smaller") { BuildTests.times(den, "fuzz Shapes.readsAHeader", "--minimize") == 1 }
+            try den.expect(.text("Minimise crash-51 Succeeded"))
+            try den.click(Target.css("fuzz-failure-item button").at(0))
+            try den.wait("where it failed is in the editor") { den.caret.hasPrefix("5:") && den.editorText.contains("module Shapes") }
+            for (command, asks) in [("fuzzCaret", "Shapes.readsAHeader"), ("fuzzReplay", "--replay")] {
+                try den.run(command)
+                try den.wait("sable was asked for \(asks)") { den.home.asked.last(where: { $0.hasPrefix("fuzz") && !$0.contains("--status") })?.contains(asks) ?? false }
+            }
+
+            let before = BuildTests.times(den, "fuzz", "")
+            try den.run("fuzz")
+            try den.wait("every target is fuzzed") { BuildTests.times(den, "fuzz", "") > before }
+        },
+        EndToEndTest("fuzzing.cleaned") { den in
+            try MeasuringTests.fuzzes(den)
+            for (command, asks) in [("fuzzCleanFixed", "--clean --fixed"), ("fuzzCleanAll", "--clean --crashes")] {
+                try den.run(command)
+                try den.expect(.button("OK"))
+                try den.wait("nothing is deleted before it is agreed to") { BuildTests.times(den, "fuzz", asks) == 0 }
+                try den.click(.button("OK"))
+                try den.wait("sable was asked to") { BuildTests.times(den, "fuzz", asks) == 1 }
+            }
+        },
+        EndToEndTest("profiler.records-the-program") { den in
+            den.home.sable("diag trace", says: "")
+            den.home.sable(writes: "{\"shared\":{\"frames\":[{\"name\":\"main + 4\"},{\"name\":\"sable.App.work + 28\"}]},\"profiles\":[{\"unit\":\"microseconds\",\"samples\":[[0,1],[0,1],[0]],\"weights\":[10,10,20]}]}", to: "--samples")
+            den.home.sable(writes: "{\"traceEvents\":[{\"ph\":\"C\",\"name\":\"memory\",\"ts\":1000,\"args\":{\"live_objects\":5,\"resident_bytes\":4096}},{\"ph\":\"i\",\"ts\":1500.0,\"cat\":\"Shop\",\"name\":\"Sold\",\"args\":{\"count\":40}}]}", to: "-o")
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk")
+            try den.press("Ctrl+I")
+            try den.wait("sable was asked to record it") { BuildTests.times(den, "diag trace", "--duration 5") == 1 }
+            try den.expect(.css("flame-graph"))
+            try den.click(.text("Functions"))
+            try den.expect(.row("function-item", "App.work"))
+            try den.click(.text("Events"))
+            try den.expect(.text("count=40"))
+            try den.click(.button("Done"))
+            try den.expectNone(.css("profiler-view"))
+            try den.run("profiler")
+            try den.expect(.text("count=40"))
+        },
+        EndToEndTest("memory.of-the-program") { den in
+            den.home.sable("diag counters", says: "{\"type\":\"counters\",\"pid\":7,\"counters\":{\"tasks.alive\":1,\"memory.live_objects\":4}}\n")
+            den.home.sable("diag heap", says: "{\"type\":\"heap\",\"typeName\":\"App.Node\",\"objects\":4,\"bytes\":96}\n{\"type\":\"retainer\",\"retained\":742184,\"own\":262184,\"path\":[{\"typeName\":\"App.Keeper\",\"field\":\"nodes\"},{\"typeName\":\"[App.Node]\",\"field\":null}]}\n")
+            den.home.sable("diag tasks", says: "{\"type\":\"task\",\"number\":-1,\"parent\":null,\"state\":\"running\",\"waitsFor\":null,\"canceled\":false,\"calls\":[]}\n")
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk")
+            try den.press("Ctrl+Shift+I")
+            try den.expect(.row("heap-item", "App.Node"))
+            try den.click(.row("retainer-row", "[App.Node]"))
+            try den.expect(.row("retainer-step", "App.Keeper"))
+            try den.click(.button("Mark"))
+            den.home.sable("diag heap", says: "{\"type\":\"heap\",\"typeName\":\"App.Node\",\"objects\":9,\"bytes\":216}\n")
+            try den.click(.button("Refresh"))
+            try den.expect(.row("heap-item", "+5"))
+        },
+        EndToEndTest("memory.of-a-dump") { den in
+            den.home.sable("diag analyze", says: "Sable program 7, dumped 2026-05-04T10:20:30.5+00:00\n\nCounters\n    memory.live_objects      1,387\n\nThreads\n  thread 0\n      sable.Main.work + 28\n\nTasks\nmain: running\n1 task(s) alive\n\nHeap\n     objects           bytes  type\n         192           4,608  Main.Kept\n         192           4,608  in all\n")
+            try BuildTests.open(den, build: "")
+            try den.run("memoryWindow")
+            try den.expect(.text("No program is running"))
+            try den.click(.button("Done"))
+            den.answerDialog(WholePath.joined("\(den.home.projects)", "app/package.sb"))
+            try den.run("openDump")
+            try den.expect(.row("heap-item", "Main.Kept"))
+            try den.expect(.text("A dump of program 7, made 2026-05-04 10:20:30 UTC"))
+        },
+    ]
+
+    // The program `app` with a file of its own beside, known to Den.
+    static fn open(_ den: DenDriver, _ file: String, _ text: String) throws(TestFailure) -> String {
+        let folder = den.home.program("app")
+        den.home.write(text, to: WholePath.joined(folder, file))
+        den.home.sable("tree", says: BuildTests.tree(folder, [("app", folder, "")]))
+        try den.start([folder])
+        try den.wait("the package is known") { den.home.asked.contains("tree --json") }
+        return folder
+    }
+
+    // With a benchmark that got slower.
+    @discardable
+    static fn benches(_ den: DenDriver) throws(TestFailure) -> String {
+        den.home.sable("bench --list", says: "SpeedBench.sums: bench (benches/SpeedBench.sb:4)\n")
+        den.home.sable(writes: "{\"format\": 1, \"metric\": \"wall\", \"benchmarks\": [{\"name\": \"SpeedBench.sums\", \"job\": \"\", \"location\": \"benches/SpeedBench.sb:4\", \"mean\": 33264.88, \"margin\": 374.9, \"median\": 33260.87, \"minimum\": 32665.5, \"maximum\": 34080.3, \"samples\": 2, \"outliers\": 0, \"wall\": [33000.0, 33500.0], \"allocations\": 2.0, \"allocatedBytes\": 64.0, \"retains\": 0.0, \"releases\": 0.0, \"ratio\": 1.5, \"p\": 0.00001, \"verdict\": \"REGRESSED\"}]}", to: "--json")
+        return try open(den, "benches/SpeedBench.sb", "module SpeedBench\n\n@bench\nfn sums(_ b: Bencher) {\n    b.iterate { 1 + 1 }\n}\n")
+    }
+
+    // With a fuzz target, an input of which fails.
+    static fn fuzzes(_ den: DenDriver) throws(TestFailure) {
+        den.home.sable("fuzz --list", says: "Shapes.readsAHeader: fuzz (src/Shapes.sb:4)\n")
+        den.home.sable("fuzz --status", says: "target                          last run           tried  corpus  edges  failing  slow    size\nShapes.readsAHeader             1 m ago, 38 s  1,353,854      25    131    1 (1)     0  4.8 KB\n")
+        let crashes = WholePath.joined("\(den.home.projects)", "app/target/fuzz/Shapes.readsAHeader/crashes")
+        den.home.write("x", to: "\(crashes)/crash-51")
+        den.home.write("fatal error: a header cannot be read\n  at src/Shapes.sb:5:9\n", to: "\(crashes)/crash-51.txt")
+        _ = try open(den, "src/Shapes.sb", "module Shapes\n\n@fuzz\nfn readsAHeader(_ bytes: U8[:]) {\n    header(bytes)\n}\n")
+        try den.wait("what is kept of them is known") { den.home.asked.contains("fuzz --status") }
+    }
+
+    static fn edit(_ den: DenDriver, _ file: String, line: Int) throws(TestFailure) {
+        let path = WholePath.joined("\(den.home.projects)", "app/\(file)")
+        den.answerDialog(path)
+        try den.run("openFile")
+        try den.wait("\(file) is in the editor") { den.editorText == den.home.text(of: path) }
+        try den.goTo(line: line)
+    }
+}

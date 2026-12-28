@@ -29,13 +29,13 @@ extension DenApp {
 
         command("benchmarkQuick", "Quick Check of the Benchmarks", "Product", when: canBenchmark) { benchmarks.quick() }
         command("benchmarkCompare", "Compare Benchmarks with a Branch or Commit…", "Product", when: canBenchmark) {
-            app.ask("A branch, tag or commit to compare the benchmarks with", { reference in
+            app.askOfBenchmarks("A branch, tag or commit to compare the benchmarks with", { reference in
                 ("Compare with \(reference)", "sable bench --compare \(reference): built as they are there, and run in turn")
             }) { reference in benchmarks.compare(with: reference) }
         }
 
         command("keepBaseline", "Keep Benchmarks as Baseline…", "Product", when: canBenchmark) {
-            app.ask("Name the baseline (default is compared with every run)", { name in
+            app.askOfBenchmarks("Name the baseline (default is compared with every run)", { name in
                 name.contains("/") || name.contains(" ") ? none : ("Keep as \(name)", "sable bench --save-baseline \(name), in target/bench")
             }) { name in benchmarks.keep(as: name) }
         }
@@ -49,6 +49,13 @@ extension DenApp {
                 }
             }
         }
+    }
+
+    // A name or a commit asked for in the palette. The Benchmarks window goes
+    // meanwhile: a dialog that is open is over all else, the palette too.
+    fn askOfBenchmarks(_ question: String, _ described: @escaping (String) -> (String, String)?, _ then: @escaping (String) -> Void) {
+        benchmarks.isOpen.value = false
+        ask(question, described, then)
     }
 
     fn wireBenchmarks() {
@@ -86,9 +93,12 @@ extension DenApp {
         benchmarks.showText = { text, title in app.documents?.show(generated: text, called: title) }
         benchmarks.sable = { arguments, then in app.sable.run(arguments, then: then) }
         benchmarks.askName = { question, now, then in
-            app.ask(question, { name in
+            app.askOfBenchmarks(question, { name in
                 name.contains("/") || name.contains(" ") || name == now ? none : ("Call it \(name)", "target/bench/\(name).txt")
-            }, then)
+            }) { name in
+                then(name)
+                benchmarks.openWindow()
+            }
         }
 
         // The Tests navigator lists them, with their last times.
