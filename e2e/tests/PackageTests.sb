@@ -1,0 +1,144 @@
+module DenEndToEnd
+
+import Den.Workspace
+
+// Packages made, the ones a project depends on, workspaces and their
+// members, and the toolchains, `sable` answering as recorded.
+struct PackageTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("packages.made") { den in
+            try den.start([den.home.program("app")])
+            den.answerDialog("\(den.home.projects)")
+            try den.run("newPackage")
+            try den.pick("tool", typing: "tool", at: 0)
+            try den.wait("it is open") { den.hasOpen("tool") }
+            try den.wait("sable made it") { den.home.asked.contains("new tool --bin") }
+        },
+        EndToEndTest("packages.made-in-a-folder-with-none") { den in
+            let folder = den.home.project("notes", [("notes.txt", "one\n")])
+            try den.start([folder])
+            try den.run("newPackageHere")
+            try den.pick("A program")
+            try den.wait("sable made it") { den.home.asked.contains("init --bin") }
+            try den.expect(.row("tree-row", "package"))
+            try den.run("newPackageHere")
+            try den.expect(.text("has a package already"))
+        },
+        EndToEndTest("packages.updated-and-removed") { den in
+            den.home.sable("outdated", says: "{\"type\":\"dependency\",\"member\":\"app\",\"name\":\"mathy\",\"kind\":\"normal\",\"source\":\"registry\",\"requirement\":\"^0.1.0\",\"locked\":\"0.1.0\",\"compatible\":\"0.1.5\",\"latest\":\"0.1.5\"}\n")
+            den.home.sable("update", says: "    Updating mathy v0.1.0 -> v0.1.5\n")
+            try PackageTests.open(den, dependencies: PackageTests.mathy)
+            try den.run("packages")
+            try den.expect(.row("dependency-item", "mathy"))
+            try den.click(.button("Check for Updates"))
+            try den.expect(.text("0.1.5 is out"))
+            try den.run("updatePackages")
+            try den.expect(.text("Updating mathy v0.1.0 -> v0.1.5"))
+            try den.wait("nothing is changed before it is agreed to") { !den.home.asked.contains("update") }
+            try den.click(.button("OK"))
+            try den.wait("they are updated") { den.home.asked.contains("update") }
+            try den.click(Target.css("dependency-item dependency-action").at(2))
+            den.home.sable("tree", says: PackageTests.tree(den, dependencies: ""))
+            try den.click(.button("OK"))
+            try den.wait("sable removed it") { den.home.asked.contains("remove mathy") }
+            try den.expectNone(.row("dependency-item", "mathy"))
+        },
+        EndToEndTest("packages.added-from-the-registry") { den in
+            den.home.sable("search", says: "[\n  { \"name\": \"mathy\", \"version\": \"0.1.5\", \"description\": \"Sums\" }\n]\n")
+            try PackageTests.open(den)
+            try den.run("addPackage")
+            try den.click(.field("Search the registry, then Enter"))
+            den.type("math")
+            try den.press("Enter")
+            try den.expect(.text("Sums"))
+            den.home.sable("tree", says: PackageTests.tree(den, dependencies: PackageTests.mathy))
+            try den.click(.css("registry-item button"))
+            try den.wait("sable added it") { den.home.asked.contains(where: { $0.hasPrefix("add mathy") }) }
+            try den.run("packages")
+            try den.expect(.row("dependency-item", "mathy"))
+            try den.run("vendorPackages")
+            try den.wait("sable was asked to copy them") { den.home.asked.contains("vendor") }
+        },
+        EndToEndTest("packages.installed-programs") { den in
+            den.home.sable("install", says: "raven v1.2.0: raven, ravenc\n")
+            try PackageTests.open(den)
+            try den.run("installedPrograms")
+            try den.expect(.text("raven, ravenc"))
+            try den.click(.css("installed-action"))
+            try den.click(.button("OK"))
+            try den.wait("sable removed it") { den.home.asked.contains("uninstall raven") }
+        },
+        EndToEndTest("workspace.made-of-a-package") { den in
+            try PackageTests.open(den)
+            try den.run("makeWorkspace")
+            try den.wait("sable made it") { den.home.asked.contains("workspace init") }
+            try den.expect(.row("tree-row", "workspace"))
+        },
+        EndToEndTest("workspace.made-in-a-folder") { den in
+            let folder = den.home.project("many", [("notes.txt", "one\n")])
+            try den.start([den.home.program("app")])
+            den.answerDialog(folder)
+            try den.run("newWorkspace")
+            try den.wait("it is open") { den.hasOpen("many") }
+            try den.wait("it is one") { den.home.text(of: WholePath.joined(folder, "workspace.sb")).contains("Workspace") }
+        },
+        EndToEndTest("workspace.its-members") { den in
+            let folder = den.home.project("many", [("workspace.sb", "import Sable.Build\n\nlet workspace = Workspace {\n    members: [\"one\"],\n}\n"), ("one/package.sb", TestHome.manifest("one")), ("one/src/main.sb", "module One\n"), ("two/package.sb", TestHome.manifest("two")), ("two/src/main.sb", "module Two\n")])
+            let one = ("one", WholePath.joined(folder, "one"), "")
+            let two = ("two", WholePath.joined(folder, "two"), "")
+            den.home.sable("tree", says: BuildTests.tree(folder, [one]))
+            try den.start([folder])
+            try den.wait("its members are known") { den.home.asked.contains("tree --json") }
+            den.home.sable("tree", says: BuildTests.tree(folder, [one, two]))
+            den.answerDialog(two.1)
+            try den.run("addMember")
+            try den.wait("sable added it") { den.home.asked.contains("workspace add two") }
+            try den.expect(.text("two is a member of many"))
+            try den.run("newMember")
+            try den.pick("three", typing: "three", at: 0)
+            try den.wait("sable made a third") { den.home.asked.contains("new three --bin") }
+            try den.expect(.text("three is a member of many"))
+            try den.run("buildAll")
+            try den.wait("all are built") { den.home.asked.contains(where: { $0.hasPrefix("build") && !$0.contains("-p") }) }
+            try den.expect(.text("Build Succeeded"))
+            try den.click(.row("tree-row", "two"))
+            try den.run("removeMember")
+            try den.click(.button("OK"))
+            try den.wait("sable took it out") { den.home.asked.contains("workspace remove two") }
+            try den.expect(.text("two is no longer a member of many"))
+            try den.wait("its files are there") { !den.home.text(of: WholePath.joined(folder, "two/package.sb")).isEmpty }
+        },
+        EndToEndTest("toolchains.installed-pinned-removed") { den in
+            let line = { (version: String, isDefault: Bool) in "{\"type\":\"toolchain\",\"version\":\"\(version)\",\"directory\":\"/t/\(version)\",\"installed\":true,\"running\":\(isDefault),\"default\":\(isDefault),\"pinned\":false}\n" }
+            den.home.sable("toolchain", says: line("0.28.0", true) + line("0.27.0", false))
+            try PackageTests.open(den)
+            try den.run("toolchains")
+            try den.expect(.text("0.27.0"))
+            try den.click(Target.text("Use for This Project").at(1))
+            try den.wait("sable pinned it") { den.home.asked.contains("toolchain pin 0.27.0") }
+            try den.click(Target.text("Make Default").at(0))
+            try den.wait("sable made it the default") { den.home.asked.contains("toolchain default 0.27.0") }
+            try den.fill(.field("Version: 0.19.0"), "0.26.0")
+            try den.click(Target.css("toolchains-bar button").at(0))
+            try den.wait("sable installed it") { den.home.asked.contains("toolchain install 0.26.0") }
+            try den.expect(.text("Install Sable 0.26.0 Succeeded"))
+            try den.click(Target.css("toolchain-item toolchain-action").at(4))
+            try den.click(.button("OK"))
+            try den.wait("sable removed it") { den.home.asked.contains("toolchain uninstall 0.27.0") }
+        },
+    ]
+
+    static let mathy: String = "{\"name\": \"mathy\", \"kind\": \"normal\", \"requirement\": \"^0.1.0\", \"version\": \"0.1.0\", \"source\": \"registry\", \"directory\": \"/c/mathy\"}"
+
+    static fn tree(_ den: DenDriver, dependencies: String) -> String {
+        let folder = "\(den.home.projects.appending("app"))"
+        return BuildTests.tree(folder, [("app", folder, dependencies)])
+    }
+
+    // The program `app`, whose dependencies are given.
+    static fn open(_ den: DenDriver, dependencies: String = "") throws(TestFailure) {
+        den.home.sable("tree", says: PackageTests.tree(den, dependencies: dependencies))
+        try den.start([den.home.program("app")])
+        try den.wait("the package is known") { den.home.asked.contains("tree --json") }
+    }
+}

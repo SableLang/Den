@@ -26,7 +26,13 @@ struct StandInSable {
             case "--version" => print("sable 0.0.0 (a test's)")
             case "lsp"       => serve()
             case "new"       => return make(given)
+            case "init"      => return begin(TestHome.manifest("here"))
+            case "talk"      => return talk(given.dropFirst(1).toArray())
             case "workspace" => {
+                if !given.contains("init") {
+                    return 0
+                }
+
                 _ = try? File.write(FilePath("workspace.sb"), "import Sable.Build\n\nlet workspace = Workspace {\n    members: [],\n}\n")
             }
             // What is formatted already.
@@ -43,6 +49,43 @@ struct StandInSable {
 
     fn note(_ given: String[]) {
         _ = try? File.append(folder.appending("asked"), "\(given.joined(separator: " "))\n")
+    }
+
+    // A package in the folder it is run in.
+    fn begin(_ manifest: String) -> Int {
+        do {
+            try Directory.create(FilePath("src"), recursive: true)
+            try File.write(FilePath("package.sb"), manifest)
+            try File.write(FilePath("src/main.sb"), "module Here\n\nfn main() { }\n")
+            return 0
+        } catch {
+            return 1
+        }
+    }
+
+    // In the place of the program that was built, where its scheme gives it
+    // `talk` as its first argument: says what it was started with, and then
+    // each line it is sent, until `end`, which it ends well with, or `fail`.
+    fn talk(_ given: String[]) -> Int {
+        tell("given \(given.map { "[\($0)]" }.joined())")
+        tell("LEVEL is \(Environment.variable("LEVEL") ?? "nothing")")
+        tell("started in \((try? FilePath(".").absolute())?.fileName ?? "")")
+        while let line = try? Console.readLine() {
+            if line == "end" {
+                return 0
+            } else if line == "fail" {
+                return 3
+            }
+
+            tell("heard \(line)")
+        }
+
+        return 0
+    }
+
+    // Written at once: what a test waits for is not left in a buffer.
+    fn tell(_ line: String) {
+        _ = try? Console.standardOutput.write("\(line)\n".utf8Bytes())
     }
 
     fn make(_ given: String[]) -> Int {

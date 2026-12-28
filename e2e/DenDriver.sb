@@ -376,14 +376,16 @@ final class DenDriver {
         }
     }
 
-    // An item of the palette, by its title, once what is asked for is typed.
-    fn pick(_ item: String, typing text: String = "", file: String = #file, line: Int = #line) throws(TestFailure) {
+    // An item of the palette, by its title, once what is asked for is typed;
+    // which of them, from 0, where several have it.
+    fn pick(_ item: String, typing text: String = "", at index: Int? = none, file: String = #file, line: Int = #line) throws(TestFailure) {
         try expect(.css("palette-field"), file: file, line: line)
         if !text.isEmpty {
             type(text)
         }
 
-        try click(.row("palette-choice", item), file: file, line: line)
+        let row = Target.row("palette-choice", item)
+        try click(index.map { row.at($0) } ?? row, file: file, line: line)
     }
 
     // ---- Looking ---------------------------------------------------------------

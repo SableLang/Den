@@ -1,6 +1,8 @@
 module DenEndToEnd
 
+import Den.Workspace
 import Sable.IO
+import Sable.Serialize.Json
 
 // Building and running, `sable` answering as recorded.
 struct BuildTests {
@@ -12,41 +14,209 @@ struct BuildTests {
             try den.wait("sable was asked to build") { den.home.asked.contains(where: { $0.hasPrefix("build") }) }
         },
         EndToEndTest("build.fails-with-an-issue") { den in
-            try BuildTests.open(den, build: "{\"type\":\"diagnostic\",\"severity\":\"error\",\"code\":\"S0103\",\"message\":\"there is no name 'prnt'\",\"file\":\"src/main.sb\",\"line\":4,\"column\":5}\n", exit: 1)
+            try BuildTests.open(den, build: BuildTests.issue, exit: 1)
             try den.press("Ctrl+B")
             try den.expect(.text("Build Failed"))
-            try den.click(Target.text("there is no name 'prnt'").at(0))
+            try den.click(.row("issue-row", "there is no name 'prnt'"))
             try den.wait("its file is in the editor") { den.editorText.contains("fn main()") }
         },
         EndToEndTest("build.what-sable-is-asked") { den in
             try BuildTests.open(den, build: "")
-            for (command, asks, with) in [("clean", "clean", ""), ("formatProject", "fmt", ""), ("checkFormatting", "fmt", "--check"), ("buildWithTimings", "build", "--timings"), ("build", "build", ""), ("test", "test", "")] {
+            for (command, asks, with) in [("clean", "clean", ""), ("formatProject", "fmt", ""), ("checkFormatting", "fmt", "--check"), ("buildWithTimings", "build", "--timings"), ("analyze", "check", ""), ("build", "build", ""), ("test", "test", "")] {
                 let before = BuildTests.times(den, asks, with)
                 try den.run(command)
                 try den.wait("sable was asked to \(asks) \(with)") { BuildTests.times(den, asks, with) > before }
             }
         },
         EndToEndTest("build.runs-the-program") { den in
-            // The program built is this one, which answers as told.
-            let program = Environment.executablePath.map { "\($0)" } ?? ""
             den.home.sable("", says: "Hello from the program\n")
-            try BuildTests.open(den, build: "{\"type\":\"artifact\",\"kind\":\"executable\",\"package\":\"app\",\"name\":\"app\",\"path\":\"\(program)\",\"profile\":\"dev\"}\n")
+            try BuildTests.open(den, build: BuildTests.program())
             try den.press("Ctrl+R")
             try den.expect(.text("Hello from the program"))
         },
+        EndToEndTest("build.fix-all") { den in
+            den.home.sable("fix", says: "    Fixing app v0.1.0 (.)\nsrc/main.sb: 1 fix(es) to make\n  4: Write print\n")
+            try BuildTests.open(den, build: "")
+            try den.run("fixAll")
+            try den.expect(.row("palette-choice", "Write print"))
+            try den.wait("nothing is fixed yet") { !den.home.asked.contains("fix") }
+            try den.pick("Apply the fix")
+            try den.wait("sable was asked to") { BuildTests.times(den, "fix", "") == 2 }
+            try den.expect(.text("Fix All Succeeded"))
+        },
+        EndToEndTest("build.an-issue-explained") { den in
+            den.home.sable("explain", says: "S0103: a name that is not declared\n\nWrite it as it is declared.\n")
+            try BuildTests.open(den, build: BuildTests.issue, exit: 1)
+            try den.press("Ctrl+B")
+            try den.click(.row("issue-row", "there is no name 'prnt'"))
+            try den.wait("the caret is at it") { den.caret == "4:5" }
+            try den.run("explainIssue")
+            try den.expect(.text("Write it as it is declared."))
+            try den.wait("sable was asked of its code") { den.home.asked.contains("explain S0103") }
+        },
+        EndToEndTest("build.an-issue-of-the-server-explained") { den in
+            den.home.sable("explain", says: "S0104: not used\n\nTake it out.\n")
+            let file = WholePath.joined(den.home.program("app"), "src/main.sb")
+            den.home.server("textDocument/publishDiagnostics", says: ServerSays(path: file, text: den.home.text(of: file)).problems(("print", 2, "it is not used")))
+            try BuildTests.open(den, build: "")
+            den.answerDialog(file)
+            try den.run("openFile")
+            try den.wait("the program is in the editor") { den.editorText.contains("fn main()") }
+            try den.goTo(line: 4)
+            try den.expect(.text("it is not used"))
+            try den.run("explainIssue")
+            try den.expect(.text("Take it out."))
+        },
+        EndToEndTest("build.compiled-code") { den in
+            den.home.sable("dump", says: "what it is compiled to\n")
+            try BuildTests.open(den, build: "")
+            let file = WholePath.joined("\(den.home.projects.appending("app"))", "src/main.sb")
+            for (command, word) in [("functionSil", "sil"), ("functionIr", "ir"), ("functionAssembly", "asm")] {
+                den.answerDialog(file)
+                try den.run("openFile")
+                try den.wait("the program is in the editor") { den.editorText.contains("fn main()") }
+                try den.goTo(line: 4)
+                try den.run(command)
+                try den.wait("what \(command) shows is in the editor") { den.editorText.hasPrefix("what it is compiled to") }
+                try den.wait("sable was asked for it") { den.home.asked.contains(where: { $0.hasPrefix("dump \(word)") && $0.contains("main") }) }
+            }
+        },
+        EndToEndTest("run.sent-its-input") { den in
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk one 'two words'", environment: "LEVEL=2")
+            try den.press("Ctrl+R")
+            try den.expect(.text("given [one][two words]"))
+            try den.expect(.text("LEVEL is 2"))
+            try den.expect(.text("started in app"))
+            try BuildTests.send(den, "hello")
+            try den.expect(.text("heard hello"))
+            try BuildTests.send(den, "end")
+            try den.expect(.text("Run Succeeded"))
+        },
+        EndToEndTest("run.failed-and-stopped") { den in
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk")
+            try den.run("run")
+            try den.expect(.text("LEVEL is nothing"))
+            try BuildTests.send(den, "fail")
+            try den.expect(.text("Run Failed"))
+            try den.run("run")
+            try den.expect(.text("LEVEL is nothing"))
+            try den.run("stop")
+            try den.expect(.text("Run Stopped"))
+            try den.run("clearConsole")
+            try den.expectNone(.text("LEVEL is nothing"))
+        },
+        EndToEndTest("scheme.edited-and-chosen") { den in
+            try BuildTests.open(den, build: BuildTests.program())
+            try den.run("editScheme")
+            try den.fill(.field("--name 'two words' -v"), "talk edited")
+            try den.click(.button("Done"))
+            try den.run("newScheme")
+            try den.fill(.field("Name"), "quick")
+            try den.fill(.field("dev, release"), "release")
+            try den.click(.button("Done"))
+            try den.expect(.css("scheme"))
+            try den.run("build")
+            try den.wait("the new one's profile is built") { BuildTests.times(den, "build", "--release") == 1 }
+            try den.expect(.text("Build Succeeded"))
+            try den.run("chooseScheme")
+            try den.pick("app")
+            try den.run("run")
+            try den.expect(.text("given [edited]"))
+            try BuildTests.send(den, "end")
+            try den.expect(.text("Run Succeeded"))
+            try den.run("chooseScheme")
+            try den.pick("quick")
+            try den.run("chooseScheme")
+            try den.pick("Remove Scheme")
+            try den.run("chooseScheme")
+            try den.expect(.row("palette-choice", "app"))
+            try den.expectNone(.row("palette-choice", "quick"))
+        },
+        EndToEndTest("scheme.steps-before-and-after") { den in
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk") { scheme in
+                scheme.before = [SchemeStep(kind: .Shell, "echo made ready")]
+                scheme.after = [SchemeStep(kind: .Shell, "echo put away")]
+            }
+
+            try den.run("run")
+            try den.expect(.text("made ready"))
+            try den.expect(.text("LEVEL is nothing"))
+            try den.wait("the step after waits for the end") { Target.text("put away").find(den.ui).isEmpty }
+            try BuildTests.send(den, "end")
+            try den.expect(.text("put away"))
+        },
+        EndToEndTest("destination.chosen") { den in
+            den.home.sable("target", says: "{\"type\":\"target\",\"triple\":\"aarch64-apple-macos\",\"release\":null,\"state\":\"not installed\",\"host\":true,\"buildable\":true,\"missing\":[]}\n{\"type\":\"target\",\"triple\":\"x86_64-unknown-linux-gnu\",\"release\":\"Ubuntu 22.04\",\"state\":\"not installed\",\"host\":false,\"buildable\":false,\"missing\":[{\"name\":\"linuxSysroot\",\"message\":\"a Linux sysroot\"}]}\n{\"type\":\"target\",\"triple\":\"wasm32-wasi\",\"release\":null,\"state\":\"\",\"host\":false,\"buildable\":true,\"missing\":[]}\n")
+            try BuildTests.open(den, build: "")
+            try den.run("chooseDestination")
+            try den.pick("Linux (x86_64)")
+            try den.run("build")
+            try den.expect(.text("Building for Linux (x86_64) needs a Linux sysroot"))
+            try den.wait("it is not built") { BuildTests.times(den, "build", "") == 0 }
+            try den.run("chooseDestination")
+            try den.pick("WASI")
+            try den.run("build")
+            try den.wait("it is built for it") { BuildTests.times(den, "build", "--target wasm32-wasi") == 1 }
+            try den.expect(.text("Build Succeeded"))
+            try den.run("run")
+            try den.expect(.text("Den does not run a program on WASI yet"))
+        },
     ]
+
+    static let issue: String = "{\"type\":\"diagnostic\",\"severity\":\"error\",\"code\":\"S0103\",\"message\":\"there is no name 'prnt'\",\"file\":\"src/main.sb\",\"line\":4,\"column\":5}\n"
+
+    // What a build says that made the program `app`: this one, which answers
+    // as told (`StandInSable.talk`).
+    static fn program() -> String {
+        let path = Environment.executablePath.map { "\($0)" } ?? ""
+        return JsonValue.Object(members: [("type", "artifact"), ("kind", "executable"), ("package", "app"), ("name", "app"), ("path", path), ("profile", "dev")].map { Member($0.0, .Text(value: $0.1)) }.toArray()).text() + "\n"
+    }
+
+    // A line typed under the console for the program to read.
+    static fn send(_ den: DenDriver, _ line: String) throws(TestFailure) {
+        try den.click(.field("Evaluate where it stops, or type the program's input"))
+        den.type(line)
+        try den.press("Enter")
+    }
 
     // How often `sable` was asked to do something, with a word among the rest.
     static fn times(_ den: DenDriver, _ asks: String, _ with: String) -> Int {
         return den.home.asked.filter { $0.hasPrefix(asks) && (with.isEmpty || $0.contains(with)) }.count
     }
 
-    static fn open(_ den: DenDriver, build: String, exit: Int = 0) throws(TestFailure) {
+    // The program `app` opened, `sable build` answering as given; its scheme
+    // made beforehand where that starts it with something.
+    static fn open(_ den: DenDriver, build: String, exit: Int = 0, arguments: String = "", environment: String = "", _ change: (inout Scheme) -> Void = { _ in }) throws(TestFailure) {
         let folder = den.home.program("app")
-        den.home.sable("tree", says: "{\"root\": \"\(folder)\", \"members\": [{\"name\": \"app\", \"version\": \"0.1.0\", \"directory\": \"\(folder)\", \"targets\": [{\"kind\": \"binary\", \"name\": \"app\", \"path\": \"\(folder)/src/main.sb\"}], \"modules\": [\"App\"], \"dependencies\": []}], \"packages\": []}\n")
+        var scheme = Scheme(program: "app")
+        scheme.arguments = arguments
+        scheme.environment = environment
+        change(&scheme)
+        if scheme != Scheme(program: "app") {
+            scheme.isShared = true
+            let shared = SharedSchemes(in: FilePath(folder))
+            try den.trying {
+                if let why = shared.keep([scheme]) {
+                    throw TestFailure(said: why, file: #file, line: #line)
+                }
+            }
+        }
+
+        den.home.sable("tree", says: BuildTests.tree(folder, [("app", folder, "")]))
         den.home.sable("build", says: build, exit: exit)
         try den.start([folder])
         try den.wait("the project is open") { den.hasOpen("app") }
         try den.wait("the package is known") { den.home.asked.contains("tree --json") }
+    }
+
+    // What `sable tree` says of a project: its members, each a program by its
+    // name, its folder and its dependencies, written as `sable` writes them.
+    static fn tree(_ root: String, _ members: (String, String, String)[]) -> String {
+        let quoted = { (text: String) in JsonValue.Text(value: text).text() }
+        let all = members.map { (name, folder, dependencies) in
+            "{\"name\": \"\(name)\", \"version\": \"0.1.0\", \"directory\": \(quoted(folder)), \"manifest\": \(quoted(WholePath.joined(folder, "package.sb"))), \"targets\": [{\"kind\": \"binary\", \"name\": \"\(name)\", \"path\": \(quoted(WholePath.joined(folder, "src/main.sb")))}], \"modules\": [\"App\"], \"dependencies\": [\(dependencies)]}"
+        }
+
+        return "{\"root\": \(quoted(root)), \"members\": [\(all.joined(separator: ", "))], \"packages\": []}\n"
     }
 }

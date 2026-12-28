@@ -319,7 +319,9 @@ extension DenApp {
     fn explainIssue() {
         let app = self
         var codes: (String, String)[] = []
-        for issue in issues.items {
+        // The language server's as well as the last build's.
+        let found = issues.all
+        for issue in found {
             if !issue.code.isEmpty && !codes.contains(where: { $0.0 == issue.code }) {
                 codes.append((issue.code, issue.message))
             }
@@ -327,7 +329,7 @@ extension DenApp {
 
         if let shown = showing, let view = editor {
             let line = view.caret.line + 1
-            if let here = issues.items.first(where: { $0.file == shown.path && $0.line == line && !$0.code.isEmpty }) {
+            if let here = found.first(where: { app.issues.path(of: $0) == shown.path && $0.line == line && !$0.code.isEmpty }) {
                 explain(here.code)
                 return
             }
