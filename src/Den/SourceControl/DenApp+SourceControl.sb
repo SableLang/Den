@@ -581,7 +581,12 @@ extension DenApp {
         layout.show(navigator: "source")
         if lines {
             let range = view.selection
-            repository.showHistory(of: shown.path, lines: (range.start.line + 1, range.end.line + 1))
+            // One that ends at a line's start has nothing of that line, and
+            // what is after the last line's end is no line to git.
+            let ends = range.end.line > range.start.line && range.end.column == 0 ? range.end.line - 1 : range.end.line
+            let count = view.buffer.lineCount
+            let whole = count > 1 && view.buffer.lines[count - 1].isEmpty ? count - 1 : count
+            repository.showHistory(of: shown.path, lines: (range.start.line < whole ? range.start.line + 1 : whole, ends < whole ? ends + 1 : whole))
         } else {
             repository.showHistory(of: shown.path)
         }

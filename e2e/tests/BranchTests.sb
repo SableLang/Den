@@ -1,0 +1,227 @@
+module DenEndToEnd
+
+import Sable.IO
+
+// Branches, merging and rebasing, stashes, tags and worktrees.
+struct BranchTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("git.branches") { den in
+            let made = try TestRepository.made(den)
+            try made.open()
+            try made.run("newBranch")
+            try made.pick("side", typing: "side")
+            try made.expect("side", from: "branch", "--show-current")
+            try made.run("chooseBranch")
+            try made.pick("Rename Branch…")
+            try made.pick("aside", typing: "aside")
+            try made.expect("aside", from: "branch", "--show-current")
+            try made.run("chooseBranch")
+            try made.pick("main")
+            try made.expect("main", from: "branch", "--show-current")
+        },
+        EndToEndTest("git.a-branch-deleted") { den in
+            let made = try TestRepository.made(den)
+            try made.git("switch", "--create", "side")
+            try made.save("side.txt", "side\n", "On the side")
+            try made.git("switch", "main")
+            try made.open()
+            try made.run("chooseBranch")
+            try made.pick("Delete Branch…")
+            try made.pick("side")
+            try made.answer("Cancel")
+            try made.expect("main\nside", from: "branch", "--format=%(refname:short)")
+            // Its commit is on no other: asked a second time.
+            try made.run("chooseBranch")
+            try made.pick("Delete Branch…")
+            try made.pick("side")
+            try made.answer("Delete")
+            try den.expect(.text("side has commits on no other branch"))
+            try made.expect("main\nside", from: "branch", "--format=%(refname:short)")
+            try made.answer("Delete")
+            try made.expect("main", from: "branch", "--format=%(refname:short)")
+        },
+        EndToEndTest("git.switching-with-changes") { den in
+            let made = try TestRepository.made(den)
+            try made.git("branch", "side")
+            let mine = TestRepository.changed("a = 1", "a = 10")
+            made.write(mine, to: "src/main.sb")
+            try made.open()
+            try made.run("chooseBranch")
+            try made.pick("side")
+            try made.pick("Stay on main")
+            try made.expect("main", from: "branch", "--show-current")
+            try made.run("chooseBranch")
+            try made.pick("side")
+            try made.pick("Bring the Changes")
+            try made.expect("side", from: "branch", "--show-current")
+            try den.wait("the change came along") { made.text("src/main.sb") == mine }
+            try made.run("chooseBranch")
+            try made.pick("main")
+            try made.pick("Stash the Changes")
+            try made.expect("main", from: "branch", "--show-current")
+            try den.wait("the file is as committed") { made.text("src/main.sb") == TestRepository.start }
+            try made.expect("On side: Before switching to main", from: "stash", "list", "--format=%gs")
+        },
+        EndToEndTest("git.stashes") { den in
+            let made = try TestRepository.made(den)
+            let mine = TestRepository.changed("a = 1", "a = 10")
+            made.write(mine, to: "src/main.sb")
+            made.write("mine\n", to: "notes.txt")
+            try made.open()
+            try made.run("stash")
+            try made.pick("Stash All: for later", typing: "for later")
+            try den.wait("the files are as committed") { made.text("src/main.sb") == TestRepository.start && !File.exists(made.path("notes.txt")) }
+            try made.run("stashes")
+            try made.pick("On main: for later")
+            try made.pick("Drop…")
+            try made.answer("Cancel")
+            try made.expect("On main: for later", from: "stash", "list", "--format=%gs")
+            try made.run("stashes")
+            try made.pick("On main: for later")
+            try made.pick("Pop")
+            try den.wait("the changes are back") { made.text("src/main.sb") == mine && made.text("notes.txt") == "mine\n" }
+            try made.expect("", from: "stash", "list")
+        },
+        EndToEndTest("git.merge") { den in
+            let made = try BranchTests.apart(den, ours: ("ours.txt", "ours\n"), theirs: ("theirs.txt", "theirs\n"))
+            try made.open()
+            try made.run("merge")
+            try made.pick("side")
+            try den.wait("both files are there") { made.text("ours.txt") == "ours\n" && made.text("theirs.txt") == "theirs\n" }
+            try made.expect("Merge branch 'side'", from: "log", "-1", "--format=%s")
+            // Taken back, the merge alone goes.
+            try made.run("undoMove")
+            try made.answer("Undo")
+            try made.expect(log: "Ours, The first")
+            try den.wait("their file is gone again") { !File.exists(made.path("theirs.txt")) && made.text("ours.txt") == "ours\n" }
+        },
+        EndToEndTest("git.rebase") { den in
+            let made = try BranchTests.apart(den, ours: ("ours.txt", "ours\n"), theirs: ("theirs.txt", "theirs\n"))
+            try made.open()
+            try made.run("rebase")
+            try made.pick("side")
+            try made.expect(log: "Ours, Theirs, The first")
+        },
+        EndToEndTest("git.a-conflict-aborted") { den in
+            let made = try BranchTests.inConflict(den)
+            try made.run("abortOperation")
+            try made.answer("Cancel")
+            try den.expect(.css("operation-banner"))
+            try made.run("abortOperation")
+            try made.answer("Abort")
+            try den.expectNone(.css("operation-banner"))
+            try den.wait("the file is ours again") { made.text("src/main.sb") == TestRepository.changed("a = 1", "a = 10") }
+            try made.expect(log: "Ours, The first")
+        },
+        EndToEndTest("git.a-conflict-with-their-side-taken") { den in
+            let made = try BranchTests.inConflict(den)
+            // Not to be gone on with yet.
+            try made.run("continueOperation")
+            try den.expect(.text("still in conflict"))
+            try den.hover(.css("change-item nav-row.file.conflicts"))
+            try den.click(.row("change-item change-action", "Theirs"))
+            try made.answer("Take Theirs")
+            try den.wait("the file is theirs") { made.text("src/main.sb") == TestRepository.changed("a = 1", "a = 100") }
+            try made.run("continueOperation")
+            try made.expect("Merge branch 'side'", from: "log", "-1", "--format=%s")
+            try den.expectNone(.css("operation-banner"))
+        },
+        EndToEndTest("git.a-conflict-in-the-merge-editor") { den in
+            let made = try BranchTests.inConflict(den)
+            try den.click(.css("change-item nav-row.file.conflicts"))
+            try made.run("nextConflict")
+            try made.run("previousConflict")
+            try made.run("showBase")
+            try made.run("showBase")
+            try made.run("mergeAsText")
+            try den.wait("the markers are in the editor") { den.editorText.contains("<<<<<<<") && den.editorText.contains(">>>>>>>") }
+            try made.run("mergeFile")
+            try made.run("markResolved")
+            // What neither side is chosen for is asked about.
+            try made.answer("Cancel")
+            try made.expect("UU src/main.sb", from: "status", "--porcelain")
+            try made.run("markResolved")
+            try made.answer("Mark Resolved")
+            try den.wait("the file has no markers") { made.text("src/main.sb") == TestRepository.start }
+            try made.run("continueOperation")
+            try made.expect("Merge branch 'side'", from: "log", "-1", "--format=%s")
+        },
+        EndToEndTest("git.a-rebase-with-a-commit-skipped") { den in
+            let made = try BranchTests.apart(den, ours: ("src/main.sb", TestRepository.changed("a = 1", "a = 10")), theirs: ("src/main.sb", TestRepository.changed("a = 1", "a = 100")))
+            try made.open()
+            try made.run("rebase")
+            try made.pick("side")
+            try den.expect(.css("operation-banner"))
+            try made.run("skipOperation")
+            try den.expectNone(.css("operation-banner"))
+            try made.expect(log: "Theirs, The first")
+            try made.expect("main", from: "branch", "--show-current")
+        },
+        EndToEndTest("git.tags") { den in
+            let made = try TestRepository.made(den)
+            try made.open()
+            try made.run("newTag")
+            try made.pick("v1", typing: "v1")
+            try made.expect("v1", from: "tag")
+            try made.run("tags")
+            try made.pick("v1")
+            try made.pick("Delete Here…")
+            try made.answer("Cancel")
+            try made.expect("v1", from: "tag")
+            try made.run("tags")
+            try made.pick("v1")
+            try made.pick("Delete Here…")
+            try made.answer("Delete")
+            try made.expect("", from: "tag")
+        },
+        EndToEndTest("git.worktrees") { den in
+            let made = try TestRepository.made(den)
+            let beside = "\(made.folder)-side"
+            try made.open()
+            try made.run("worktrees")
+            try made.pick("New Worktree…")
+            try made.pick("New Branch side", typing: "side")
+            // Not opened in a window of its own.
+            try made.answer("Cancel")
+            try den.wait("it is there") { Directory.exists("\(beside)/src") }
+            den.home.write("mine\n", to: "\(beside)/notes.txt")
+            try made.run("worktrees")
+            try made.pick("app-side")
+            try made.pick("Remove…")
+            try made.answer("Remove")
+            // With a file git does not know in it, asked a second time.
+            try den.expect(.text("app-side has changes, or files git does not track"))
+            try made.answer("Cancel")
+            try den.wait("the file is still there") { den.home.text(of: "\(beside)/notes.txt") == "mine\n" }
+            try made.run("worktrees")
+            try made.pick("app-side")
+            try made.pick("Remove…")
+            try made.answer("Remove")
+            try den.expect(.text("app-side has changes, or files git does not track"))
+            try made.answer("Remove")
+            try den.wait("it is gone") { !Directory.exists(beside) }
+            try made.expect("main\nside", from: "branch", "--format=%(refname:short)")
+        },
+    ]
+
+    // Two branches from "The first" with a commit each: "Ours" on main,
+    // checked out, and "Theirs" on side.
+    static fn apart(_ den: DenDriver, ours: (String, String), theirs: (String, String)) throws(TestFailure) -> TestRepository {
+        let made = try TestRepository.made(den)
+        try made.git("switch", "--create", "side")
+        try made.save(theirs.0, theirs.1, "Theirs")
+        try made.git("switch", "main")
+        try made.save(ours.0, ours.1, "Ours")
+        return made
+    }
+
+    // Both changed the same line, and Den was told to merge them.
+    static fn inConflict(_ den: DenDriver) throws(TestFailure) -> TestRepository {
+        let made = try apart(den, ours: ("src/main.sb", TestRepository.changed("a = 1", "a = 10")), theirs: ("src/main.sb", TestRepository.changed("a = 1", "a = 100")))
+        try made.open()
+        try made.run("merge")
+        try made.pick("side")
+        try den.expect(.css("operation-banner"))
+        return made
+    }
+}

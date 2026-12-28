@@ -116,8 +116,9 @@ to find one that fails now and then.
 
 **What is the person's is not touched.** Each test runs in a process of its own
 with a new folder for its home, so Den's settings, the recent projects and git's
-settings are the test's. The clipboard, the trash, file dialogs, the browser, the
-file manager and the keychain are stand-ins, watched too. `sable` is one as well
+settings are the test's. The clipboard, file dialogs, the browser, the file
+manager and the keychain are stand-ins, watched too, and the trash is a folder of
+the test's. `sable` is one as well
 (`StandInSable`): it answers with what the test told it to
 (`den.home.sable("build", says: …)`). Git is the real one.
 
@@ -138,6 +139,8 @@ EndToEndTest("welcome.open") { den in
   person would need one too.
 - A step waits until it can be done, and `wait` and `expect` until they hold.
   Never wait for a length of time.
+- A test of git starts from `TestRepository`: its `run` and `pick` go on once
+  git has answered all that Den asked it, and its `expect` asks git itself.
 - After a run of every test that passed, each of Den's commands has to have been
   run by one or be in `e2e/commands-not-run.txt`, with why; and one that is run
   now has to be taken out of it.

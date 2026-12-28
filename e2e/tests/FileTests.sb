@@ -1,0 +1,161 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.IO
+
+// The project navigator's files: made, renamed, moved, copied and deleted,
+// each looked for on the disk, and taken back.
+struct FileTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("files.each-kind-made") { den in
+            let folder = den.home.program("app")
+            try den.start([folder])
+            try den.expect(.row("tree-row", "app"))
+            for (command, typed, made, starts) in [
+                ("newSableFile", "util", "util.sb", "module "), ("newType", "Shape", "Shape.sb", "module "), ("newTest", "ShapeTests", "ShapeTests.sb", "module "),
+                ("newMarkup", "page", "page.axml", "<!-- page -->"), ("newComponent", "shape-row", "shape-row.axml", "@component ShapeRow"),
+                ("newStylesheet", "look", "look.acss", "/* look */"), ("newMarkdown", "notes", "notes.md", "# notes"), ("newEmptyFile", "plain.txt", "plain.txt", ""),
+            ] {
+                try den.run(command)
+                try den.expect(.css("tree-row textbox"))
+                den.type(typed)
+                try den.press("Enter")
+                try den.wait("\(made) is made") { File.exists(WholePath.joined(folder, made)) && den.home.text(of: WholePath.joined(folder, made)).hasPrefix(starts) }
+                try den.wait("it is in the editor") { den.title.contains("— ") }
+            }
+
+            try den.run("newFolder")
+            try den.expect(.css("tree-row textbox"))
+            den.type("docs/drafts")
+            try den.press("Enter")
+            try den.wait("both folders are made") { Directory.exists(WholePath.joined(folder, "docs/drafts")) }
+            // Escape makes nothing.
+            try den.run("newEmptyFile")
+            try den.expect(.css("tree-row textbox"))
+            den.type("never")
+            try den.press("Escape")
+            try den.expectNone(.css("tree-row textbox"))
+            try den.wait("it is not made") { !File.exists(WholePath.joined(folder, "docs/drafts/never")) }
+        },
+        EndToEndTest("files.a-name-typed-as-the-folder-changes") { den in
+            let files = try FileTests.started(den)
+            try den.click(.row("tree-row", "notes"))
+            try den.run("newEmptyFile")
+            try den.expect(.css("tree-row textbox"))
+            den.type("let")
+            // Another program writes a file beside it.
+            den.home.write("new\n", to: "\(den.home.projects.appending("app/another.txt"))")
+            try den.expect(.row("tree-row", "another"))
+            den.type("ters.txt")
+            try den.press("Enter")
+            try den.wait("it is made, with the whole name") { File.exists(den.home.projects.appending("app/letters.txt")) }
+            try den.wait("the others are as they were") { files("notes.txt") == "mine\n" && files("another.txt") == "new\n" }
+        },
+        EndToEndTest("files.renamed-and-taken-back") { den in
+            let files = try FileTests.started(den)
+            try den.click(.row("tree-row", "notes"))
+            try den.run("renameFile")
+            try den.expect(.css("tree-row textbox"))
+            den.type("letters")
+            try den.press("Enter")
+            try den.wait("the file has the new name") { files("letters.txt") == "mine\n" && files("notes.txt") == "" }
+            try den.expect(.row("tree-row", "letters"))
+            try den.run("undoFile")
+            try den.wait("it has its old name") { files("notes.txt") == "mine\n" && files("letters.txt") == "" }
+            // A name taken is refused, and nothing written over.
+            try den.click(.row("tree-row", "notes"))
+            try den.run("renameFile")
+            try den.expect(.css("tree-row textbox"))
+            den.type("other")
+            try den.expect(.css("hint-bar hint-text"))
+            try den.press("Enter")
+            try den.expect(.text("keeps its name"))
+            try den.wait("both are as they were") { files("notes.txt") == "mine\n" && files("other.txt") == "another\n" }
+        },
+        EndToEndTest("files.copied-with-a-clash") { den in
+            let files = try FileTests.started(den)
+            let count = { ((try? Directory.list(den.home.projects.appending("app/docs"))) ?? []).count }
+            for (way, there, how) in [("Skip", "theirs\n", 1), ("Keep Both", "theirs\n", 2), ("Replace", "mine\n", 1)] {
+                try den.click(Target.row("tree-row", "notes").at(FileTests.top(den)))
+                try den.run("copyFile")
+                try den.click(.row("tree-row", "docs"))
+                try den.run("pasteFile")
+                try den.pick(way)
+                try den.wait("\(way) did as it says") { files("docs/notes.txt") == there && count() == how }
+                try den.wait("the one copied is there still") { files("notes.txt") == "mine\n" }
+                if way != "Skip" {
+                    try den.run("undoFile")
+                    try den.wait("taken back, the folder is as it was") { files("docs/notes.txt") == "theirs\n" && count() == 1 }
+                }
+            }
+        },
+        EndToEndTest("files.cut-pasted-and-duplicated") { den in
+            let files = try FileTests.started(den)
+            try den.click(.row("tree-row", "other"))
+            try den.run("cutFile")
+            try den.click(.row("tree-row", "docs"))
+            try den.run("pasteFile")
+            try den.wait("it is moved") { files("docs/other.txt") == "another\n" && files("other.txt") == "" }
+            try den.run("undoFile")
+            try den.wait("it is back") { files("other.txt") == "another\n" && files("docs/other.txt") == "" }
+            let before = ((try? Directory.list(den.home.projects.appending("app"))) ?? []).count
+            try den.click(.row("tree-row", "other"))
+            try den.run("duplicateFile")
+            try den.wait("there is one more") { ((try? Directory.list(den.home.projects.appending("app"))) ?? []).count == before + 1 }
+        },
+        EndToEndTest("files.deleted-and-put-back") { den in
+            let files = try FileTests.started(den)
+            try den.click(.row("tree-row", "docs"))
+            try den.run("deleteFile")
+            try den.wait("the folder is gone") { !Directory.exists(den.home.projects.appending("app/docs")) }
+            try den.expectNone(.row("tree-row", "docs"))
+            try den.run("undoFile")
+            try den.wait("it is back with what was in it") { files("docs/notes.txt") == "theirs\n" }
+        },
+        EndToEndTest("files.deleted-with-unsaved-text") { den in
+            let files = try FileTests.started(den)
+            try den.click(.row("tree-row", "other"))
+            try den.run("openSelected")
+            try den.wait("it is in the editor") { den.editorText == "another\n" }
+            try den.click(.css("code-editor.code"))
+            den.type("x")
+            try den.run("reveal")
+            try den.run("deleteFile")
+            try den.click(.button("Cancel"))
+            try den.wait("it is there, and in the editor") { files("other.txt") == "another\n" && den.editorText.contains("x") }
+            try den.run("deleteFile")
+            try den.click(.button("Move to Trash"))
+            try den.wait("it is gone") { files("other.txt") == "" }
+            try den.expect(.text("No Editor"))
+        },
+        EndToEndTest("files.shown-and-folded") { den in
+            _ = try FileTests.started(den)
+            try den.click(.row("tree-row", "other"))
+            try den.run("showInFinder")
+            try den.wait("the file manager shows it") { den.system!.shownInFileManager.last?.map { "\($0)" } == ["\(den.home.projects.appending("app/other.txt"))"] }
+            try den.run("quickActions")
+            try den.press("Escape")
+            try den.click(.row("tree-row", "docs"))
+            try den.press("Right")
+            try den.wait("the folder is open") { Target.row("tree-row", "notes").find(den.ui).count == 2 }
+            try den.run("collapseAll")
+            try den.wait("it is shut") { Target.row("tree-row", "notes").find(den.ui).count == 1 }
+            try den.run("findInFolder")
+            try den.expect(.css("shell.nav-find"))
+        },
+    ]
+
+    // Den on a project with two files and a folder with one, and what
+    // reads a file of it.
+    static fn started(_ den: DenDriver) throws(TestFailure) -> (String) -> String {
+        let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", "module App\n"), ("notes.txt", "mine\n"), ("other.txt", "another\n"), ("docs/notes.txt", "theirs\n")])
+        try den.start([folder])
+        try den.expect(.row("tree-row", "notes"))
+        let home = den.home
+        return { file in home.text(of: WholePath.joined(folder, file)) }
+    }
+
+    // Which of the rows of notes.txt is the project's own: the last, as
+    // folders are first.
+    static fn top(_ den: DenDriver) -> Int => Target.row("tree-row", "notes").find(den.ui).count - 1
+}

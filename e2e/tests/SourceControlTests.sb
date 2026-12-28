@@ -1,55 +1,194 @@
 module DenEndToEnd
 
-import Den.Workspace
 import Sable.IO
 import Sable.Process
 
-// Git, the real one, on a repository of the test's own.
+// The changes of a repository, staged, discarded and committed: git is the
+// real one.
 struct SourceControlTests {
     static fn all() -> EndToEndTest[] => [
         EndToEndTest("git.commit") { den in
-            let folder = den.home.program("app")
-            try SourceControlTests.git(den, folder, ["init"])
-            try SourceControlTests.git(den, folder, ["add", "-A"])
-            try SourceControlTests.git(den, folder, ["commit", "-m", "The first"])
-            den.home.write("module App\n\nfn main() { }\n", to: WholePath.joined(folder, "src/main.sb"))
-            try den.start([folder, "--navigator", "source"])
-            try den.expect(.css("change-item nav-row.file"))
+            let made = try TestRepository.made(den)
+            made.write("module App\n", to: "src/main.sb")
+            try made.open()
+            // Nothing staged, nothing committed.
+            try den.fill(.field("A subject, then what changed and why"), "The second")
+            try den.click(.button("Commit"))
+            try den.expect(.text("Nothing is staged"))
             try den.hover(.css("change-item nav-row.file"))
             try den.click(.css("change-item nav-row.file change-button:last-child"))
             try den.expect(.css("change-item nav-row.staged"))
-            try den.fill(.field("A subject, then what changed and why"), "The second")
             try den.click(.button("Commit"))
-            try den.wait("it is committed") { (try? SourceControlTests.git(den, folder, ["log", "--format=%s"])) == "The second\nThe first" }
+            try made.expect(log: "The second, The first")
             try den.expectNone(.css("change-item nav-row.file"))
         },
+        EndToEndTest("git.amend") { den in
+            let made = try TestRepository.made(den)
+            made.write("module App\n", to: "src/main.sb")
+            try made.open()
+            try made.run("stageAll")
+            try den.click(.role(.CheckBox, "Amend"))
+            try den.fill(.field("A subject, then what changed and why"), "The first, again")
+            try den.run("commit")
+            try den.click(.button("Commit"))
+            try made.expect(log: "The first, again")
+            try made.expect("", from: "status", "--porcelain")
+        },
+        EndToEndTest("git.a-hook-that-refuses") { den in
+            let made = try TestRepository.made(den)
+            try SourceControlTests.hook(made, "echo not today >&2\nexit 1\n")
+            made.write("module App\n", to: "src/main.sb")
+            try made.open()
+            try made.run("stageAll")
+            try den.fill(.field("A subject, then what changed and why"), "The second")
+            try den.click(.button("Commit"))
+            try den.expect(.text("not today"))
+            try made.rest()
+            try made.expect(log: "The first")
+            try made.expect("M  src/main.sb", from: "status", "--porcelain")
+        },
+        EndToEndTest("git.stopped") { den in
+            let made = try TestRepository.made(den)
+            try SourceControlTests.hook(made, "echo started > .git/started\nsleep 600\n")
+            made.write("module App\n", to: "src/main.sb")
+            try made.open()
+            try made.run("stageAll")
+            try den.fill(.field("A subject, then what changed and why"), "The second")
+            try den.click(.button("Commit"))
+            try den.wait("the hook runs") { made.text(".git/started") == "started\n" }
+            try den.run("stopGit")
+            try made.rest()
+            try den.expectNone(.css("git-busy"))
+            try made.expect(log: "The first")
+        },
         EndToEndTest("git.stage-and-unstage-all") { den in
-            let folder = den.home.program("app")
-            try SourceControlTests.git(den, folder, ["init"])
-            try den.start([folder, "--navigator", "source"])
+            let made = TestRepository(den: den, folder: den.home.program("app"))
+            try made.git("init")
+            try made.open()
             try den.expect(.css("change-item nav-row.file"))
-            try den.run("stageAll")
-            try den.wait("both files are staged") { (try? SourceControlTests.git(den, folder, ["diff", "--cached", "--name-only"])) == "package.sb\nsrc/main.sb" }
+            try made.run("stageAll")
+            try made.expect("package.sb\nsrc/main.sb", from: "diff", "--cached", "--name-only")
             try den.expect(.css("change-item nav-row.staged"))
-            try den.run("unstageAll")
-            try den.wait("none is staged") { (try? SourceControlTests.git(den, folder, ["diff", "--cached", "--name-only"])) == "" }
+            try made.run("unstageAll")
+            try made.expect("", from: "diff", "--cached", "--name-only")
+        },
+        EndToEndTest("git.discard-all") { den in
+            let made = try TestRepository.made(den)
+            made.write("module App\n", to: "src/main.sb")
+            made.write("mine\n", to: "notes.txt")
+            try made.open()
+            try made.run("discardAll")
+            try made.answer("Cancel")
+            try den.wait("the change is still there") { made.text("src/main.sb") == "module App\n" }
+            try made.run("discardAll")
+            try made.answer("Discard")
+            try den.wait("the file is as committed") { made.text("src/main.sb") == TestRepository.start }
+            // What git does not know is not a change to discard.
+            try den.wait("the new file is left") { made.text("notes.txt") == "mine\n" }
+        },
+        EndToEndTest("git.discard-a-new-file") { den in
+            let made = try TestRepository.made(den)
+            made.write("mine\n", to: "notes.txt")
+            try made.open()
+            let row = Target.css("change-item nav-row.file.untracked")
+            try den.hover(row)
+            try den.click(Target.css("change-item nav-row.file.untracked change-button").at(0))
+            try made.answer("Discard")
+            try den.wait("it is gone from the project") { !File.exists(made.path("notes.txt")) }
+            try den.wait("it is in the trash") { den.home.text(of: "\(den.home.path.appending(".Trash/1/notes.txt"))") == "mine\n" }
+        },
+        EndToEndTest("git.a-change-at-the-caret") { den in
+            let made = try TestRepository.made(den)
+            let both = TestRepository.changed("a = 1", "a = 10").replacing("f = 6", with: "f = 60")
+            made.write(both, to: "src/main.sb")
+            try made.open(file: "src/main.sb")
+            try den.goTo(line: 3)
+            try made.run("showChange")
+            try den.expect(.css("change-peek-view"))
+            try den.expect(.row("change-peek-view", "let a = 1"))
+            try made.run("showChange")
+            try den.expectNone(.css("change-peek-view"))
+            try made.run("stageChange")
+            try den.wait("the first change alone is staged") { (try? made.git("show", ":src/main.sb")) == TestRepository.changed("a = 1", "a = 10").trimmed() }
+            try den.goTo(line: 8)
+            try made.run("discardChange")
+            try den.wait("the second is gone from the text") { den.editorText == TestRepository.changed("a = 1", "a = 10") }
+            try den.press("Ctrl+Z")
+            try den.wait("undone, it is back") { den.editorText == both }
+        },
+        EndToEndTest("git.stage-selected-lines") { den in
+            let made = try TestRepository.made(den)
+            made.write(TestRepository.changed("a = 1\nlet b = 2\nlet c = 3", "a = 10\nlet b = 20\nlet c = 30"), to: "src/main.sb")
+            try made.open(file: "src/main.sb")
+            try den.goTo(line: 3)
+            try den.press("Shift+Down")
+            try den.press("Shift+Down")
+            try made.run("stageLines")
+            try den.wait("the two lines alone are staged") { (try? made.git("show", ":src/main.sb")) == TestRepository.changed("a = 1\nlet b = 2", "a = 10\nlet b = 20").trimmed() }
+        },
+        EndToEndTest("git.compare") { den in
+            let made = try TestRepository.made(den)
+            try made.save("src/main.sb", TestRepository.changed("a = 1", "a = 10"), "The second")
+            made.write(TestRepository.changed("a = 1", "a = 100"), to: "src/main.sb")
+            try made.open(file: "src/main.sb")
+            try made.run("compareFile")
+            try den.expect(.css("code-diff-editor.comparing"))
+            try den.expect(.text("main.sb — since the last commit"))
+            try made.run("stopComparing")
+            try den.expectNone(.css("code-diff-editor.comparing"))
+            try made.run("compareFileWith")
+            try made.pick("The first")
+            try den.expect(.css("code-diff-editor.comparing"))
+            try made.run("stopComparing")
+            try made.git("branch", "before", "HEAD^")
+            // The branch is made behind Den's back: a fetch asks git again.
+            try made.run("fetch")
+            try made.run("compareAllWith")
+            try made.pick("before")
+            try den.click(.row("change-item nav-row", "main.sb"))
+            try made.rest()
+            try den.expect(.css("code-diff-editor.comparing"))
+            try made.run("stopComparing")
+            try den.run("projectNavigator")
+            try den.run("reveal")
+            try made.run("compareChosenFile")
+            try den.expect(.css("code-diff-editor.comparing"))
+        },
+        EndToEndTest("git.repository-made-and-author-set") { den in
+            let made = TestRepository(den: den, folder: den.home.program("app"))
+            try made.open()
+            try made.run("createRepository")
+            try made.answer("Create")
+            try den.wait("it is a repository") { Directory.exists(made.path(".git")) }
+            try made.run("setAuthor")
+            try made.pick("Ada <ada@example.org>", typing: "Ada <ada@example.org>")
+            try made.expect("Ada", from: "config", "--local", "user.name")
+            try made.expect("ada@example.org", from: "config", "--local", "user.email")
+        },
+        EndToEndTest("git.submodules-and-several-repositories") { den in
+            let part = TestRepository(den: den, folder: den.home.project("part", [("part.txt", "a part\n")]))
+            try part.git("init")
+            try part.git("add", "-A")
+            try part.git("commit", "-m", "A part")
+            try part.git("config", "--global", "protocol.file.allow", "always")
+            let made = try TestRepository.made(den)
+            try made.git("submodule", "add", part.folder, "libs/part")
+            try made.git("commit", "-m", "With a part")
+            try made.git("submodule", "deinit", "-f", "libs/part")
+            try made.open()
+            try made.run("submodules")
+            try made.pick("Update All")
+            try den.wait("the part is checked out") { made.text("libs/part/part.txt") == "a part\n" }
+            try den.expect(.css("source-repository"))
+            try made.run("chooseRepository")
+            try made.pick("libs/part")
+            try den.expect(.row("source-repository", "libs/part"))
         },
     ]
 
-    // What git says to a command, as the test sees the repository.
-    @discardable
-    static fn git(_ den: DenDriver, _ folder: String, _ arguments: String[]) throws(TestFailure) -> String {
-        var said = ""
-        try den.trying {
-            var words = ["-C", folder] as String[]
-            words.append(contentsOf: arguments)
-            let ended = try Process.run("git", words)
-            said = ended.output.trimmed()
-            if !ended.succeeded {
-                throw TestFailure(said: "git \(arguments[0]) failed: \(ended.errors)", file: #file, line: #line)
-            }
-        }
-
-        return said
+    // What git runs before a commit.
+    static fn hook(_ made: TestRepository, _ script: String) throws(TestFailure) {
+        made.write("#!/bin/sh\n\(script)", to: ".git/hooks/pre-commit")
+        _ = try? Process.run("chmod", ["+x", made.path(".git/hooks/pre-commit")])
     }
 }

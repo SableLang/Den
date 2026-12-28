@@ -5,12 +5,13 @@ import Platform.Headless
 import Sable.IO
 import Sable.Time
 
-// The desktop, for a test that is watched: its windows are real, and what is
-// the person's is not touched. The clipboard, the trash, the browser, the
+// The platform a test has: the headless one, or the desktop where the test is
+// watched, whose windows are real; what is the person's is not touched. The
+// trash is a folder of the test's (`TestTrash`). Watched, the clipboard, the browser, the
 // file manager and the system's dialogs are the stand-in's, the same a test
 // with no window has. The person's mouse and keys are kept from Den while the
 // test goes on, but for the keys that steer it (`steer`).
-final class WatchedPlatform: Platform.Platform {
+final class TestPlatform: Platform.Platform {
     let desktop: any Platform.Platform
     let standIn: HeadlessPlatform
 
@@ -23,13 +24,18 @@ final class WatchedPlatform: Platform.Platform {
     // Told that the person closed the window.
     var closed: () -> Void = { }
 
-    init(_ desktop: any Platform.Platform, _ standIn: HeadlessPlatform) {
+    let bin: TestTrash
+    let isWatched: Bool
+
+    init(_ desktop: any Platform.Platform, _ standIn: HeadlessPlatform, bin: TestTrash, watched: Bool) {
         self.desktop = desktop
         self.standIn = standIn
+        self.bin = bin
+        isWatched = watched
     }
 
     fn pumpEvents() -> PlatformEvent[] {
-        return desktop.pumpEvents().filter { passes($0) }
+        return isWatched ? desktop.pumpEvents().filter { passes($0) } : desktop.pumpEvents()
     }
 
     fn passes(_ event: PlatformEvent) -> Bool {
@@ -59,7 +65,7 @@ final class WatchedPlatform: Platform.Platform {
     var clipboard: any Clipboard => standIn.clipboard
     var dialogs: any NativeDialogs => standIn.dialogs
     var fileSystem: any FileSystemHost => standIn.fileSystem
-    var trash: (any Trash)? => standIn.trash
+    var trash: (any Trash)? => bin
 
     fn openUrl(_ url: String) -> Bool => standIn.openUrl(url)
 

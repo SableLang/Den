@@ -1,0 +1,88 @@
+module DenEndToEnd
+
+import Den.Workspace
+
+// Pushing, fetching and pulling, with a remote that is a folder of the
+// test's, and another's clone of it.
+struct RemoteTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("git.a-remote-added-and-pushed-to") { den in
+            let made = try TestRepository.made(den)
+            let remote = try RemoteTests.bare(den)
+            try made.open()
+            try made.run("push")
+            try den.expect(.text("The repository has no remote to push to"))
+            try made.run("remotes")
+            try made.pick("Add Remote…")
+            try made.pick("origin", typing: "origin")
+            try made.pick(remote.folder, typing: remote.folder)
+            try made.expect(remote.folder, from: "remote", "get-url", "origin")
+            try made.run("push")
+            try remote.expect(log: "The first")
+            try made.expect("origin/main", from: "rev-parse", "--abbrev-ref", "@{upstream}")
+            made.write("module App\n", to: "src/main.sb")
+            try made.run("fetch")
+            try made.run("stageAll")
+            try den.fill(.field("A subject, then what changed and why"), "The second")
+            try made.run("commitAndPush")
+            try remote.expect(log: "The second, The first")
+        },
+        EndToEndTest("git.fetch-and-pull") { den in
+            let (made, _, other) = try RemoteTests.shared(den)
+            try made.open()
+            try other.save("theirs.txt", "theirs\n", "Theirs")
+            try other.git("push")
+            try made.run("fetch")
+            try made.expect("Theirs", from: "log", "-1", "--format=%s", "origin/main")
+            try made.expect(log: "The first")
+            try made.run("pull")
+            try made.expect(log: "Theirs, The first")
+        },
+        EndToEndTest("git.a-push-refused-then-pulled") { den in
+            let (made, remote, other) = try RemoteTests.shared(den)
+            try other.save("theirs.txt", "theirs\n", "Theirs")
+            try other.git("push")
+            try made.save("ours.txt", "ours\n", "Ours")
+            try made.open()
+            try made.run("push")
+            try made.answer("Cancel")
+            try remote.expect(log: "Theirs, The first")
+            try made.run("push")
+            try made.answer("Pull and Push")
+            // Both have commits the other has not.
+            try made.pick("Rebase")
+            try remote.expect(log: "Ours, Theirs, The first")
+            try made.expect(log: "Ours, Theirs, The first")
+        },
+        EndToEndTest("git.cloned") { den in
+            let (_, remote, _) = try RemoteTests.shared(den)
+            let into = "\(den.home.path.appending("clones"))"
+            den.home.write("", to: WholePath.joined(into, ".keep"))
+            try den.start()
+            try den.expect(.button("New Project…"))
+            den.answerDialog(into)
+            try den.run("cloneRepository")
+            try den.pick(remote.folder, typing: remote.folder)
+            try den.wait("the clone is open") { den.hasOpen("remote") }
+            try den.wait("its file is there") { den.home.text(of: WholePath.joined(into, "remote/src/main.sb")) == TestRepository.start }
+        },
+    ]
+
+    static fn bare(_ den: DenDriver) throws(TestFailure) -> TestRepository {
+        let made = TestRepository(den: den, folder: "\(den.home.path.appending("remote.git"))")
+        den.home.write("", to: made.path(".keep"))
+        try made.git("init", "--bare")
+        return made
+    }
+
+    // The project pushed to a remote, and another's clone of that.
+    static fn shared(_ den: DenDriver) throws(TestFailure) -> (TestRepository, TestRepository, TestRepository) {
+        let made = try TestRepository.made(den)
+        let remote = try bare(den)
+        try made.git("remote", "add", "origin", remote.folder)
+        try made.git("push", "--set-upstream", "origin", "main")
+        let other = TestRepository(den: den, folder: "\(den.home.path.appending("other"))")
+        try made.git("clone", remote.folder, other.folder)
+        return (made, remote, other)
+    }
+}

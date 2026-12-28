@@ -1,0 +1,42 @@
+module DenEndToEnd
+
+import Platform
+import Sable.IO
+
+// A trash that is a folder in the test's home, files moved to it and back:
+// the headless platform's own moves nothing.
+final class TestTrash: Trash {
+    let folder: FilePath
+    var count: Int = 0
+
+    init(_ folder: FilePath) {
+        self.folder = folder
+    }
+
+    @discardable
+    fn move(_ path: FilePath) throws(TrashError) -> TrashedItem {
+        count += 1
+        let place = folder.appending("\(count)")
+        let item = TrashedItem(original: path, trashed: place.appending(path.fileName ?? "item"))
+        do {
+            try Directory.create(place, recursive: true)
+            try File.rename(from: path, to: item.trashed)
+        } catch {
+            throw .Failed(path: path, reason: "\(error)")
+        }
+
+        return item
+    }
+
+    fn putBack(_ item: TrashedItem) throws(TrashError) {
+        if File.exists(item.original) || Directory.exists(item.original) {
+            throw .Occupied(path: item.original)
+        }
+
+        do {
+            try File.rename(from: item.trashed, to: item.original)
+        } catch {
+            throw .Failed(path: item.original, reason: "\(error)")
+        }
+    }
+}

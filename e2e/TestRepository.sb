@@ -1,0 +1,126 @@
+module DenEndToEnd
+
+import Den.Workspace
+import Sable.IO
+import Sable.Process
+
+// A project of the test's that is a git repository, looked at with git
+// itself and changed through Den. Each step waits until git has answered all
+// that Den asked it, so that the next is on what is there.
+struct TestRepository {
+    static let start: String = "module App\n\nlet a = 1\nlet b = 2\nlet c = 3\nlet d = 4\nlet e = 5\nlet f = 6\nlet g = 7\n"
+    let den: DenDriver
+    let folder: String
+
+    // A program with one commit, "The first".
+    static fn made(_ den: DenDriver) throws(TestFailure) -> TestRepository {
+        let made = TestRepository(den: den, folder: den.home.program("app", main: start))
+        try made.git("init")
+        try made.git("add", "-A")
+        try made.git("commit", "-m", "The first")
+        return made
+    }
+
+    // ---- With git ----------------------------------------------------------------
+
+    @discardable
+    fn git(_ arguments: String...) throws(TestFailure) -> String => try TestRepository.git(den, folder, arguments.toArray())
+
+    // What git says to a command, as the test sees the repository.
+    @discardable
+    static fn git(_ den: DenDriver, _ folder: String, _ arguments: String[]) throws(TestFailure) -> String {
+        var said = ""
+        try den.trying {
+            var words = ["-C", folder] as String[]
+            words.append(contentsOf: arguments)
+            let ended = try Process.run("git", words)
+            said = ended.output.trimmed()
+            if !ended.succeeded {
+                throw TestFailure(said: "git \(arguments.joined(separator: " ")) failed: \(ended.errors)", file: #file, line: #line)
+            }
+        }
+
+        return said
+    }
+
+    fn path(_ file: String) -> String => WholePath.joined(folder, file)
+
+    fn text(_ file: String) -> String => den.home.text(of: path(file))
+
+    fn write(_ text: String, to file: String) {
+        den.home.write(text, to: path(file))
+    }
+
+    // A file written and committed with all else.
+    fn save(_ file: String, _ text: String, _ message: String) throws(TestFailure) {
+        write(text, to: file)
+        try git("add", "-A")
+        try git("commit", "-m", message)
+    }
+
+    // The first text, some of it another.
+    static fn changed(_ from: String, _ to: String) -> String => start.replacing(from, with: to)
+
+    // The subjects of the commits, the last first.
+    var log: String => (try? git("log", "--format=%s"))?.replacing("\n", with: ", ") ?? ""
+
+    // ---- With Den ----------------------------------------------------------------
+
+    // Den started on it, with a file in the editor, or in a navigator.
+    fn open(file: String = "", navigator: String = "source") throws(TestFailure) {
+        var arguments = [folder, "--navigator", navigator]
+        if !file.isEmpty {
+            arguments.append(contentsOf: ["--open", path(file)])
+        }
+
+        try den.start(arguments)
+        try den.wait("the project is open") { den.hasOpen("app") }
+        if !file.isEmpty {
+            try den.wait("the file is in the editor") { den.editorText == text(file) }
+            try den.click(.css("code-editor.code"))
+        }
+
+        try rest()
+    }
+
+    fn rest(file: String = #file, line: Int = #line) throws(TestFailure) {
+        den.settle()
+        try den.wait("git has answered", file: file, line: line) { den.den?.isGitAtRest ?? false }
+        den.settle()
+    }
+
+    fn run(_ command: String, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try rest(file: file, line: line)
+        try den.run(command, file: file, line: line)
+        try rest(file: file, line: line)
+    }
+
+    fn pick(_ item: String, typing text: String = "", file: String = #file, line: Int = #line) throws(TestFailure) {
+        try den.pick(item, typing: text, file: file, line: line)
+        try rest(file: file, line: line)
+    }
+
+    // A dialog's button.
+    fn answer(_ button: String, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try den.click(.row("dialog-footer button", button), file: file, line: line)
+        try rest(file: file, line: line)
+    }
+
+    // What git says to a command, waited for.
+    fn expect(_ wanted: String, from arguments: String..., file: String = #file, line: Int = #line) throws(TestFailure) {
+        let asked = arguments.toArray()
+        var said = ""
+        do {
+            try den.wait("git \(asked.joined(separator: " ")) says \(wanted)", file: file, line: line) {
+                said = (try? TestRepository.git(den, folder, asked)) ?? "nothing"
+                return said == wanted
+            }
+        } catch {
+            throw TestFailure(said: "\(error.said); it says \(said)", file: error.file, line: error.line)
+        }
+    }
+
+    fn expect(log wanted: String, file: String = #file, line: Int = #line) throws(TestFailure) {
+        try den.wait("the commits are \(wanted)", file: file, line: line) { log == wanted }
+    }
+}

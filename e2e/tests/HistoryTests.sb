@@ -1,0 +1,105 @@
+module DenEndToEnd
+
+import Sable.IO
+
+// The history: its commits looked at, picked, reverted and gone back to, and
+// who wrote a line.
+struct HistoryTests {
+    static fn all() -> EndToEndTest[] => [
+        EndToEndTest("git.history") { den in
+            let made = try HistoryTests.three(den)
+            try made.open(file: "src/main.sb")
+            try made.run("history")
+            for subject in ["The third", "The second", "The first"] {
+                try den.expect(.row("commit-row", subject))
+            }
+
+            try den.click(.row("commit-row", "The third"))
+            try made.rest()
+            try den.expect(.row("commit-detail change-item", "notes.txt"))
+            try made.run("fileHistory")
+            try den.expectNone(.row("commit-row", "The third"))
+            try den.expect(.row("commit-row", "The second"))
+            try den.goTo(line: 9)
+            try made.run("lineHistory")
+            try den.expectNone(.row("commit-row", "The second"))
+            try den.expect(.row("commit-row", "The first"))
+        },
+        EndToEndTest("git.a-commit-reverted") { den in
+            let made = try HistoryTests.three(den)
+            try made.open()
+            try made.run("history")
+            try den.click(.row("commit-row", "The second"))
+            try made.run("revertCommit")
+            try made.expect(log: "Revert \"The second\", The third, The second, The first")
+            try den.wait("its change is gone, the third's is not") { made.text("src/main.sb") == TestRepository.start && made.text("notes.txt") == "notes\n" }
+        },
+        EndToEndTest("git.a-commit-picked") { den in
+            let made = try BranchTests.apart(den, ours: ("ours.txt", "ours\n"), theirs: ("theirs.txt", "theirs\n"))
+            try made.open()
+            try made.run("history")
+            try den.click(.css("tool-button.all-branches"))
+            try den.click(.row("commit-row", "Theirs"))
+            try made.run("cherryPick")
+            try made.expect(log: "Theirs, Ours, The first")
+            try den.wait("its file is there") { made.text("theirs.txt") == "theirs\n" }
+        },
+        EndToEndTest("git.reset-and-taken-back") { den in
+            let made = try HistoryTests.three(den)
+            try made.open()
+            try made.run("history")
+            try den.click(.row("commit-row", "The first"))
+            try made.run("resetToCommit")
+            try made.pick("Hard…")
+            try made.answer("Cancel")
+            try made.expect(log: "The third, The second, The first")
+            try made.run("resetToCommit")
+            try made.pick("Hard…")
+            try made.answer("Reset")
+            try made.expect(log: "The first")
+            try den.wait("the files are the first commit's") { made.text("src/main.sb") == TestRepository.start && !File.exists(made.path("notes.txt")) }
+            try made.run("undoMove")
+            try made.pick("Files Too")
+            try made.expect(log: "The third, The second, The first")
+            try den.wait("the files are back") { made.text("notes.txt") == "notes\n" }
+        },
+        EndToEndTest("git.a-commit-taken-back") { den in
+            let made = try HistoryTests.three(den)
+            try made.open()
+            try made.run("undoMove")
+            try made.answer("Cancel")
+            try made.expect(log: "The third, The second, The first")
+            try made.run("undoMove")
+            try made.answer("Undo")
+            try made.expect(log: "The second, The first")
+            // What it had is staged, and the file still there.
+            try made.expect("A  notes.txt", from: "status", "--porcelain")
+        },
+        EndToEndTest("git.who-wrote-a-line") { den in
+            let made = try HistoryTests.three(den)
+            try made.open(file: "src/main.sb")
+            for (command, wanted) in [("showAuthors", "every line"), ("blameLine", "caret's line")] {
+                try made.run(command)
+                try den.wait("the setting says so") { SettingsTests.saved(den).contains(wanted) }
+                try made.run(command)
+                try den.wait("and then no more") { !SettingsTests.saved(den).contains(wanted) }
+            }
+
+            try den.goTo(line: 3)
+            try made.run("lineCommit")
+            try den.expect(.css("commit-row.chosen"))
+            try den.expect(.row("commit-row.chosen", "The second"))
+            try den.goTo(line: 3)
+            try made.run("lineBefore")
+            try den.expect(.css("code-diff-editor.comparing"))
+        },
+    ]
+
+    // Three commits: the program, a line of it changed, and a file beside it.
+    static fn three(_ den: DenDriver) throws(TestFailure) -> TestRepository {
+        let made = try TestRepository.made(den)
+        try made.save("src/main.sb", TestRepository.changed("a = 1", "a = 10"), "The second")
+        try made.save("notes.txt", "notes\n", "The third")
+        return made
+    }
+}

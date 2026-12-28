@@ -42,7 +42,7 @@ final class DenDriver {
     var den: DenApp? = none
     var application: UiApplication? = none
     var platform: (any Platform.Platform)? = none
-    var watched: WatchedPlatform? = none
+    var watched: TestPlatform? = none
     var system: HeadlessPlatform? = none
     var files: HeadlessFileSystemHost? = none
     var ui: TestDocument = TestDocument()
@@ -87,7 +87,8 @@ final class DenDriver {
         system.colorScheme = .Dark
         self.files = files
         self.system = system
-        var on: any Platform.Platform = system
+        let bin = TestTrash(home.path.appending(".Trash"))
+        var on: any Platform.Platform = TestPlatform(system, system, bin: bin, watched: false)
         let den = DenApp(arguments: arguments)
         var graphics: ((any Platform.Window) -> (any GraphicsDevice)?)? = none
         if pacer.isWatched {
@@ -99,7 +100,7 @@ final class DenDriver {
                 throw TestFailure(said: "there is no desktop to open a window on", file: #file, line: #line)
             }
 
-            let watched = WatchedPlatform(real, system)
+            let watched = TestPlatform(real, system, bin: bin, watched: true)
             let pacer = self.pacer
             watched.steer = { event in DenDriver.steer(pacer, event) }
             watched.closed = { Process.exit(TestChild.stopped) }
@@ -363,6 +364,26 @@ final class DenDriver {
     fn answerDialog(_ paths: String...) {
         say("the next file dialog is answered with \(paths.isEmpty ? "nothing" : paths.joined(separator: ", "))")
         system?.simulatedDialogs.answerNext(files: paths.map { FilePath($0) })
+    }
+
+    // The caret at the start of a line of the editor, from 1; the editor has
+    // the keyboard then.
+    fn goTo(line: Int, file: String = #file, line at: Int = #line) throws(TestFailure) {
+        try click(.css("code-editor.code"), file: file, line: at)
+        try press("Ctrl+Home", file: file, line: at)
+        for _ in 1..<line {
+            try press("Down", file: file, line: at)
+        }
+    }
+
+    // An item of the palette, by its title, once what is asked for is typed.
+    fn pick(_ item: String, typing text: String = "", file: String = #file, line: Int = #line) throws(TestFailure) {
+        try expect(.css("palette-field"), file: file, line: line)
+        if !text.isEmpty {
+            type(text)
+        }
+
+        try click(.row("palette-choice", item), file: file, line: line)
     }
 
     // ---- Looking ---------------------------------------------------------------

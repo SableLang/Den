@@ -29,6 +29,16 @@ struct Target {
     // person would need it too.
     static fn css(_ selector: String) -> Target => Target("'\(selector)'") { $0.query(selector).filter("shown") { $0.isShown && !$0.bounds.isEmpty } }
 
+    // The one of a list's rows that has these words, and no others, in one
+    // of its parts.
+    static fn row(_ selector: String, _ text: String) -> Target {
+        return Target("the row \"\(text)\"") { $0.query(selector).filter("with \(text)") { $0.isShown && !$0.bounds.isEmpty && Target.says($0, text) } }
+    }
+
+    static fn says(_ element: Element, _ text: String) -> Bool {
+        return element.text == text || element.children.contains(where: { Target.says($0, text) })
+    }
+
     // Of several, the one at a place.
     fn at(_ index: Int) -> Target {
         let find = self.find

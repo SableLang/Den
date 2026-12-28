@@ -84,21 +84,24 @@ final class FileNode: TreeNode {
             return
         }
 
+        // A new one whose name is still being typed is on no disk yet: it
+        // stays, first, whatever else changes in the folder.
         let now = entries
+        let first = (children.first as? FileNode)?.entry.name.isEmpty ?? false ? 1 : 0
         for child in children {
-            if let file = child as? FileNode, !now.contains(file.entry) {
+            if let file = child as? FileNode, !file.entry.name.isEmpty, !now.contains(file.entry) {
                 remove(file)
             }
         }
 
         // In the order now: a node still there is moved, keeping what is
         // open in it, and the rest made.
-        var at = 0
-        while at < now.count {
-            if at >= children.count || (children[at] as? FileNode)?.entry != now[at] {
+        for (index, entry) in now.enumerated() {
+            let at = first + index
+            if at >= children.count || (children[at] as? FileNode)?.entry != entry {
                 var moved: FileNode? = none
                 for child in children {
-                    if let file = child as? FileNode, file.entry == now[at] {
+                    if let file = child as? FileNode, file.entry == entry {
                         moved = file
                     }
                 }
@@ -107,11 +110,9 @@ final class FileNode: TreeNode {
                     remove(node)
                     insert(node, at: at)
                 } else {
-                    insert(made(now[at]), at: at)
+                    insert(made(entry), at: at)
                 }
             }
-
-            at += 1
         }
     }
 }
