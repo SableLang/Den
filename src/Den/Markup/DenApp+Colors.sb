@@ -13,9 +13,6 @@ import Sable.IO
 
 // The colours of a stylesheet and of markup: the editor draws each before
 // its text, and a press on the swatch, or Edit Color…, opens the popover.
-//
-// The editor says nothing of a press on a swatch, so it is found by where
-// it is drawn. A workaround: https://github.com/SableLang/Anbu/issues/4079, https://github.com/SableLang/Den/issues/259.
 extension DenApp {
     fn wireColors(_ scope: MarkupScope) {
         colorAnchor = scope.element(named: "colorAnchor")
@@ -39,24 +36,10 @@ extension DenApp {
         command("extractComponent", "Extract Component…", "Editor", when: { app.showing.map { $0.path.hasSuffix(".axml") && !$0.isLocked } ?? false }) { app.extractComponent() }
     }
 
-    // A press on a swatch, which takes a character's room before the colour's
-    // text, and is where the editor says the text starts.
-    fn catchSwatches(_ view: CodeEditor) {
+    fn hearSwatches(_ view: CodeEditor) {
         let app = self
-        EventRouter.addHandler(PointerEvent.self, on: view, strategy: .Tunnel) { _, event in
-            let args = event.args
-            guard args.phase == .Down && args.button == .Primary && args.modifiers == .None, let shown = app.showing, MarkupSupports.isMarkup(shown.path), app.support(for: shown) != none else {
-                return
-            }
-
-            let place = view.position(at: args.point)
-            guard let color = app.support(for: shown)!.colours(in: view.buffer).first(where: { $0.range.start == place }) else {
-                return
-            }
-
-            let from = view.toScreen(color.range.start).x
-            let cell = view.characterWidth
-            if args.x >= from && args.x < from + cell && app.editColor(at: place) {
+        EventRouter.addHandler(CodeColorPressedEvent.self, on: view) { _, event in
+            if app.editColor(at: event.args.color.range.start) {
                 event.handled = true
             }
         }

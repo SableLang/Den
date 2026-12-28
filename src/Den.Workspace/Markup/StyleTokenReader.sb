@@ -29,6 +29,7 @@ public struct StyleTokenReader {
     /// assert(all[0].value == "#111" && all[0].line == 1 && all[0].column == 4 && all[0].theme == .Every)
     /// assert(all[1].value == "var(--ink)" && all[2].isNeeded && all[3].theme == .Dark)
     /// assert(all[4].isNeeded && !all[5].isNeeded)
+    /// assert(StyleTokenReader.tokens(in: "/* light, then dark */\n@theme { --ink: #111; }")[0].theme == .Every)
     /// let markup = "<!-- a --b -->\n<style>\n    x { --y: 1px; }\n</style>\n<a class=\"bg-(--z)\"/>"
     /// assert(StyleTokenReader.tokens(in: markup).map({ $0.name }) == ["--y", "--z"])
     /// assert(StyleTokenReader.tokens(in: "a { width: calc(1px - -2px); b: x--y; }").isEmpty)
@@ -131,6 +132,10 @@ public struct StyleTokenReader {
             if letter == '/' && has("/*", at: at) {
                 step(2)
                 skip(to: "*/")
+                // One before a rule is not part of what the rule is for.
+                if begins {
+                    statement = at
+                }
             } else if letter == '<' && has("<!--", at: at) {
                 step(4)
                 skip(to: "-->")

@@ -316,26 +316,22 @@ public final class DebugSession {
     // the breakpoints is for it.
     fn thrown(_ why: DebugStop, isPause: Bool) {
         let at = frames[0].id
-        evaluate(ThrownError.typeName, in: at, context: "watch", [weak self] (told) => {
-            let type = told.flatMap { DebugSession.quoted($0.value) } ?? ""
-            self?.readSable("error", in: at, from: 0, atMost: 1) { read, parts, _ in
-                guard let session = self else {
-                    return
-                }
-
-                let held = type == ThrownError.holder ? parts.first : read
-                let error = ThrownError(type: type.isEmpty || type == ThrownError.holder ? held?.type ?? "" : type, value: held?.value ?? "")
-                let hit = session.errors.filter { error.isOf($0.error ?? "") }.map { $0.id }
-                if hit.isEmpty && why.breakpoints.isEmpty && !isPause {
-                    session.resume()
-                    return
-                }
-
-                session.askThreads()
-                var all = why.breakpoints
-                all.append(contentsOf: hit)
-                session.settle(hit.isEmpty && isPause ? DebugStop(reason: "Paused") : DebugStop(reason: error.type.isEmpty ? "Throws" : "Throws \(error.shown)", breakpoints: all))
+        readSable("error", in: at, from: 0, atMost: 1, [weak self] (read, _, _) => {
+            guard let session = self else {
+                return
             }
+
+            let error = ThrownError(type: read?.type ?? "", value: read?.value ?? "")
+            let hit = session.errors.filter { error.isOf($0.error ?? "") }.map { $0.id }
+            if hit.isEmpty && why.breakpoints.isEmpty && !isPause {
+                session.resume()
+                return
+            }
+
+            session.askThreads()
+            var all = why.breakpoints
+            all.append(contentsOf: hit)
+            session.settle(hit.isEmpty && isPause ? DebugStop(reason: "Paused") : DebugStop(reason: error.type.isEmpty ? "Throws" : "Throws \(error.shown)", breakpoints: all))
         })
     }
 

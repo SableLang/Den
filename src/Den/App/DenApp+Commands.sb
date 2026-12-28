@@ -65,22 +65,6 @@ extension DenApp {
         return all.first(where: { commands.canExecute($0.id) }) ?? all.first
     }
 
-    // An arrow with two of Control, Option and Command runs what is on it:
-    // the editor would move the caret by it (SableLang/Anbu#4083; workaround,
-    // SableLang/Den#263).
-    fn wireArrows(_ view: CodeEditor) {
-        let app = self
-        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: view.parent ?? view, strategy: .Tunnel) { _, event in
-            let args = event.args
-            let isArrow = args.key == .Left || args.key == .Right || args.key == .Up || args.key == .Down
-            let isChord = args.modifiers.contains(.Meta) ? args.modifiers.contains(.Control) || args.modifiers.contains(.Alt) : args.modifiers.contains(.Control) && args.modifiers.contains(.Alt)
-            if args.phase == .Down && event.source === view && isArrow && isChord, let command = app.bound(to: .of(args)) {
-                app.commands.execute(command.id)
-                event.handled = true
-            }
-        }
-    }
-
     fn chord(for id: String) -> KeyChord => (editorIds[id].map { CodeEditorCommands.keys.chord(for: $0) } ?? shownChords[id] ?? keys.chord(for: id)).forPlatform(.current)
 
     // It as this platform writes it, or empty for a command with none.

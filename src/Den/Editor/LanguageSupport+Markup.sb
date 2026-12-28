@@ -8,9 +8,10 @@ import Sable.Serialize.Json
 
 // What the editor asks of Anbu's language server for markup and stylesheets.
 //
-// The server knows nothing of design tokens but their names: where one is
-// declared and used, its colour in each theme, its rename, and one mistyped,
-// are read from the text (MarkupTokens). A workaround: https://github.com/SableLang/Anbu/issues/4077,
+// Of a design token the server leaves out its uses in Sable, its colour in
+// the dark theme, a rename that Sable takes part in and, in many a project,
+// one mistyped: all that is asked of one is read from the text
+// (MarkupTokens). A workaround: https://github.com/SableLang/Anbu/issues/4089,
 // https://github.com/SableLang/Den/issues/258.
 extension LanguageSupport {
     static var tokensName: String => "Tokens"
@@ -221,47 +222,36 @@ extension LanguageSupport {
         return light != none && dark != none && light! == dark! ? "`\(name)`\n\n\(day)" : "`\(name)`\n\nLight: \(light ?? "no value")  \nDark: \(dark ?? "no value")"
     }
 
-    // The tokens that are wrong in a file, as the editor underlines them;
-    // told to the issues too.
-    fn tokenMarks(of document: OpenDocument) -> CodeDiagnostic[] {
+    // The tokens that are wrong in a file, but those the server says so of
+    // itself.
+    fn wrongTokens(in path: String) -> (StyleToken, String)[] {
         guard let store = tokens else {
             return []
         }
 
-        return store.index.problems(in: document.path).map { (token, message) in
+        let said = (found[path]?.items ?? []).map { $0["message"]?.string ?? "" }
+        return store.index.problems(in: path).filter { (token, _) in
+            !said.contains(where: { $0.hasPrefix("'\(token.name)' ") })
+        }.toArray()
+    }
+
+    // Those as the editor underlines them; told to the issues too.
+    fn tokenMarks(of document: OpenDocument) -> CodeDiagnostic[] {
+        return wrongTokens(in: document.path).map { (token, message) in
             let start = TextPosition(line: token.line, column: token.column)
             return CodeDiagnostic(range: TextRange(start: start, end: start.at(column: token.column + token.name.count)), severity: .Warning, message: message)
         }.toArray()
     }
 
-    // What the server found in a file, but what it takes for a mistake as it
-    // knows no more than Anbu's own names. A workaround: https://github.com/SableLang/Anbu/issues/4080,
-    // https://github.com/SableLang/Den/issues/260.
-    fn problems(of path: String) -> JsonValue[] {
-        let all = found[path]?.items ?? []
-        guard let store = tokens else {
-            return all
-        }
-
-        let names = store.registered
-        return all.filter { each in
-            !MarkupNames.isMistaken(each["code"]?.string ?? "", each["message"]?.string ?? "", registered: names)
-        }.toArray()
-    }
-
-    // The issues again, as the tokens or the names registered changed.
+    // The issues again, as the tokens changed.
     fn listTokenIssues() {
-        guard let store = tokens else {
+        if tokens == none {
             return
         }
 
         for document in documents.items where serves(document) {
-            if found[document.path] != none {
-                list(document.path)
-            }
-
             let file = project.shortened(document.path)
-            issues.check(file, store.index.problems(in: document.path).map { (token, message) in
+            issues.check(file, wrongTokens(in: document.path).map { (token, message) in
                 Issue(.Warning, code: "", message: message, file: file, line: token.line + 1, column: token.column + 1)
             }.toArray(), by: LanguageSupport.tokensName)
         }

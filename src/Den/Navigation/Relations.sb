@@ -248,15 +248,7 @@ final class Relations: ProjectPart {
             }
 
             relations.language?.calls(of: item, incoming: isIncoming) { answered in
-                // Those in another package than the function's are left out
-                // of the answer (Rikarin/Sable#6522, SableLang/Den#256).
-                if isIncoming && above.isEmpty, let place = relations.asked["calls"] {
-                    relations.language?.callersByUse(at: place.position, in: place.document) { more in
-                        list(LanguageSupport.joined(answered, more, by: { $0.item.key }))
-                    }
-                } else {
-                    list(answered)
-                }
+                list(answered)
             }
         }
 
@@ -337,15 +329,7 @@ final class Relations: ProjectPart {
         }
 
         language?.types(of: item, up: up) { found in
-            // Those in another package than the type's are left out of the
-            // answer (Rikarin/Sable#6522, SableLang/Den#256).
-            if !up && above.count == 1, let place = relations.asked["types"] {
-                relations.language?.typesByUse(at: place.position, in: place.document) { more in
-                    list(LanguageSupport.joined(found, more, by: { $0.key }))
-                }
-            } else {
-                list(found)
-            }
+            list(found)
         }
     }
 

@@ -16,9 +16,6 @@ final class MarkupTokens {
     let read: ConcurrentQueue<(Int, MarkupReading[])> = ConcurrentQueue()
     var number: Int = 0
 
-    // The names each Sable file registers for markup.
-    var names: [String: String[]] = [:]
-
     // The open files' versions the index has.
     var versions: [String: Int] = [:]
 
@@ -37,14 +34,10 @@ final class MarkupTokens {
 
     static fn isRead(_ path: String) -> Bool => path.hasSuffix(".acss") || path.hasSuffix(".axml") || path.hasSuffix(".sb")
 
-    // Every name the project's Sable registers for its markup.
-    var registered: String[] => names.flatMap { $0.1 }.toArray()
-
     fn take(_ all: MarkupReading[]) {
         var tokens: (String, StyleToken[]?)[] = []
         for each in all {
             tokens.append((each.path, each.tokens))
-            names[each.path] = each.names.isEmpty ? none : each.names
         }
 
         index.take(tokens)
@@ -70,7 +63,7 @@ final class MarkupTokens {
         _ = Task.spawn {
             var found: MarkupReading[] = []
             for file in Project.files(in: root) where MarkupTokens.isRead(file.path) {
-                if let text = try? File.read(FilePath(file.path)), text.contains("--") || text.contains("arkup") || text.contains("register(") {
+                if let text = try? File.read(FilePath(file.path)), text.contains("--") {
                     found.append(MarkupReading(file.path, text))
                 }
             }
@@ -107,7 +100,6 @@ final class MarkupTokens {
         while let (mine, found) = read.dequeue() {
             if mine == number {
                 index.clear()
-                names = [:]
                 take(found)
                 versions = [:]
                 changed?(true)
@@ -125,7 +117,6 @@ final class MarkupTokens {
         project = none
         number += 1
         versions = [:]
-        names = [:]
         index.clear()
     }
 }

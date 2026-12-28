@@ -2,14 +2,20 @@
 // window or watched in one. CONTRIBUTING.md has how to run and write them.
 module DenEndToEnd
 
+import Den
 import Sable.IO
 
 fn main() -> Int {
     let given = Environment.arguments()
 
     // Run by a test's Den in the place of `sable`.
-    if let folder = Environment.variable(StandInSable.variable), given.first != TestChild.option {
+    if let folder = Environment.variable(StandInSable.variable), given.first != TestChild.option, given.first != MarkupServer.option {
         return StandInSable(folder: FilePath(folder)).answer(given)
+    }
+
+    // Den's own server for markup, which a test's Den starts itself for.
+    if given.toArray() == [MarkupServer.option] {
+        return MarkupServer.serve()
     }
 
     // One test, in a process of its own: what is a process's alone in Den

@@ -22,6 +22,24 @@ struct EditorTests {
             den.home.write("module Changed\n", to: file)
             try den.wait("what is on the disk is shown") { den.editorText == "module Changed\n" }
         },
+        // The editor leaves an arrow with two modifiers to Den.
+        EndToEndTest("editor.folded-by-its-keys") { den in
+            let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", "module App\n\nfn one() {\n    let a = 1\n}\n")])
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+            try den.wait("the file is in the editor") { den.editorText.contains("fn one") }
+            try den.goTo(line: 3)
+            try den.press("Ctrl+Alt+Left")
+            try den.wait("Fold ran") { den.ran.last == "fold" }
+            try den.press("Ctrl+Alt+Right")
+            try den.wait("Unfold ran") { den.ran.last == "unfold" }
+        },
+        EndToEndTest("editor.a-colour-picked") { den in
+            let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", "module App\n"), ("ui/look.acss", "button { color: #3366ff; }\n")])
+            try den.start([folder, "--open", WholePath.joined(folder, "ui/look.acss")])
+            try den.wait("the sheet is in the editor") { den.editorText.contains("#3366ff") }
+            try den.click(.css("code-editor.code code-token.inlay.code-color"))
+            try den.expect(.css("color-editor"))
+        },
         EndToEndTest("editor.open-quickly") { den in
             _ = try EditorTests.open(den)
             try den.press("Ctrl+Shift+O")

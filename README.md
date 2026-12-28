@@ -15,7 +15,7 @@ Windows build but are less tried.
 
 You need:
 
-- **Sable 0.27.0**, from the installer (`~/.sable/bin/sable`). A project that
+- **Sable 0.28.0**, from the installer (`~/.sable/bin/sable`). A project that
   pins another version offers to install it.
 - **git**, for Source Control.
 - **lldb-dap**, for debugging: it comes with Xcode's command line tools on a

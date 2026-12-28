@@ -358,6 +358,7 @@ final class LanguageSupport {
         }
 
         list(path)
+        listTokenIssues()
         if let tell = checked, documents.active?.path == path {
             tell()
         }
@@ -367,7 +368,7 @@ final class LanguageSupport {
     fn list(_ path: String) {
         let file = project.shortened(path)
         var listed: Issue[] = []
-        for each in problems(of: path) {
+        for each in found[path]?.items ?? [] {
             let level = each["severity"]?.int ?? 1
             // A hint is for the text it is under, not for a list.
             if level < 4 {
@@ -403,7 +404,7 @@ final class LanguageSupport {
         }
 
         var made: CodeDiagnostic[] = []
-        for each in problems(of: document.path) {
+        for each in found[document.path]?.items ?? [] {
             let level = each["severity"]?.int ?? 1
             let code = each["code"]?.string ?? ""
             let message = each["message"]?.string ?? ""
