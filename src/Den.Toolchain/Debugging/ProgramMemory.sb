@@ -3,8 +3,8 @@ module Den.Toolchain
 import Sable.Time
 
 /// What the program running holds, asked of `sable diag`: its counters once
-/// a second while someone wants them, and its heap, what keeps the most of it alive and its tasks as
-/// it first answers and when asked again. Of another program nothing is
+/// a second, those that cost it nothing, and its heap, what keeps the most of
+/// it alive and its tasks as it first answers and when asked again. Of another program nothing is
 /// kept of the one before, but for the heap marked to compare with.
 public final class ProgramMemory {
     let commands: Commands
@@ -39,10 +39,9 @@ public final class ProgramMemory {
     }
 
     /// Once a frame: takes what was answered, and follows the program that
-    /// runs, where one does. It is asked for its counters only while
-    /// `isShown` or `isCounted`, as counting slows it down, and for its heap
-    /// only while `isShown`.
-    public fn poll(_ started: Int?, isShown: Bool, isCounted: Bool = false, now: Instant = .now()) {
+    /// runs, where one does. It is asked nothing while `isHeld`, stopped
+    /// where it cannot answer, and for its heap only while `isShown`.
+    public fn poll(_ started: Int?, isShown: Bool, isHeld: Bool = false, now: Instant = .now()) {
         commands.poll()
         guard let id = started else {
             process = none
@@ -56,12 +55,12 @@ public final class ProgramMemory {
             forget()
         }
 
-        guard isShown || isCounted, !commands.isBusy, measured.map({ now - $0 >= Duration.seconds(1) }) ?? true else {
+        guard !isHeld, !commands.isBusy, measured.map({ now - $0 >= Duration.seconds(1) }) ?? true else {
             return
         }
 
         measured = now
-        ask(["counters", "\(id)"]) { memory, succeeded, lines in
+        ask(["counters", "\(id)", "--uncounted"]) { memory, succeeded, lines in
             let said = DiagCounters.read(DiagAnswer(lines))
             if succeeded && !said.isEmpty {
                 memory.counters = said

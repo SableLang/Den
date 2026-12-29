@@ -15,13 +15,16 @@ public final class CommandOutput: RunningCommand {
     /// what it wrote. With `output`, what it wrote to its errors is kept
     /// apart and given only where it failed: a JSON answer is not mixed with
     /// warnings. `input`, where there is some, is written to its standard
-    /// input.
-    public init(_ command: String[], in folder: String, output: Bool = false, input: String? = none, then: @escaping (Bool, String[]) -> Void) {
+    /// input. One `interruptible` has a process group of its own, so that
+    /// what it started is interrupted with it: `sable` hands a command on to
+    /// the version a project pins. It then has no terminal to ask on.
+    public init(_ command: String[], in folder: String, output: Bool = false, input: String? = none, interruptible: Bool = false, then: @escaping (Bool, String[]) -> Void) {
         self.then = then
         let events = self.events
         let errorsApart: ConcurrentQueue<ToolchainEvent> = output ? ConcurrentQueue() : events
         do {
-            let started = try Command(command[0] == "sable" ? SableProgram.path() : command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped).spawn()
+            let asked = Command(command[0] == "sable" ? SableProgram.path() : command[0]).arguments(command[1...].toArray()).workingDirectory(folder).stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped)
+            let started = try (interruptible ? asked.processGroup(0) : asked).spawn()
             child = started
             _ = Task.spawn {
                 if let text = input, let into = started.stdin {
@@ -66,6 +69,15 @@ public final class CommandOutput: RunningCommand {
                 }
             }
         }
+    }
+
+    /// Asks it, and what it started, to end in its own time.
+    public fn interrupt() -> Bool {
+        guard let started = child else {
+            return false
+        }
+
+        return (try? started.signalGroup(.Interrupt)) ?? false
     }
 
     /// Ends it, telling nobody.

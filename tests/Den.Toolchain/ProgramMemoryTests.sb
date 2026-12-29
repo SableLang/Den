@@ -53,13 +53,14 @@ fn anotherProgramBeginsWithNothingOfTheOneBefore() {
 }
 
 @test
-fn countersAreAskedOnceASecondWhileShown() {
+fn countersAreAskedOnceASecondUnlessItIsHeld() {
     let runner = CannedRunner()
     let memory = ProgramMemory(through: runner)
     let start = Instant.now()
-    memory.poll(1, isShown: false, now: start)
+    memory.poll(1, isShown: true, isHeld: true, now: start)
     expect(runner.asked.isEmpty)
     memory.poll(1, isShown: true, now: start)
+    expect(runner.asked[0].command.contains("--uncounted"))
     runner.asked[0].answer = (false, ["error: no program 1 is listening"])
     memory.poll(1, isShown: true, now: start + .milliseconds(500))
     expect(runner.asked.count == 1)
@@ -68,13 +69,13 @@ fn countersAreAskedOnceASecondWhileShown() {
 }
 
 @test
-fn countedAloneItsHeapIsNotAskedFor() {
+fn withNoWindowItsHeapIsNotAskedFor() {
     let runner = CannedRunner()
     let memory = ProgramMemory(through: runner)
     let start = Instant.now()
-    memory.poll(1, isShown: false, isCounted: true, now: start)
+    memory.poll(1, isShown: false, now: start)
     answer(runner, from: 0, holding: "Alpha.Thing")
-    memory.poll(1, isShown: false, isCounted: true, now: start)
+    memory.poll(1, isShown: false, now: start)
     expect(memory.counters.liveObjects == 1000 && runner.asked.count == 1)
 }
 

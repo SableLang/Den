@@ -1,18 +1,22 @@
 module Den.Toolchain
 
 /// What a program held at one moment, kept in a file by `sable diag dump`,
-/// as `sable diag analyze` writes it.
+/// as `sable diag analyze` answers.
 ///
 /// ```sable
-/// let said = ["Sable program 7, dumped 2026-05-04T10:20:30.5+00:00", "", "Counters", "    memory.live_objects      1,387", "", "Threads", "  thread 0", "      sable.Main.work + 28", "", "Tasks", "main: running", "1 task(s) alive", "", "Heap", "     objects           bytes  type", "         192           4,608  Main.Kept", "         192           4,608  in all", "", "      retained         own  the objects that keep the most alive, and the way to each", "       206,376       2,088  Main.Store.all -> [Main.Kept]"]
+/// let said = DiagAnswer([
+///     "{\"type\":\"dump\",\"pid\":7,\"time\":\"2026-05-04T10:20:30.5+00:00\",\"heap\":true}",
+///     "{\"type\":\"counters\",\"pid\":7,\"counters\":{\"memory.live_objects\":1387}}",
+///     "{\"type\":\"thread\",\"number\":0,\"waiting\":false,\"frames\":[{\"name\":\"sable.Main.work + 28\"}]}",
+///     "{\"type\":\"task\",\"number\":-1,\"parent\":null,\"state\":\"running\",\"calls\":[]}",
+///     "{\"type\":\"heap\",\"typeName\":\"Main.Kept\",\"objects\":192,\"bytes\":4608}",
+/// ])
 /// let dump = ProgramDump.read(said)!
 /// assert(dump.process == 7 && dump.date == "2026-05-04 10:20:30" && dump.counters.liveObjects == 1387)
 /// assert(dump.threads.count == 1 && dump.threads[0].map { $0.function } == ["Main.work"])
-/// assert(dump.tasks.count == 1 && dump.heap.count == 1 && dump.retainers.count == 1)
-/// assert(ProgramDump.read(["sable diag: not a dump"]) == none)
+/// assert(dump.tasks.count == 1 && dump.heap.count == 1 && dump.retainers.isEmpty)
+/// assert(ProgramDump.read(DiagAnswer(["sable diag: not a dump"])) == none)
 /// ```
-// Workaround: https://github.com/Rikarin/Sable/issues/6477
-// (https://github.com/SableLang/Den/issues/254): read from its text.
 @derive(Equatable, Debug)
 public struct ProgramDump: Sendable {
     public var process: Int = 0
@@ -27,39 +31,23 @@ public struct ProgramDump: Sendable {
 
     init() { }
 
-    public static fn read(_ lines: String[]) -> ProgramDump? {
-        let opening = "Sable program "
-        guard let first = lines.first, first.hasPrefix(opening) else {
+    /// None where it was no dump, which `DiagAnswer.message` says why.
+    public static fn read(_ said: DiagAnswer) -> ProgramDump? {
+        guard let first = said.objects("dump").first else {
             return none
         }
 
         var made = ProgramDump()
-        let words = first.dropFirst(opening.count).split(", dumped ").map { String($0) }.toArray()
-        made.process = words.first.flatMap { try? Int.parse($0) } ?? 0
-        made.date = String((words.last ?? "").replacing("T", with: " ").prefix(19))
-        made.counters = .read(part("Counters", of: lines).joined(separator: "\n"))
-        made.tasks = DiagTask.read(text: part("Tasks", of: lines))
-        let heap = part("Heap", of: lines).joined(separator: "\n")
-        made.heap = HeapType.read(heap)
-        made.retainers = HeapRetainer.read(heap)
-        for line in part("Threads", of: lines) {
-            if line.hasPrefix("  thread ") {
-                made.threads.append([])
-            } else if !made.threads.isEmpty && !line.trimmed().isEmpty {
-                made.threads[made.threads.count - 1].append(StackFrame(line.trimmed()))
-            }
+        made.process = DiagAnswer.number(first, "pid")
+        made.date = String((DiagAnswer.text(first, "time") ?? "").replacing("T", with: " ").prefix(19))
+        made.counters = .read(said)
+        made.tasks = DiagTask.read(said)
+        made.heap = HeapType.read(said)
+        made.retainers = HeapRetainer.read(said)
+        made.threads = said.objects("thread").map { one in
+            (one["frames"]?.items ?? []).map { StackFrame(DiagAnswer.text($0, "name") ?? "") }
         }
 
         return made
-    }
-
-    // The lines under a heading, to the next.
-    static fn part(_ heading: String, of lines: String[]) -> String[] {
-        let headings = ["Counters", "Threads", "Tasks", "Heap"]
-        guard let start = lines.firstIndex(of: heading) else {
-            return []
-        }
-
-        return lines.dropFirst(start + 1).prefix(while: { !headings.contains($0) }).toArray()
     }
 }

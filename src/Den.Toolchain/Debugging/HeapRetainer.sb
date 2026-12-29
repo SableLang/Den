@@ -3,15 +3,13 @@ module Den.Toolchain
 import Sable.Serialize.Json
 
 /// An object that keeps others alive, as `sable diag heap <pid> --retained`
-/// or a dump's text lists it: the bytes it keeps, its own, and the way to it from a root.
+/// or a dump lists it: the bytes it keeps, its own, and the way to it from a
+/// root.
 ///
 /// ```sable
-/// let said = "     objects           bytes  type\n           1              24  Demo.Keeper\n\n      retained         own  the objects that keep the most alive, and the way to each\n       742,208          24  Demo.Keeper\n       742,184     262,184  Demo.Keeper.nodes -> [Demo.Node]\n"
-/// let kept = HeapRetainer.read(said)
-/// assert(kept.count == 2 && kept[0].steps == [RetainerStep(type: "Demo.Keeper")] && kept[0].retained == 742208 && kept[0].own == 24)
-/// assert(kept[1].steps == [RetainerStep(type: "Demo.Keeper", field: "nodes"), RetainerStep(type: "[Demo.Node]")] && kept[1].type == "[Demo.Node]")
-/// let same = DiagAnswer(["{\"type\":\"retainer\",\"retained\":742184,\"own\":262184,\"path\":[{\"typeName\":\"Demo.Keeper\",\"field\":\"nodes\"},{\"typeName\":\"[Demo.Node]\",\"field\":null}]}"])
-/// assert(HeapRetainer.read(same) == [kept[1]])
+/// let kept = HeapRetainer.read(DiagAnswer(["{\"type\":\"retainer\",\"retained\":742184,\"own\":262184,\"path\":[{\"typeName\":\"Demo.Keeper\",\"field\":\"nodes\"},{\"typeName\":\"[Demo.Node]\",\"field\":null}]}"]))
+/// assert(kept == [HeapRetainer(retained: 742184, own: 262184, steps: [RetainerStep(type: "Demo.Keeper", field: "nodes"), RetainerStep(type: "[Demo.Node]")])])
+/// assert(kept[0].type == "[Demo.Node]")
 /// ```
 @derive(Equatable, Debug)
 public struct HeapRetainer: Sendable {
@@ -33,41 +31,5 @@ public struct HeapRetainer: Sendable {
             let steps = (one["path"]?.items ?? []).map { RetainerStep(type: DiagAnswer.text($0, "typeName") ?? "", field: DiagAnswer.text($0, "field") ?? "") }
             return HeapRetainer(retained: DiagAnswer.number(one, "retained"), own: DiagAnswer.number(one, "own"), steps: steps)
         }
-    }
-
-    // A step of the text: `Demo.Keeper.nodes`, whose last name is a field's
-    // where it is written as one and another step follows.
-    static fn step(_ text: String, isLast: Bool) -> RetainerStep {
-        guard !isLast, !text.hasPrefix("["), let dot = text.lastIndex(of: ".") else {
-            return RetainerStep(type: text)
-        }
-
-        let name = String(text[dot...].dropFirst(1))
-        return name.first.map { $0.isLowercase || "\($0)" == "_" } ?? false ? RetainerStep(type: String(text[..<dot]), field: name) : RetainerStep(type: text)
-    }
-
-    public static fn read(_ said: String) -> HeapRetainer[] {
-        var found: HeapRetainer[] = []
-        var started = false
-        for line in said.lines() {
-            let words = line.splitWhitespace()
-            if words.count >= 2 && words[0] == "retained" && words[1] == "own" {
-                started = true
-                continue
-            }
-
-            if !started || words.count < 3 {
-                continue
-            }
-
-            guard let retained = try? Int.parse(words[0].replacing(",", with: "")), let own = try? Int.parse(words[1].replacing(",", with: "")) else {
-                continue
-            }
-
-            let parts = words[2...].toArray().joined(separator: " ").split(" -> ").map { String($0) }.toArray()
-            found.append(HeapRetainer(retained: retained, own: own, steps: parts.enumerated().map { step($0.1, isLast: $0.0 == parts.count - 1) }.toArray()))
-        }
-
-        return found
     }
 }

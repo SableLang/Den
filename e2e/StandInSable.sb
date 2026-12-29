@@ -1,9 +1,12 @@
 module DenEndToEnd
 
 import Den.Workspace
+import Sable.Concurrency
 import Sable.IO
+import Sable.Process
 import Sable.Serialize.Json
 import Sable.Text
+import Sable.Time
 
 // `sable`, as a test wants it: each command answered from a file the test
 // wrote (`TestHome.sable`), or as one that did what it was asked and said
@@ -14,8 +17,18 @@ struct StandInSable {
     let folder: FilePath
 
     fn answer(_ given: String[]) -> Int {
-        note(given)
         let command = given.first ?? ""
+        // Listened for before the test can see that it was asked.
+        let interrupted: ConcurrentQueue<Bool> = ConcurrentQueue()
+        let holds = given.count > 1 && File.exists(folder.appending("\(command) \(given[1]).held"))
+        let listening = holds ? try? Console.onInterrupt { interrupted.enqueue(true) } : none
+        note(given)
+        // Until it is interrupted, or the test is long over.
+        let began = Instant.now()
+        while listening != none && interrupted.isEmpty && Instant.now() - began < .seconds(120) {
+            Thread.sleep(.milliseconds(5))
+        }
+
         leave(given)
         // One told of the command with a word it is given, before the command's.
         var ways = given.dropFirst(1).map { "\(command) \($0)" }.toArray()

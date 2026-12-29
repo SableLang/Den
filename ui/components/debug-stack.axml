@@ -3,25 +3,20 @@
 @param debug: Debugger
 @param gauges: ProgramGauges
 @event chosen: FrameRow
-@event counted
 <!-- The debug navigator: the program running, its process and what it
      takes; and of one debugged its threads, the one looked at with what it has called; of
      several, the one looked at, and the threads of each under its name. -->
 <style>
     :host { @apply flex flex-col grow min-h-0; }
-    count-line { @apply flex px-3 py-1; }
-    count-line button { @apply text-[11px]; }
 </style>
 @if (isLive) {
     <process-view class="flex flex-col shrink-0 pb-1 border-b border-line">
         <process-title class="flex items-center gap-1.5 px-3 py-1.5"><Icon name="console"/><process-name class="font-semibold">@target</process-name><process-id class="text-muted">@process</process-id></process-title>
         <GaugeRow gauge="@(gauges.cpu)"/>
         <GaugeRow gauge="@(gauges.memory)"/>
-        @if (isCounting) {
+        @if (isCounted) {
             <GaugeRow gauge="@(gauges.objects)"/>
             <GaugeRow gauge="@(gauges.tasks)"/>
-        } else {
-            <count-line use:help="Asked for each second with sable diag. Counting slows a program that makes many objects, until it ends"><Button label="Count Objects and Tasks" variant="subtle" on:click="@count"/></count-line>
         }
     </process-view>
 }
@@ -37,11 +32,7 @@
     var isLive: Bool => gauges.id.value != 0
     var target: String => gauges.title.value
     var process: String => "PID \(gauges.id.value)"
-    var isCounting: Bool => gauges.isCounting.value
-
-    fn count() {
-        counted()
-    }
+    var isCounted: Bool => gauges.isCounted.value
 
     // Under the stack are the async calls that wait for its task, each task's
     // under who it is.

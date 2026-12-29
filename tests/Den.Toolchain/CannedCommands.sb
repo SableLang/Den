@@ -14,8 +14,11 @@ public final class Canned: RunningCommand {
     var then: ((Bool, String[]) -> Void)?
     public var answer: (Bool, String[])? = none
     public var wasStopped: Bool = false
+    public var wasInterrupted: Bool = false
+    let interruptible: Bool
 
-    init(_ command: String[], in folder: String, output: Bool, then: @escaping (Bool, String[]) -> Void) {
+    init(_ command: String[], in folder: String, output: Bool, interruptible: Bool, then: @escaping (Bool, String[]) -> Void) {
+        self.interruptible = interruptible
         self.command = command
         self.folder = folder
         self.output = output
@@ -31,6 +34,11 @@ public final class Canned: RunningCommand {
         }
     }
 
+    public fn interrupt() -> Bool {
+        wasInterrupted = interruptible
+        return interruptible
+    }
+
     public fn stop() {
         then = none
         wasStopped = true
@@ -43,8 +51,8 @@ public final class CannedRunner: CommandRunning {
 
     public init() { }
 
-    public fn start(_ command: String[], in folder: String, output: Bool, input: String?, then: @escaping (Bool, String[]) -> Void) -> any RunningCommand {
-        let made = Canned(command, in: folder, output: output, then: then)
+    public fn start(_ command: String[], in folder: String, output: Bool, input: String?, interruptible: Bool, then: @escaping (Bool, String[]) -> Void) -> any RunningCommand {
+        let made = Canned(command, in: folder, output: output, interruptible: interruptible, then: then)
         asked.append(made)
         return made
     }

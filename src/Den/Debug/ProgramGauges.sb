@@ -7,9 +7,7 @@ import Sable.Time
 
 // What the Debug navigator says of the program running, debugged or not:
 // how much of a processor and of the memory it takes, once a second from
-// `ps`, which costs it nothing; and its objects and tasks from `sable diag`,
-// which are counted only once asked for, as counting slows it down
-// (https://github.com/Rikarin/Sable/issues/6476).
+// `ps`, and its objects and tasks from `sable diag`, where it answers.
 final class ProgramGauges: ProjectPart {
     let commands: Commands = Commands()
     let cpu: ProcessGauge = ProcessGauge("CPU", least: 100)
@@ -20,7 +18,9 @@ final class ProgramGauges: ProjectPart {
     // The process they are of, 0 where none runs, and its name.
     let id: Signal<Int> = Signal(0)
     let title: Signal<String> = Signal("")
-    let isCounting: Signal<Bool> = Signal(false)
+
+    // Whether it answered how many objects and tasks it has.
+    let isCounted: Signal<Bool> = Signal(false)
 
     var process: () -> Int? = { none }
     var name: () -> String = { "" }
@@ -40,7 +40,7 @@ final class ProgramGauges: ProjectPart {
             commands.stop()
             id.value = now
             title.value = now == 0 ? "" : name()
-            isCounting.value = false
+            isCounted.value = false
             measured = none
             for each in [cpu, memory, objects, tasks] {
                 each.clear()
@@ -53,7 +53,8 @@ final class ProgramGauges: ProjectPart {
 
         measured = .now()
         let counted = counters()
-        if isCounting.peek() && !counted.isEmpty {
+        if !counted.isEmpty {
+            isCounted.value = true
             objects.take(F64(counted.liveObjects), Memory.grouped(counted.liveObjects))
             tasks.take(F64(counted.tasksAlive), "\(counted.tasksAlive)")
         }
@@ -70,9 +71,5 @@ final class ProgramGauges: ProjectPart {
             gauges.cpu.take(share, "\(words[0]) %")
             gauges.memory.take(F64(kilobytes) / 1024, "\(kilobytes / 1024).\(kilobytes % 1024 * 10 / 1024) MB")
         }
-    }
-
-    fn count() {
-        isCounting.value = true
     }
 }

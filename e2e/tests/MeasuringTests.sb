@@ -1,5 +1,6 @@
 module DenEndToEnd
 
+import Den.Toolchain
 import Den.Workspace
 
 // Benchmarks, fuzzing, the profiler and the memory window, `sable`
@@ -97,6 +98,32 @@ struct MeasuringTests {
             try den.run("profiler")
             try den.expect(.text("count=40"))
         },
+        EndToEndTest("profiler.stopped") { den in
+            den.home.sable("diag trace", says: "")
+            den.home.sable(holds: "diag trace")
+            den.home.sable(writes: "{\"shared\":{\"frames\":[{\"name\":\"sable.App.work + 28\"}]},\"profiles\":[{\"unit\":\"microseconds\",\"samples\":[[0]],\"weights\":[10]}]}", to: "--samples")
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk")
+            try den.press("Ctrl+I")
+            try den.wait("it is being recorded") { BuildTests.times(den, "diag trace", "") == 1 }
+            try den.click(.button("Stop"))
+            if ProgramFile.isWindows {
+                try den.expect(.text("Stopped: nothing was kept"))
+            } else {
+                // What it had until then is kept.
+                try den.expect(.css("flame-graph"))
+            }
+
+            try den.expect(.button("Record"))
+        },
+        EndToEndTest("memory.gauges") { den in
+            den.home.sable("diag counters", says: "{\"type\":\"counters\",\"pid\":7,\"counters\":{\"tasks.alive\":3,\"memory.live_objects\":1387}}\n")
+            try BuildTests.open(den, build: BuildTests.program(), arguments: "talk")
+            try den.press("Ctrl+R")
+            try den.run("debugNavigator")
+            try den.expect(.row("gauge-row", "1,387"))
+            try den.expect(.row("gauge-row", "Tasks"))
+            try den.wait("nothing is counted for it") { den.home.asked.contains(where: { $0.hasPrefix("diag counters") && $0.contains("--uncounted") }) }
+        },
         EndToEndTest("memory.of-the-program") { den in
             den.home.sable("diag counters", says: "{\"type\":\"counters\",\"pid\":7,\"counters\":{\"tasks.alive\":1,\"memory.live_objects\":4}}\n")
             den.home.sable("diag heap", says: "{\"type\":\"heap\",\"typeName\":\"App.Node\",\"objects\":4,\"bytes\":96}\n{\"type\":\"retainer\",\"retained\":742184,\"own\":262184,\"path\":[{\"typeName\":\"App.Keeper\",\"field\":\"nodes\"},{\"typeName\":\"[App.Node]\",\"field\":null}]}\n")
@@ -112,7 +139,7 @@ struct MeasuringTests {
             try den.expect(.row("heap-item", "+5"))
         },
         EndToEndTest("memory.of-a-dump") { den in
-            den.home.sable("diag analyze", says: "Sable program 7, dumped 2026-05-04T10:20:30.5+00:00\n\nCounters\n    memory.live_objects      1,387\n\nThreads\n  thread 0\n      sable.Main.work + 28\n\nTasks\nmain: running\n1 task(s) alive\n\nHeap\n     objects           bytes  type\n         192           4,608  Main.Kept\n         192           4,608  in all\n")
+            den.home.sable("diag analyze", says: "{\"type\":\"dump\",\"pid\":7,\"time\":\"2026-05-04T10:20:30.5+00:00\",\"heap\":true}\n{\"type\":\"thread\",\"number\":0,\"waiting\":false,\"frames\":[{\"name\":\"sable.Main.work + 28\"}]}\n{\"type\":\"heap\",\"typeName\":\"Main.Kept\",\"objects\":192,\"bytes\":4608}\n")
             try BuildTests.open(den, build: "")
             try den.run("memoryWindow")
             try den.expect(.text("No program is running"))

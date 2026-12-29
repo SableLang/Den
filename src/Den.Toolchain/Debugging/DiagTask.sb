@@ -10,9 +10,6 @@ import Sable.Serialize.Json
 /// let all = DiagTask.read(said)
 /// assert(all.map { $0.name } == ["main", "task 0"] && all.map { $0.depth } == [0, 1])
 /// assert(all[1].state == "sleeping" && all[1].isCanceled && all[1].calls == ["Main.main$closure0, at await 1"])
-/// // And as a dump's text has them.
-/// let text = DiagTask.read(text: ["main: running", "  task 0: sleeping", "      Main.main$closure0, at await 1", "2 task(s) alive"])
-/// assert(text.map { $0.name } == ["main", "task 0"] && text[1].depth == 1 && text[1].calls == ["Main.main$closure0, at await 1"])
 /// ```
 @derive(Equatable, Debug)
 public struct DiagTask: Sendable {
@@ -54,21 +51,5 @@ public struct DiagTask: Sendable {
             made.calls = (one["calls"]?.items ?? []).map { "\(DiagAnswer.text($0, "function") ?? ""), at await \(DiagAnswer.number($0, "await"))" }
             return made
         }
-    }
-
-    /// The same of a dump's text.
-    public static fn read(text lines: String[]) -> DiagTask[] {
-        var made: DiagTask[] = []
-        for line in lines {
-            let body = line.trimmed()
-            let indent = line.count - line.trimmedStart().count
-            if let cut = body.firstRange(of: ": "), body.hasPrefix("main: ") || body.hasPrefix("task ") {
-                made.append(DiagTask(name: String(body[..<cut.lowerBound]), state: String(body[cut.lowerBound...].dropFirst(2)), depth: indent / 2))
-            } else if !made.isEmpty && indent > 0 && !body.isEmpty {
-                made[made.count - 1].calls.append(body)
-            }
-        }
-
-        return made
     }
 }

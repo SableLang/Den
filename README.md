@@ -398,7 +398,8 @@ A scheme can also have:
   goes, and Coverage, which shows in the editor what its inputs run and miss.
   Inputs are deleted only after asking.
 - **Profiler** (⌘I, Product ▸ Profile): runs the scheme's program and records
-  where its time goes, for 2 seconds to a minute. The flame graph has each
+  where its time goes, for 2 seconds to a minute; Stop ends it sooner and
+  keeps what it has. The flame graph has each
   function as wide as its share of the time, under who called it: press one to
   see it alone, and one above it to go back out. Calls has the same as a tree,
   Functions as a list, and beside them are the lines of the function pressed,
@@ -415,9 +416,8 @@ A scheme can also have:
   buttons at the end open a dump and save one; a `.sabledump` in the project
   opens with a double click.
 - **Gauges:** while a program runs, debugged or not, the Debug navigator has
-  its processor time and memory. Count Objects and Tasks adds those: it is a
-  button as counting slows a program that makes many objects, by a quarter
-  where we measured.
+  its processor time and memory. Of a Sable program it also has how many
+  objects and tasks are alive.
 - **Compiled code** (Product ▸ Compiled Code): the SIL, LLVM IR or assembly
   of the function under the caret; of a test, its SIL or assembly.
 - **Archive** (Product ▸ Archive…): builds the scheme's program for release,
@@ -859,10 +859,10 @@ Each has an issue with what it will take.
   the crashes of Linux and Windows.
 - **Building and testing:** running on a destination other than this
   computer.
-- **Profiler:** the lines of a function on Windows, and other programs than
-  Den's there ([#254](https://github.com/SableLang/Den/issues/254)). A
-  recording stopped early keeps nothing. It was tried on macOS only
-  ([#255](https://github.com/SableLang/Den/issues/255)).
+- **Profiler:** on Windows, the lines of a function, other programs than
+  Den's, and keeping what was recorded when it is stopped early
+  ([#254](https://github.com/SableLang/Den/issues/254)). It was tried on
+  macOS only ([#255](https://github.com/SableLang/Den/issues/255)).
 - **Debugging:** debugging on Linux and Windows
   ([#11](https://github.com/SableLang/Den/issues/11)).
 - **Source Control:** what is left for several repositories

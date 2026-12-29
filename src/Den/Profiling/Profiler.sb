@@ -18,6 +18,10 @@ final class Profiler: ProjectPart {
     let lineCommands: Commands = Commands()
     var recording: ProgramRecording? = none
 
+    // When it began, and whether it was asked to end before its time.
+    var began: Instant = .now()
+    var isStopping: Bool = false
+
     let isOpen: Signal<Bool> = Signal(false)
 
     // "flame", "calls", "functions" or "events".
@@ -75,7 +79,7 @@ final class Profiler: ProjectPart {
 
     // A recording that has not ended is thrown away.
     fn close() {
-        cancel()
+        abandon()
         commands.stop()
         lineCommands.stop()
         isWaiting = false
@@ -241,14 +245,23 @@ final class Profiler: ProjectPart {
         }
 
         recording = made
+        began = .now()
+        isStopping = false
         isRecording.value = true
         say("Recording \(program.name) for \(made.seconds) s…")
         let profiler = self
         let one = made
-        recorder.run(one.command(process: program.id), in: "\(project.root)") { succeeded, lines in profiler.recorded(one, succeeded, DiagAnswer(lines)) }
+        recorder.run(one.command(process: program.id), in: "\(project.root)", interruptible: true) { succeeded, lines in profiler.recorded(one, succeeded, DiagAnswer(lines)) }
     }
 
-    fn recorded(_ one: ProgramRecording, _ succeeded: Bool, _ said: DiagAnswer) {
+    fn recorded(_ made: ProgramRecording, _ succeeded: Bool, _ said: DiagAnswer) {
+        var one = made
+        if isStopping {
+            // As long as it really was.
+            let took = ((Instant.now() - began).totalMilliseconds + 500) / 1000
+            one.seconds = took < 1 ? 1 : (took < made.seconds ? took : made.seconds)
+        }
+
         recording = none
         isRecording.value = false
         if !succeeded {
@@ -269,9 +282,27 @@ final class Profiler: ProjectPart {
         choose(one)
     }
 
-    // Stops one before its time, which keeps nothing of it
-    // (https://github.com/Rikarin/Sable/issues/6474).
-    fn cancel() {
+    // Ends one before its time: `sable diag` writes what it has until then.
+    // Asked again while it does, or where it cannot be asked, as on Windows
+    // (https://github.com/Rikarin/Sable/issues/6617,
+    // https://github.com/SableLang/Den/issues/254), nothing of it is kept.
+    fn stop() {
+        if recording == none {
+            return
+        }
+
+        if !isStopping && recorder.interrupt() {
+            isStopping = true
+            say("Stopping…")
+            return
+        }
+
+        abandon()
+        say("Stopped: nothing was kept")
+    }
+
+    // Throws away one that has not ended.
+    fn abandon() {
         guard let one = recording else {
             return
         }
@@ -280,7 +311,6 @@ final class Profiler: ProjectPart {
         recording = none
         isRecording.value = false
         remove(one)
-        say("Stopped: nothing was kept, as sable diag writes a recording only at its end")
     }
 
     // ---- Those kept ----------------------------------------------------------

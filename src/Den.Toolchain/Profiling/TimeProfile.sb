@@ -6,11 +6,11 @@ import Sable.Serialize.Json
 /// writes for speedscope.
 ///
 /// ```sable
-/// let names = ["main + 4", "sable.M.work + 28", "sable.M.slow + 8", "thread_main + 180", "worker_main + 3004", "sable.M.slow + 12"]
+/// let names = ["main + 4", "sable.M.work + 28", "sable.M.slow + 8", "sable.M.slow + 12"]
 /// let frames = names.map { "{\"name\":\"\($0)\"}" }.joined(separator: ",")
-/// let said = "{\"shared\":{\"frames\":[\(frames)]},\"profiles\":[{\"unit\":\"microseconds\",\"samples\":[[0,1,1,2],[3,4],[0,1,1,5],[0,1]],\"weights\":[10,10,10,20]}]}"
+/// let said = "{\"shared\":{\"frames\":[\(frames)]},\"profiles\":[{\"unit\":\"microseconds\",\"samples\":[[0,1,2],[],[0,1,3],[0,1]],\"weights\":[10,10,10,20]}]}"
 /// let made = TimeProfile.read(said)!
-/// // The worker that waited is no sample, and `work` is there once.
+/// // One with nothing in it is no sample.
 /// assert(made.samples.count == 3 && made.samples[0].frames == [0, 1, 2] && made.total == 40)
 /// let costs = made.functions()
 /// assert(costs.map { $0.function } == ["main", "M.work", "M.slow"] && costs[1].total == 40 && costs[1].own == 20 && costs[2].own == 20)
@@ -42,37 +42,13 @@ public struct TimeProfile: Sendable {
             for (at, stack) in (profile["samples"]?.items ?? []).enumerated() {
                 let numbers = (stack.items ?? []).compactMap { $0.int }.filter { $0 >= 0 && $0 < frames.count }
                 let weight = at < weights.count ? weights[at].float.map { $0 unchecked as Int } ?? 0 : 0
-                if let kept = cleaned(numbers, frames) {
-                    samples.append(StackSample(kept, microseconds: weight))
+                if !numbers.isEmpty {
+                    samples.append(StackSample(numbers, microseconds: weight))
                 }
             }
         }
 
         return TimeProfile(frames: frames, samples: samples)
-    }
-
-    // Workaround: https://github.com/Rikarin/Sable/issues/6473
-    // (https://github.com/SableLang/Den/issues/254): none for a worker with
-    // nothing to do and for the thread that answers `sable diag`; and the
-    // caller of the innermost once, where it is there twice.
-    static fn cleaned(_ stack: Int[], _ frames: StackFrame[]) -> Int[]? {
-        if stack.isEmpty {
-            return none
-        }
-
-        let runs = stack.contains(where: { frames[$0].symbol.hasPrefix("sable.") })
-        if !runs && stack.contains(where: { frames[$0].symbol == "worker_main" || frames[$0].symbol == "diagnostics_serve" }) {
-            return none
-        }
-
-        let count = stack.count
-        if count > 2 && stack[count - 2] == stack[count - 3] {
-            var kept = stack
-            kept.remove(at: count - 2)
-            return kept
-        }
-
-        return stack
     }
 
     /// The time of all the samples, in microseconds: of several threads at

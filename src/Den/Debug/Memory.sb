@@ -16,10 +16,8 @@ final class Memory: ProjectPart {
     // The program Den started, while it runs.
     var started: () -> Int? = { none }
 
-    // Whether it is stopped at a breakpoint, where it answers nothing; and
-    // whether the Debug navigator has its objects counted.
+    // Whether it is stopped at a breakpoint, where it answers nothing.
     var isHeld: () -> Bool = { false }
-    var isCounted: () -> Bool = { false }
 
     // Asks for a dump's file, and where one goes.
     var askFile: (@escaping (String) -> Void) -> Void = { _ in }
@@ -75,9 +73,10 @@ final class Memory: ProjectPart {
     fn openDump(_ path: String) {
         isOpen.value = true
         let memory = self
-        commands.run([SableProgram.path(), "diag", "analyze", path], in: "/", output: false) { _, lines in
-            guard let read = ProgramDump.read(lines) else {
-                memory.note.value = "\(path) could not be read as a dump: \(lines.last(where: { !$0.trimmed().isEmpty }) ?? "sable diag said nothing")"
+        commands.run([SableProgram.path(), "diag", "analyze", path, "--message-format", "json"], in: "/") { _, lines in
+            let said = DiagAnswer(lines)
+            guard let read = ProgramDump.read(said) else {
+                memory.note.value = "\(path) could not be read as a dump: \(said.message.isEmpty ? (lines.last(where: { !$0.trimmed().isEmpty }) ?? "sable diag said nothing") : said.message)"
                 return
             }
 
@@ -143,8 +142,7 @@ final class Memory: ProjectPart {
 
     fn poll() {
         commands.poll()
-        let answers = !isHeld()
-        program.poll(started(), isShown: answers && isOpen.peek() && dump.peek() == none, isCounted: answers && isCounted())
+        program.poll(started(), isShown: isOpen.peek() && dump.peek() == none, isHeld: isHeld())
     }
 
     static fn grouped(_ number: Int) -> String {
