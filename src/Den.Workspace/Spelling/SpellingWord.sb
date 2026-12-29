@@ -1,0 +1,40 @@
+module Den.Workspace
+
+/// A word to be checked for its spelling, and where it is: its line and
+/// column, from 0, counted in characters. One of a declared name has the
+/// whole name too, and where that begins.
+@derive(Equatable, Debug)
+public struct SpellingWord: Sendable {
+    public let line: Int
+    public let column: Int
+    public let text: String
+    public let name: String
+    public let nameColumn: Int
+
+    public init(line: Int, column: Int, _ text: String, name: String = "", nameColumn: Int = 0) {
+        self.line = line
+        self.column = column
+        self.text = text
+        self.name = name
+        self.nameColumn = nameColumn
+    }
+
+    public var end: Int => column + text.count
+
+    /// Its name with another word in its place, which begins with a capital
+    /// where it does; without the spaces and marks no name has.
+    ///
+    /// ```sable
+    /// let word = SpellingWord(line: 0, column: 8, "Wrod", name: "lastWrod", nameColumn: 4)
+    /// assert(word.name(with: "word") == "lastWord" && word.name(with: "Wo rd") == "lastWord")
+    /// assert(SpellingWord(line: 0, column: 4, "wrod", name: "wrod_2", nameColumn: 4).name(with: "Word") == "word_2")
+    /// ```
+    public fn name(with other: String) -> String {
+        let made = other.toArray().filter { $0.isLetter || $0.isDigit }.map { String([$0]) }.joined(separator: "")
+        let isCapital = text.first?.isUppercase ?? false
+        let first = made.prefix(1)
+        let fitted = "\(isCapital ? first.uppercased() : first.lowercased())\(made.dropFirst(1))"
+        let start = column - nameColumn
+        return "\(name.prefix(start))\(fitted)\(name.dropFirst(start + text.count))"
+    }
+}

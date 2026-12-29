@@ -1,0 +1,58 @@
+module Den.Workspace
+
+import Sable.Collections
+import Sable.IO
+
+/// The names a project's files declare, and the modules they are of and
+/// import: words of its own, that no comment is wrong to have.
+public struct SpellingNames {
+    static let declaring: Set<String> = Set(["fn", "let", "var", "case", "struct", "class", "enum", "union", "protocol", "extension", "actor", "alias", "typealias"])
+
+    /// Whether a name comes after a word of the language.
+    ///
+    /// ```sable
+    /// assert(SpellingNames.declares("fn") && !SpellingNames.declares("return"))
+    /// ```
+    public static fn declares(_ word: String) -> Bool => declaring.contains(word)
+
+    /// Those of a file of Sable, read quickly: by the words of its lines, in
+    /// a string or a comment too.
+    ///
+    /// ```sable
+    /// let text = "module Den.Vim\n\nimport Anbu.Controls\n\npublic struct Wrod<T> {\n    static var lenght: Int = 0\n    fn helo() { }\n}\n"
+    /// assert(SpellingNames.find(in: text) == ["Den", "Vim", "Anbu", "Controls", "Wrod", "lenght", "helo"])
+    /// ```
+    public static fn find(in text: String) -> String[] {
+        var made: String[] = []
+        for line in text.split("\n") {
+            var before = ""
+            for each in line.split(" ", omittingEmpty: true) {
+                let word = String(each)
+                if before == "module" || before == "import" {
+                    made.append(contentsOf: word.split(".").map { String($0) })
+                } else if declares(before) {
+                    let name = word.prefix(while: { $0.isLetter || $0.isDigit || $0 == '_' })
+                    if !name.isEmpty {
+                        made.append(String(name))
+                    }
+                }
+
+                before = word
+            }
+        }
+
+        return made
+    }
+
+    /// Those of every file of Sable under a folder.
+    public static fn find(under root: FilePath) -> Set<String> {
+        var made: Set<String> = Set()
+        for entry in Project.files(in: root) where entry.path.hasSuffix(".sb") {
+            for name in find(in: (try? File.read(FilePath(entry.path))) ?? "") {
+                made.insert(name)
+            }
+        }
+
+        return made
+    }
+}

@@ -1,0 +1,56 @@
+module Den.Workspace
+
+import Sable.Collections
+
+/// A project's own dictionary, `.den/words.txt` in it, to be committed: a
+/// word a line, in order, their case aside; a line that begins with `#` is a
+/// note.
+///
+/// ```sable
+/// var list = SpellingList("# Ours\nraven\n\nAnbu\n")
+/// assert(list.contains("anbu") && list.contains("Raven") && !list.contains("wrod"))
+/// list.add("Den")
+/// list.add("RAVEN")
+/// assert(list.text == "# Ours\nAnbu\nDen\nraven\n")
+/// assert(SpellingList("").text.isEmpty)
+/// ```
+public struct SpellingList: Sendable {
+    /// Where a project has it.
+    public static let path: String = ".den/words.txt"
+
+    var notes: String[] = []
+    var words: String[] = []
+    var known: Set<String> = Set()
+
+    /// One as its file has it.
+    public init(_ text: String) {
+        for each in text.split("\n") {
+            let line = String(each).trimmed()
+            if line.hasPrefix("#") {
+                notes.append(line)
+            } else if !line.isEmpty {
+                add(line)
+            }
+        }
+    }
+
+    public fn contains(_ word: String) -> Bool => known.contains(word.lowercased())
+
+    /// Puts a word in, where it is not in it yet.
+    public mutating fn add(_ word: String) {
+        if known.insert(word.lowercased()) {
+            words.append(word)
+        }
+    }
+
+    /// The file it is kept as.
+    public var text: String {
+        get {
+            var lines = notes
+            var sorted = words
+            sorted.sort(by: { a, b in a.lowercased() < b.lowercased() })
+            lines.append(contentsOf: sorted)
+            return lines.isEmpty ? "" : "\(lines.joined(separator: "\n"))\n"
+        }
+    }
+}

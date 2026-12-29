@@ -256,13 +256,8 @@ extension DenApp {
         editing("formatSelection", "Format Selection", "Editor", CodeEditorCommands.formatSelection)
         editing("showHover", "Show Quick Help", "Editor", CodeEditorCommands.showHover)
         command("quickFix", "Show Code Actions…", "Editor", "Ctrl+Shift+Period") {
-            if let view = app.editor {
-                let support = app.support(for: app.showing)
-                support?.wantsActions = true
-                view.document?.focus(view)
-                view.showCodeActions()
-                support?.services.scheduler.flush()
-                support?.wantsActions = false
+            if let view = app.editor, !app.showSpelling(in: view) {
+                app.showCodeActions(in: view)
             }
         }
 

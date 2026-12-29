@@ -1,0 +1,83 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Den.Workspace
+
+// The words of a file to be checked, found by what its grammar says each
+// stretch of a line is. It is asked in a task: a grammar is any thread's.
+extension SpellingMarks {
+    // Whether the spelling of a file of its kind is checked.
+    static fn reads(_ path: String) -> Bool => isCode(path) || isProse(path) || [".axml", ".acss", ".css", ".html", ".xml", ".http", ".rest"].contains(where: { path.lowercased().hasSuffix($0) })
+
+    // Whose strings are for people too: elsewhere they are classes and values.
+    static fn isCode(_ path: String) -> Bool => [".sb", ".cs", ".rvn"].contains(where: { path.lowercased().hasSuffix($0) })
+
+    static fn isProse(_ path: String) -> Bool => [".md", ".txt"].contains(where: { path.lowercased().hasSuffix($0) })
+
+    // `isOwn` is whether a word is a name of the project's, which only its
+    // declaration can have misspelled.
+    static fn words(of lines: String[], in path: String, isOwn: (String) -> Bool) -> SpellingWord[] {
+        var reader = SpellingReader()
+        var made: SpellingWord[] = []
+        if isProse(path) {
+            for (number, line) in lines.enumerated() {
+                made.append(contentsOf: reader.words(in: SpellingPart(line: number, column: 0, line, .Prose), isOwn: isOwn))
+            }
+
+            return made
+        }
+
+        let tokenizer = Language.of(path).tokenizer
+        var state = tokenizer.initialState
+        for (number, line) in lines.enumerated() {
+            var tokens: Anbu.Controls.Advanced.CodeToken[] = []
+            state = tokenizer.tokenize(line, state: state, into: &tokens)
+            let parts = SpellingMarks.parts(of: line, at: number, tokens, strings: isCode(path), names: path.hasSuffix(".sb"))
+            if !parts.contains(where: { $0.kind == .Prose }) {
+                reader.endComment()
+            }
+
+            for part in parts {
+                made.append(contentsOf: reader.words(in: part, isOwn: isOwn))
+            }
+        }
+
+        return made
+    }
+
+    // The stretches of a line to be checked.
+    static fn parts(of line: String, at number: Int, _ tokens: Anbu.Controls.Advanced.CodeToken[], strings: Bool, names: Bool) -> SpellingPart[] {
+        let all = line.toArray()
+        var made: SpellingPart[] = []
+        var before = ""
+        for (index, token) in tokens.enumerated() {
+            let scope = token.scope.name
+            let text = String(all[token.start..<token.end])
+            if scope.hasPrefix("comment") {
+                made.append(SpellingPart(line: number, column: token.start, text, .Prose))
+            } else if scope.hasPrefix("string") {
+                if strings {
+                    made.append(SpellingPart(line: number, column: token.start, text, .Text, isCutBefore: index > 0 && isHole(tokens[index - 1], in: all), isCutAfter: index + 1 < tokens.count && isHole(tokens[index + 1], in: all)))
+                }
+            } else if names && SpellingNames.declares(before) {
+                let name = String(text.trimmed().prefix(while: { $0.isLetter || $0.isDigit || $0 == '_' }))
+                if !name.isEmpty {
+                    let lead = text.toArray().firstIndex(where: { !$0.isWhitespace }) ?? 0
+                    made.append(SpellingPart(line: number, column: token.start + lead, name, .Name))
+                }
+            }
+
+            if !text.trimmed().isEmpty {
+                before = text.trimmed()
+            }
+        }
+
+        return made
+    }
+
+    // What a string interpolates begins with `\(` and ends with `)`.
+    static fn isHole(_ token: Anbu.Controls.Advanced.CodeToken, in all: Char[]) -> Bool {
+        let text = String(all[token.start..<token.end])
+        return token.scope.name == "constant.character.escape" && (text == "\\(" || text == ")")
+    }
+}

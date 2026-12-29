@@ -141,6 +141,7 @@ public final class DenApp {
     let moduleMoves: ModuleMoves
     let finder: FindNavigator
     let todos: TodoNavigator
+    let spelling: Spelling
 
     // Getting round by what the code means: what a name is to others, what
     // the file shown declares, what the compiler knows written into it, the
@@ -409,6 +410,7 @@ public final class DenApp {
         moduleMoves = ModuleMoves()
         finder = FindNavigator(project: opened)
         todos = TodoNavigator(project: opened)
+        spelling = Spelling(project: opened)
         libraries = LibraryIndex(project: opened)
         diagrams = Diagrams(project: opened)
         documentation = DocumentationBrowser(project: opened, console: console)
@@ -431,7 +433,7 @@ public final class DenApp {
         compiled = CompiledCode(project: opened, console: console)
         profiler = Profiler(project: opened)
         markups = MarkupSupports(project: opened)
-        parts = [builder, debugger, moduleMoves, finder, todos, markups, relations, bookmarks, libraries, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, heap, gauges, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
+        parts = [builder, debugger, moduleMoves, finder, todos, spelling, markups, relations, bookmarks, libraries, diagrams, documentation, canvas, schemes, tests, sable, fileActions, destinations, packages, toolchains, repl, terminal, scratches, notebooks, requests, heap, gauges, profiler, benchmarks, fuzzing, archives, archiveMaker, crashes, compiled, navigator, repository]
     }
 
     // Where the view's source is, for `--hot-reload` to read: the `ui` folder
@@ -562,6 +564,7 @@ public final class DenApp {
     fn start(_ application: UiApplication) {
         self.application = application
         let platform = application.platform
+        spelling.use(platform.spelling)
         let window = application.window
         if sizesToScreen {
             sizeToScreen(window, platform)
@@ -662,6 +665,7 @@ public final class DenApp {
         issues.open = { path, line, column in app.open(path, line: line, column: column) }
         issues.format = { issue in app.format(issue) }
         finder.open = { path, line, column in app.open(path, line: line, column: column) }
+        spelling.log = { text, kind in app.console.write(text, kind: kind) }
         todos.open = { path, line, column in app.open(path, line: line, column: column) }
         builder.began = { run in
             if (run.isProgram || run.command.runsTests) && app.settings.isOn("build.showsConsole") {
@@ -906,6 +910,7 @@ public final class DenApp {
             useQuickActions(in: view)
             marks = view.createDecorations()
             issueBadges = view.createDecorations()
+            spelling.set = view.createDecorations()
             codeNotes.hints = view.createDecorations()
             badgeByPress(in: view)
             view.glyphMargin = true

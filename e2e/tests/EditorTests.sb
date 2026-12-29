@@ -1,11 +1,43 @@
 module DenEndToEnd
 
+import Platform.Headless
 import Den.Workspace
 import Sable.IO
 
 // Editing a file.
 struct EditorTests {
     static fn all() -> EndToEndTest[] => [
+        EndToEndTest("editor.spelling") { den in
+            den.spelling = HeadlessSpellChecker(knowing: ["words", "here", "said", "again", "count"], suggesting: ["wrods": ["words"]])
+            let text = "module App\n\n// Wrods here, helo said wrods again.\nfn count() { }\n"
+            let folder = den.home.program("app", main: text)
+            let list = WholePath.joined(folder, ".den/words.txt")
+            try den.start([folder, "--open", WholePath.joined(folder, "src/main.sb")])
+            let wrong = { () in EditorTests.misspelled(den) }
+            try den.wait("the misspelled words are underlined") { wrong() == ["Wrods", "helo", "wrods"] }
+            try den.goTo(line: 3)
+            for _ in 0..<5 {
+                try den.press("Right")
+            }
+
+            try den.run("quickFix")
+            try den.click(.menuItem("Change to 'words'"))
+            try den.wait("it is put right, and the rest still marked") { den.editorText.contains("// words here") && wrong() == ["helo", "wrods"] }
+            try den.press("Ctrl+Z")
+            try den.wait("Undo takes it back") { den.editorText == text && wrong().count == 3 }
+            try den.goTo(line: 3)
+            for _ in 0..<5 {
+                try den.press("Right")
+            }
+
+            try den.run("quickFix")
+            try den.click(.menuItem("Learn 'Wrods' for This Project"))
+            try den.wait("the project has it, and it is wrong nowhere") { den.home.text(of: list) == "Wrods\n" && wrong() == ["helo"] }
+            try den.run("issuesNavigator")
+            try den.expect(.text("No Issues"))
+            den.home.write("helo\nWrods\n", to: list)
+            try den.wait("a word another person learned is known too") { wrong().isEmpty }
+        },
         EndToEndTest("editor.type-save-undo") { den in
             let file = try EditorTests.open(den)
             den.type("x")
@@ -41,6 +73,21 @@ struct EditorTests {
             try den.expect(.css("color-editor"))
         },
         // Anbu's own language server answers here, no stand-in.
+        EndToEndTest("editor.a-colour-in-an-attribute") { den in
+            let page = "<Panel style=\"color: #3366ff\" class=\"bg-[#00aa55]\"/>\n"
+            let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", "module App\n"), ("ui/page.axml", page)])
+            try den.start([folder, "--open", WholePath.joined(folder, "ui/page.axml")])
+            try den.wait("the document is in the editor") { den.editorText == page }
+            try den.expect(.css("code-editor.code code-token.inlay.code-color"))
+            // In the class: the one in the style comes before it.
+            try den.goTo(line: 1)
+            for _ in 0..<44 {
+                try den.press("Right")
+            }
+
+            try den.run("editColor")
+            try den.expect(.css("color-editor"))
+        },
         EndToEndTest("editor.a-design-token") { den in
             let sheet = ":root { --den-ink: #111111; }\n:root.theme-dark { --den-ink: #eeeeee; }\nbutton { color: var(--den-ink); border-color: var(--den-imk); }\n"
             let program = "module App\n\nlet name: String = \"--den-ink\"\n"
@@ -151,5 +198,21 @@ struct EditorTests {
         try den.click(.css("code-editor.code"))
         try den.press("Ctrl+Home")
         return WholePath.joined(folder, "src/main.sb")
+    }
+
+    // The words underlined for their spelling, in order.
+    static fn misspelled(_ den: DenDriver) -> String[] {
+        guard let view = den.editor else {
+            return []
+        }
+
+        var made: String[] = []
+        for line in 0..<view.buffer.lineCount {
+            for each in view.decorations(on: line) where each.squiggleClass == "misspelled" {
+                made.append(view.buffer.slice(from: each.range.start, to: each.range.end))
+            }
+        }
+
+        return made
     }
 }

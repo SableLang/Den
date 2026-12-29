@@ -169,6 +169,14 @@ seconds; the bar under the editor says so.
   comments the selected lines, in the way of the part they are in, or takes
   the comment out; Editor ▸
   Structure, Selection, Transformations and Code Folding.
+- **Spelling:** a misspelled word has a green wave under it, in comments,
+  strings, Markdown and the names a file declares, as your system's dictionaries
+  have it. With the caret on it, ⇧⌘. suggests what it may be; for a name, that
+  renames it everywhere. The same menu learns the word, for you or for the
+  project: those go in `.den/words.txt`, to share by committing. Names the
+  project declares are never wrong in a comment. Settings ▸ Editor turns it off
+  and says the language, English by default. On Linux it needs Enchant and a
+  dictionary (`apt install libenchant-2-2 hunspell-en-us`).
 - **Refactoring** (the Refactor menu, a right-click, or **Refactor This**, ⌃T,
   for all that can be done at the caret or the selection):
 
@@ -737,7 +745,7 @@ and Den leaves the file alone until you put it right.
 | `~/.den/themes/` | your editor themes, one file each |
 | `~/.den/scratches/` | scratch files |
 | `archives` in Den's data folder (`~/Library/Application Support/SableLang/Den` on a Mac) | the programs you archived |
-| `.den/settings`, `.den/snippets/`, `.den/templates/` in a project | the project's settings, snippets and file templates, to commit |
+| `.den/settings`, `.den/words.txt`, `.den/snippets/`, `.den/templates/` in a project | the project's settings, words for the spell check, snippets and file templates, to commit |
 | `target/den/`, `target/notebook/` in a project | the REPL's history and the notebooks' packages |
 
 ## Command line
@@ -810,9 +818,7 @@ Each has an issue with what it will take.
 
 - **The window:** the History inspector.
 - **Editor:** split editors and Open to the Side
-  ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block. Spell
-  checking ([#262](https://github.com/SableLang/Den/issues/262)), which waits
-  for [Platform#1121](https://github.com/SableLang/Platform/issues/1121).
+  ([#87](https://github.com/SableLang/Den/issues/87)); in Vim's keys, macros, marks and visual block.
 - **Refactoring** ([#84](https://github.com/SableLang/Den/issues/84)): Safe
   Delete, moving a declaration to another module or by dragging it in the
   structure, Move Type from the navigator, generating a test, and refactoring

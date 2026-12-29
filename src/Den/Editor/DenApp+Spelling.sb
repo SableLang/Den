@@ -1,0 +1,107 @@
+module Den
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Den.Toolchain
+import Den.Workspace
+import Sable.Drawing
+
+// What can be done with a misspelled word, where the code actions are asked
+// for: put right, a declared name everywhere it is used; or learned, by the
+// project or by the person.
+// Workaround: https://github.com/SableLang/Anbu/issues/4115
+// (https://github.com/SableLang/Den/issues/266): a code action can only edit
+// the text, so this menu is Den's own.
+extension DenApp {
+    // Whether the caret is at a misspelled word, whose menu is then opened.
+    fn showSpelling(in view: CodeEditor) -> Bool {
+        guard let shown = showing, let word = spelling.word(at: view.caret, in: view) else {
+            return false
+        }
+
+        let app = self
+        let version = view.buffer.version
+        spelling.suggest(word.text) { found in
+            // Of another text by now.
+            if app.showing === shown && view.buffer.version == version {
+                app.showSpelling(of: word, found, in: view, shown)
+            }
+        }
+
+        return true
+    }
+
+    fn showSpelling(of word: SpellingWord, _ found: String[], in view: CodeEditor, _ shown: OpenDocument) {
+        guard let document = view.document else {
+            return
+        }
+
+        for each in document.root.children.toArray() where each.hasClass("spelling-menu") {
+            document.root.remove(each)
+        }
+
+        let app = self
+        let menu = ContextMenu(classes: ["spelling-menu"])
+        let add = { (label: String, act: @escaping () -> Void) in
+            let item = MenuItem(label: label)
+            EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in act() }
+            menu.append(item)
+        }
+
+        for each in found.prefix(6) {
+            let isName = !word.name.isEmpty
+            add(isName ? "Rename to '\(word.name(with: each))'" : "Change to '\(each)'") { () in
+                if isName {
+                    app.rename(word, to: word.name(with: each), in: view, shown)
+                } else {
+                    view.applyEdits([CodeTextEdit(range: TextRange(start: TextPosition(line: word.line, column: word.column), end: TextPosition(line: word.line, column: word.end)), text: each)])
+                }
+
+                document.focus(view)
+            }
+        }
+
+        if hasProject {
+            add("Learn '\(word.text)' for This Project") { () in
+                app.spelling.learnForProject(word.text)
+                document.focus(view)
+            }
+        }
+
+        add("Learn '\(word.text)' for Me") { () in
+            app.spelling.learnForMe(word.text)
+            document.focus(view)
+        }
+
+        add("More Actions…") { () in app.showCodeActions(in: view) }
+        let at = view.toScreen(TextPosition(line: word.line, column: word.column))
+        menu.open(at: PointF(x: at.x, y: at.y + view.rowHeight), in: document)
+    }
+
+    // A misspelled name put right wherever it is used, as Rename does.
+    fn rename(_ word: SpellingWord, to name: String, in view: CodeEditor, _ shown: OpenDocument) {
+        guard let support = support(for: shown), let running = support.server, running.isRunning else {
+            console.write("Not renamed: the language server is not running", kind: "warning")
+            return
+        }
+
+        let app = self
+        support.tell(shown)
+        renaming.server = running
+        ask(running, shown.path, support.place(TextPosition(line: word.line, column: word.nameColumn), in: view.buffer), from: word.name, to: name, previewing: false, accepted: { () in }) { why in
+            app.console.write("Not renamed: \(why)", kind: "warning")
+        }
+    }
+
+    // The services' own, in the editor's menu.
+    fn showCodeActions(in view: CodeEditor) {
+        let support = support(for: showing)
+        support?.wantsActions = true
+        view.document?.focus(view)
+        view.showCodeActions()
+        support?.services.scheduler.flush()
+        support?.wantsActions = false
+    }
+}

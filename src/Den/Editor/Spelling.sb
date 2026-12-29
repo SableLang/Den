@@ -1,0 +1,285 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Workspace
+import Platform
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+// The spelling of the file shown: the words of its comments, its strings and
+// the names it declares that the system's checker (`Platform.spelling`) does
+// not know, underlined and in no list. The checker is asked in a task, a
+// moment after the typing stops. Left alone are the names the project
+// declares, and the words of its dictionary, `.den/words.txt`.
+final class Spelling: ProjectPart {
+    static let pause: Duration = .milliseconds(400)
+
+    var checker: (any SpellChecker)? = none
+    var isOn: Bool = false
+    var language: String = ""
+    var set: CodeDecorationSet? = none
+    var log: ((String, String) -> Void)? = none
+
+    // Whether the system has a checker, for Settings to say.
+    let isThere: Signal<Bool> = Signal(true)
+
+    var project: Project
+    var list: SpellingList = SpellingList("")
+    var names: Set<String> = Set()
+
+    // What was learned here for the person, whom the system keeps it for.
+    var learned: SpellingList = SpellingList("")
+
+    // What the checker said so far, and in which round: a setting, a project
+    // or a word learned begins another.
+    var check: SpellingCheck = SpellingCheck()
+    var round: Int = 0
+    var complaint: String = ""
+
+    // The words underlined, as the set's decorations are in order, and the
+    // text they are of.
+    var words: SpellingWord[] = []
+    var shownPath: String = ""
+    var shownVersion: Int = -1
+    var shownRound: Int = -1
+    var seenVersion: Int = -1
+    var editedAt: Instant = .origin
+
+    var isBusy: Bool = false
+    let answers: ConcurrentQueue<SpellingMarks> = ConcurrentQueue()
+    let read: ConcurrentQueue<(String, Set<String>)> = ConcurrentQueue()
+    let offers: ConcurrentQueue<(Int, String[])> = ConcurrentQueue()
+    var asked: Int = 0
+    var offered: ((String[]) -> Void)? = none
+
+    init(project: Project) {
+        self.project = project
+    }
+
+    fn use(_ found: (any SpellChecker)?) {
+        checker = found
+        isThere.value = found != none
+        round += 1
+    }
+
+    fn use(on: Bool, language wanted: String) {
+        if on == isOn && wanted == language {
+            return
+        }
+
+        isOn = on
+        if wanted != language {
+            check = SpellingCheck()
+        }
+
+        language = wanted
+        complaint = ""
+        round += 1
+        readNames()
+    }
+
+    // ---- The project's words ---------------------------------------------------------------
+
+    var file: FilePath => project.root.appending(SpellingList.path)
+
+    fn show(_ opened: Project) {
+        project = opened
+        names = Set()
+        readList()
+        readNames()
+    }
+
+    fn readList() {
+        list = SpellingList((try? File.read(file)) ?? "")
+        round += 1
+    }
+
+    // The names the project declares, read off the frame loop.
+    fn readNames() {
+        if !isOn || checker == none || (!project.isPackage && !project.isWorkspace) {
+            return
+        }
+
+        let (root, read) = (project.root, self.read)
+        _ = Task.spawn {
+            read.enqueue(("\(root)", SpellingNames.find(under: root)))
+        }
+    }
+
+    // Files changed outside Den or saved in it: their names are put with the
+    // others. Those that went stay known until the project is opened again.
+    fn follow(_ changes: ProjectChange[]) {
+        if changes.contains(where: { WholePath.slashed($0.path).hasSuffix("/\(SpellingList.path)") }) {
+            readList()
+        }
+
+        if changes.contains(where: { $0.kind == .Rescan }) {
+            readNames()
+            return
+        }
+
+        for change in changes where change.path.hasSuffix(".sb") {
+            for name in SpellingNames.find(in: (try? File.read(FilePath(change.path))) ?? "") {
+                names.insert(name)
+            }
+        }
+    }
+
+    fn close() { }
+
+    // ---- The file shown ------------------------------------------------------------------------
+
+    // Once a frame, with the file in the editor.
+    fn follow(_ shown: OpenDocument, in view: CodeEditor) {
+        if !isOn || checker == none || shown.isReadOnly || shown.isLarge || !shown.isText || !SpellingMarks.reads(shown.path) {
+            clear()
+            return
+        }
+
+        let version = view.buffer.version
+        if shown.path != shownPath {
+            clear()
+            shownPath = shown.path
+            seenVersion = version
+            editedAt = .origin
+        } else if version != seenVersion {
+            seenVersion = version
+            editedAt = .now()
+        }
+
+        if isBusy || (version == shownVersion && round == shownRound) || Instant.now() - editedAt < Spelling.pause {
+            return
+        }
+
+        guard let checker = self.checker else {
+            return
+        }
+
+        isBusy = true
+        let (path, lines, round, answers, list, names, learned) = (shown.path, view.buffer.lines, self.round, self.answers, self.list, self.names, self.learned)
+        let language = self.language.isEmpty ? none : self.language as String?
+        let before = check
+        _ = Task.spawn {
+            var check = before
+            var found: SpellingWord[] = []
+            var problem = ""
+            let own = path.hasSuffix(".sb") ? Set(SpellingNames.find(in: lines.joined(separator: "\n"))) : Set<String>()
+            do {
+                found = try check.wrong(in: SpellingMarks.words(of: lines, in: path, isOwn: { names.contains($0) || own.contains($0) }), isKnown: { SpellingTerms.contains($0) || list.contains($0) || learned.contains($0) }) { text in try checker.misspellings(in: text, language: language) }
+            } catch {
+                problem = "\(error)"
+            }
+
+            answers.enqueue(SpellingMarks(path: path, version: version, round: round, words: found, check: check, problem: problem))
+        }
+    }
+
+    fn clear() {
+        if !shownPath.isEmpty {
+            shownPath = ""
+            shownVersion = -1
+            words = []
+            set?.clear()
+        }
+    }
+
+    // Once a frame: what the tasks found.
+    fn poll() {
+        while let (root, found) = read.dequeue() {
+            if root == "\(project.root)" {
+                names = found
+                round += 1
+            }
+        }
+
+        while let made = answers.dequeue() {
+            isBusy = false
+            if made.round == round {
+                check = made.check
+                complain(made.problem)
+            }
+
+            // Of a text since typed in, or of another file: asked again.
+            if made.path == shownPath && made.version == seenVersion {
+                shownVersion = made.version
+                shownRound = made.round
+                words = made.words
+                set?.set(made.words.map { word in
+                    CodeDecoration(range: TextRange(start: TextPosition(line: word.line, column: word.column), end: TextPosition(line: word.line, column: word.end)), squiggleClass: "misspelled", hoverMessage: "'\(word.text)' is in no dictionary. ⇧⌘. has suggestions")
+                }.toArray())
+            }
+        }
+
+        while let (number, found) = offers.dequeue() {
+            if number == asked, let tell = offered {
+                offered = none
+                tell(found)
+            }
+        }
+    }
+
+    // Said once, not at every word typed.
+    fn complain(_ problem: String) {
+        if problem != complaint && !problem.isEmpty {
+            log?("Spelling is not checked: \(problem)", "warning")
+        }
+
+        complaint = problem
+    }
+
+    // The misspelled word at a place of the file shown; none in a text that
+    // was typed in since it was checked.
+    fn word(at place: TextPosition, in view: CodeEditor) -> SpellingWord? {
+        if view.buffer.version != shownVersion {
+            return none
+        }
+
+        return words.first(where: { $0.line == place.line && $0.column <= place.column && place.column <= $0.end })
+    }
+
+    // ---- A word ----------------------------------------------------------------------------------
+
+    // What it may have been meant to be, told in a later frame.
+    fn suggest(_ word: String, _ then: @escaping (String[]) -> Void) {
+        guard let checker = self.checker else {
+            return
+        }
+
+        asked += 1
+        offered = then
+        let (number, offers) = (asked, self.offers)
+        let language = self.language.isEmpty ? none : self.language as String?
+        _ = Task.spawn {
+            offers.enqueue((number, (try? checker.suggestions(for: word, language: language)) ?? []))
+        }
+    }
+
+    // Puts it in the person's own dictionary, the system's.
+    fn learnForMe(_ word: String) {
+        guard let checker = self.checker else {
+            return
+        }
+
+        learned.add(word)
+        round += 1
+        let language = self.language.isEmpty ? none : self.language as String?
+        _ = Task.spawn {
+            try? checker.learn(word, language: language)
+        }
+    }
+
+    // Puts it in the project's, as its file is now.
+    fn learnForProject(_ word: String) {
+        readList()
+        list.add(word)
+        do {
+            try Directory.create(file.parent!, recursive: true)
+            try File.write(file, list.text)
+        } catch {
+            log?("'\(word)' was not learned: \(file) could not be written: \(error)", "error")
+        }
+    }
+}

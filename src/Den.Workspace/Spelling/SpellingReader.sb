@@ -1,0 +1,197 @@
+module Den.Workspace
+
+/// Finds the words of a file that are to be checked for their spelling, a
+/// part of a line at a time, in order. Left out are what is no word of
+/// anybody's language: addresses, paths and code (`a.b`, `a/b`, `x_y`),
+/// what stands between backticks or in an example, words with a digit, in
+/// capitals, or of three letters or fewer. A name is split at its capitals,
+/// digits and underscores.
+///
+/// ```sable
+/// var reader = SpellingReader()
+/// let of = { (text: String, kind: SpellingKind) in
+///     var one = SpellingReader()
+///     return one.words(in: SpellingPart(line: 0, column: 0, text, kind)).map { $0.text }
+/// }
+///
+/// assert(of("// The wrod's here, see https://a.b/helo or `helo` (twice).", .Prose) == ["wrod", "here", "twice"])
+/// assert(of("// src/helo.sb, a.helo, helo_you, JSON, URLs, utf8 and well-knwon", .Prose) == ["well", "knwon"])
+/// assert(of("// A CodeBufer is it", .Prose) == ["Code", "Bufer"])
+/// assert(of("maxLineLenght2_andMore", .Name) == ["Line", "Lenght", "More"])
+/// assert(reader.words(in: SpellingPart(line: 0, column: 4, "myWrod", .Name)) == [SpellingWord(line: 0, column: 6, "Wrod", name: "myWrod", nameColumn: 4)])
+///
+/// // A name of the project's own is right wherever it is said.
+/// let said = SpellingPart(line: 0, column: 0, "// The totalLenght of a Lenght", .Prose)
+/// assert(reader.words(in: said, isOwn: { $0 == "totalLenght" }).map({ $0.column }) == [24])
+///
+/// // An example is code.
+/// let lines = ["/// Some prose", "/// ```sable", "/// let helo = 1", "/// ```", "/// Agian"]
+/// let found = lines.map { reader.words(in: SpellingPart(line: 0, column: 0, $0, .Prose)).map { $0.text } }
+/// assert(found == [["Some", "prose"], [], [], [], ["Agian"]])
+///
+/// // Half a word, beside what a string interpolates.
+/// assert(reader.words(in: SpellingPart(line: 0, column: 0, "ension of", .Text, isCutBefore: true)).isEmpty)
+/// ```
+public struct SpellingReader: Sendable {
+    // Whether an example of a document is being read.
+    var isInExample: Bool = false
+
+    public init() { }
+
+    /// The words of the next part, in order. `isOwn` is whether a word is a
+    /// name of the project's, which only its declaration can have misspelled.
+    public mutating fn words(in part: SpellingPart, isOwn: (String) -> Bool = { _ in false }) -> SpellingWord[] {
+        let all = part.text.toArray()
+        if part.kind == .Name {
+            return SpellingReader.split(all, from: 0, to: all.count, of: part, isName: true)
+        }
+
+        if part.kind == .Prose && SpellingReader.isFence(all) {
+            isInExample = !isInExample
+            return []
+        }
+
+        return isInExample && part.kind == .Prose ? [] : SpellingReader.prose(all, of: part, isOwn)
+    }
+
+    /// The code after a comment ends its example, whether it was closed.
+    public mutating fn endComment() {
+        isInExample = false
+    }
+
+    // Whether a line is the one an example begins or ends with.
+    static fn isFence(_ all: Char[]) -> Bool {
+        let text = String(all[0..<all.count]).trimmed()
+        let said = text.hasPrefix("///") ? String(text.dropFirst(3)).trimmed() : text
+        return said.hasPrefix("```")
+    }
+
+    static fn prose(_ all: Char[], of part: SpellingPart, _ isOwn: (String) -> Bool) -> SpellingWord[] {
+        var made: SpellingWord[] = []
+        var isCode = false
+        var at = 0
+        while at < all.count {
+            if all[at] == '`' {
+                isCode = !isCode && all[(at + 1)...].contains('`')
+                at += 1
+                continue
+            }
+
+            if isCode || isBetween(all[at]) {
+                at += 1
+                continue
+            }
+
+            let start = at
+            while at < all.count && all[at] != '`' && !isBetween(all[at]) {
+                at += 1
+            }
+
+            if (start == 0 && part.isCutBefore) || (at == all.count && part.isCutAfter) {
+                continue
+            }
+
+            made.append(contentsOf: chunk(all, from: start, to: at, of: part, isOwn))
+        }
+
+        return made
+    }
+
+    // The words of what stands between two spaces: none where that is an
+    // address, a path or code.
+    static fn chunk(_ all: Char[], from: Int, to: Int, of part: SpellingPart, _ isOwn: (String) -> Bool) -> SpellingWord[] {
+        // A flag of a command.
+        if all[from] == '-' && to > from + 1 && all[from + 1] != ' ' {
+            return []
+        }
+
+        var start = from
+        var end = to
+        while start < end && isMark(all[start]) {
+            start += 1
+        }
+
+        while end > start && isMark(all[end - 1]) {
+            end -= 1
+        }
+
+        if !all[start..<end].allSatisfy({ $0.isLetter || $0 == '-' || isApostrophe($0) }) {
+            return []
+        }
+
+        var made: SpellingWord[] = []
+        var at = start
+        while at < end {
+            if all[at] == '-' {
+                at += 1
+                continue
+            }
+
+            let begin = at
+            while at < end && all[at] != '-' {
+                at += 1
+            }
+
+            // `Den's` is of Den.
+            var last = at
+            if last - begin > 2 && all[last - 1] == 's' && isApostrophe(all[last - 2]) {
+                last -= 2
+            }
+
+            if !isOwn(String(all[begin..<last])) {
+                made.append(contentsOf: split(all, from: begin, to: last, of: part, isName: false))
+            }
+        }
+
+        return made
+    }
+
+    // A name's words, or a word that may be a name: `CodeBuffer`.
+    static fn split(_ all: Char[], from: Int, to: Int, of part: SpellingPart, isName: Bool) -> SpellingWord[] {
+        var made: SpellingWord[] = []
+        var at = from
+        while at < to {
+            if !isInWord(all[at]) {
+                at += 1
+                continue
+            }
+
+            let start = at
+            at += 1
+            while at < to && isInWord(all[at]) {
+                // `fileName`, and `JSONFile`: a capital begins a word after
+                // a small letter, or before one.
+                if all[at].isUppercase && (!all[at - 1].isUppercase || (at + 1 < to && all[at + 1].isLowercase && !(at + 2 == to && all[at + 1] == 's'))) {
+                    break
+                }
+
+                at += 1
+            }
+
+            // Beside a digit it is a unit or a version: `utf8`, `2nd`.
+            let isNumbered = !isName && ((start > from && all[start - 1].isDigit) || (at < to && all[at].isDigit))
+            let word = all[start..<at]
+            if word.count > 3 && !isNumbered && !isCapitals(word) {
+                let text = String(word)
+                made.append(isName ? SpellingWord(line: part.line, column: part.column + start, text, name: part.text, nameColumn: part.column) : SpellingWord(line: part.line, column: part.column + start, text))
+            }
+        }
+
+        return made
+    }
+
+    // `JSON`, and `URLs`.
+    static fn isCapitals(_ word: Char[:]) -> Bool {
+        let body = word[word.endIndex - 1] == 's' ? word.dropLast(1) : word
+        return body.allSatisfy { $0.isUppercase }
+    }
+
+    static fn isInWord(_ character: Char) -> Bool => character.isLetter || isApostrophe(character)
+    static fn isApostrophe(_ character: Char) -> Bool => character == '\'' || character == '’'
+
+    // What parts two words, with no space beside it or with one.
+    static fn isBetween(_ character: Char) -> Bool => character.isWhitespace || ",;!?\"“”„«»—–…[]".contains(character)
+
+    // What may stand at a word's either side.
+    static fn isMark(_ character: Char) -> Bool => "().:*'’‘".contains(character)
+}

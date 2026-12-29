@@ -1,0 +1,55 @@
+module Den.Workspace
+
+import Sable.Collections
+
+/// Asks a checker about the words it has not said anything of yet, all of
+/// them at once, and keeps what it said: a file typed in is then checked by
+/// its new words alone.
+///
+/// ```sable
+/// var check = SpellingCheck()
+/// let words = ["Some", "wrod", "some", "wrod"].enumerated().map { SpellingWord(line: $0.0, column: 0, $0.1) }.toArray()
+/// var asked: String[] = []
+/// let ask = { (text: String) throws in
+///     asked.append(text)
+///     let start = text.hasSuffix("wrod") ? text.utf8Count - 4 : text.utf8Count
+///     return [String.Index(utf8Offset: start)..<String.Index(utf8Offset: text.utf8Count)]
+/// }
+/// assert((try! check.wrong(in: words, isKnown: { $0 == "some" }, ask)).map { $0.line } == [1, 3] && asked == ["Some\nwrod"])
+/// assert((try! check.wrong(in: words, isKnown: { $0 == "wrod" }, ask)).isEmpty && asked == ["Some\nwrod", "some"])
+/// ```
+public struct SpellingCheck: Sendable {
+    var said: [String: Bool] = [:]
+
+    public init() { }
+
+    /// The words that are wrong, but for those that are known.
+    public mutating fn wrong(in words: SpellingWord[], isKnown: (String) -> Bool, _ ask: (String) throws -> Range<String.Index>[]) throws -> SpellingWord[] {
+        var asked: Set<String> = Set()
+        var new: String[] = []
+        var left: SpellingWord[] = []
+        for word in words where !isKnown(word.text) {
+            left.append(word)
+            if said[word.text] == none && asked.insert(word.text) {
+                new.append(word.text)
+            }
+        }
+
+        if !new.isEmpty {
+            let found = try ask(new.joined(separator: "\n"))
+            var start = 0
+            var at = 0
+            for word in new {
+                let end = start + word.utf8Count
+                while at < found.count && found[at].upperBound.utf8Offset <= start {
+                    at += 1
+                }
+
+                said[word] = at < found.count && found[at].lowerBound.utf8Offset < end
+                start = end + 1
+            }
+        }
+
+        return left.filter { said[$0.text] ?? false }
+    }
+}

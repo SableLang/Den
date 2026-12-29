@@ -7,10 +7,6 @@ import Sable.Drawing
 import Sable.Serialize.Json
 
 // What the editor asks of Anbu's language server for markup and stylesheets.
-// The colours are Den's own reading (MarkupTokens), as the server leaves out
-// those of a document's attributes. A workaround:
-// https://github.com/SableLang/Anbu/issues/4110,
-// https://github.com/SableLang/Den/issues/258.
 extension LanguageSupport {
     // What a name starts with, or an element, an attribute, a class after.
     static var markupTriggers: String => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-<@.#:\" "
@@ -74,7 +70,14 @@ extension LanguageSupport {
             }
         }
 
-        services.colors = { buffer, query, reply in reply.succeed(support.colours(in: buffer)) }
+        services.colors = { buffer, query, reply in
+            support.ask("textDocument/documentColor", buffer, reply, [], otherwise: []) { answer, document in
+                let found = support.colours(in: answer, of: document.buffer)
+                support.coloursShown = (document.path, query.version, found)
+                return found
+            }
+        }
+
         services.completionTriggerCharacters = LanguageSupport.markupTriggers
         services.completion = { buffer, query, reply in
             let more = support.moreCompletions?(buffer, query.position, SnippetPlace.all) ?? []
@@ -182,31 +185,29 @@ extension LanguageSupport {
 
     // ---- Colours ------------------------------------------------------------
 
-    // The colours a file writes and the tokens it uses that are colours, in
-    // the theme Den is shown in.
-    fn colours(in buffer: CodeBuffer) -> CodeColor[] {
-        var made: CodeColor[] = []
+    // The colours a file writes and the tokens it uses that are colours, as
+    // the server says them, in the theme Den is shown in.
+    fn colours(in answer: JsonValue, of buffer: CodeBuffer) -> CodeColor[] {
         let dark = showsDark?() ?? false
-        for number in 0..<buffer.lineCount {
-            let line = buffer.line(number)
-            for (start, end) in WrittenColor.places(in: line) {
-                if let color = Color.parse(line.slice(from: start, to: end)) {
-                    made.append(CodeColor(range: TextRange(start: TextPosition(line: number, column: start), end: TextPosition(line: number, column: end)), color: color))
-                }
+        var made: CodeColor[] = []
+        for each in answer.items ?? [] {
+            if let said = (dark ? each["darkColor"] : none) ?? each["color"] {
+                made.append(CodeColor(range: range(.read(each["range"]), in: buffer), color: LanguageSupport.colour(said)))
             }
         }
 
-        if let store = tokens {
-            // From the text as it is: the index has it a frame later.
-            for each in StyleTokenReader.tokens(in: buffer.text) where !each.isDeclaration {
-                if let value = store.index.value(of: each.name, dark: dark), let color = Color.parse(value) {
-                    let start = TextPosition(line: each.line, column: each.column)
-                    made.append(CodeColor(range: TextRange(start: start, end: start.at(column: each.column + each.name.count)), color: color))
-                }
-            }
-        }
-
-        made.sort(by: { a, b in a.range.start < b.range.start })
         return made
+    }
+
+    static fn colour(_ said: JsonValue) -> Color {
+        let part = { (name: String) -> F32 in
+            guard let given = said[name], case .Number(let value) = given else {
+                return 0
+            }
+
+            return F32(value)
+        }
+
+        return Color(r: part("red"), g: part("green"), b: part("blue"), a: part("alpha"))
     }
 }
