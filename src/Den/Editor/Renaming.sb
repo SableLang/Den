@@ -4,6 +4,7 @@ import Anbu.Controls.Advanced
 import Anbu.Reactive
 import Den.Toolchain
 import Den.Workspace
+import Sable.Concurrency
 
 // A rename across the project (DenApp+Rename): the plan shown in the
 // preview, its ticks, and the rename last made, to undo as one.
@@ -18,6 +19,12 @@ final class Renaming {
     // The question while the server works it out, to stop it by.
     var question: Int? = none
     var server: LanguageServer? = none
+
+    // A module's rename as it is worked out off the frame loop, by the number
+    // it was asked under, and who is told of it.
+    let modules: ConcurrentQueue<(Int, ModuleRename)> = ConcurrentQueue()
+    var moduleTold: ((ModuleRename) -> Void)? = none
+    var asked: Int = 0
 
     // What is being worked out, as it is said once it is stopped.
     var called: String = "The rename"

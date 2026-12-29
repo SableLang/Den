@@ -111,6 +111,38 @@ struct RefactoringTests {
             try den.run("undo")
             try den.wait("one Undo takes it back in both") { den.editorText == main.text && den.home.text(of: other.path) == other.text }
         },
+        EndToEndTest("refactoring.a-module-renamed") { den in
+            let folder = den.home.program("app")
+            let at = { (path: String) in WholePath.joined(folder, path) }
+            let item = "module App.Stock\n\npublic struct Item { }\n"
+            let use = "module App\n\nimport App.Stock\n\n// Of App.Stock.\nlet one = App.Stock.Item()\n"
+            den.home.write(item, to: at("src/App.Stock/Item.sb"))
+            den.home.write(use, to: at("src/use.sb"))
+            try den.start([folder, "--open", "\(at("src/App.Stock/Item.sb")):1:10"])
+            try den.wait("its file is in the editor") { den.editorText == item }
+            for (name, why) in [("App", "there is a module App already"), ("App.Store", "")] {
+                try den.goTo(line: 1)
+                try den.press("End")
+                try den.run("rename")
+                try den.expect(.css("code-rename"))
+                try den.press("Ctrl+A")
+                den.type(name)
+                try den.press("Enter")
+                if !why.isEmpty {
+                    try den.expect(.text("Not renamed: \(why)"))
+                    try den.press("Escape")
+                    try den.expectNone(.css("code-rename"))
+                }
+            }
+
+            try den.expect(.css("rename-files"))
+            try den.click(.button("Rename"))
+            try den.wait("its folder has its name") { den.home.text(of: at("src/App.Store/Item.sb")) == item.replacing("App.Stock", with: "App.Store") && den.home.text(of: at("src/App.Stock/Item.sb")).isEmpty }
+            try den.wait("and so has every use") { den.home.text(of: at("src/use.sb")) == use.replacing("App.Stock", with: "App.Store") }
+            try den.run("undo")
+            try den.wait("one Undo takes it all back") { den.home.text(of: at("src/App.Stock/Item.sb")) == item && den.home.text(of: at("src/use.sb")) == use }
+            try den.wait("the folder too") { den.home.text(of: at("src/App.Store/Item.sb")).isEmpty }
+        },
     ]
 
     // The program in the editor, and a file of it that is not open.

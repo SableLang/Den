@@ -57,6 +57,11 @@ extension LanguageSupport {
         }
 
         services.prepareRename = { buffer, query, reply in
+            if let range = support.moduleRange(at: query.position, in: buffer) {
+                reply.succeed(range)
+                return
+            }
+
             support.ask("textDocument/prepareRename", buffer, reply, [support.at(query.position, buffer)], otherwise: none) { answer, document in
                 answer["range"].map { support.range(.read($0), in: document.buffer) }
             }

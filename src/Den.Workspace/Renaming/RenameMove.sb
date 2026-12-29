@@ -1,7 +1,11 @@
 module Den.Workspace
 
-/// A file a rename moves: one named after the type renamed, as Den's rule is
-/// that a type's file is named after it. It can be left where it is.
+/// A file or folder a rename moves: one named after the type or the module
+/// renamed. It can be left where it is.
+///
+/// ```sable
+/// assert(RenameMove(from: "/p/src/A", to: "/p/src/B").isFolder && !RenameMove(from: "/p/A.sb", to: "/p/B.sb").isFolder)
+/// ```
 @derive(Equatable, Debug)
 public struct RenameMove: Sendable {
     public let from: String
@@ -12,4 +16,7 @@ public struct RenameMove: Sendable {
         self.from = from
         self.to = to
     }
+
+    /// Whether it is a module's folder, and not a type's file.
+    public var isFolder: Bool => !to.hasSuffix(".sb")
 }

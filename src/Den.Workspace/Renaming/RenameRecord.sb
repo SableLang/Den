@@ -34,7 +34,8 @@ public struct RenameRecord: Sendable {
     public var befores: String[] = []
     public var afters: String[] = []
 
-    /// The file moved, as it was moved: from its old path to its new one.
+    /// The file or folder moved, as it was moved: from its old path to its
+    /// new one. The paths are those once it is moved.
     public var moved: RenameMove? = none
 
     /// The files it made, which undoing it takes away.
@@ -85,8 +86,8 @@ public struct RenameRecord: Sendable {
         var made = RenameRecord()
         for index in 0..<paths.count where failed.contains(paths[index]) {
             var path = paths[index]
-            if let moving = moved, isMovedBack, moving.to == path {
-                path = moving.from
+            if let moving = moved, isMovedBack, let back = WholePath.moved(path, from: moving.to, to: moving.from) {
+                path = back
             }
 
             made.add(path, before: befores[index], after: afters[index])

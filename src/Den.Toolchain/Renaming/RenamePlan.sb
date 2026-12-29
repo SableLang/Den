@@ -51,8 +51,9 @@ public struct RenamePlan: Sendable {
 
     /// Works a rename out from the server's edits, reading each file it
     /// touches as it is now. `asked` is the file's own rename, where that is
-    /// what was asked for and the type's follows: it is moved so.
-    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], asked: RenameMove? = none, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
+    /// what was asked for and the type's follows: it is moved so. A module's
+    /// rename moves nothing but what is `asked`.
+    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], asked: RenameMove? = none, isModule: Bool = false, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
         var plan = RenamePlan(from: oldName, to: newName)
         var paths: String[] = []
         for edit in edits where !paths.contains(edit.path) {
@@ -79,7 +80,7 @@ public struct RenamePlan: Sendable {
             }
 
             plan.files.append(file)
-            if name == "\(oldName).sb" && oldName != newName {
+            if name == "\(oldName).sb" && oldName != newName && !isModule {
                 let to = "\(path.prefix(path.count - name.count))\(newName).sb"
                 if read(to) == none {
                     plan.moving = RenameMove(from: path, to: to)
@@ -125,7 +126,7 @@ public struct RenamePlan: Sendable {
         get {
             let count = changes.count
             let placed = "\(places) place\(places == 1 ? "" : "s") in \(count) file\(count == 1 ? "" : "s")"
-            let moved = (moving?.isChosen ?? false) ? ", and its file renamed" : ""
+            let moved = (moving?.isChosen ?? false) ? ", and its \((moving?.isFolder ?? false) ? "folder" : "file") renamed" : ""
             return "Renamed \(oldName) to \(newName) in \(placed)\(moved)"
         }
     }

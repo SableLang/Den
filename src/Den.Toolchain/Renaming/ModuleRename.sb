@@ -1,0 +1,201 @@
+module Den.Toolchain
+
+import Den.Workspace
+import Sable.IO
+
+/// The rename of a module worked out from the text of the project's files:
+/// its `module` lines, every import of it, the names written with it in
+/// front and the manifests, the names in prose apart; and its folder, where
+/// that is named after it.
+///
+/// ```sable
+/// let files = [
+///     ("/w/shop/package.sb", "let manifest = Package {\n    modules: [.core(\"Shop.Stock\")],\n}\n"),
+///     ("/w/shop/src/Shop.Stock/Item.sb", "module Shop.Stock\n\npublic struct Item { }\n"),
+///     ("/w/till/package.sb", ""),
+///     ("/w/till/src/main.sb", "module Till\n\nimport Shop.Stock\n"),
+/// ]
+/// let made = ModuleRename(from: "Shop.Stock", to: "Shop.Store", files, root: "/w", exists: { _ in false })
+/// assert(made.problem.isEmpty && made.notes.isEmpty && made.edits.map { $0.path } == [files[0].0, files[1].0, files[3].0])
+/// assert(made.edits.allSatisfy { $0.text == "Shop.Store" } && made.edits[0].range.start == ServerPlace(line: 1, unit: 21))
+/// assert(made.moving == RenameMove(from: "/w/shop/src/Shop.Stock", to: "/w/shop/src/Shop.Store"))
+///
+/// let why = { (from: String, to: String) in ModuleRename(from: from, to: to, files, root: "/w", exists: { _ in true }).problem }
+/// assert(why("Shop.Stock", "Till") == "there is a module Till already")
+/// assert(why("Shop.Stock", "a b") == "'a b' is not a module's name")
+/// assert(why("Sable.IO", "Mine") == "Sable.IO is not a module of this project")
+/// assert(why("Shop.Stock", "Shop.Store") == "there is a folder shop/src/Shop.Store already")
+/// ```
+// Workaround: https://github.com/Rikarin/Sable/issues/6645
+// (https://github.com/SableLang/Den/issues/265).
+public struct ModuleRename: Sendable {
+    public var edits: ServerEdit[] = []
+
+    /// Its folder, where one is named after it.
+    public var moving: RenameMove? = none
+
+    /// Why it cannot be renamed; empty where it can.
+    public var problem: String = ""
+
+    /// What is left as it is, to be said.
+    public var notes: String[] = []
+
+    /// Of the project's files, each its path and text; `exists` is whether
+    /// there is a file or a folder by a path.
+    public init(from old: String, to new: String, _ files: (String, String)[], root: String, exists: (String) -> Bool) {
+        if !ModuleUses.isName(new) {
+            problem = "'\(new)' is not a module's name"
+            return
+        }
+
+        var owns: String[] = []
+        var known: String[] = []
+        var modules: [String: String] = [:]
+        for (path, text) in files where path.hasSuffix(".sb") {
+            let named = ModuleUses.imports(in: text)
+            known.append(contentsOf: named)
+            if let own = named.first, FileNaming.moduleLine(text) != none {
+                modules[path] = own
+                if own == old {
+                    owns.append(path)
+                }
+            }
+        }
+
+        if owns.isEmpty {
+            problem = "\(old) is not a module of this project"
+            return
+        }
+
+        if known.contains(new) {
+            problem = "there is a module \(new) already"
+            return
+        }
+
+        let packages = files.map { $0.0 }.filter { WholePath.name($0) == "package.sb" }.map { String($0.dropLast(11)) }
+        var homes: String[] = []
+        for path in owns {
+            let home = ModuleRename.home(of: path, packages, root: root)
+            if !homes.contains(home) {
+                homes.append(home)
+            }
+        }
+
+        if homes.count > 1 {
+            problem = "\(homes.map { WholePath.inside($0, of: root) ?? WholePath.name($0) }.joined(separator: " and ")) each have a module \(old), and which of them an import means is not known here"
+            return
+        }
+
+        let isType = !old.contains(".") && files.contains(where: { $0.0.hasSuffix(".sb") && TypeFile.declaration(of: old, in: $0.1) != none })
+        if isType {
+            notes.append("There is a type \(old) too: names written with \(old). in front stay as they are")
+        }
+
+        let uses = ModuleUses(of: old, known: known, isType: isType)
+        for (path, text) in files {
+            let found = uses.find(in: text, of: path)
+            if found.isEmpty {
+                continue
+            }
+
+            let lines = text.split("\n").map { String($0) }.toArray()
+            for use in found {
+                let start = ServerPlace(line: use.line, unit: Utf16Column.units(to: use.column, in: lines[use.line]))
+                let end = ServerPlace(line: use.line, unit: Utf16Column.units(to: use.column + old.count, in: lines[use.line]))
+                edits.append(ServerEdit(path: path, range: ServerRange(start: start, end: end), text: new, annotation: use.isProse ? "prose" : ""))
+            }
+        }
+
+        move(owns, of: old, to: new, modules, home: homes[0], root: root, exists: exists)
+    }
+
+    /// The files of a project that may name a module, each with its text:
+    /// that of its tab, in `open`, where it is open.
+    public static fn files(in root: FilePath, open: [String: String]) -> (String, String)[] {
+        var made: (String, String)[] = []
+        for entry in Project.files(in: root) where ModuleUses.reads(entry.path) {
+            if let text = open[entry.path] ?? (try? File.read(FilePath(entry.path))) {
+                made.append((entry.path, text))
+            }
+        }
+
+        return made
+    }
+
+    // The folder of the package a file is in, else the project's.
+    static fn home(of path: String, _ packages: String[], root: String) -> String {
+        var best = root
+        for each in packages where WholePath.isInside(path, each) && each.count > best.count {
+            best = each
+        }
+
+        return best
+    }
+
+    // Its folder goes with it, where there is one of its name and no other
+    // module's files are in it.
+    mutating fn move(_ owns: String[], of old: String, to new: String, _ modules: [String: String], home: String, root: String, exists: (String) -> Bool) {
+        var folders: String[] = []
+        for path in owns {
+            if let folder = ModuleRename.folder(of: path, named: old, in: home), !folders.contains(folder) {
+                folders.append(folder)
+            }
+        }
+
+        guard let folder = folders.first else {
+            return
+        }
+
+        let said = { (path: String) in WholePath.slashed(WholePath.inside(path, of: root) ?? path) }
+        if folders.count > 1 {
+            notes.append("Its folders keep their names, as there are several: \(folders.map(said).joined(separator: ", "))")
+            return
+        }
+
+        if modules.contains(where: { $0.1 != old && WholePath.isInside($0.0, folder) }) {
+            notes.append("\(said(folder)) keeps its name, as another module's files are in it too")
+            return
+        }
+
+        // `Shop.Stock`, or `Shop/Stock`.
+        let slashed = WholePath.slashed(folder)
+        let isOne = slashed.hasSuffix("/\(old)")
+        let to = "\(folder.dropLast(old.count))\(isOne ? new : new.replacing(".", with: folder.contains("\\") ? "\\" : "/"))"
+        if WholePath.isInside(to, folder) {
+            notes.append("\(said(folder)) keeps its name: it cannot go into itself")
+            return
+        }
+
+        if to.lowercased() != folder.lowercased() && exists(to) {
+            problem = "there is a folder \(said(to)) already"
+            return
+        }
+
+        moving = RenameMove(from: folder, to: to)
+    }
+
+    /// The folder of a file that is named after its module, in its package:
+    /// `src/Shop.Stock`, or `src/Shop/Stock`; none where there is none.
+    ///
+    /// ```sable
+    /// let of = { (path: String) in ModuleRename.folder(of: path, named: "Shop.Stock", in: "/w/Shop") }
+    /// assert(of("/w/Shop/src/Shop.Stock/a/Item.sb") == "/w/Shop/src/Shop.Stock" && of("/w/Shop/src/Shop/Stock/Item.sb") == "/w/Shop/src/Shop/Stock")
+    /// assert(of("/w/Shop/src/lib.sb") == none && of("/w/Shop/Stock/lib.sb") == none)
+    /// ```
+    static fn folder(of path: String, named name: String, in home: String) -> String? {
+        guard let inside = WholePath.inside(path, of: home) else {
+            return none
+        }
+
+        let parts = WholePath.slashed(inside).split("/").map { String($0) }.toArray()
+        for end in 1..<parts.count {
+            for start in 0..<end where parts[start..<end].joined(separator: ".") == name {
+                // As long as the path up to there: a separator is one character.
+                let length = parts[..<end].map { $0.count }.sum() + end - 1
+                return String(path.prefix(path.count - inside.count + length))
+            }
+        }
+
+        return none
+    }
+}

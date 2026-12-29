@@ -161,7 +161,9 @@ seconds; the bar under the editor says so.
   saved.
 - **Changing code:** Rename across the project (F2), worked out whole and
   shown first where it touches more than one file, undone everywhere by one
-  Undo; code actions and fixes (⇧⌘.); Expand and Shrink Selection; ⌃⌘E puts
+  Undo. On a `module` line or an `import` it renames the module: every import
+  of it in the workspace, the names written with it in front, the manifest and
+  its folder. Code actions and fixes (⇧⌘.); Expand and Shrink Selection; ⌃⌘E puts
   a caret on each use of the name at the caret in the file, to type over all at
   once; ⌘/
   comments the selected lines, in the way of the part they are in, or takes

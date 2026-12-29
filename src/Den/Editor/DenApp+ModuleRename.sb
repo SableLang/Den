@@ -1,0 +1,88 @@
+module Den
+
+import Anbu.Controls.Advanced
+import Anbu.Reactive
+import Den.Toolchain
+import Den.Workspace
+import Sable.Concurrency
+
+// The rename of a module (SableLang/Den#138), from its `module` line or an
+// import: shown, made and undone as any rename (DenApp+Rename), its folder
+// moved with it.
+// Workaround: https://github.com/Rikarin/Sable/issues/6645
+// (https://github.com/SableLang/Den/issues/265): the server refuses it, so
+// Den works it out (ModuleRename).
+extension DenApp {
+    fn renameModule(from old: String, to new: String, _ reply: CodeReply<CodeTextEdit[]>) {
+        if new == old {
+            reply.succeed([])
+            return
+        }
+
+        // What is open as it is typed, not as it is saved; one typed in
+        // meanwhile stops it.
+        var versions: [String: Int] = [:]
+        var open: [String: String] = [:]
+        for each in documents?.items ?? [] where !each.isUnread {
+            versions[each.path] = each.buffer.version
+            open[each.path] = each.buffer.text
+        }
+
+        let previewing = renaming.previewAsked
+        renaming.previewAsked = false
+        renaming.server = none
+        renaming.called = "The rename"
+        renaming.reply = reply
+        // Below nought, which no question of the server's is.
+        renaming.asked -= 1
+        renaming.question = renaming.asked
+        builder.say("Renaming \(old) to \(new)…", "Esc stops it", "working")
+        let app = self
+        renaming.moduleTold = { made in
+            if !made.problem.isEmpty {
+                app.refuse(made.problem, reply)
+                return
+            }
+
+            app.answered(made.edits, from: old, to: new, moving: made.moving, isModule: true, versions: versions, previewing: previewing, accepted: { () in
+                reply.succeed([])
+                EffectScheduler.shared.flush()
+                for note in made.notes {
+                    app.console.write(note, kind: "warning")
+                }
+            }) { why in app.refuse(why, reply) }
+        }
+
+        let (root, asked, found, texts) = (project.root, renaming.asked, renaming.modules, open)
+        _ = Task.spawn {
+            let made = ModuleRename(from: old, to: new, ModuleRename.files(in: root, open: texts), root: "\(root)", exists: { FileWork.exists($0) })
+            found.enqueue((asked, made))
+        }
+    }
+
+    // Once a frame: one worked out, unless it was stopped.
+    fn takeModuleRename() {
+        while let (asked, made) = renaming.modules.dequeue() {
+            guard renaming.question == asked, let tell = renaming.moduleTold else {
+                continue
+            }
+
+            renaming.question = none
+            renaming.moduleTold = none
+            builder.say("Ready", "", "idle")
+            tell(made)
+        }
+    }
+}
+
+extension LanguageSupport {
+    // The module's name on a `module` or an `import` line of a Sable file.
+    fn moduleRange(at position: TextPosition, in buffer: CodeBuffer) -> TextRange? {
+        let at = buffer.clamp(position)
+        guard kind.isSable, let (start, end) = ModuleUses.named(in: buffer.line(at.line), at: at.column) else {
+            return none
+        }
+
+        return TextRange(start: TextPosition(line: at.line, column: start), end: TextPosition(line: at.line, column: end))
+    }
+}
