@@ -15,8 +15,11 @@ Windows build but are less tried.
 
 You need:
 
-- **Sable 0.28.0**, from the installer (`~/.sable/bin/sable`). A project that
+- **Sable 0.29.0**, from the installer (`~/.sable/bin/sable`). A project that
   pins another version offers to install it.
+- **On Linux, a desktop with Wayland**: X11 is not supported. **On Windows,
+  `SDL3.dll`** from [SDL's releases](https://github.com/libsdl-org/SDL/releases)
+  beside the program. A Mac needs neither.
 - **git**, for Source Control.
 - **lldb-dap**, for debugging: it comes with Xcode's command line tools on a
   Mac (`LLDB_DAP` names another).

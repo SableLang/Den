@@ -62,11 +62,6 @@ extension LanguageSupport {
 
     // Everywhere a name is used, its declaration among them.
     fn references(at position: TextPosition, in document: OpenDocument, then: @escaping (ServerLocation[]) -> Void) {
-        if let name = token(at: position, in: document.buffer) {
-            then(tokenPlaces(name, declared: false))
-            return
-        }
-
         tell(document)
         server?.request("textDocument/references", .Object(members: [
             Member("textDocument", .Object(members: [Member("uri", .Text(value: FileUri.of(document.path)))])),

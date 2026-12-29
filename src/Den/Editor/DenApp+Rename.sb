@@ -53,8 +53,8 @@ extension DenApp {
             return
         }
 
-        let token = support.token(at: query.position, in: buffer)
-        if !(token != none ? StyleTokenReader.isName(newName) : (support.kind.isSable ? TypeFile.isName(newName) : MarkupName.isName(newName))) {
+        let isToken = support.token(at: query.position, in: buffer) != none
+        if !(isToken ? StyleTokenReader.isName(newName) : (support.kind.isSable ? TypeFile.isName(newName) : MarkupName.isName(newName))) {
             refuse("'\(newName)' is not a name", reply)
             return
         }
@@ -62,11 +62,6 @@ extension DenApp {
         let previewing = renaming.previewAsked
         let app = self
         renaming.previewAsked = false
-        if token != none {
-            rename(token: oldName, to: newName, support, previewing: previewing, reply)
-            return
-        }
-
         support.tell(document)
         renaming.server = running
         ask(running, document.path, support.place(query.position, in: buffer), from: oldName, to: newName, previewing: previewing, accepted: { () in
@@ -77,22 +72,6 @@ extension DenApp {
         }) { why in app.refuse(why, reply) }
 
         renaming.reply = reply
-    }
-
-    // A design token's, in the sheets, the documents and the Sable strings
-    // that name it.
-    fn rename(token oldName: String, to newName: String, _ support: LanguageSupport, previewing: Bool, _ reply: CodeReply<CodeTextEdit[]>) {
-        if let (path, _) = support.tokens?.index.places(of: newName, declared: true).first {
-            refuse("there is a \(newName) already, in \(project.shortened(path))", reply)
-            return
-        }
-
-        let app = self
-        let edits = support.tokenPlaces(oldName, declared: false).map { ServerEdit(path: $0.path, range: $0.range, text: newName) }.toArray()
-        answered(edits, from: oldName, to: newName, moving: none, versions: [:], previewing: previewing, accepted: { () in
-            reply.succeed([])
-            EffectScheduler.shared.flush()
-        }) { why in app.refuse(why, reply) }
     }
 
     // Renaming a file named after its type offers to rename the type too,

@@ -31,7 +31,7 @@ public final class GitRun {
         let watched = arguments.contains("--progress")
         var command = Command(program).arguments(arguments).workingDirectory(folder)
         command = command.environment("LC_ALL", "C").environment("GIT_TERMINAL_PROMPT", "0").environment("GIT_EDITOR", ":").environment("GIT_OPTIONAL_LOCKS", "0")
-        command = command.stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped).processGroup(0)
+        command = command.stdin(input == none ? .Null : .Piped).stdout(.Piped).stderr(.Piped)
         do {
             let started = try command.spawn()
             child = started
@@ -88,30 +88,7 @@ public final class GitRun {
 
     /// Ends it, with what it started.
     public fn stop() {
-        guard let ending = child else {
-            return
-        }
-
-        // Killing the tree can miss a process that was just being started,
-        // a hook's, which then keeps git's output open: its group is
-        // signalled until nothing is left in it.
-        // https://github.com/Rikarin/Sable/issues/6553,
-        // https://github.com/SableLang/Den/issues/264
-        ending.kill(tree: true)
-        _ = Task.spawn {
-            for _ in 0..<20 {
-                do {
-                    if !(try ending.signalGroup(.Kill)) {
-                        break
-                    }
-                } catch {
-                    // Refused on a Mac while all of it has ended and not
-                    // been waited for yet.
-                }
-
-                try? await Task.sleep(nanoseconds: 5_000_000)
-            }
-        }
+        child?.kill(tree: true)
     }
 
     /// What is said where git could not be started.

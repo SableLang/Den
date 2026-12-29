@@ -1,7 +1,6 @@
 module Den.Workspace
 
-/// Reads the tokens a sheet, a document or a Sable file names, comments
-/// aside.
+/// Reads the tokens a sheet or a document names, comments aside.
 public struct StyleTokenReader {
     let text: Char[]
     var at: Int = 0
@@ -27,8 +26,7 @@ public struct StyleTokenReader {
     /// let all = StyleTokenReader.tokens(in: sheet)
     /// assert(all.map({ $0.name }) == ["--ink", "--line", "--ink", "--ink", "--ink", "--gone"])
     /// assert(all[0].value == "#111" && all[0].line == 1 && all[0].column == 4 && all[0].theme == .Every)
-    /// assert(all[1].value == "var(--ink)" && all[2].isNeeded && all[3].theme == .Dark)
-    /// assert(all[4].isNeeded && !all[5].isNeeded)
+    /// assert(all[1].value == "var(--ink)" && !all[2].isDeclaration && all[3].theme == .Dark)
     /// assert(StyleTokenReader.tokens(in: "/* light, then dark */\n@theme { --ink: #111; }")[0].theme == .Every)
     /// let markup = "<!-- a --b -->\n<style>\n    x { --y: 1px; }\n</style>\n<a class=\"bg-(--z)\"/>"
     /// assert(StyleTokenReader.tokens(in: markup).map({ $0.name }) == ["--y", "--z"])
@@ -38,33 +36,6 @@ public struct StyleTokenReader {
         var reader = StyleTokenReader(text)
         reader.read()
         return reader.found
-    }
-
-    /// The tokens a Sable file names in its strings: what the program sets
-    /// or reads by name.
-    ///
-    /// ```sable
-    /// let all = StyleTokenReader.tokens(inSable: "x.set(\"--ink\", y)\nlet a = \"--ui-size=\"")
-    /// assert(all.map({ $0.name }) == ["--ink"] && all[0].column == 7)
-    /// ```
-    public static fn tokens(inSable text: String) -> StyleToken[] {
-        var made: StyleToken[] = []
-        var number = 0
-        for line in text.lines() {
-            if line.contains("\"--") {
-                let letters = line.toArray()
-                for column in 1..<letters.count where letters[column] == '-' && letters[column - 1] == '"' {
-                    let end = StyleTokenReader.nameEnd(letters, from: column)
-                    if end > column && end < letters.count && letters[end] == '"' {
-                        made.append(StyleToken(name: String(letters[column..<end].toArray()), line: number, column: column))
-                    }
-                }
-            }
-
-            number += 1
-        }
-
-        return made
     }
 
     /// Whether it is a token's name.
@@ -190,13 +161,7 @@ public struct StyleTokenReader {
         if begins && after == ':' {
             found.append(StyleToken(name: name, line: line, column: column, value: value(from: next + 1), theme: .of(preludes)))
         } else {
-            var before = at - 1
-            while before > 0 && text[before].isWhitespace {
-                before -= 1
-            }
-
-            // `var(--ink)`, and a utility's `bg-(--ink)`.
-            found.append(StyleToken(name: name, line: line, column: column, isNeeded: before >= 0 && text[before] == '(' && after == ')'))
+            found.append(StyleToken(name: name, line: line, column: column))
         }
 
         begins = false

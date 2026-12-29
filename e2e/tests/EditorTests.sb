@@ -40,6 +40,34 @@ struct EditorTests {
             try den.click(.css("code-editor.code code-token.inlay.code-color"))
             try den.expect(.css("color-editor"))
         },
+        // Anbu's own language server answers here, no stand-in.
+        EndToEndTest("editor.a-design-token") { den in
+            let sheet = ":root { --den-ink: #111111; }\n:root.theme-dark { --den-ink: #eeeeee; }\nbutton { color: var(--den-ink); border-color: var(--den-imk); }\n"
+            let program = "module App\n\nlet name: String = \"--den-ink\"\n"
+            let folder = den.home.project("app", [("package.sb", TestHome.manifest("app")), ("src/main.sb", program), ("ui/look.acss", sheet)])
+            let look = WholePath.joined(folder, "ui/look.acss")
+            let main = WholePath.joined(folder, "src/main.sb")
+            try den.start([folder, "--open", look])
+            try den.wait("the sheet is in the editor") { den.editorText == sheet }
+            try den.run("issuesNavigator")
+            try den.expect(.row("issue-row", "'--den-imk' is declared by no sheet and no theme, and this 'var()' has nothing to fall back on"))
+            try den.goTo(line: 3)
+            for _ in 0..<24 {
+                try den.press("Right")
+            }
+
+            try den.run("findUses")
+            try den.expect(.text("main.sb"))
+            try den.run("rename")
+            try den.expect(.css("code-rename"))
+            try den.press("Ctrl+A")
+            den.type("--den-text")
+            try den.press("Enter")
+            try den.expect(.css("rename-files"))
+            try den.click(.button("Rename"))
+            try den.wait("it is renamed in the sheet") { den.editorText == sheet.replacing("--den-ink", with: "--den-text") }
+            try den.wait("and in the program's string") { den.home.text(of: main) == program.replacing("--den-ink", with: "--den-text") }
+        },
         EndToEndTest("editor.open-quickly") { den in
             _ = try EditorTests.open(den)
             try den.press("Ctrl+Shift+O")
