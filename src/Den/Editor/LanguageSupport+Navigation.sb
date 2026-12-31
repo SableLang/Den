@@ -158,6 +158,16 @@ extension LanguageSupport {
         return start.line == end.line ? buffer.slice(from: start, to: end) : ""
     }
 
+    // What a rename at a place is of: what the server said it would rename, a
+    // module's whole name among it, else the word there.
+    fn renamedName(at position: TextPosition, in buffer: CodeBuffer) -> String {
+        if kind.isSable, let range = renamed, range.start <= position && position <= range.end {
+            return buffer.slice(from: range.start, to: range.end)
+        }
+
+        return word(at: position, in: buffer)
+    }
+
     // ---- Symbols --------------------------------------------------------------
 
     // As many as are ranked: the server lists them by file.

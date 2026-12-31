@@ -1,5 +1,6 @@
 module Den
 
+import Anbu
 import Anbu.Controls.Advanced
 import Anbu.Reactive
 import Den.Workspace
@@ -55,8 +56,28 @@ final class Spelling: ProjectPart {
     var asked: Int = 0
     var offered: ((String[]) -> Void)? = none
 
+    // Its code actions, beside those a file's language has.
+    let services: CodeLanguageServices = CodeLanguageServices("spelling")
+
+    // Whether there is a project to learn a word.
+    var hasProject: () -> Bool = { false }
+
+    // The editor whose file is checked.
+    weak var editor: CodeEditor? = none
+
+    // Whether the code actions asked for next were asked for by the user,
+    // not by the caret coming to a line: no word lights a bulb.
+    var wantsActions: Bool = false
+
     init(project: Project) {
         self.project = project
+        services.codeActions = [weak self] (_, query, reply) => {
+            if let spelling = self {
+                spelling.offerActions(at: query.position, reply)
+            } else {
+                reply.succeed([])
+            }
+        }
     }
 
     fn use(_ found: (any SpellChecker)?) {
@@ -256,6 +277,40 @@ final class Spelling: ProjectPart {
             offers.enqueue((number, (try? checker.suggestions(for: word, language: language)) ?? []))
         }
     }
+
+    // What can be done with the word at a place, first in the menu: put
+    // right, a declared name everywhere it is used; or learned, by the
+    // project or by the person.
+    fn offerActions(at place: TextPosition, _ reply: CodeReply<CodeAction[]>) {
+        let isAsked = wantsActions
+        wantsActions = false
+        guard isAsked, let view = editor, let word = word(at: place, in: view) else {
+            reply.succeed([])
+            return
+        }
+
+        let hasProject = self.hasProject()
+        suggest(word.text) { found in
+            var made: CodeAction[] = []
+            for each in found.prefix(6) {
+                if word.name.isEmpty {
+                    let range = TextRange(start: TextPosition(line: word.line, column: word.column), end: TextPosition(line: word.line, column: word.end))
+                    made.append(CodeAction(title: "Change to '\(each)'", kind: "quickfix", edits: [CodeTextEdit(range: range, text: each)], isPreferred: true))
+                } else {
+                    made.append(Spelling.action("Rename to '\(word.name(with: each))'", .Rename(word: word, to: word.name(with: each))))
+                }
+            }
+
+            if hasProject {
+                made.append(Spelling.action("Learn '\(word.text)' for This Project", .LearnForProject(word: word.text)))
+            }
+
+            made.append(Spelling.action("Learn '\(word.text)' for Me", .LearnForMe(word: word.text)))
+            reply.succeed(made)
+        }
+    }
+
+    static fn action(_ title: String, _ choice: SpellingChoice) -> CodeAction => CodeAction(title: title, kind: "quickfix", isPreferred: true, run: { editor in EventRouter.raise(choice, at: editor) })
 
     // Puts it in the person's own dictionary, the system's.
     fn learnForMe(_ word: String) {

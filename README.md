@@ -15,7 +15,7 @@ Windows build but are less tried.
 
 You need:
 
-- **Sable 0.29.0**, from the installer (`~/.sable/bin/sable`). A project that
+- **Sable 0.30.0**, from the installer (`~/.sable/bin/sable`). A project that
   pins another version offers to install it.
 - **On Linux, a desktop with Wayland**: X11 is not supported. **On Windows,
   `SDL3.dll`** from [SDL's releases](https://github.com/libsdl-org/SDL/releases)
@@ -867,9 +867,8 @@ Each has an issue with what it will take.
   the crashes of Linux and Windows.
 - **Building and testing:** running on a destination other than this
   computer.
-- **Profiler:** on Windows, the lines of a function, other programs than
-  Den's, and keeping what was recorded when it is stopped early
-  ([#254](https://github.com/SableLang/Den/issues/254)). It was tried on
+- **Profiler:** on Windows, the lines of a function and other programs than
+  Den's ([#254](https://github.com/SableLang/Den/issues/254)). It was tried on
   macOS only ([#255](https://github.com/SableLang/Den/issues/255)).
 - **Debugging:** debugging on Linux and Windows
   ([#11](https://github.com/SableLang/Den/issues/11)).

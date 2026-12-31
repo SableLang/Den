@@ -910,7 +910,7 @@ public final class DenApp {
             useQuickActions(in: view)
             marks = view.createDecorations()
             issueBadges = view.createDecorations()
-            spelling.set = view.createDecorations()
+            wireSpelling(in: view)
             codeNotes.hints = view.createDecorations()
             badgeByPress(in: view)
             view.glyphMargin = true
@@ -1129,7 +1129,7 @@ public final class DenApp {
     }
 
     // Has the language server answer for the file shown, where it can.
-    // Elsewhere, completion of snippets alone.
+    // Elsewhere, completion of snippets and the spelling's code actions.
     fn serve() {
         guard let view = editor, let shown = showing else {
             return
@@ -1140,7 +1140,7 @@ public final class DenApp {
         if let support = support(for: shown), support.isRunning && support.serves(shown) {
             view.languageServices = support.services
         } else {
-            view.languageServices = snippets.offers(shown.language.name) ? snippets.services : none
+            view.languageServices = snippets.offers(shown.language.name) ? snippets.services : spelling.services
         }
     }
 

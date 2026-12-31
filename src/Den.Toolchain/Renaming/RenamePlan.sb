@@ -11,7 +11,8 @@ import Den.Workspace
 /// - The names the server found in documentation's prose (annotated
 ///   "prose") are apart, and can be left out.
 /// - A file named after the name renamed (`Old.sb`) is moved to the new
-///   name, unless there is one of that name already.
+///   name, unless there is one of that name already, or the name is its
+///   module's.
 ///
 /// ```sable
 /// let at = { (line: Int, from: Int, to: Int) in ServerRange(start: ServerPlace(line: line, unit: from), end: ServerPlace(line: line, unit: to)) }
@@ -29,6 +30,9 @@ import Den.Workspace
 /// assert(plan.places == 2 && plan.changes[1].1 == "let o = New()\n/// `Old` is made\n")
 /// plan.files[1].isChosen = false
 /// assert(plan.changes.count == 1 && plan.said == "Renamed Old to New in 1 place in 1 file, and its file renamed")
+///
+/// let own = RenamePlan.make(from: "Shop", to: "Till", [ServerEdit(path: "/p/Shop.sb", range: at(0, 7, 11), text: "Till")], read: { $0 == "/p/Shop.sb" ? "module Shop\n" : none }, isReadOnly: { _ in false })
+/// assert(own.changes[0].1 == "module Till\n" && own.moving == none)
 ///
 /// let stale = RenamePlan.make(from: "Old", to: "New", edits, read: { $0 == "/p/main.sb" ? "o\n" : texts[$0] }, isReadOnly: { $0 == "/p/Old.sb" })
 /// assert(stale.problems == ["Old.sb is read-only", "main.sb changed since the rename was asked for"])
@@ -50,10 +54,10 @@ public struct RenamePlan: Sendable {
     }
 
     /// Works a rename out from the server's edits, reading each file it
-    /// touches as it is now. `asked` is the file's own rename, where that is
-    /// what was asked for and the type's follows: it is moved so. A module's
-    /// rename moves nothing but what is `asked`.
-    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], asked: RenameMove? = none, isModule: Bool = false, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
+    /// touches as it is now. `asked` is what is moved with it: the file, where
+    /// its own rename was asked for and the type's follows, or a module's
+    /// folder.
+    public static fn make(from oldName: String, to newName: String, _ edits: ServerEdit[], asked: RenameMove? = none, read: (String) -> String?, isReadOnly: (String) -> Bool) -> RenamePlan {
         var plan = RenamePlan(from: oldName, to: newName)
         var paths: String[] = []
         for edit in edits where !paths.contains(edit.path) {
@@ -80,6 +84,8 @@ public struct RenamePlan: Sendable {
             }
 
             plan.files.append(file)
+            let lines = text.split("\n").map { String($0) }.toArray()
+            let isModule = mine.contains(where: { $0.range.start.line < lines.count && lines[$0.range.start.line].hasPrefix("module ") })
             if name == "\(oldName).sb" && oldName != newName && !isModule {
                 let to = "\(path.prefix(path.count - name.count))\(newName).sb"
                 if read(to) == none {

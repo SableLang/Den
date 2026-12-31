@@ -41,17 +41,13 @@ extension DenApp {
     // saying so, until it is told why not or that there is nothing for the
     // editor to do, as Den makes the edits itself.
     fn rename(_ buffer: CodeBuffer, _ query: CodeQuery, _ reply: CodeReply<CodeTextEdit[]>) {
-        if let shown = documents?.items.first(where: { $0.buffer === buffer }), let range = support(for: shown)?.moduleRange(at: query.position, in: buffer) {
-            renameModule(from: buffer.slice(from: range.start, to: range.end), to: query.text.trimmed(), reply)
-            return
-        }
-
         guard let shown = documents?.items.first(where: { $0.buffer === buffer }), let support = support(for: shown), let document = support.document(of: buffer), let running = support.server else {
             refuse("the language server is not running", reply)
             return
         }
 
-        let oldName = support.word(at: query.position, in: buffer)
+        // A module's is more than the word at the caret: `Shop.Stock`.
+        let oldName = support.renamedName(at: query.position, in: buffer)
         let newName = query.text.trimmed()
         if newName == oldName {
             reply.succeed([])
@@ -59,7 +55,8 @@ extension DenApp {
         }
 
         let isToken = support.token(at: query.position, in: buffer) != none
-        if !(isToken ? StyleTokenReader.isName(newName) : (support.kind.isSable ? TypeFile.isName(newName) : MarkupName.isName(newName))) {
+        // The server knows a module's name from another's, and says so.
+        if !support.kind.isSable && !(isToken ? StyleTokenReader.isName(newName) : MarkupName.isName(newName)) {
             refuse("'\(newName)' is not a name", reply)
             return
         }
@@ -143,17 +140,17 @@ extension DenApp {
 
             app.renaming.question = none
             app.builder.say("Ready", "", "idle")
-            app.answered(ServerEdit.all(inWorkspaceEdit: answer ?? .Null), from: oldName, to: newName, moving: moving, versions: versions, previewing: previewing, accepted: accepted, refused: refused)
+            app.answered(ServerEdit.all(inWorkspaceEdit: answer ?? .Null), from: oldName, to: newName, moving: moving ?? ServerEdit.moves(inWorkspaceEdit: answer ?? .Null).first, versions: versions, previewing: previewing, accepted: accepted, refused: refused)
         }
     }
 
-    fn answered(_ edits: ServerEdit[], from oldName: String, to newName: String, moving: RenameMove?, isModule: Bool = false, versions: [String: Int], previewing: Bool, accepted: () -> Void, refused: (String) -> Void) {
+    fn answered(_ edits: ServerEdit[], from oldName: String, to newName: String, moving: RenameMove?, versions: [String: Int], previewing: Bool, accepted: () -> Void, refused: (String) -> Void) {
         if edits.isEmpty {
             refused("the server found no uses of \(oldName)")
             return
         }
 
-        var plan = RenamePlan.make(from: oldName, to: newName, edits, asked: moving, isModule: isModule, read: { path in self.textNow(path) }, isReadOnly: { path in self.isReadOnly(path) })
+        var plan = RenamePlan.make(from: oldName, to: newName, edits, asked: moving, read: { path in self.textNow(path) }, isReadOnly: { path in self.isReadOnly(path) })
         for file in plan.files {
             if let open = opened(file.path), let was = versions[file.path], open.buffer.version != was {
                 plan.problems.append("\(open.name) was typed in since the rename was asked for")
@@ -255,7 +252,6 @@ extension DenApp {
     // asked it, and the rename last made, undone in one of its files by the
     // editor's Undo, is undone in all of them.
     fn watchRename() {
-        takeModuleRename()
         if let reply = renaming.reply, reply.isCanceled || reply.hasAnswered {
             renaming.reply = none
             if !reply.hasAnswered {
@@ -392,7 +388,6 @@ extension DenApp {
 
         renaming.question = none
         renaming.server?.cancel(id)
-        renaming.moduleTold = none
         builder.say("Ready", "", "idle")
         console.write("\(renaming.called) was stopped")
         return true

@@ -38,6 +38,41 @@ struct EditorTests {
             den.home.write("helo\nWrods\n", to: list)
             try den.wait("a word another person learned is known too") { wrong().isEmpty }
         },
+        // A misspelled name is put right by a rename, in the menu with what the
+        // language server offers there.
+        EndToEndTest("editor.spelling-of-a-name") { den in
+            den.spelling = HeadlessSpellChecker(knowing: ["total", "last"], suggesting: ["totl": ["total"]])
+            let text = "module App\n\nlet totl = 1\n"
+            let folder = den.home.program("app", main: text)
+            let main = ServerSays(path: WholePath.joined(folder, "src/main.sb"), text: text)
+            den.home.server("textDocument/codeAction", says: ServerSays.all(ServerSays.action("Write 2", "refactor.rewrite", main.changes(main.edit("1", to: "2")))))
+            den.home.server("textDocument/rename", says: main.changes(main.edit("totl", to: "total")))
+            try den.start([folder, "--open", main.path])
+            try den.wait("the name is underlined") { EditorTests.misspelled(den) == ["totl"] }
+            try den.goTo(line: 3)
+            for _ in 0..<5 {
+                try den.press("Right")
+            }
+
+            try den.run("quickFix")
+            try den.expect(.menuItem("Write 2"))
+            try den.click(.menuItem("Rename to 'total'"))
+            try den.wait("it is renamed") { den.editorText == text.replacing("totl", with: "total") }
+            try den.wait("by the server") { den.home.serverAsked.contains(where: { $0.hasPrefix("textDocument/rename") && $0.contains("\"total\"") }) }
+        },
+        // A file no language server serves has the same menu.
+        EndToEndTest("editor.spelling-in-markdown") { den in
+            den.spelling = HeadlessSpellChecker(knowing: ["words"], suggesting: ["wrods": ["words"]])
+            let folder = den.home.program("app")
+            let notes = WholePath.joined(folder, "notes.md")
+            den.home.write("wrods\n", to: notes)
+            try den.start([folder, "--open", notes])
+            try den.wait("the word is underlined") { EditorTests.misspelled(den) == ["wrods"] }
+            try den.goTo(line: 1)
+            try den.run("quickFix")
+            try den.click(.menuItem("Change to 'words'"))
+            try den.wait("it is put right") { den.editorText == "words\n" }
+        },
         EndToEndTest("editor.type-save-undo") { den in
             let file = try EditorTests.open(den)
             den.type("x")

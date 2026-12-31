@@ -152,7 +152,12 @@ struct StandInSable {
             let parameters = message["params"] ?? .Null
             _ = try? File.append(folder.appending("server-asked"), "\(method) \(parameters.text())\n")
             if let id = message["id"] {
-                send([Member("id", id), Member("result", said(method) ?? StandInSable.unasked(method, parameters))])
+                let answer = said(method) ?? StandInSable.unasked(method, parameters)
+                if let why = answer["refused"]?.string {
+                    send([Member("id", id), Member("error", .Object(members: [Member("code", .integer(-32803)), Member("message", .Text(value: why))]))])
+                } else {
+                    send([Member("id", id), Member("result", answer)])
+                }
             } else if method == "textDocument/didOpen" || method == "textDocument/didChange", let wrong = said("textDocument/publishDiagnostics") {
                 send([Member("method", .Text(value: "textDocument/publishDiagnostics")), Member("params", wrong)])
             }

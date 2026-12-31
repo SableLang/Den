@@ -1,5 +1,6 @@
 module DenEndToEnd
 
+import Den.Toolchain
 import Den.Workspace
 import Sable.Serialize.Json
 
@@ -115,12 +116,26 @@ struct RefactoringTests {
             let folder = den.home.program("app")
             let at = { (path: String) in WholePath.joined(folder, path) }
             let item = "module App.Stock\n\npublic struct Item { }\n"
-            let use = "module App\n\nimport App.Stock\n\n// Of App.Stock.\nlet one = App.Stock.Item()\n"
+            let use = "module App\n\nimport App.Stock\n\nlet one = App.Stock.Item()\n"
             den.home.write(item, to: at("src/App.Stock/Item.sb"))
             den.home.write(use, to: at("src/use.sb"))
+            let (own, other) = (ServerSays(path: at("src/App.Stock/Item.sb"), text: item), ServerSays(path: at("src/use.sb"), text: use))
+            let edited = { (file: ServerSays, edits: JsonValue[]) in
+                JsonValue.Object(members: [Member("textDocument", .Object(members: [Member("uri", file.uri), Member("version", .Null)])), Member("edits", .Array(items: edits))])
+            }
+
+            let moved = JsonValue.Object(members: [Member("kind", .Text(value: "rename")), Member("oldUri", .Text(value: FileUri.of(at("src/App.Stock")))), Member("newUri", .Text(value: FileUri.of(at("src/App.Store"))))])
+            let made = JsonValue.Object(members: [Member("documentChanges", ServerSays.all(
+                edited(own, [own.edit("App.Stock", to: "App.Store")]),
+                edited(other, [other.edit("App.Stock", 1, to: "App.Store"), other.edit("App.Stock", 2, to: "App.Store")]),
+                moved
+            ))])
+            let taken = "'App.Stock' cannot be renamed to 'App': there is a module of that name already"
+            den.home.server("textDocument/prepareRename", says: .Object(members: [Member("range", own.range("App.Stock")), Member("placeholder", .Text(value: "App.Stock"))]))
             try den.start([folder, "--open", "\(at("src/App.Stock/Item.sb")):1:10"])
             try den.wait("its file is in the editor") { den.editorText == item }
-            for (name, why) in [("App", "there is a module App already"), ("App.Store", "")] {
+            for (name, why) in [("App", taken), ("App.Store", "")] {
+                den.home.server("textDocument/rename", says: why.isEmpty ? made : .Object(members: [Member("refused", .Text(value: why))]))
                 try den.goTo(line: 1)
                 try den.press("End")
                 try den.run("rename")

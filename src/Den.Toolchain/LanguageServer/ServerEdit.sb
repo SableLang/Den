@@ -1,5 +1,6 @@
 module Den.Toolchain
 
+import Den.Workspace
 import Sable.Serialize.Json
 
 /// A range of a file to put a text in the place of, as a rename, a format or
@@ -36,6 +37,24 @@ public struct ServerEdit: Sendable {
         for each in value.items ?? [] {
             let annotation = each["annotationId"]?.string ?? ""
             made.append(ServerEdit(path: path, range: .read(each["range"]), text: each["newText"]?.string ?? "", annotation: annotation))
+        }
+
+        return made
+    }
+
+    /// The files and folders a `WorkspaceEdit` moves: a module's folder, with
+    /// the module's rename.
+    ///
+    /// ```sable
+    /// let said = try! JsonValue.parse("{\"documentChanges\":[{\"kind\":\"create\",\"uri\":\"file:///p/c.sb\"},{\"kind\":\"rename\",\"oldUri\":\"file:///p/Shop.Stock\",\"newUri\":\"file:///p/Shop.Store\"}]}")
+    /// assert(ServerEdit.moves(inWorkspaceEdit: said) == [RenameMove(from: "/p/Shop.Stock", to: "/p/Shop.Store")])
+    /// ```
+    public static fn moves(inWorkspaceEdit value: JsonValue) -> RenameMove[] {
+        var made: RenameMove[] = []
+        for each in value["documentChanges"]?.items ?? [] where each["kind"]?.string == "rename" {
+            if let from = FileUri.path(each["oldUri"]?.string ?? ""), let to = FileUri.path(each["newUri"]?.string ?? "") {
+                made.append(RenameMove(from: from, to: to))
+            }
         }
 
         return made
